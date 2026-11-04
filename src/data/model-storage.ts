@@ -85,6 +85,9 @@ export function fileUrl(id: string): Promise<string> {
 export async function uploadModel(asset: Asset, files: {
   glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[]; triangles?: number; ratio?: number;
 }): Promise<Asset> {
+  if (!files.measured.laenge && !files.measured.breite && !files.measured.hoehe) {
+    throw new Error('Das Modell ist leer (Maße 0 × 0 × 0) und wurde nicht gespeichert.');
+  }
   const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, ''); // z. B. 20261104T141500
   const glbPath = fileId(asset.id, version, 'modell.glb');
   const previewPath = fileId(asset.id, version, 'vorschau.jpg');
