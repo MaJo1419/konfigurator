@@ -24,7 +24,11 @@ jobs:
             || { echo "::error::Secret ist kein gültiges JSON"; exit 1; }
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      - name: Deploy (Hosting + Firestore-Regeln)
-        run: npx -y firebase-tools@14 deploy --only hosting,firestore --non-interactive --project konfigurator-74aa5
+      - name: Deploy Hosting
+        run: npx -y firebase-tools@14 deploy --only hosting --non-interactive --project konfigurator-74aa5
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+      - name: Deploy Firestore-Regeln und Indizes
+        run: npx -y firebase-tools@14 deploy --only firestore --non-interactive --project konfigurator-74aa5
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
