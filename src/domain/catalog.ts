@@ -36,11 +36,17 @@ export interface FieldDef {
  * Wird im Admin angelegt, Assets zugeordnet und im Konfigurator gewählt.
  */
 export type Ngo =
-  | { id: string; name: string; kind: 'choice'; choices: { label: string; surcharge: number }[] }
+  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
   | { id: string; name: string; kind: 'bool'; surcharge: number }
   | { id: string; name: string; kind: 'number'; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
 export type NgoValue = string | boolean | number;
+
+/** Ein Eintrag einer Auswahlliste. `id` bleibt stabil, auch wenn die Bezeichnung geändert wird. */
+export interface NgoChoice { id?: string; label: string; surcharge: number }
+
+/** Stabiler Schlüssel eines Eintrags (ältere Einträge ohne id nutzen die Bezeichnung). */
+export const choiceKey = (c: NgoChoice): string => c.id ?? c.label;
 
 export interface Component { assetId: string; qty: number }
 
@@ -53,6 +59,11 @@ export interface Asset {
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;
   ngoIds: string[];
+  /**
+   * Je Auswahllisten-NGO die bei diesem Asset angebotenen Einträge (Schlüssel, siehe choiceKey).
+   * Fehlt der Eintrag, sind alle Einträge der NGO erlaubt.
+   */
+  ngoChoices?: Record<string, string[]>;
   /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
   components?: Component[];
   createdAt: number;
@@ -98,16 +109,35 @@ export function createsCycle(groupId: string, candidateId: string, byId: Map<str
   return false;
 }
 
-export function defaultNgoValue(ngo: Ngo): NgoValue {
-  if (ngo.kind === 'choice') return ngo.choices[0]?.label ?? '';
+/** Einträge einer Auswahlliste, die bei diesem Asset angeboten werden. */
+export function allowedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Pick<Asset, 'ngoChoices'>): NgoChoice[] {
+  const allowed = asset?.ngoChoices?.[ngo.id];
+  if (!allowed) return ngo.choices;
+  const set = new Set(allowed);
+  const list = ngo.choices.filter((c) => set.has(choiceKey(c)));
+  // Wurden alle erlaubten Einträge in der NGO gelöscht, lieber alle anbieten als keinen
+  return list.length ? list : ngo.choices;
+}
+
+export function findChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown): NgoChoice | undefined {
+  return ngo.choices.find((c) => choiceKey(c) === value) ?? ngo.choices.find((c) => c.label === value);
+}
+
+export function defaultNgoValue(ngo: Ngo, asset?: Pick<Asset, 'ngoChoices'>): NgoValue {
+  if (ngo.kind === 'choice') { const c = allowedChoices(ngo, asset)[0]; return c ? choiceKey(c) : ''; }
   if (ngo.kind === 'bool') return false;
   return ngo.default ?? ngo.min ?? 0;
 }
 
 /** Aufpreis einer gewählten Option. */
-export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined): number {
-  const v = value ?? defaultNgoValue(ngo);
-  if (ngo.kind === 'choice') return ngo.choices.find((c) => c.label === v)?.surcharge ?? 0;
+export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: Pick<Asset, 'ngoChoices'>): number {
+  const v = value ?? defaultNgoValue(ngo, asset);
+  if (ngo.kind === 'choice') {
+    const allowed = allowedChoices(ngo, asset);
+    const c = findChoice(ngo, v);
+    // Nicht (mehr) erlaubte Auswahl zählt wie die Standardauswahl
+    return (c && allowed.includes(c) ? c : allowed[0])?.surcharge ?? 0;
+  }
   if (ngo.kind === 'bool') return v === true ? ngo.surcharge : 0;
   return (Number(v) || 0) * ngo.unitPrice;
 }
@@ -117,7 +147,7 @@ export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, by
   let sum = basePrice(asset, byId);
   for (const id of asset.ngoIds) {
     const ngo = ngos.get(id);
-    if (ngo) sum += ngoSurcharge(ngo, selections[id]);
+    if (ngo) sum += ngoSurcharge(ngo, selections[id], asset);
   }
   return sum;
 }

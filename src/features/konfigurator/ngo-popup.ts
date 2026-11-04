@@ -1,4 +1,4 @@
-import { defaultNgoValue, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultNgoValue, findChoice, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -12,12 +12,20 @@ export function openNgoPopup(opts: {
 }): void {
   const { asset, byId, ngos } = opts;
   const list = asset.ngoIds.map((id) => ngos.get(id)).filter((n): n is Ngo => !!n);
-  const val = (n: Ngo) => opts.selections[n.id] ?? defaultNgoValue(n);
+  const val = (n: Ngo): NgoValue => {
+    const v = opts.selections[n.id];
+    if (n.kind === 'choice') {
+      // gespeicherte Auswahl nur übernehmen, wenn sie bei diesem Asset (noch) angeboten wird
+      const c = findChoice(n, v);
+      return c && allowedChoices(n, asset).includes(c) ? choiceKey(c) : defaultNgoValue(n, asset);
+    }
+    return v ?? defaultNgoValue(n, asset);
+  };
 
   const field = (n: Ngo) => {
     if (n.kind === 'choice') {
       return `<label>${esc(n.name)}
-        <select name="${esc(n.id)}">${n.choices.map((c) => `<option value="${esc(c.label)}" ${val(n) === c.label ? 'selected' : ''}>${esc(c.label)}${c.surcharge ? ` (+ ${formatEuro(c.surcharge)})` : ''}</option>`).join('')}</select>
+        <select name="${esc(n.id)}">${allowedChoices(n, asset).map((c) => `<option value="${esc(choiceKey(c))}" ${val(n) === choiceKey(c) ? 'selected' : ''}>${esc(c.label)}${c.surcharge ? ` (+ ${formatEuro(c.surcharge)})` : ''}</option>`).join('')}</select>
       </label>`;
     }
     if (n.kind === 'bool') {
@@ -62,7 +70,7 @@ export function openNgoPopup(opts: {
   const update = () => {
     const sel = read(form);
     const total = itemPrice(asset, sel, byId, ngos);
-    const optSum = list.reduce((s, n) => s + ngoSurcharge(n, sel[n.id]), 0);
+    const optSum = list.reduce((s, n) => s + ngoSurcharge(n, sel[n.id], asset), 0);
     dlg.querySelector('[data-base]')!.textContent = formatEuro(total - optSum);
     dlg.querySelector('[data-opt]')!.textContent = formatEuro(optSum);
     dlg.querySelector('[data-total]')!.textContent = formatEuro(total);

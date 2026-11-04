@@ -208,3 +208,11 @@ legend { font-weight: 600; padding: 0 6px; }
   .list-row.item { grid-template-columns: 28px minmax(0, 1fr) var(--touch); }
   .list-row.item .price { grid-column: 2; grid-row: 2; padding-top: 0; }
 }
+
+/* ---------- NGO-Zuordnung im Asset ---------- */
+.ngo-assign { display: grid; gap: 8px; }
+.ngo-item { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; }
+.ngo-choices { padding: 4px 0 8px 32px; display: grid; gap: 4px; }
+.ngo-choices[hidden] { display: none; }
+.ngo-choices .row { display: flex; align-items: center; gap: 8px; }
+.btn.small { min-height: 40px; font-size: 0.85rem; }

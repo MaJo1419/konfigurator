@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgo, newId, saveNgo } from '@/data/catalog-repo';
-import { formatEuro, type Ngo } from '@/domain/catalog';
+import { choiceKey, formatEuro, type Ngo, type NgoChoice } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction } from '@/ui/dom';
 
@@ -35,8 +35,11 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
   });
 }
 
-function choiceRow(label = '', surcharge = 0): string {
+function choiceRow(ch?: NgoChoice): string {
+  const label = ch?.label ?? '';
+  const surcharge = ch?.surcharge ?? 0;
   return `<div class="choice-row">
+    <input type="hidden" name="ch-id" value="${esc(ch ? choiceKey(ch) : '')}" />
     <input name="ch-label" value="${esc(label)}" placeholder="Bezeichnung, z. B. 5,5 kW" aria-label="Bezeichnung" />
     <input name="ch-price" type="number" inputmode="decimal" step="any" value="${surcharge}" aria-label="Aufpreis in €" />
     <button type="button" class="icon-btn" data-remove aria-label="Zeile entfernen">✕</button>
@@ -57,8 +60,8 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
       </label>
       <fieldset data-kind="choice">
         <legend>Auswahlmöglichkeiten und Aufpreis in €</legend>
-        <p class="muted small">Die erste Zeile ist die Standardauswahl.</p>
-        <div class="choices">${(n?.kind === 'choice' ? n.choices : [{ label: '', surcharge: 0 }]).map((ch) => choiceRow(ch.label, ch.surcharge)).join('')}</div>
+        <p class="muted small">Die erste Zeile ist die Standardauswahl. Welche Einträge ein Asset anbietet, legst du beim Asset fest.</p>
+        <div class="choices">${(n?.kind === 'choice' ? n.choices : [{ label: '', surcharge: 0 }]).map((ch) => choiceRow(ch.label ? ch : undefined)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Auswahl</button>
       </fieldset>
       <fieldset data-kind="bool">
@@ -92,9 +95,12 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
       const optNum = (key: string) => (String(d.get(key) ?? '').trim() === '' ? undefined : num(d.get(key)));
       let ngo: Ngo;
       if (k === 'choice') {
+        const ids = d.getAll('ch-id').map(String);
         const labels = d.getAll('ch-label').map((v) => String(v).trim());
         const prices = d.getAll('ch-price').map(num);
-        const choices = labels.map((label, i) => ({ label, surcharge: prices[i] ?? 0 })).filter((x) => x.label);
+        const choices = labels
+          .map((label, i) => ({ id: ids[i] || newId('opt'), label, surcharge: prices[i] ?? 0 }))
+          .filter((x) => x.label);
         if (!choices.length) fail('Bitte mindestens eine Auswahlmöglichkeit eintragen.');
         if (new Set(choices.map((x) => x.label)).size !== choices.length) fail('Jede Auswahl braucht eine eigene Bezeichnung.');
         ngo = { id, name, kind: 'choice', choices };
