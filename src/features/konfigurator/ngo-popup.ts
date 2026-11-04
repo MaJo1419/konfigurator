@@ -1,0 +1,73 @@
+import { defaultNgoValue, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
+import { openDialog } from '@/ui/dialog';
+import { esc } from '@/ui/dom';
+
+/** Popup mit den NGO eines Assets. Liefert die neue Auswahl über onSave. */
+export function openNgoPopup(opts: {
+  asset: Asset;
+  selections: Record<string, NgoValue>;
+  byId: Map<string, Asset>;
+  ngos: Map<string, Ngo>;
+  onSave: (sel: Record<string, NgoValue>) => Promise<void>;
+}): void {
+  const { asset, byId, ngos } = opts;
+  const list = asset.ngoIds.map((id) => ngos.get(id)).filter((n): n is Ngo => !!n);
+  const val = (n: Ngo) => opts.selections[n.id] ?? defaultNgoValue(n);
+
+  const field = (n: Ngo) => {
+    if (n.kind === 'choice') {
+      return `<label>${esc(n.name)}
+        <select name="${esc(n.id)}">${n.choices.map((c) => `<option value="${esc(c.label)}" ${val(n) === c.label ? 'selected' : ''}>${esc(c.label)}${c.surcharge ? ` (+ ${formatEuro(c.surcharge)})` : ''}</option>`).join('')}</select>
+      </label>`;
+    }
+    if (n.kind === 'bool') {
+      return `<label class="check big"><input type="checkbox" name="${esc(n.id)}" ${val(n) === true ? 'checked' : ''} /> ${esc(n.name)} <span class="muted">(+ ${formatEuro(n.surcharge)})</span></label>`;
+    }
+    return `<label>${esc(n.name)}${n.unit ? ` (${esc(n.unit)})` : ''} <span class="muted small">${formatEuro(n.unitPrice)} je ${esc(n.unit || 'Stück')}</span>
+      <input name="${esc(n.id)}" type="number" inputmode="decimal" step="any" value="${esc(val(n))}" ${n.min !== undefined ? `min="${n.min}"` : ''} ${n.max !== undefined ? `max="${n.max}"` : ''} />
+    </label>`;
+  };
+
+  const read = (form: HTMLFormElement): Record<string, NgoValue> => {
+    const sel: Record<string, NgoValue> = {};
+    for (const n of list) {
+      const el = form.elements.namedItem(n.id) as HTMLInputElement | HTMLSelectElement | null;
+      if (!el) continue;
+      if (n.kind === 'bool') sel[n.id] = (el as HTMLInputElement).checked;
+      else if (n.kind === 'number') {
+        let v = Number(el.value.replace(',', '.')) || 0;
+        if (n.min !== undefined) v = Math.max(n.min, v);
+        if (n.max !== undefined) v = Math.min(n.max, v);
+        sel[n.id] = v;
+      } else sel[n.id] = el.value;
+    }
+    return sel;
+  };
+
+  const dlg = openDialog({
+    title: `${asset.id} · ${asset.name}`,
+    submitLabel: 'Übernehmen',
+    body: `
+      ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
+      ${list.length ? list.map(field).join('') : '<p class="muted">Für dieses Asset sind keine Optionen hinterlegt.</p>'}
+      <div class="price-box">
+        <span>Grundpreis</span><span data-base></span>
+        <span>Optionen</span><span data-opt></span>
+        <strong>Gesamt</strong><strong data-total></strong>
+      </div>`,
+    onSubmit: list.length ? (form) => opts.onSave(read(form)) : undefined,
+  });
+
+  const form = dlg.querySelector('form')!;
+  const update = () => {
+    const sel = read(form);
+    const total = itemPrice(asset, sel, byId, ngos);
+    const optSum = list.reduce((s, n) => s + ngoSurcharge(n, sel[n.id]), 0);
+    dlg.querySelector('[data-base]')!.textContent = formatEuro(total - optSum);
+    dlg.querySelector('[data-opt]')!.textContent = formatEuro(optSum);
+    dlg.querySelector('[data-total]')!.textContent = formatEuro(total);
+  };
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  update();
+}

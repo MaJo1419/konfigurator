@@ -1,0 +1,99 @@
+import {
+  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs,
+} from 'firebase/firestore';
+import {
+  DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetId,
+  type Asset, type AssetType, type Category, type FieldDef, type Ngo,
+} from '@/domain/catalog';
+import { COLLECTIONS } from './collections';
+import { getFirebase } from './firebase';
+
+/** Alle Katalogdaten, live aus Firestore. */
+export interface Catalog {
+  categories: Category[];
+  types: AssetType[];
+  fields: FieldDef[];
+  ngos: Ngo[];
+  assets: Asset[];
+}
+
+type Key = keyof Catalog;
+const SOURCES: [Key, string, string][] = [
+  ['categories', COLLECTIONS.categories, 'code'],
+  ['types', COLLECTIONS.assetTypes, 'id'],
+  ['fields', COLLECTIONS.fieldDefs, 'key'],
+  ['ngos', COLLECTIONS.ngos, 'id'],
+  ['assets', COLLECTIONS.assets, 'id'],
+];
+
+/** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
+export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
+  const { db } = getFirebase();
+  const state: Catalog = { categories: [], types: [], fields: [], ngos: [], assets: [] };
+  const loaded = new Set<Key>();
+  const unsubs = SOURCES.map(([key, name]) =>
+    onSnapshot(collection(db, name), (snap) => {
+      (state[key] as unknown[]) = snap.docs.map((d) => d.data());
+      loaded.add(key);
+      if (loaded.size === SOURCES.length) cb(sorted(state));
+    }, (e) => onError?.(e)),
+  );
+  return () => unsubs.forEach((u) => u());
+}
+
+function sorted(c: Catalog): Catalog {
+  return {
+    categories: [...c.categories].sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code)),
+    types: [...c.types].sort((a, b) => a.id.localeCompare(b.id)),
+    fields: [...c.fields].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)),
+    ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
+    assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}
+
+const ref = (name: string, id: string) => doc(getFirebase().db, name, id);
+
+export const saveCategory = (c: Category) => setDoc(ref(COLLECTIONS.categories, c.code), c);
+export const deleteCategory = (code: string) => deleteDoc(ref(COLLECTIONS.categories, code));
+export const saveType = (t: AssetType) => setDoc(ref(COLLECTIONS.assetTypes, t.id), t);
+export const deleteType = (id: string) => deleteDoc(ref(COLLECTIONS.assetTypes, id));
+export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.key), f);
+export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
+export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
+export const deleteNgo = (id: string) => deleteDoc(ref(COLLECTIONS.ngos, id));
+export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
+export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
+
+/**
+ * Legt ein neues Asset mit der nächsten freien Nummer an (z. B. FT-RG-0003).
+ * Der Zähler wird in einer Transaktion hochgezählt, damit keine Nummer doppelt vergeben wird.
+ */
+export async function createAsset(data: Omit<Asset, 'id' | 'createdAt' | 'updatedAt'>): Promise<Asset> {
+  const { db } = getFirebase();
+  const counterRef = doc(db, COLLECTIONS.counters, `${data.category}-${data.type}`);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(counterRef);
+    const next = (snap.exists() ? (snap.data().last as number) : 0) + 1;
+    const now = Date.now();
+    const asset: Asset = { ...data, id: formatAssetId(data.category, data.type, next), createdAt: now, updatedAt: now };
+    tx.set(counterRef, { last: next });
+    tx.set(doc(db, COLLECTIONS.assets, asset.id), asset);
+    return asset;
+  });
+}
+
+/** Legt Standard-Kategorien und -Infofelder an, falls die Datenbank noch leer ist. */
+export async function seedDefaultsIfEmpty(): Promise<boolean> {
+  const { db } = getFirebase();
+  const existing = await getDocs(collection(db, COLLECTIONS.categories));
+  if (!existing.empty) return false;
+  const batch = writeBatch(db);
+  DEFAULT_CATEGORIES.forEach((c) => batch.set(doc(db, COLLECTIONS.categories, c.code), c));
+  DEFAULT_FIELDS.forEach((f) => batch.set(doc(db, COLLECTIONS.fieldDefs, f.key), f));
+  await batch.commit();
+  return true;
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}

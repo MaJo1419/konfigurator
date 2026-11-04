@@ -1,13 +1,67 @@
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import { seedDefaultsIfEmpty, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { esc } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
+import { renderAssetsTab } from './assets-tab';
+import { renderCategoriesTab } from './categories-tab';
+import { renderFieldsTab } from './fields-tab';
+import { renderNgoTab } from './ngo-tab';
 
-/** Admin-Bereich: erst Admin-Passwort, dann Maschinenpflege (Inhalt folgt). */
-export function renderAdminPage(root: HTMLElement): void {
+type TabId = 'assets' | 'groups' | 'ngo' | 'fields' | 'categories';
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'assets', label: 'Assets' },
+  { id: 'groups', label: 'Maschinengruppen' },
+  { id: 'ngo', label: 'NGO' },
+  { id: 'fields', label: 'Infofelder' },
+  { id: 'categories', label: 'Kategorien & Typen' },
+];
+const TAB_KEY = 'konfigurator.adminTab';
+
+/** Admin-Bereich: erst Admin-Passwort, dann Katalogpflege. */
+export function renderAdminPage(root: HTMLElement): void | (() => void) {
   const main = renderLayout(root, { title: 'Admin', back: true });
   if (!isAdmin()) return renderAdminLogin(main);
+
+  let tab: TabId = 'assets';
+  try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'assets'; } catch { /* egal */ }
+  if (!TABS.some((t) => t.id === tab)) tab = 'assets';
+  let catalog: Catalog | null = null;
+
   main.innerHTML = `
-    <h1>Admin</h1>
-    <div class="card"><p class="muted">Hier werden später neue Maschinen angelegt und gepflegt.</p></div>`;
+    <h1>Katalog</h1>
+    <nav class="tabs" role="tablist">
+      ${TABS.map((t) => `<button type="button" role="tab" class="tab" data-tab="${t.id}">${esc(t.label)}</button>`).join('')}
+    </nav>
+    <section class="tab-panel"><p class="muted">Katalog wird geladen …</p></section>`;
+  const panel = main.querySelector<HTMLElement>('.tab-panel')!;
+
+  const draw = () => {
+    main.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    if (!catalog) return;
+    const c = catalog;
+    // Jedes Neuzeichnen bekommt ein frisches Element, damit sich Klick-Handler nicht stapeln.
+    const host = document.createElement('div');
+    panel.replaceChildren(host);
+    if (tab === 'assets') renderAssetsTab(host, c, false);
+    if (tab === 'groups') renderAssetsTab(host, c, true);
+    if (tab === 'ngo') renderNgoTab(host, c);
+    if (tab === 'fields') renderFieldsTab(host, c);
+    if (tab === 'categories') renderCategoriesTab(host, c);
+  };
+  main.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
+    b.addEventListener('click', () => {
+      tab = b.dataset.tab as TabId;
+      try { localStorage.setItem(TAB_KEY, tab); } catch { /* egal */ }
+      draw();
+    }),
+  );
+  draw();
+
+  void seedDefaultsIfEmpty().catch(() => { /* Fehler zeigt watchCatalog */ });
+  return watchCatalog(
+    (c) => { catalog = c; draw(); },
+    (e) => { panel.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },
+  );
 }
 
 function renderAdminLogin(main: HTMLElement): void {

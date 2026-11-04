@@ -7,7 +7,13 @@ export type Route = { path: string; render: (root: HTMLElement) => void | (() =>
 let cleanup: void | (() => void);
 
 export function currentPath(): string {
-  return location.hash.replace(/^#/, '') || '/';
+  return location.hash.replace(/^#/, '').split('?')[0] || '/';
+}
+
+/** Parameter aus der Adresse, z. B. #/anlage?id=abc → routeParam('id') = 'abc' */
+export function routeParam(name: string): string | null {
+  const q = location.hash.split('?')[1] ?? '';
+  return new URLSearchParams(q).get(name);
 }
 
 export function navigate(path: string): void {

@@ -1,0 +1,59 @@
+import type { Catalog } from '@/data/catalog-repo';
+import { deleteField, saveField } from '@/data/catalog-repo';
+import type { FieldDef } from '@/domain/catalog';
+import { fail, openDialog } from '@/ui/dialog';
+import { esc, num, onAction } from '@/ui/dom';
+
+/** Zusätzliche Infofelder für alle Assets (Gewicht, Schmierstellen …). */
+export function renderFieldsTab(panel: HTMLElement, c: Catalog): void {
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted grow">Beschreibung und Preis hat jedes Asset immer. Hier legst du weitere Felder an.</p>
+      <button type="button" class="btn accent" data-action="new">+ Infofeld</button>
+    </div>
+    <div class="list">
+      ${c.fields.map((f) => `
+        <button type="button" class="list-row" data-action="edit" data-id="${esc(f.key)}">
+          <strong class="grow">${esc(f.label)}</strong>
+          <span class="muted">${f.type === 'number' ? 'Zahl' : 'Text'}${f.unit ? ` · ${esc(f.unit)}` : ''}</span>
+        </button>`).join('') || '<p class="muted">Noch keine Infofelder.</p>'}
+    </div>`;
+  onAction(panel, {
+    new: () => fieldDialog(c, null),
+    edit: (el) => fieldDialog(c, c.fields.find((f) => f.key === el.dataset.id) ?? null),
+  });
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function fieldDialog(c: Catalog, f: FieldDef | null): void {
+  openDialog({
+    title: f ? 'Infofeld bearbeiten' : 'Neues Infofeld',
+    body: `
+      <label>Bezeichnung <input name="label" value="${esc(f?.label ?? '')}" placeholder="z. B. Anschlussleistung" required /></label>
+      <label>Art
+        <select name="type">
+          <option value="number" ${f?.type !== 'text' ? 'selected' : ''}>Zahl</option>
+          <option value="text" ${f?.type === 'text' ? 'selected' : ''}>Text</option>
+        </select>
+      </label>
+      <label>Einheit (optional) <input name="unit" value="${esc(f?.unit ?? '')}" placeholder="z. B. kW" /></label>
+      <label>Reihenfolge <input name="sort" type="number" inputmode="numeric" value="${f?.sort ?? (c.fields.length + 1) * 10}" /></label>`,
+    danger: f ? { label: 'Löschen', onClick: () => deleteField(f.key) } : undefined,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const label = String(d.get('label')).trim();
+      if (!label) fail('Bitte eine Bezeichnung eingeben.');
+      const key = f?.key ?? slug(label);
+      if (!key) fail('Bezeichnung ungültig.');
+      if (!f && c.fields.some((x) => x.key === key)) fail('Ein Feld mit dieser Bezeichnung gibt es schon.');
+      await saveField({
+        key, label, type: d.get('type') === 'text' ? 'text' : 'number',
+        unit: String(d.get('unit')).trim() || undefined, sort: num(d.get('sort')),
+      });
+    },
+  });
+}

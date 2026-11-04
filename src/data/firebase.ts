@@ -21,6 +21,7 @@ export function getFirebase(): FirebaseServices {
   const app = initializeApp({ ...firebaseConfig, projectId });
   // Offline-Cache, damit die PWA auch ohne Netz weiterarbeitet und später synchronisiert.
   const db = initializeFirestore(app, {
+    ignoreUndefinedProperties: true,
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
   });
   const storage = getStorage(app);
