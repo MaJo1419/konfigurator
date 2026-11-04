@@ -90,10 +90,13 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
 
     let frames;
     let doc: Document;
+    let diag = '';
     if (kind === 'step') {
       const u8 = new Uint8Array(bytes);
       progress('Koordinatensysteme werden gesucht …');
-      frames = readStepFrames(new TextDecoder('latin1').decode(u8));
+      const text = new TextDecoder('latin1').decode(u8);
+      frames = readStepFrames(text);
+      diag = stepDiagnosis(text);
       doc = await stepToDocument(u8);
     } else {
       doc = (await io.readBinary(new Uint8Array(bytes))).setLogger(quiet);
@@ -105,7 +108,7 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
     const before = triangles(doc);
     if (!before) {
       throw new Error(kind === 'step'
-        ? 'In der STEP-Datei wurden keine Körper gefunden (0 Dreiecke). Bitte in Solid Edge prüfen, ob beim STEP-Export Volumenkörper/Teile mit ausgegeben werden.'
+        ? `In der STEP-Datei wurden keine darstellbaren Körper gefunden (0 Dreiecke). ${diag}`
         : 'Die GLB-Datei enthält keine Geometrie.');
     }
 
@@ -131,3 +134,14 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
     post({ type: 'error', message: (err as Error)?.message ?? String(err) });
   }
 };
+
+/** Kurzbefund einer STEP-Datei für Fehlermeldungen: Schema und Art der enthaltenen Geometrie */
+function stepDiagnosis(text: string): string {
+  const schema = text.slice(0, 20000).match(/FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'/)?.[1] ?? 'unbekannt';
+  const count = (re: RegExp) => (text.match(re) ?? []).length;
+  const solids = count(/=\s*(MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS)\s*\(/g);
+  const faces = count(/=\s*ADVANCED_FACE\s*\(/g);
+  const tess = count(/=\s*(TRIANGULATED_FACE|COMPLEX_TRIANGULATED_FACE|TESSELLATED_SHELL|TESSELLATED_SOLID|TRIANGULATED_SURFACE_SET)\s*\(/g);
+  const ext = count(/DOCUMENT_FILE\s*\(|EXTERNAL_SOURCE\s*\(/g);
+  return `Befund: Schema ${schema}, ${solids} Volumenkörper, ${faces} Flächen, ${tess} tessellierte Flächen, ${ext} Verweise auf externe Dateien.`;
+}
