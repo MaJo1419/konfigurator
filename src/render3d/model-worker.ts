@@ -13,7 +13,8 @@ import { readStepFrames } from './step-frames';
  *    bis die Datei unter die Größengrenze passt.
  * Ergebnis ist immer ein GLB nach glTF-Norm (Meter, Y oben).
  */
-export type WorkerIn = { kind: 'step' | 'glb'; bytes: ArrayBuffer; maxBytes: number };
+/** stepBytes: optionale STEP-Datei zu einem GLB, nur für Koordinatensysteme */
+export type WorkerIn = { kind: 'step' | 'glb'; bytes: ArrayBuffer; maxBytes: number; stepBytes?: ArrayBuffer };
 export type WorkerOut =
   | { type: 'progress'; text: string }
   | { type: 'done'; glb: ArrayBuffer; frames?: import('@/domain/catalog').ModelFrame[]; triangles: number; trianglesBefore: number; ratio: number; stored: number }
@@ -73,8 +74,17 @@ async function stepToDocument(bytes: Uint8Array): Promise<Document> {
   return doc;
 }
 
-const triangles = (doc: Document) => doc.getRoot().listMeshes()
-  .reduce((s, m) => s + m.listPrimitives().reduce((t, p) => t + (p.getIndices()?.getCount() ?? p.getAttribute('POSITION')?.getCount() ?? 0) / 3, 0), 0);
+const TRIANGLES = 4; // glTF-Zeichenmodus Dreiecke
+const triangles = (doc: Document) => Math.round(doc.getRoot().listMeshes()
+  .reduce((s, m) => s + m.listPrimitives().filter((p) => p.getMode() === TRIANGLES)
+    .reduce((t, p) => t + (p.getIndices()?.getCount() ?? p.getAttribute('POSITION')?.getCount() ?? 0) / 3, 0), 0));
+
+/** Linien und Punkte (z. B. Skizzen, Achsen) entfernen – für die Anlage zählen nur Körper */
+function dropNonTriangles(doc: Document) {
+  for (const m of doc.getRoot().listMeshes()) {
+    for (const p of m.listPrimitives()) if (p.getMode() !== TRIANGLES) { m.removePrimitive(p); p.dispose(); }
+  }
+}
 
 async function gzipSize(b: Uint8Array): Promise<number> {
   const s = new Blob([b as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -83,7 +93,7 @@ async function gzipSize(b: Uint8Array): Promise<number> {
 
 self.onmessage = async (e: MessageEvent<WorkerIn>) => {
   try {
-    const { kind, bytes, maxBytes } = e.data;
+    const { kind, bytes, maxBytes, stepBytes } = e.data;
     await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready, MeshoptSimplifier.ready]);
     const io = new WebIO().setLogger(quiet).registerExtensions(ALL_EXTENSIONS)
       .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
@@ -100,15 +110,22 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
       doc = await stepToDocument(u8);
     } else {
       doc = (await io.readBinary(new Uint8Array(bytes))).setLogger(quiet);
+      if (stepBytes) {
+        progress('Koordinatensysteme werden aus der STEP-Datei gelesen …');
+        frames = readStepFrames(new TextDecoder('latin1').decode(new Uint8Array(stepBytes)));
+      }
     }
 
     progress('Modell wird optimiert …');
+    dropNonTriangles(doc);
     // gleiche Materialien zusammenfassen und Teile zusammenlegen: deutlich kleiner und schneller in der Ansicht
     await doc.transform(dedup(), flatten(), join({ keepNamed: false }), weld(), prune());
     const before = triangles(doc);
     if (!before) {
       throw new Error(kind === 'step'
-        ? `In der STEP-Datei wurden keine darstellbaren Körper gefunden (0 Dreiecke). ${diag}`
+        ? (/[1-9]\d* Flächen/.test(diag)
+          ? `Diese STEP-Datei ist zu umfangreich für die Umwandlung im Browser (Speichergrenze erreicht). Bitte zusätzlich als GLB umwandeln und dann GLB und STEP zusammen auswählen. ${diag}`
+          : `In der STEP-Datei wurden keine darstellbaren Körper gefunden (0 Dreiecke). ${diag}`)
         : 'Die GLB-Datei enthält keine Geometrie.');
     }
 

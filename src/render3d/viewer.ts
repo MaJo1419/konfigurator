@@ -70,7 +70,7 @@ export function createViewer(container: HTMLElement): Viewer {
     if (content) { scene.remove(content); disposeTree(content); }
     content = obj;
     scene.add(obj);
-    const box = new THREE.Box3().setFromObject(obj);
+    const box = new THREE.Box3().setFromObject(obj, true);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const r = Math.max(size.x, size.y, size.z, 100);
@@ -141,6 +141,7 @@ function disposeTree(o: THREE.Object3D) {
 
 /** Außenmaße eines Objekts in App-Koordinaten (mm). */
 export function measure(obj: THREE.Object3D): Dims {
-  const s = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
+  // genau über alle Punkte messen (die schnelle Variante überschätzt gedrehte Teile)
+  const s = new THREE.Box3().setFromObject(obj, true).getSize(new THREE.Vector3());
   return { breite: Math.round(s.x), laenge: Math.round(s.y), hoehe: Math.round(s.z) };
 }

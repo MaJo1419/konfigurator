@@ -28,11 +28,13 @@ export function kindOf(file: File): 'glb' | 'step' | null {
   return null;
 }
 
-export async function importModelFile(file: File, maxBytes: number, onProgress: (t: string) => void): Promise<ImportedModel> {
+/** step: optionale STEP-Datei zu einem GLB (liefert die Koordinatensysteme) */
+export async function importModelFile(file: File, maxBytes: number, onProgress: (t: string) => void, step?: File): Promise<ImportedModel> {
   const kind = kindOf(file);
   if (!kind) throw new Error('Erlaubt sind nur GLB- und STEP-Dateien (.glb, .step, .stp).');
   onProgress('Datei wird gelesen …');
   const bytes = await file.arrayBuffer();
+  const stepBytes = kind === 'glb' && step ? await step.arrayBuffer() : undefined;
   const worker = new Worker(new URL('./model-worker.ts', import.meta.url), { type: 'module' });
   try {
     const res = await new Promise<Extract<WorkerOut, { type: 'done' }>>((resolve, reject) => {
@@ -43,7 +45,7 @@ export async function importModelFile(file: File, maxBytes: number, onProgress: 
         else resolve(m);
       };
       worker.onerror = (e) => reject(new Error(e.message || 'Umwandlung abgebrochen (zu wenig Arbeitsspeicher?)'));
-      worker.postMessage({ kind, bytes, maxBytes } satisfies WorkerIn, [bytes]);
+      worker.postMessage({ kind, bytes, maxBytes, stepBytes } satisfies WorkerIn, stepBytes ? [bytes, stepBytes] : [bytes]);
     });
     const gltf = await gltfLoader().parseAsync(res.glb.slice(0), '');
     return {
