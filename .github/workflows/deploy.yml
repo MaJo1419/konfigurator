@@ -17,7 +17,9 @@ jobs:
       - run: npm ci
       - run: npm run build   # nutzt .env.production
       - name: Write service account
-        run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > "$RUNNER_TEMP/sa.json"
+        run: printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       - name: Deploy (Hosting + Firestore-Regeln)
         run: npx -y firebase-tools@14 deploy --only hosting,firestore --non-interactive --project konfigurator-74aa5
         env:
