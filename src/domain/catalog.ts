@@ -70,6 +70,12 @@ export interface ModelRef {
   sizeBytes: number;
   /** belegter Platz in der Datenbank (komprimiert, nur GLB) */
   storedBytes?: number;
+  /** STEP-Original war zu groß zum Speichern (Originalgröße in Byte) */
+  stepSkippedBytes?: number;
+  /** Anzahl Dreiecke im gespeicherten Modell */
+  triangles?: number;
+  /** wurde zum Speichern vereinfacht: Anteil der übrigen Punkte (z. B. 0,25) */
+  simplified?: number;
   uploadedAt: number;
   /** Maße, wie sie aus dem Modell gemessen wurden (mm) */
   measured: Dims;

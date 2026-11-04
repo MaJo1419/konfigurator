@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
 
 /**
@@ -15,6 +16,9 @@ export interface Viewer {
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
   dispose(): void;
 }
+
+/** GLB-Lader, der auch Meshopt-komprimierte Dateien lesen kann */
+export const gltfLoader = () => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
 /** glTF (m, Y oben) → App (mm, Z oben) */
 export function gltfToApp(obj: THREE.Object3D): THREE.Group {
@@ -94,7 +98,7 @@ export function createViewer(container: HTMLElement): Viewer {
     },
     showObject: setContent,
     async loadGlb(url) {
-      const gltf = await new GLTFLoader().loadAsync(url);
+      const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));
     },
     snapshot(width = 640, height = 480, type = 'image/png') {
