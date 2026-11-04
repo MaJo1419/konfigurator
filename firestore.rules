@@ -1,14 +1,17 @@
 rules_version = '2';
-// PHASE 1: ohne Zugangskontrolle. Jeder mit der URL darf lesen und schreiben.
-// Sobald Firebase Auth aktiv ist, `isOpen()` durch `isSignedIn()` bzw. Rollen ersetzen.
+// Zugriff nur mit dem gemeinsamen Zugangskonto (Firebase Authentication).
+// Die E-Mail-Prüfung verhindert, dass selbst angelegte Konten Zugriff bekommen.
+// Später ggf. um Benutzer und Rollen (z. B. Admin für Katalogpflege) erweitern.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isOpen() { return true; }
-    function isSignedIn() { return request.auth != null; }
+    function hasAccess() {
+      return request.auth != null
+        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com';
+    }
 
     // Systemdokumente (z. B. Verbindungstest)
     match /system/{docId} {
-      allow read, write: if isOpen();
+      allow read, write: if hasAccess();
     }
     // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
   }

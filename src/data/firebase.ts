@@ -3,6 +3,7 @@ import {
   connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
+import { connectAuthEmulator, getAuth, type Auth } from 'firebase/auth';
 import { connectStorageEmulator, getStorage, type FirebaseStorage } from 'firebase/storage';
 import { firebaseConfig, useEmulators } from '@/core/config';
 
@@ -10,7 +11,7 @@ import { firebaseConfig, useEmulators } from '@/core/config';
  * Zentrale Firebase-Initialisierung. Alle anderen Module holen sich
  * Firestore/Storage nur über diese Datei.
  */
-export interface FirebaseServices { app: FirebaseApp; db: Firestore; storage: FirebaseStorage }
+export interface FirebaseServices { app: FirebaseApp; auth: Auth; db: Firestore; storage: FirebaseStorage }
 
 let services: FirebaseServices | undefined;
 
@@ -23,10 +24,13 @@ export function getFirebase(): FirebaseServices {
     localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
   });
   const storage = getStorage(app);
+  const auth = getAuth(app);
+  auth.languageCode = 'de';
   if (useEmulators) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
     connectStorageEmulator(storage, '127.0.0.1', 9199);
   }
-  services = { app, db, storage };
+  services = { app, auth, db, storage };
   return services;
 }

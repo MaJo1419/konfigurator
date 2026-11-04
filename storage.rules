@@ -1,11 +1,15 @@
 rules_version = '2';
-// PHASE 1: ohne Zugangskontrolle. Später auf angemeldete Admins einschränken.
+// Nur mit dem gemeinsamen Zugangskonto (siehe firestore.rules).
 service firebase.storage {
   match /b/{bucket}/o {
+    function hasAccess() {
+      return request.auth != null
+        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com';
+    }
     // Pfade werden mit den Fachfunktionen ergänzt
     match /{allPaths=**} {
-      allow read: if true;
-      allow write: if request.resource.size < 50 * 1024 * 1024;
+      allow read: if hasAccess();
+      allow write: if hasAccess() && request.resource.size < 50 * 1024 * 1024;
     }
   }
 }
