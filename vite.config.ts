@@ -1,9 +1,13 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
+import { readFileSync } from 'node:fs';
+
+// Anzeige-Version der App (package.json "appVersion"), je Veröffentlichung +0.001
+const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).appVersion;
 
 export default defineConfig({
-  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? 'dev') },
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
@@ -16,8 +20,8 @@ export default defineConfig({
         short_name: 'Konfigurator',
         description: 'Projektierung von Industrieanlagen in 2D und 3D',
         lang: 'de',
-        theme_color: '#1f2937',
-        background_color: '#111827',
+        theme_color: "#ffffff",
+        background_color: "#f4f4f5",
         display: 'standalone',
         start_url: '/',
         icons: [

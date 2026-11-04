@@ -1,5 +1,6 @@
 import './ui/styles.css';
 import { registerSW } from 'virtual:pwa-register';
+import { applyTheme } from '@/ui/theme';
 import { isConfigured, useEmulators } from '@/core/config';
 import { startRouter } from '@/core/router';
 import { watchUser } from '@/data/auth';
@@ -8,6 +9,7 @@ import { renderHomePage } from '@/features/start/home-page';
 import { renderAdminPage } from '@/features/admin/admin-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
 
+applyTheme();
 registerSW({ immediate: true });
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
