@@ -12,13 +12,16 @@
     "deploy": "npm run build && firebase deploy"
   },
   "dependencies": {
-    "firebase": "^12.6.0"
+    "firebase": "^12.6.0",
+    "occt-import-js": "^0.0.23",
+    "three": "^0.181.2"
   },
   "devDependencies": {
+    "@types/three": "^0.181.0",
     "typescript": "~5.9.3",
     "vite": "^7.2.0",
     "vite-plugin-pwa": "^1.1.0",
     "vitest": "^4.0.0"
   },
-  "appVersion": "0.003"
+  "appVersion": "0.004"
 }

@@ -50,6 +50,32 @@ export const choiceKey = (c: NgoChoice): string => c.id ?? c.label;
 
 export interface Component { assetId: string; qty: number }
 
+/** Außenmaße in mm: Länge = y (Förderrichtung), Breite = x, Höhe = z. */
+export interface Dims { laenge: number; breite: number; hoehe: number }
+
+/** Benanntes Koordinatensystem aus der STEP-Datei (für spätere Andockpunkte). */
+export interface ModelFrame { name: string; origin: [number, number, number]; z: [number, number, number]; x: [number, number, number] }
+
+/**
+ * Verweis auf ein 3D-Modell in Firebase Storage.
+ * Ablage: assets/<ASSET-ID>/<version>/modell.glb (+ original.step, vorschau.png)
+ * Das GLB folgt der glTF-Norm (Meter, Y oben); die App rechnet in mm mit Z oben um.
+ */
+export interface ModelRef {
+  version: string;
+  glbPath: string;
+  previewPath: string;
+  stepPath?: string;
+  fileName: string;
+  sizeBytes: number;
+  /** belegter Platz in der Datenbank (komprimiert, nur GLB) */
+  storedBytes?: number;
+  uploadedAt: number;
+  /** Maße, wie sie aus dem Modell gemessen wurden (mm) */
+  measured: Dims;
+  frames?: ModelFrame[];
+}
+
 export interface Asset {
   id: string;                         // FT-RG-0001
   category: string;
@@ -64,6 +90,12 @@ export interface Asset {
    * Fehlt der Eintrag, sind alle Einträge der NGO erlaubt.
    */
   ngoChoices?: Record<string, string[]>;
+  /** Außenmaße; ohne Modell wird das Asset als Quader in dieser Größe gezeigt */
+  dims?: Dims;
+  /** Aktuelles 3D-Modell */
+  model?: ModelRef;
+  /** Frühere Modelle (neueste zuerst) */
+  modelHistory?: ModelRef[];
   /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
   components?: Component[];
   createdAt: number;
