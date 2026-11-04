@@ -1,5 +1,5 @@
 rules_version = '2';
-// Nur mit dem gemeinsamen Zugangskonto (siehe firestore.rules).
+// Zugangskonto darf lesen, nur das Admin-Konto schreibt (siehe firestore.rules).
 service firebase.storage {
   match /b/{bucket}/o {
     function isAdmin() {
