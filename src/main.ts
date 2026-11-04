@@ -1,28 +1,17 @@
 import './ui/styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { isConfigured, useEmulators } from '@/core/config';
-import { checkDatabase } from '@/data/health';
+import { watchUser } from '@/data/auth';
+import { renderLoginPage } from '@/features/anmeldung/login-page';
+import { renderHomePage } from '@/features/start/home-page';
 
 registerSW({ immediate: true });
 
-const app = document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML = `
-  <main class="shell">
-    <h1>Anlagen-Konfigurator</h1>
-    <p class="muted">Grundgerüst – Version ${__APP_VERSION__}</p>
-    <div class="card">
-      <strong>Datenbank:</strong> <span id="db">wird geprüft …</span>
-      <p class="muted">${useEmulators ? 'Lokale Firebase-Emulatoren' : 'Firebase Cloud'}</p>
-    </div>
-  </main>`;
+const root = document.querySelector<HTMLDivElement>('#app')!;
 
-const status = app.querySelector<HTMLSpanElement>('#db')!;
 if (!isConfigured && !useEmulators) {
-  status.textContent = 'nicht konfiguriert (.env fehlt)';
-  status.className = 'err';
+  root.innerHTML = '<main class="shell"><p class="err">Firebase ist nicht konfiguriert (.env fehlt).</p></main>';
 } else {
-  checkDatabase().then((r) => {
-    status.textContent = r === 'ok' ? 'verbunden' : `Fehler: ${r}`;
-    status.className = r === 'ok' ? 'ok' : 'err';
-  });
+  // Zugang freigeschaltet → Konfigurator, sonst → Passwortseite. Firebase merkt sich die Anmeldung.
+  watchUser((user) => (user ? renderHomePage(root) : renderLoginPage(root)));
 }

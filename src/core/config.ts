@@ -11,3 +11,9 @@ export const firebaseConfig = {
 export const useEmulators = import.meta.env.VITE_USE_EMULATORS === 'true';
 
 export const isConfigured = Boolean(firebaseConfig.projectId);
+
+/**
+ * Es gibt genau ein technisches Firebase-Konto. Auf der Startseite wird nur dessen
+ * Passwort abgefragt, die Prüfung macht Firebase auf dem Server.
+ */
+export const accessEmail: string = import.meta.env.VITE_ACCESS_EMAIL ?? '';
