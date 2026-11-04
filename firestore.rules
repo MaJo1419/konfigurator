@@ -1,0 +1,15 @@
+rules_version = '2';
+// PHASE 1: ohne Zugangskontrolle. Jeder mit der URL darf lesen und schreiben.
+// Sobald Firebase Auth aktiv ist, `isOpen()` durch `isSignedIn()` bzw. Rollen ersetzen.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOpen() { return true; }
+    function isSignedIn() { return request.auth != null; }
+
+    // Systemdokumente (z. B. Verbindungstest)
+    match /system/{docId} {
+      allow read, write: if isOpen();
+    }
+    // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
+  }
+}

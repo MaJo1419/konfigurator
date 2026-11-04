@@ -1,0 +1,11 @@
+rules_version = '2';
+// PHASE 1: ohne Zugangskontrolle. Später auf angemeldete Admins einschränken.
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Pfade werden mit den Fachfunktionen ergänzt
+    match /{allPaths=**} {
+      allow read: if true;
+      allow write: if request.resource.size < 50 * 1024 * 1024;
+    }
+  }
+}
