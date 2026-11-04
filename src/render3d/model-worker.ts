@@ -103,6 +103,11 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
     // gleiche Materialien zusammenfassen und Teile zusammenlegen: deutlich kleiner und schneller in der Ansicht
     await doc.transform(dedup(), flatten(), join({ keepNamed: false }), weld(), prune());
     const before = triangles(doc);
+    if (!before) {
+      throw new Error(kind === 'step'
+        ? 'In der STEP-Datei wurden keine Körper gefunden (0 Dreiecke). Bitte in Solid Edge prüfen, ob beim STEP-Export Volumenkörper/Teile mit ausgegeben werden.'
+        : 'Die GLB-Datei enthält keine Geometrie.');
+    }
 
     // so wenig wie nötig vereinfachen: erst auf die Dreiecks-Obergrenze, dann halbieren, bis die Datei passt
     const start = Math.min(1, MAX_TRIANGLES / Math.max(1, before));
