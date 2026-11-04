@@ -1,7 +1,7 @@
 import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { saveProject, watchProject } from '@/data/projects-repo';
-import { defaultNgoValue, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project } from '@/domain/catalog';
+import { allowedChoices, defaultNgoValue, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project } from '@/domain/catalog';
 import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
@@ -76,7 +76,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const price = itemPrice(a, it.selections, byId, ngos);
       sum += price;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
-        .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n))}`).join(' · ');
+        .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
       const comps = isGroup(a) ? (a.components ?? []).map((c) => `${c.qty}× ${c.assetId}`).join(', ') : '';
       return `
         <div class="list-row item">
@@ -141,8 +141,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   return () => { stopCatalog(); stopProject(); };
 }
 
-function fmtValue(n: Ngo, v: unknown): string {
+function fmtValue(n: Ngo, v: unknown, a: Asset): string {
   if (n.kind === 'bool') return v ? 'ja' : 'nein';
   if (n.kind === 'number') return `${v}${n.unit ? ` ${n.unit}` : ''}`;
-  return String(v);
+  const allowed = allowedChoices(n, a);
+  const c = findChoice(n, v);
+  return (c && allowed.includes(c) ? c : allowed[0])?.label ?? '';
 }

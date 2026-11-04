@@ -1,7 +1,7 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { createAsset, deleteAsset, saveAsset } from '@/data/catalog-repo';
 import {
-  GROUP_CATEGORY, basePrice, createsCycle, formatEuro, isGroup, type Asset, type Component,
+  GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction } from '@/ui/dom';
@@ -101,8 +101,7 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
       </div></fieldset>` : ''}
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        ${c.ngos.length ? `<div class="checks">${c.ngos.map((n) => `
-          <label class="check"><input type="checkbox" name="ngo" value="${esc(n.id)}" ${a?.ngoIds.includes(n.id) ? 'checked' : ''} /> ${esc(n.name)}</label>`).join('')}</div>`
+        ${c.ngos.length ? `<div class="ngo-assign">${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>`
           : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
       </fieldset>
       ${usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : ''}`,
@@ -133,18 +132,42 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
         components = ids.map((assetId, i) => ({ assetId, qty: Math.max(1, Math.round(qtys[i] || 1)) })).filter((x) => x.assetId);
         if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
       }
+      const ngoIds = d.getAll('ngo').map(String);
+      // Je Auswahllisten-NGO: welche Einträge dieses Asset anbietet (alle angehakt = keine Einschränkung)
+      const ngoChoices: Record<string, string[]> = {};
+      for (const id of ngoIds) {
+        const n = c.ngos.find((x) => x.id === id);
+        if (n?.kind !== 'choice') continue;
+        const keys = d.getAll(`ngoch-${id}`).map(String);
+        if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
+        if (keys.length < n.choices.length) ngoChoices[id] = keys;
+      }
       const data = {
         category, type, name,
         description: String(d.get('description') ?? '').trim(),
         price: num(d.get('price')),
         fields,
-        ngoIds: d.getAll('ngo').map(String),
+        ngoIds,
+        ngoChoices,
         ...(group ? { components } : {}),
       };
       if (a) await saveAsset({ ...a, ...data });
       else await createAsset(data);
     },
   });
+
+  // Einträge einer Auswahllisten-NGO nur zeigen, wenn die NGO angehakt ist
+  const syncNgo = () => dlg.querySelectorAll<HTMLElement>('[data-ngo-choices]').forEach((box) => {
+    const on = dlg.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(box.dataset.ngoChoices!)}"]`)?.checked;
+    box.hidden = !on;
+  });
+  dlg.querySelectorAll('input[name=ngo]').forEach((cb) => cb.addEventListener('change', syncNgo));
+  dlg.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
+    const boxes = [...dlg.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
+    const target = !boxes.every((x) => x.checked);
+    boxes.forEach((x) => { x.checked = target; });
+  }));
+  syncNgo();
 
   // Typauswahl folgt der Kategorie
   const catSel = dlg.querySelector<HTMLSelectElement>('select[name=category]');
@@ -180,4 +203,24 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
     dlg.addEventListener('change', calc);
     calc();
   }
+}
+
+/** Zuordnung einer NGO zum Asset; bei Auswahllisten zusätzlich die angebotenen Einträge. */
+function ngoAssignHtml(n: Ngo, a: Asset | null): string {
+  const on = !!a?.ngoIds.includes(n.id);
+  const head = `<label class="check"><input type="checkbox" name="ngo" value="${esc(n.id)}" ${on ? 'checked' : ''} /> <strong>${esc(n.name)}</strong></label>`;
+  if (n.kind !== 'choice') return `<div class="ngo-item">${head}</div>`;
+  const allowed = a?.ngoChoices?.[n.id];
+  const isOn = (key: string) => !allowed || allowed.includes(key);
+  return `<div class="ngo-item">
+    ${head}
+    <div class="ngo-choices" data-ngo-choices="${esc(n.id)}">
+      <div class="row"><span class="muted small grow">Angebotene Einträge bei diesem Asset:</span>
+        <button type="button" class="btn ghost small" data-all="${esc(n.id)}">alle / keine</button></div>
+      <div class="checks">
+        ${n.choices.map((ch, i) => `<label class="check"><input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(choiceKey(ch)) ? 'checked' : ''} />
+          <span><span class="muted small">${i + 1}.</span> ${esc(ch.label)}${ch.surcharge ? ` <span class="muted small">+ ${formatEuro(ch.surcharge)}</span>` : ''}</span></label>`).join('')}
+      </div>
+    </div>
+  </div>`;
 }
