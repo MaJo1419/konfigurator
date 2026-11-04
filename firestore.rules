@@ -26,6 +26,17 @@ service cloud.firestore {
       allow write: if isAdmin()
         && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters'];
     }
+    // 3D-Modelle: komprimierte Dateien in Stücken < 1 MB (siehe src/data/model-storage.ts)
+    match /modelFiles/{fileId} {
+      allow read: if hasAccess();
+      allow write: if isAdmin();
+      match /chunks/{chunkId} {
+        allow read: if hasAccess();
+        allow create, update: if isAdmin() && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 1000000;
+        allow delete: if isAdmin();
+      }
+    }
     // Anlagen aus dem Konfigurator: Zugang und Admin
     match /projects/{projectId} {
       allow read, write: if hasAccess();

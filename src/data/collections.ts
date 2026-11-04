@@ -11,6 +11,8 @@ export const COLLECTIONS = {
   ngos: 'ngos',
   assets: 'assets',
   counters: 'counters',
+  /** 3D-Modelle als komprimierte Datei-Stücke (Unter-Collection chunks) */
+  modelFiles: 'modelFiles',
   /** Anlagen aus dem Konfigurator */
   projects: 'projects',
 } as const;

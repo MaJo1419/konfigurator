@@ -1,6 +1,7 @@
 import { allowedChoices, choiceKey, defaultNgoValue, findChoice, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
+import { fileUrl } from '@/data/model-storage';
 
 /** Popup mit den NGO eines Assets. Liefert die neue Auswahl über onSave. */
 export function openNgoPopup(opts: {
@@ -57,6 +58,7 @@ export function openNgoPopup(opts: {
     submitLabel: 'Übernehmen',
     body: `
       ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
+      ${asset.model || asset.dims ? '<div class="viewer compact" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
       ${list.length ? list.map(field).join('') : '<p class="muted">Für dieses Asset sind keine Optionen hinterlegt.</p>'}
       <div class="price-box">
         <span>Grundpreis</span><span data-base></span>
@@ -75,7 +77,26 @@ export function openNgoPopup(opts: {
     dlg.querySelector('[data-opt]')!.textContent = formatEuro(optSum);
     dlg.querySelector('[data-total]')!.textContent = formatEuro(total);
   };
+  attachPreview(dlg, asset);
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   update();
+}
+
+/** Kleine 3D-Ansicht: Modell, sonst Quader mit den Maßen. Wird erst bei Bedarf geladen. */
+function attachPreview(dlg: HTMLDialogElement, asset: Asset) {
+  const el = dlg.querySelector<HTMLElement>('[data-viewer]');
+  if (!el) return;
+  let dispose = () => {};
+  dlg.addEventListener('close', () => dispose());
+  void import('@/render3d/viewer').then(async (m) => {
+    if (!dlg.open) return;
+    el.innerHTML = '';
+    const v = m.createViewer(el);
+    dispose = () => v.dispose();
+    const box = () => v.showBox(asset.dims ?? asset.model!.measured);
+    if (!asset.model) return box();
+    try { await v.loadGlb(await fileUrl(asset.model.glbPath)); }
+    catch { box(); }
+  });
 }

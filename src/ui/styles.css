@@ -216,3 +216,15 @@ legend { font-weight: 600; padding: 0 6px; }
 .ngo-choices[hidden] { display: none; }
 .ngo-choices .row { display: flex; align-items: center; gap: 8px; }
 .btn.small { min-height: 40px; font-size: 0.85rem; }
+
+/* 3D-Modelle (0.004) */
+.viewer { position: relative; height: 280px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden; display: grid; place-items: center; }
+.viewer canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; touch-action: none; }
+.viewer.compact { height: 200px; }
+.row.wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+.file-btn { cursor: pointer; }
+.file-btn input { display: none; }
+.mono { font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
+details > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; }
+details ul { margin: 4px 0 0; padding-left: 20px; max-height: 200px; overflow: auto; }

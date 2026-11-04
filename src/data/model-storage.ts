@@ -1,0 +1,124 @@
+import { collection, doc, getDoc, getDocs, writeBatch, Bytes } from 'firebase/firestore';
+import type { Asset, Dims, ModelFrame, ModelRef } from '@/domain/catalog';
+import { COLLECTIONS } from './collections';
+import { getFirebase } from './firebase';
+import { saveAsset } from './catalog-repo';
+
+/**
+ * Dateiablage für 3D-Modelle – kostenlos in Firestore (kein Firebase Storage nötig).
+ *
+ * Jede Datei wird mit gzip komprimiert und in Stücke < 1 MB zerlegt:
+ *   modelFiles/{dateiId}              → Kopf: Typ, Größe, Anzahl Stücke
+ *   modelFiles/{dateiId}/chunks/{n}   → Daten-Stück n
+ * Die Datei-ID hat die Form <ASSET-ID>_<Version>_<Name>, z. B. FT-RG-0001_20261104T141500_modell.glb.
+ * Der Kopf wird zuletzt geschrieben – ist er da, ist die Datei vollständig.
+ */
+const CHUNK = 900 * 1024;          // Firestore erlaubt max. 1 MiB je Dokument
+const CHUNKS_PER_BATCH = 8;        // Firestore erlaubt ca. 10 MiB je Schreibvorgang
+/** Höchstgröße je Datei nach dem Komprimieren */
+export const MAX_FILE_BYTES = 15 * 1024 * 1024;
+
+interface FileHead { mime: string; size: number; stored: number; chunks: number; gzip: boolean; createdAt: number }
+
+const fileId = (assetId: string, version: string, name: string) => `${assetId}_${version}_${name}`;
+
+async function gzip(b: Blob): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(b.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+}
+async function gunzip(parts: Uint8Array[], mime: string): Promise<Blob> {
+  return new Response(new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('gzip'))).blob()
+    .then((b) => new Blob([b], { type: mime }));
+}
+
+/** Speichert eine Datei komprimiert in Stücken. */
+export async function putFile(id: string, blob: Blob, mime: string): Promise<number> {
+  const { db } = getFirebase();
+  const data = await gzip(blob);
+  if (data.byteLength > MAX_FILE_BYTES) {
+    throw new Error(`Die Datei ist auch komprimiert zu groß (${(data.byteLength / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_FILE_BYTES / 1024 / 1024} MB). Bitte das Modell vereinfachen.`);
+  }
+  const n = Math.max(1, Math.ceil(data.byteLength / CHUNK));
+  const head = doc(db, COLLECTIONS.modelFiles, id);
+  for (let i = 0; i < n; i += CHUNKS_PER_BATCH) {
+    const batch = writeBatch(db);
+    for (let j = i; j < Math.min(n, i + CHUNKS_PER_BATCH); j++) {
+      batch.set(doc(head, 'chunks', String(j).padStart(4, '0')), { data: Bytes.fromUint8Array(data.subarray(j * CHUNK, (j + 1) * CHUNK)) });
+    }
+    await batch.commit();
+  }
+  const h: FileHead = { mime, size: blob.size, stored: data.byteLength, chunks: n, gzip: true, createdAt: Date.now() };
+  const batch = writeBatch(db);
+  batch.set(head, h);
+  await batch.commit();
+  return data.byteLength;
+}
+
+/** Liest eine gespeicherte Datei wieder ein. */
+export async function getFile(id: string): Promise<Blob> {
+  const { db } = getFirebase();
+  const head = doc(db, COLLECTIONS.modelFiles, id);
+  const h = (await getDoc(head)).data() as FileHead | undefined;
+  if (!h) throw new Error('Datei nicht gefunden');
+  const snap = await getDocs(collection(head, 'chunks'));
+  const parts = snap.docs.sort((a, b) => a.id.localeCompare(b.id)).slice(0, h.chunks)
+    .map((d) => (d.get('data') as Bytes).toUint8Array());
+  if (parts.length !== h.chunks) throw new Error('Datei ist unvollständig');
+  return h.gzip ? gunzip(parts, h.mime) : new Blob(parts as BlobPart[], { type: h.mime });
+}
+
+const urlCache = new Map<string, Promise<string>>();
+
+/** Lokale Adresse (blob:) einer gespeicherten Datei, z. B. für den 3D-Lader (zwischengespeichert). */
+export function fileUrl(id: string): Promise<string> {
+  if (!urlCache.has(id)) {
+    const p = getFile(id).then((b) => URL.createObjectURL(b));
+    p.catch(() => urlCache.delete(id));
+    urlCache.set(id, p);
+  }
+  return urlCache.get(id)!;
+}
+
+/**
+ * Lädt ein neues Modell als neue Version hoch und setzt es beim Asset als aktuell.
+ * Das bisherige Modell bleibt gespeichert und wandert in modelHistory.
+ */
+export async function uploadModel(asset: Asset, files: {
+  glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[];
+}): Promise<Asset> {
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, ''); // z. B. 20261104T141500
+  const glbPath = fileId(asset.id, version, 'modell.glb');
+  const previewPath = fileId(asset.id, version, 'vorschau.jpg');
+  const stepPath = files.step ? fileId(asset.id, version, 'original.step') : undefined;
+
+  const stored = await putFile(glbPath, files.glb, 'model/gltf-binary');
+  await putFile(previewPath, files.preview, files.preview.type || 'image/jpeg');
+  if (files.step && stepPath) await putFile(stepPath, files.step, 'application/step');
+
+  const model: ModelRef = {
+    version, glbPath, previewPath, stepPath, fileName: files.fileName,
+    sizeBytes: files.glb.size, storedBytes: stored, uploadedAt: Date.now(), measured: files.measured, frames: files.frames,
+  };
+  const history = asset.model ? [asset.model, ...(asset.modelHistory ?? [])] : asset.modelHistory ?? [];
+  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured };
+  await saveAsset(updated);
+  return updated;
+}
+
+/** Eine frühere Version wieder zur aktuellen machen (die aktuelle wandert in die Historie). */
+export async function restoreModel(asset: Asset, version: string): Promise<Asset> {
+  const old = asset.modelHistory?.find((m) => m.version === version);
+  if (!old) return asset;
+  const rest = (asset.modelHistory ?? []).filter((m) => m.version !== version);
+  const updated: Asset = { ...asset, model: old, modelHistory: asset.model ? [asset.model, ...rest] : rest };
+  await saveAsset(updated);
+  return updated;
+}
+
+/** Modell vom Asset lösen (Dateien bleiben als Version erhalten). */
+export async function removeModel(asset: Asset): Promise<Asset> {
+  if (!asset.model) return asset;
+  const updated: Asset = { ...asset, modelHistory: [asset.model, ...(asset.modelHistory ?? [])] };
+  delete updated.model;
+  await saveAsset(updated);
+  return updated;
+}

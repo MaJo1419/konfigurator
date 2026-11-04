@@ -85,7 +85,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <span class="code">${esc(a.id)}</span> <strong>${esc(a.name)}</strong><br />
             ${comps ? `<span class="muted small">enthält ${esc(comps)}</span><br />` : ''}
             <span class="muted small">${opts ? esc(opts) : a.ngoIds.length ? '' : 'keine Optionen'}</span>
-            ${a.ngoIds.length ? '<span class="small accent-text">Optionen wählen ›</span>' : ''}
+            ${a.ngoIds.length ? '<span class="small accent-text">Optionen wählen ›</span>' : a.model || a.dims ? '<span class="small accent-text">3D-Ansicht ›</span>' : ''}
           </button>
           <strong class="price">${formatEuro(price)}</strong>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>

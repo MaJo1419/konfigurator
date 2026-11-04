@@ -4,6 +4,7 @@ import {
   GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
+import { attachModelSection, dimsFieldsHtml, modelSectionHtml, readDims } from './model-section';
 import { esc, num, onAction } from '@/ui/dom';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
@@ -88,6 +89,8 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
       <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
       </label>
+      ${dimsFieldsHtml(a)}
+      ${group ? '' : modelSectionHtml(a)}
       ${group ? `
       <fieldset>
         <legend>Bestandteile (Assets oder andere Gruppen)</legend>
@@ -149,12 +152,17 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
         fields,
         ngoIds,
         ngoChoices,
+        dims: readDims(d),
         ...(group ? { components } : {}),
       };
-      if (a) await saveAsset({ ...a, ...data });
+      // `latest` enthält ein evtl. im Dialog hochgeladenes Modell
+      if (a) await saveAsset({ ...(latest() ?? a), ...data });
       else await createAsset(data);
     },
   });
+
+  // 3D-Modell (nur bei bestehenden Einzel-Assets)
+  const latest = !group && a ? attachModelSection(dlg, a) : () => a;
 
   // Einträge einer Auswahllisten-NGO nur zeigen, wenn die NGO angehakt ist
   const syncNgo = () => dlg.querySelectorAll<HTMLElement>('[data-ngo-choices]').forEach((box) => {
