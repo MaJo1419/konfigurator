@@ -1,24 +1,26 @@
-import { logout } from '@/data/auth';
 import { checkDatabase } from '@/data/health';
+import { renderLayout } from '@/ui/layout';
 
-/** Einstieg in den Konfigurator nach der Anmeldung (Inhalt folgt). */
+/** Übersicht nach der Anmeldung: Auswahl zwischen Konfigurator und Admin. */
 export function renderHomePage(root: HTMLElement): void {
-  root.innerHTML = `
-    <header class="topbar">
-      <strong>Anlagen-Konfigurator</strong>
-      <span class="spacer"></span>
-      <button type="button" data-logout>Abmelden</button>
-    </header>
-    <main class="shell">
-      <h1>Willkommen</h1>
-      <p class="muted">Hier entsteht der Konfigurator.</p>
-      <div class="card"><strong>Datenbank:</strong> <span id="db">wird geprüft …</span></div>
-      <p class="muted small">Version ${__APP_VERSION__}</p>
-    </main>`;
+  const main = renderLayout(root, {});
+  main.innerHTML = `
+    <h1>Was möchtest du tun?</h1>
+    <div class="tiles">
+      <a class="tile" href="#/konfigurator">
+        <span class="tile-icon" aria-hidden="true">▦</span>
+        <strong>Neue Anlage konfigurieren</strong>
+        <span class="muted">Maschinen zusammenstellen, Zeichnung und Angebot erstellen</span>
+      </a>
+      <a class="tile" href="#/admin">
+        <span class="tile-icon" aria-hidden="true">⚙</span>
+        <strong>Admin</strong>
+        <span class="muted">Maschinen anlegen und pflegen</span>
+      </a>
+    </div>
+    <p class="muted small">Datenbank: <span id="db">wird geprüft …</span> · Version ${__APP_VERSION__}</p>`;
 
-  root.querySelector('[data-logout]')!.addEventListener('click', () => logout());
-
-  const status = root.querySelector<HTMLSpanElement>('#db')!;
+  const status = main.querySelector<HTMLSpanElement>('#db')!;
   checkDatabase().then((r) => {
     status.textContent = r === 'ok' ? 'verbunden' : `Fehler: ${r}`;
     status.className = r === 'ok' ? 'ok' : 'err';

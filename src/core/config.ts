@@ -17,3 +17,6 @@ export const isConfigured = Boolean(firebaseConfig.projectId);
  * Passwort abgefragt, die Prüfung macht Firebase auf dem Server.
  */
 export const accessEmail: string = import.meta.env.VITE_ACCESS_EMAIL ?? '';
+
+/** Zweites technisches Konto für den Admin-Bereich (eigenes Passwort, darf den Katalog ändern). */
+export const adminEmail: string = import.meta.env.VITE_ADMIN_EMAIL ?? '';

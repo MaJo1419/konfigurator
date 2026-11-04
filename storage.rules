@@ -1,15 +1,21 @@
 rules_version = '2';
-// Nur mit dem gemeinsamen Zugangskonto (siehe firestore.rules).
+// Zugangskonto darf lesen, nur das Admin-Konto schreibt (siehe firestore.rules).
 service firebase.storage {
   match /b/{bucket}/o {
-    function hasAccess() {
+    function isAdmin() {
       return request.auth != null
-        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com';
+        && request.auth.token.email == 'admin@konfigurator-74aa5.firebaseapp.com';
     }
-    // Pfade werden mit den Fachfunktionen ergänzt
-    match /{allPaths=**} {
+    function hasAccess() {
+      return isAdmin() || (request.auth != null
+        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com');
+    }
+    // 3D-Modelle und Bilder des Katalogs: nur Admin lädt hoch
+    match /catalog/{allPaths=**} {
       allow read: if hasAccess();
-      allow write: if hasAccess() && request.resource.size < 50 * 1024 * 1024;
+      allow write: if isAdmin() && request.resource.size < 50 * 1024 * 1024;
     }
+    // Weitere Pfade mit den Fachfunktionen ergänzen. Achtung: Regeln mehrerer passender
+    // match-Blöcke werden ODER-verknüpft, daher keinen Sammel-Pfad /{allPaths=**} verwenden.
   }
 }
