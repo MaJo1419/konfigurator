@@ -1,17 +1,27 @@
 rules_version = '2';
-// Zugriff nur mit dem gemeinsamen Zugangskonto (Firebase Authentication).
+// Zwei feste Konten (Firebase Authentication), auf der Seite wird nur das Passwort abgefragt:
+//   zugang@… = gemeinsames Zugangspasswort (Konfigurator)
+//   admin@…  = Admin-Passwort (zusätzlich Maschinenkatalog ändern)
 // Die E-Mail-Prüfung verhindert, dass selbst angelegte Konten Zugriff bekommen.
-// Später ggf. um Benutzer und Rollen (z. B. Admin für Katalogpflege) erweitern.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function hasAccess() {
+    function isAdmin() {
       return request.auth != null
-        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com';
+        && request.auth.token.email == 'admin@konfigurator-74aa5.firebaseapp.com';
+    }
+    function hasAccess() {
+      return isAdmin() || (request.auth != null
+        && request.auth.token.email == 'zugang@konfigurator-74aa5.firebaseapp.com');
     }
 
     // Systemdokumente (z. B. Verbindungstest)
     match /system/{docId} {
       allow read, write: if hasAccess();
+    }
+    // Maschinenkatalog: alle lesen, nur Admin schreibt
+    match /catalog/{typeId} {
+      allow read: if hasAccess();
+      allow write: if isAdmin();
     }
     // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
   }

@@ -4,4 +4,6 @@
  */
 export const COLLECTIONS = {
   system: 'system',
+  /** Maschinenkatalog, schreiben nur Admin */
+  catalog: 'catalog',
 } as const;

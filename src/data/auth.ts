@@ -1,7 +1,7 @@
 import {
   onAuthStateChanged, signInWithEmailAndPassword, signOut, type User,
 } from 'firebase/auth';
-import { accessEmail } from '@/core/config';
+import { accessEmail, adminEmail } from '@/core/config';
 import { getFirebase } from './firebase';
 
 /**
@@ -17,6 +17,15 @@ export function watchUser(cb: (user: User | null) => void): () => void {
 
 export async function login(password: string): Promise<void> {
   await signInWithEmailAndPassword(getFirebase().auth, accessEmail, password);
+}
+
+/** Admin-Passwort prüfen. Ersetzt die normale Anmeldung durch das Admin-Konto (mehr Rechte). */
+export async function loginAdmin(password: string): Promise<void> {
+  await signInWithEmailAndPassword(getFirebase().auth, adminEmail, password);
+}
+
+export function isAdmin(user: User | null = getFirebase().auth.currentUser): boolean {
+  return !!user && !!adminEmail && user.email === adminEmail;
 }
 
 export async function logout(): Promise<void> {

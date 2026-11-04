@@ -39,3 +39,5 @@ button.link { border: none; background: none; color: var(--muted); text-decorati
 .tile:hover, .tile:focus-visible { border-color: #3b82f6; transform: translateY(-2px); outline: none; }
 .tile-icon { font-size: 2rem; line-height: 1; }
 .tile strong { font-size: 1.15rem; }
+.badge { font-size: .8rem; padding: 2px 8px; border-radius: 999px; background: #3b82f6; color: #fff; }
+.shell .login-card { margin: 32px auto; }
