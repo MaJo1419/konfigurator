@@ -1,8 +1,16 @@
-import { removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
-import type { Asset, Dims } from '@/domain/catalog';
+import { MAX_FILE_BYTES, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
+import type { Asset, Dims, ModelRef } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
 
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
+
+/** Datei im Browser speichern (Download) */
+function saveBlob(b: Blob, name: string) {
+  const url = URL.createObjectURL(b);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** Eingabefelder für die Außenmaße. */
 export function dimsFieldsHtml(a: Asset | null): string {
@@ -35,7 +43,7 @@ export function modelSectionHtml(a: Asset | null): string {
       <button type="button" class="btn" data-take-dims hidden>Maße aus Modell übernehmen</button>
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, das Original bleibt gespeichert. Höchstens 15 MB je Datei nach dem Komprimieren.</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, das Original bleibt gespeichert. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn es komprimiert unter 15 MB bleibt.</p>
     <p class="small" data-model-status role="status"></p>
     <div data-model-info></div>
   </fieldset>`;
@@ -93,19 +101,37 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
     const hist = current.modelHistory ?? [];
     info.innerHTML = `
       ${m ? `<p class="small"><strong>Aktuell:</strong> ${esc(m.fileName)} · ${mb(m.sizeBytes)}${m.storedBytes ? ` (komprimiert ${mb(m.storedBytes)})` : ''} · ${new Date(m.uploadedAt).toLocaleString('de-DE')}<br />
-        <span class="muted">Gemessen: L ${m.measured.laenge} × B ${m.measured.breite} × H ${m.measured.hoehe} mm${m.stepPath ? ' · STEP-Original gespeichert' : ''}</span></p>
+        <span class="muted">Gemessen: L ${m.measured.laenge} × B ${m.measured.breite} × H ${m.measured.hoehe} mm${m.triangles ? ` · ${m.triangles.toLocaleString('de-DE')} Dreiecke` : ''}${m.simplified ? ` · vereinfacht auf ${Math.round(m.simplified * 100)} %` : ''}${m.stepPath ? ' · STEP-Original gespeichert' : ''}</span>
+        ${m.stepSkippedBytes ? `<br /><span class="muted">STEP-Original (${mb(m.stepSkippedBytes)}) war zu groß zum Speichern. Bitte in Solid Edge aufbewahren.</span>` : ''}</p>
         ${m.frames?.length ? `<details><summary class="small">${m.frames.length} benannte Koordinatensysteme gefunden</summary>
           <ul class="small mono">${m.frames.slice(0, 50).map((f) => `<li>${esc(f.name)}: (${f.origin.join(', ')})</li>`).join('')}</ul></details>`
-          : m.stepPath ? '<p class="muted small">Keine benannten Koordinatensysteme in der STEP-Datei gefunden.</p>' : ''}`
+          : m.stepPath ? '<p class="muted small">Keine benannten Koordinatensysteme in der STEP-Datei gefunden.</p>' : ''}
+        <div class="row wrap">${dlButtons(m)}</div>`
         : '<p class="muted small">Noch kein Modell. Angezeigt wird ein Quader mit den Maßen oben.</p>'}
       ${hist.length ? `<details><summary class="small">Frühere Versionen (${hist.length})</summary>
         <div class="list">${hist.map((h) => `<div class="list-row small">
           <span class="grow">${esc(h.fileName)} · ${new Date(h.uploadedAt).toLocaleString('de-DE')}</span>
+          ${dlButtons(h)}
           <button type="button" class="btn small" data-restore="${esc(h.version)}">Wiederherstellen</button></div>`).join('')}</div>
       </details>` : ''}`;
   }
 
+  const dlButtons = (m: ModelRef) => `<button type="button" class="btn small" data-download="${esc(m.glbPath)}" data-name="${esc(`${current.id}_${m.version}.glb`)}">GLB herunterladen</button>
+    ${m.stepPath ? `<button type="button" class="btn small ghost" data-download="${esc(m.stepPath)}" data-name="${esc(`${current.id}_${m.version}.step`)}">STEP herunterladen</button>` : ''}`;
+
   info.addEventListener('click', async (e) => {
+    const d = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-download]');
+    if (d) {
+      d.disabled = true;
+      try {
+        let blob = await getFile(d.dataset.download!);
+        if (d.dataset.name!.endsWith('.glb')) blob = await (await import('@/render3d/glb-export')).toStandardGlb(blob);
+        saveBlob(blob, d.dataset.name!);
+      }
+      catch (err) { setStatus(`Herunterladen fehlgeschlagen: ${(err as Error).message}`, 'err'); }
+      finally { d.disabled = false; }
+      return;
+    }
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-restore]');
     if (!b) return;
     b.disabled = true;
@@ -138,9 +164,9 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
     if (!file) return;
     const isStep = /\.(step|stp)$/i.test(file.name);
     try {
-      setStatus(isStep ? 'STEP wird umgewandelt … (kann bei großen Dateien etwas dauern)' : 'Modell wird gelesen …');
+      input.disabled = true;
       const [{ importModelFile }, { measure }] = await Promise.all([import('@/render3d/model-import'), import('@/render3d/viewer')]);
-      const imported = await importModelFile(file);
+      const imported = await importModelFile(file, MAX_FILE_BYTES, (t) => setStatus(t));
       const v = await viewerReady;
       v.showObject(imported.object);
       const measured = measure(imported.object);
@@ -149,6 +175,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
         glb: imported.glb, preview, step: isStep ? file : undefined, fileName: file.name, measured, frames: imported.frames,
+        triangles: imported.triangles, ratio: imported.ratio,
       });
       // Maße übernehmen, wenn noch keine eingetragen sind
       const empty = (['laenge', 'breite', 'hoehe'] as const).every((k) => !dlg.querySelector<HTMLInputElement>(`[name=dim-${k}]`)!.value);
@@ -157,6 +184,8 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       drawInfo();
     } catch (e) {
       setStatus(`Fehler: ${(e as Error).message}`, 'err');
+    } finally {
+      input.disabled = false;
     }
   });
 

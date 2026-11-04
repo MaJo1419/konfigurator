@@ -8,6 +8,8 @@ const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', imp
 
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
+  // Hintergrund-Prozess (3D-Import) als ES-Modul, damit er Teile nachladen kann
+  worker: { format: 'es' },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

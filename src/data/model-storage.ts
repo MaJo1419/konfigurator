@@ -31,9 +31,9 @@ async function gunzip(parts: Uint8Array[], mime: string): Promise<Blob> {
 }
 
 /** Speichert eine Datei komprimiert in Stücken. */
-export async function putFile(id: string, blob: Blob, mime: string): Promise<number> {
+export async function putFile(id: string, blob: Blob | Uint8Array, mime: string, size = blob instanceof Blob ? blob.size : blob.byteLength): Promise<number> {
   const { db } = getFirebase();
-  const data = await gzip(blob);
+  const data = blob instanceof Blob ? await gzip(blob) : blob;
   if (data.byteLength > MAX_FILE_BYTES) {
     throw new Error(`Die Datei ist auch komprimiert zu groß (${(data.byteLength / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_FILE_BYTES / 1024 / 1024} MB). Bitte das Modell vereinfachen.`);
   }
@@ -46,7 +46,7 @@ export async function putFile(id: string, blob: Blob, mime: string): Promise<num
     }
     await batch.commit();
   }
-  const h: FileHead = { mime, size: blob.size, stored: data.byteLength, chunks: n, gzip: true, createdAt: Date.now() };
+  const h: FileHead = { mime, size, stored: data.byteLength, chunks: n, gzip: true, createdAt: Date.now() };
   const batch = writeBatch(db);
   batch.set(head, h);
   await batch.commit();
@@ -83,20 +83,25 @@ export function fileUrl(id: string): Promise<string> {
  * Das bisherige Modell bleibt gespeichert und wandert in modelHistory.
  */
 export async function uploadModel(asset: Asset, files: {
-  glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[];
+  glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[]; triangles?: number; ratio?: number;
 }): Promise<Asset> {
   const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, ''); // z. B. 20261104T141500
   const glbPath = fileId(asset.id, version, 'modell.glb');
   const previewPath = fileId(asset.id, version, 'vorschau.jpg');
-  const stepPath = files.step ? fileId(asset.id, version, 'original.step') : undefined;
+  // STEP-Original nur, wenn es komprimiert unter die Grenze passt – sonst nur das GLB
+  const stepZip = files.step ? await gzip(files.step) : undefined;
+  const stepFits = !!stepZip && stepZip.byteLength <= MAX_FILE_BYTES;
+  const stepPath = stepFits ? fileId(asset.id, version, 'original.step') : undefined;
 
   const stored = await putFile(glbPath, files.glb, 'model/gltf-binary');
   await putFile(previewPath, files.preview, files.preview.type || 'image/jpeg');
-  if (files.step && stepPath) await putFile(stepPath, files.step, 'application/step');
+  if (stepFits && stepPath && files.step) await putFile(stepPath, stepZip!, 'application/step', files.step.size);
 
   const model: ModelRef = {
     version, glbPath, previewPath, stepPath, fileName: files.fileName,
     sizeBytes: files.glb.size, storedBytes: stored, uploadedAt: Date.now(), measured: files.measured, frames: files.frames,
+    stepSkippedBytes: files.step && !stepFits ? files.step.size : undefined,
+    triangles: files.triangles, simplified: files.ratio !== undefined && files.ratio < 1 ? files.ratio : undefined,
   };
   const history = asset.model ? [asset.model, ...(asset.modelHistory ?? [])] : asset.modelHistory ?? [];
   const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured };
