@@ -38,12 +38,12 @@ export function modelSectionHtml(a: Asset | null): string {
     <div class="viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
     <div class="row wrap">
       <label class="btn accent file-btn">3D-Modell hochladen
-        <input type="file" accept=".glb,.step,.stp" data-file hidden />
+        <input type="file" accept=".glb,.step,.stp" multiple data-file hidden />
       </label>
       <button type="button" class="btn" data-take-dims hidden>Maße aus Modell übernehmen</button>
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, das Original bleibt gespeichert. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn es komprimiert unter 15 MB bleibt.</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, das Original bleibt gespeichert. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn es komprimiert unter 15 MB bleibt. Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
     <p class="small" data-model-status role="status"></p>
     <div data-model-info></div>
   </fieldset>`;
@@ -159,14 +159,18 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
   });
 
   input.addEventListener('change', async () => {
-    const file = input.files?.[0];
+    const files = Array.from(input.files ?? []);
     input.value = '';
+    const glbFile = files.find((f) => /\.glb$/i.test(f.name));
+    const stepFile = files.find((f) => /\.(step|stp)$/i.test(f.name));
+    // GLB + STEP zusammen: Form aus dem GLB, Koordinatensysteme und Original aus der STEP-Datei
+    const file = glbFile ?? stepFile ?? files[0];
     if (!file) return;
-    const isStep = /\.(step|stp)$/i.test(file.name);
+    const step = stepFile;
     try {
       input.disabled = true;
       const [{ importModelFile }, { measure }] = await Promise.all([import('@/render3d/model-import'), import('@/render3d/viewer')]);
-      const imported = await importModelFile(file, MAX_FILE_BYTES, (t) => setStatus(t));
+      const imported = await importModelFile(file, MAX_FILE_BYTES, (t) => setStatus(t), glbFile ? stepFile : undefined);
       const v = await viewerReady;
       v.showObject(imported.object);
       const measured = measure(imported.object);
@@ -174,7 +178,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       const preview = await v.snapshot(480, 360, 'image/jpeg');
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
-        glb: imported.glb, preview, step: isStep ? file : undefined, fileName: file.name, measured, frames: imported.frames,
+        glb: imported.glb, preview, step, fileName: glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name, measured, frames: imported.frames,
         triangles: imported.triangles, ratio: imported.ratio,
       });
       // Maße übernehmen, wenn noch keine eingetragen sind
