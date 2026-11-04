@@ -1,0 +1,183 @@
+import type { Catalog } from '@/data/catalog-repo';
+import { createAsset, deleteAsset, saveAsset } from '@/data/catalog-repo';
+import {
+  GROUP_CATEGORY, basePrice, createsCycle, formatEuro, isGroup, type Asset, type Component,
+} from '@/domain/catalog';
+import { fail, openDialog } from '@/ui/dialog';
+import { esc, num, onAction } from '@/ui/dom';
+
+/** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
+export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
+  const byId = new Map(c.assets.map((a) => [a.id, a]));
+  const items = c.assets.filter((a) => isGroup(a) === groups);
+  const cats = c.categories.filter((x) => (x.code === GROUP_CATEGORY) === groups);
+  const catName = new Map(c.categories.map((x) => [x.code, x.name]));
+  const typeName = new Map(c.types.map((t) => [t.id, t.name]));
+
+  panel.innerHTML = `
+    <div class="toolbar">
+      <input type="search" class="grow" placeholder="Suchen nach ID oder Name" aria-label="Suchen" data-search />
+      ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
+      <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
+    </div>
+    <div class="list" data-list></div>`;
+
+  const list = panel.querySelector<HTMLElement>('[data-list]')!;
+  const search = panel.querySelector<HTMLInputElement>('[data-search]')!;
+  const filter = panel.querySelector<HTMLSelectElement>('[data-filter]');
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const f = filter?.value ?? '';
+    const rows = items.filter((a) => (!f || a.category === f) && (!q || a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)));
+    list.innerHTML = rows.map((a) => `
+      <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
+        <span class="code">${esc(a.id)}</span>
+        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
+        <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
+      </button>`).join('')
+      || `<p class="muted">${items.length ? 'Nichts gefunden.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</p>`;
+  };
+  search.addEventListener('input', draw);
+  filter?.addEventListener('change', draw);
+  draw();
+
+  onAction(panel, {
+    new: () => assetDialog(c, null, groups),
+    edit: (el) => { const a = byId.get(el.dataset.id!); if (a) assetDialog(c, a, groups); },
+  });
+}
+
+function componentRow(c: Catalog, selfId: string | null, comp?: Component): string {
+  const byId = new Map(c.assets.map((a) => [a.id, a]));
+  const options = c.assets
+    .filter((a) => !selfId || !createsCycle(selfId, a.id, byId))
+    .map((a) => `<option value="${esc(a.id)}" ${comp?.assetId === a.id ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
+    .join('');
+  return `<div class="choice-row">
+    <select name="comp-asset" aria-label="Asset"><option value="">– Asset oder Gruppe wählen –</option>${options}</select>
+    <input name="comp-qty" type="number" inputmode="numeric" min="1" step="1" value="${comp?.qty ?? 1}" aria-label="Anzahl" />
+    <button type="button" class="icon-btn" data-remove aria-label="Zeile entfernen">✕</button>
+  </div>`;
+}
+
+function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
+  const cats = c.categories.filter((x) => (x.code === GROUP_CATEGORY) === group);
+  const startCat = a?.category ?? cats[0]?.code ?? '';
+  const typeOptions = (cat: string) => c.types.filter((t) => t.category === cat)
+    .map((t) => `<option value="${esc(t.code)}" ${a?.type === t.code ? 'selected' : ''}>${esc(t.code)} – ${esc(t.name)}</option>`).join('');
+  const usedIn = a ? c.assets.filter((x) => x.components?.some((k) => k.assetId === a.id)).map((x) => x.id) : [];
+
+  const dlg = openDialog({
+    title: a ? a.id : group ? 'Neue Maschinengruppe' : 'Neues Asset',
+    wide: true,
+    submitLabel: a ? 'Speichern' : 'Anlegen',
+    body: `
+      <div class="grid2">
+        ${group ? `<input type="hidden" name="category" value="${GROUP_CATEGORY}" />` : `
+        <label>Kategorie
+          <select name="category" ${a ? 'disabled' : ''}>${cats.map((x) => `<option value="${esc(x.code)}" ${x.code === startCat ? 'selected' : ''}>${esc(x.code)} – ${esc(x.name)}</option>`).join('')}</select>
+        </label>`}
+        <label>Typ
+          <select name="type" ${a ? 'disabled' : ''}>${typeOptions(startCat)}</select>
+        </label>
+      </div>
+      <p class="muted small" data-type-hint></p>
+      <p class="muted small">${a ? 'ID, Kategorie und Typ sind fest.' : 'Die ID wird beim Anlegen automatisch vergeben, z. B. KATEGORIE-TYP-0001.'}</p>
+      <label>Name <input name="name" value="${esc(a?.name ?? '')}" required /></label>
+      <label>Beschreibung <textarea name="description" rows="3">${esc(a?.description ?? '')}</textarea></label>
+      <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
+        <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
+      </label>
+      ${group ? `
+      <fieldset>
+        <legend>Bestandteile (Assets oder andere Gruppen)</legend>
+        <div class="components">${(a?.components?.length ? a.components : [undefined]).map((k) => componentRow(c, a?.id ?? null, k)).join('')}</div>
+        <button type="button" class="btn" data-add-comp>+ Bestandteil</button>
+        <p class="small">Gesamtpreis: <strong data-total></strong></p>
+      </fieldset>` : ''}
+      ${c.fields.length ? `<fieldset><legend>Infos</legend><div class="grid2">
+        ${c.fields.map((f) => `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}
+          <input name="f-${esc(f.key)}" ${f.type === 'number' ? 'type="number" inputmode="decimal" step="any"' : ''} value="${esc(a?.fields?.[f.key] ?? '')}" /></label>`).join('')}
+      </div></fieldset>` : ''}
+      <fieldset>
+        <legend>NGO (wählbar im Konfigurator)</legend>
+        ${c.ngos.length ? `<div class="checks">${c.ngos.map((n) => `
+          <label class="check"><input type="checkbox" name="ngo" value="${esc(n.id)}" ${a?.ngoIds.includes(n.id) ? 'checked' : ''} /> ${esc(n.name)}</label>`).join('')}</div>`
+          : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
+      </fieldset>
+      ${usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : ''}`,
+    danger: a ? {
+      label: 'Löschen',
+      onClick: async () => {
+        if (usedIn.length) fail(`Wird noch verwendet in: ${usedIn.join(', ')}`);
+        await deleteAsset(a.id);
+      },
+    } : undefined,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const category = a?.category ?? String(d.get('category'));
+      const type = a?.type ?? String(d.get('type') ?? '');
+      const name = String(d.get('name')).trim();
+      if (!category) fail('Bitte zuerst eine Kategorie anlegen.');
+      if (!type) fail('Bitte einen Typ wählen. Typen legst du im Reiter „Kategorien & Typen“ an.');
+      if (!name) fail('Bitte einen Namen eingeben.');
+      const fields: Record<string, string | number> = {};
+      for (const f of c.fields) {
+        const raw = String(d.get(`f-${f.key}`) ?? '').trim();
+        if (raw !== '') fields[f.key] = f.type === 'number' ? num(raw) : raw;
+      }
+      let components: Component[] | undefined;
+      if (group) {
+        const ids = d.getAll('comp-asset').map(String);
+        const qtys = d.getAll('comp-qty').map(num);
+        components = ids.map((assetId, i) => ({ assetId, qty: Math.max(1, Math.round(qtys[i] || 1)) })).filter((x) => x.assetId);
+        if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
+      }
+      const data = {
+        category, type, name,
+        description: String(d.get('description') ?? '').trim(),
+        price: num(d.get('price')),
+        fields,
+        ngoIds: d.getAll('ngo').map(String),
+        ...(group ? { components } : {}),
+      };
+      if (a) await saveAsset({ ...a, ...data });
+      else await createAsset(data);
+    },
+  });
+
+  // Typauswahl folgt der Kategorie
+  const catSel = dlg.querySelector<HTMLSelectElement>('select[name=category]');
+  const typeSel = dlg.querySelector<HTMLSelectElement>('select[name=type]')!;
+  const hint = dlg.querySelector<HTMLElement>('[data-type-hint]')!;
+  const syncTypes = () => {
+    const cat = catSel?.value ?? startCat;
+    if (!a) typeSel.innerHTML = typeOptions(cat);
+    hint.textContent = typeSel.options.length ? '' : 'Für diese Kategorie gibt es noch keinen Typ. Lege ihn im Reiter „Kategorien & Typen“ an.';
+  };
+  catSel?.addEventListener('change', syncTypes);
+  syncTypes();
+
+  // Bestandteile einer Gruppe
+  const comps = dlg.querySelector<HTMLElement>('.components');
+  if (comps) {
+    const byId = new Map(c.assets.map((x) => [x.id, x]));
+    const total = dlg.querySelector<HTMLElement>('[data-total]')!;
+    const calc = () => {
+      const d = new FormData(dlg.querySelector('form')!);
+      const ids = d.getAll('comp-asset').map(String);
+      const qtys = d.getAll('comp-qty').map(num);
+      let sum = num(d.get('price'));
+      ids.forEach((id, i) => { const x = byId.get(id); if (x) sum += Math.max(1, qtys[i] || 1) * basePrice(x, byId); });
+      total.textContent = formatEuro(sum);
+    };
+    dlg.querySelector('[data-add-comp]')!.addEventListener('click', () => { comps.insertAdjacentHTML('beforeend', componentRow(c, a?.id ?? null)); calc(); });
+    comps.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-remove]');
+      if (b && comps.children.length > 1) { b.parentElement!.remove(); calc(); }
+    });
+    dlg.addEventListener('input', calc);
+    dlg.addEventListener('change', calc);
+    calc();
+  }
+}

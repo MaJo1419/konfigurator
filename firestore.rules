@@ -18,10 +18,17 @@ service cloud.firestore {
     match /system/{docId} {
       allow read, write: if hasAccess();
     }
-    // Maschinenkatalog: alle lesen, nur Admin schreibt
-    match /catalog/{typeId} {
-      allow read: if hasAccess();
-      allow write: if isAdmin();
+    // Katalog: Kategorien, Typen, Infofelder, NGO, Assets, ID-Zähler
+    // alle mit Zugang lesen, nur Admin schreibt
+    match /{col}/{docId} {
+      allow read: if hasAccess()
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters'];
+      allow write: if isAdmin()
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters'];
+    }
+    // Anlagen aus dem Konfigurator: Zugang und Admin
+    match /projects/{projectId} {
+      allow read, write: if hasAccess();
     }
     // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
   }

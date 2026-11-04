@@ -1,0 +1,155 @@
+/**
+ * Fachliches Modell des Katalogs. Reine Daten und Funktionen, kein Firebase.
+ *
+ * Sprechende Asset-ID: KATEGORIE-TYP-NUMMER, z. B. FT-RG-0001.
+ * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
+ */
+
+export const GROUP_CATEGORY = 'MG';
+
+/** Kategorie, z. B. FT = Fördertechnik. Im Admin erweiterbar. */
+export interface Category {
+  code: string;        // 2–4 Großbuchstaben, Teil der Asset-ID
+  name: string;
+  sort: number;
+}
+
+/** Typ innerhalb einer Kategorie, z. B. FT/RG = Rollengang. */
+export interface AssetType {
+  id: string;          // `${category}-${code}`
+  category: string;
+  code: string;        // 2–6 Großbuchstaben/Ziffern, Teil der Asset-ID
+  name: string;
+}
+
+/** Zusätzliches Infofeld (Gewicht, Schmierstellen …). Im Admin erweiterbar. */
+export interface FieldDef {
+  key: string;
+  label: string;
+  type: 'number' | 'text';
+  unit?: string;
+  sort: number;
+}
+
+/**
+ * NGO = nicht grafische Option, z. B. Motorisierung.
+ * Wird im Admin angelegt, Assets zugeordnet und im Konfigurator gewählt.
+ */
+export type Ngo =
+  | { id: string; name: string; kind: 'choice'; choices: { label: string; surcharge: number }[] }
+  | { id: string; name: string; kind: 'bool'; surcharge: number }
+  | { id: string; name: string; kind: 'number'; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
+
+export type NgoValue = string | boolean | number;
+
+export interface Component { assetId: string; qty: number }
+
+export interface Asset {
+  id: string;                         // FT-RG-0001
+  category: string;
+  type: string;
+  name: string;
+  description: string;
+  price: number;                      // Eigenpreis in €
+  fields: Record<string, string | number>;
+  ngoIds: string[];
+  /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
+  components?: Component[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
+
+export const CODE_PATTERN = /^[A-Z0-9]{2,6}$/;
+
+export function normalizeCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function formatAssetId(category: string, type: string, number: number): string {
+  return `${category}-${type}-${String(number).padStart(4, '0')}`;
+}
+
+/** Grundpreis inkl. aller enthaltenen Komponenten (rekursiv). */
+export function basePrice(asset: Asset, byId: Map<string, Asset>, seen = new Set<string>()): number {
+  if (seen.has(asset.id)) return 0; // Schutz gegen Kreise
+  seen.add(asset.id);
+  let sum = asset.price || 0;
+  for (const c of asset.components ?? []) {
+    const child = byId.get(c.assetId);
+    if (child) sum += c.qty * basePrice(child, byId, new Set(seen));
+  }
+  return sum;
+}
+
+/** Würde `candidateId` als Komponente von `groupId` einen Kreis erzeugen? */
+export function createsCycle(groupId: string, candidateId: string, byId: Map<string, Asset>): boolean {
+  if (groupId === candidateId) return true;
+  const stack = [candidateId];
+  const seen = new Set<string>();
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === groupId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const c of byId.get(id)?.components ?? []) stack.push(c.assetId);
+  }
+  return false;
+}
+
+export function defaultNgoValue(ngo: Ngo): NgoValue {
+  if (ngo.kind === 'choice') return ngo.choices[0]?.label ?? '';
+  if (ngo.kind === 'bool') return false;
+  return ngo.default ?? ngo.min ?? 0;
+}
+
+/** Aufpreis einer gewählten Option. */
+export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined): number {
+  const v = value ?? defaultNgoValue(ngo);
+  if (ngo.kind === 'choice') return ngo.choices.find((c) => c.label === v)?.surcharge ?? 0;
+  if (ngo.kind === 'bool') return v === true ? ngo.surcharge : 0;
+  return (Number(v) || 0) * ngo.unitPrice;
+}
+
+/** Preis einer Position im Konfigurator: Grundpreis + gewählte NGO-Aufpreise. */
+export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, ngos: Map<string, Ngo>): number {
+  let sum = basePrice(asset, byId);
+  for (const id of asset.ngoIds) {
+    const ngo = ngos.get(id);
+    if (ngo) sum += ngoSurcharge(ngo, selections[id]);
+  }
+  return sum;
+}
+
+export function formatEuro(n: number): string {
+  return n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+}
+
+/** Startwerte, die beim ersten Öffnen des Admin-Bereichs angelegt werden. */
+export const DEFAULT_CATEGORIES: Category[] = [
+  { code: 'MA', name: 'Maschinen', sort: 10 },
+  { code: 'FT', name: 'Fördertechnik', sort: 20 },
+  { code: 'IN', name: 'Infrastruktur', sort: 30 },
+  { code: 'GE', name: 'Gebäude / Fläche', sort: 40 },
+  { code: 'MT', name: 'Messtechnik', sort: 50 },
+  { code: 'ZU', name: 'Zubehör', sort: 60 },
+  { code: GROUP_CATEGORY, name: 'Maschinengruppen', sort: 100 },
+];
+
+export const DEFAULT_FIELDS: FieldDef[] = [
+  { key: 'gewicht', label: 'Gewicht', type: 'number', unit: 'kg', sort: 10 },
+  { key: 'schmierstellen', label: 'Anzahl Schmierstellen', type: 'number', sort: 20 },
+  { key: 'hydraulik', label: 'Anzahl Hydraulikanschlüsse', type: 'number', sort: 30 },
+  { key: 'achsen', label: 'Anzahl Achsen', type: 'number', sort: 40 },
+];
+
+/** Anlage im Konfigurator */
+export interface ProjectItem { uid: string; assetId: string; selections: Record<string, NgoValue> }
+export interface Project {
+  id: string;
+  name: string;
+  items: ProjectItem[];
+  createdAt: number;
+  updatedAt: number;
+}

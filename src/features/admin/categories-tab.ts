@@ -1,0 +1,101 @@
+import type { Catalog } from '@/data/catalog-repo';
+import { deleteCategory, deleteType, saveCategory, saveType } from '@/data/catalog-repo';
+import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, type AssetType, type Category } from '@/domain/catalog';
+import { fail, openDialog } from '@/ui/dialog';
+import { esc, num, onAction } from '@/ui/dom';
+
+/** Kategorien (erster Teil der ID) und Typen (zweiter Teil der ID). */
+export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted grow">Die Asset-ID setzt sich zusammen aus <strong>Kategorie-Typ-Nummer</strong>, z. B. FT-RG-0001. Die Nummer wird automatisch vergeben.</p>
+      <button type="button" class="btn accent" data-action="new-cat">+ Kategorie</button>
+    </div>
+    <div class="cat-list">
+      ${c.categories.map((cat) => {
+        const types = c.types.filter((t) => t.category === cat.code);
+        return `
+        <div class="card cat">
+          <div class="row">
+            <span class="code">${esc(cat.code)}</span>
+            <strong class="grow">${esc(cat.name)}</strong>
+            <button type="button" class="btn" data-action="edit-cat" data-id="${esc(cat.code)}">Bearbeiten</button>
+          </div>
+          <div class="chips">
+            ${types.map((t) => `<button type="button" class="chip" data-action="edit-type" data-id="${esc(t.id)}"><span class="code">${esc(t.code)}</span> ${esc(t.name)}</button>`).join('')}
+            <button type="button" class="chip add" data-action="new-type" data-id="${esc(cat.code)}">+ Typ</button>
+          </div>
+        </div>`;
+      }).join('') || '<p class="muted">Noch keine Kategorien.</p>'}
+    </div>`;
+
+  onAction(panel, {
+    'new-cat': () => categoryDialog(c, null),
+    'edit-cat': (el) => categoryDialog(c, c.categories.find((x) => x.code === el.dataset.id) ?? null),
+    'new-type': (el) => typeDialog(c, el.dataset.id!, null),
+    'edit-type': (el) => {
+      const t = c.types.find((x) => x.id === el.dataset.id);
+      if (t) typeDialog(c, t.category, t);
+    },
+  });
+}
+
+function categoryDialog(c: Catalog, cat: Category | null): void {
+  const isMg = cat?.code === GROUP_CATEGORY;
+  openDialog({
+    title: cat ? `Kategorie ${cat.code}` : 'Neue Kategorie',
+    body: `
+      <label>Kürzel (2–6 Zeichen, Teil der ID)
+        <input name="code" value="${esc(cat?.code ?? '')}" ${cat ? 'readonly' : ''} maxlength="6" placeholder="z. B. MT" required />
+      </label>
+      <label>Bezeichnung <input name="name" value="${esc(cat?.name ?? '')}" required /></label>
+      <label>Reihenfolge <input name="sort" type="number" inputmode="numeric" value="${cat?.sort ?? (c.categories.length + 1) * 10}" /></label>
+      ${cat ? '<p class="muted small">Das Kürzel lässt sich nachträglich nicht ändern, weil es in den IDs steckt.</p>' : ''}`,
+    danger: cat && !isMg ? {
+      label: 'Löschen',
+      onClick: async () => {
+        if (c.types.some((t) => t.category === cat.code)) fail('Bitte zuerst alle Typen dieser Kategorie löschen.');
+        await deleteCategory(cat.code);
+      },
+    } : undefined,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const code = cat?.code ?? normalizeCode(String(d.get('code')));
+      const name = String(d.get('name')).trim();
+      if (!CODE_PATTERN.test(code)) fail('Kürzel: 2–6 Buchstaben oder Ziffern.');
+      if (!name) fail('Bitte eine Bezeichnung eingeben.');
+      if (!cat && c.categories.some((x) => x.code === code)) fail(`Kürzel ${code} gibt es schon.`);
+      await saveCategory({ code, name, sort: num(d.get('sort')) });
+    },
+  });
+}
+
+function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
+  const used = t ? c.assets.filter((a) => a.category === t.category && a.type === t.code).length : 0;
+  openDialog({
+    title: t ? `Typ ${t.id}` : `Neuer Typ in ${category}`,
+    body: `
+      <label>Kürzel (2–6 Zeichen, Teil der ID)
+        <input name="code" value="${esc(t?.code ?? '')}" ${t ? 'readonly' : ''} maxlength="6" placeholder="z. B. RG" required />
+      </label>
+      <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Rollengang" required /></label>
+      ${t ? `<p class="muted small">${used} Asset(s) nutzen diesen Typ.</p>` : ''}`,
+    danger: t ? {
+      label: 'Löschen',
+      onClick: async () => {
+        if (used) fail('Typ wird noch von Assets verwendet.');
+        await deleteType(t.id);
+      },
+    } : undefined,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const code = t?.code ?? normalizeCode(String(d.get('code')));
+      const name = String(d.get('name')).trim();
+      if (!CODE_PATTERN.test(code)) fail('Kürzel: 2–6 Buchstaben oder Ziffern.');
+      if (!name) fail('Bitte eine Bezeichnung eingeben.');
+      const id = `${category}-${code}`;
+      if (!t && c.types.some((x) => x.id === id)) fail(`Typ ${id} gibt es schon.`);
+      await saveType({ id, category, code, name });
+    },
+  });
+}

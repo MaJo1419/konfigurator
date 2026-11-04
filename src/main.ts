@@ -8,6 +8,7 @@ import { renderLoginPage } from '@/features/anmeldung/login-page';
 import { renderHomePage } from '@/features/start/home-page';
 import { renderAdminPage } from '@/features/admin/admin-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
+import { renderProjectPage } from '@/features/konfigurator/project-page';
 
 applyTheme();
 registerSW({ immediate: true });
@@ -18,6 +19,7 @@ const root = document.querySelector<HTMLDivElement>('#app')!;
 const routes = [
   { path: '/', render: renderHomePage },
   { path: '/konfigurator', render: renderKonfiguratorPage },
+  { path: '/anlage', render: renderProjectPage },
   { path: '/admin', render: renderAdminPage },
 ];
 

@@ -4,6 +4,13 @@
  */
 export const COLLECTIONS = {
   system: 'system',
-  /** Maschinenkatalog, schreiben nur Admin */
-  catalog: 'catalog',
+  /** Katalog – schreiben nur Admin */
+  categories: 'categories',
+  assetTypes: 'assetTypes',
+  fieldDefs: 'fieldDefs',
+  ngos: 'ngos',
+  assets: 'assets',
+  counters: 'counters',
+  /** Anlagen aus dem Konfigurator */
+  projects: 'projects',
 } as const;
