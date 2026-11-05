@@ -367,3 +367,5 @@ button.measure-val:hover { border-color: currentColor; }
 .tpl-result.err, .tpl-results .err { color: var(--err); }
 .tpl-page .ap-view .viewer.tools { height: calc(60dvh - 120px); min-height: 300px; }
 .tpl-results { margin-top: 12px; max-height: 30dvh; overflow: auto; }
+.tpl-fields label[hidden] { display: none; }
+.tpl-fields input[type=color] { padding: 2px; height: var(--touch); }

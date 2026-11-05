@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { paramValues, rtDriveRolls, type ParametricDef, type ParamValues } from '@/domain/parametric';
+import { evaluateParts, getVorlage, type PartInstance } from '@/domain/templates';
 
 /**
  * 3D-Modelle parametrischer Assets, live aus den Werten berechnet.
@@ -7,10 +8,43 @@ import { paramValues, rtDriveRolls, type ParametricDef, type ParamValues } from 
  */
 export function buildParametric(def: ParametricDef, overrides?: ParamValues): THREE.Group {
   const v = paramValues(def, overrides);
-  switch (def.template) {
-    case 'rollentransporteur': return buildRollentransporteur(v);
-    default: return new THREE.Group();
+  if (def.template === 'rollentransporteur') return buildRollentransporteur(v);
+  const vorlage = getVorlage(def.template);
+  return vorlage ? buildParts(evaluateParts(vorlage, v).instances) : new THREE.Group();
+}
+
+/** 3D-Modell aus den berechneten Bauteilen einer Vorlage (Baukasten) */
+export function buildParts(instances: PartInstance[]): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'Vorlage';
+  const mats = new Map<string, THREE.Material>();
+  const matFor = (c: string) => {
+    let m = mats.get(c);
+    if (!m) { m = mat(new THREE.Color(c).getHex()); mats.set(c, m); }
+    return m;
+  };
+  for (const it of instances) {
+    let mesh: THREE.Mesh;
+    if (it.shape === 'zylinder') {
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(it.size[0] / 2, it.size[0] / 2, it.size[1], 48), matFor(it.color));
+      // Zylinder-Achse ist Y; für X um Z drehen, für Z um X drehen
+      const inner = new THREE.Group();
+      if (it.axis === 'x') mesh.rotation.z = Math.PI / 2;
+      if (it.axis === 'z') mesh.rotation.x = Math.PI / 2;
+      inner.add(mesh);
+      inner.position.set(...it.pos);
+      inner.rotation.z = (it.rot * Math.PI) / 180;
+      inner.name = it.name;
+      g.add(inner);
+      continue;
+    }
+    mesh = new THREE.Mesh(new THREE.BoxGeometry(...it.size), matFor(it.color));
+    mesh.position.set(...it.pos);
+    mesh.rotation.z = (it.rot * Math.PI) / 180;
+    mesh.name = it.name;
+    g.add(mesh);
   }
+  return g;
 }
 
 const mat = (color: number, metalness = 0.3, roughness = 0.55) => new THREE.MeshStandardMaterial({ color, metalness, roughness });

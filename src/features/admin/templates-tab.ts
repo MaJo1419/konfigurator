@@ -11,7 +11,7 @@ export function renderTemplatesTab(panel: HTMLElement, c: Catalog): void {
   const used = (id: string) => c.assets.filter((a) => a.parametric?.template === id).length;
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="grow muted small">Vorlagen beschreiben Maschinentypen mit einstellbaren Werten (Parameter), Formeln und Preis. Bauteile für das 3D-Modell kommen im nächsten Schritt.</p>
+      <p class="grow muted small">Vorlagen beschreiben Maschinentypen mit einstellbaren Werten (Parameter), Formeln, Preis und Bauteilen für das 3D-Modell. Assets nutzen sie über „+ Asset“ → Quelle.</p>
       <button type="button" class="btn accent" data-action="new">+ Vorlage</button>
     </div>
     <div class="list">
@@ -37,7 +37,7 @@ function newTemplateDialog(c: Catalog): void {
       <label>Name <input name="name" required autofocus /></label>
       <label>Start
         <select name="start">
-          <option value="beispiel">Mit Beispiel (Rollentransporteur: Parameter, Formeln, Preis)</option>
+          <option value="beispiel">Mit Beispiel (Rollentransporteur: Parameter, Formeln, Preis, Bauteile)</option>
           <option value="leer">Leer</option>
         </select></label>`,
     onSubmit: async (form) => {

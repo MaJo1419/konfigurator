@@ -4,13 +4,13 @@ import { navigate, routeParam } from '@/core/router';
 import { formatEuro } from '@/domain/catalog';
 import { formatValue } from '@/domain/formula';
 import type { ParamSpec, ParamValues } from '@/domain/parametric';
-import { checkVorlage, evaluateVorlage, vorlageValues, type FormulaDef, type Vorlage } from '@/domain/templates';
+import { checkVorlage, evaluateParts, evaluateVorlage, newPart, vorlageValues, type FormulaDef, type PartDef, type Vorlage } from '@/domain/templates';
 import { esc, num, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { renderAdminLogin } from './admin-page';
 
-type TabId = 'allgemein' | 'param' | 'formeln' | 'test';
+type TabId = 'allgemein' | 'param' | 'formeln' | 'teile' | 'test';
 const TAB_KEY = 'konfigurator.templateTab';
 
 const KINDS: { id: ParamSpec['kind']; label: string }[] = [
@@ -110,6 +110,43 @@ function readFormulaRow(row: HTMLElement): FormulaDef {
   return { key: f('key').trim(), expr: f('expr').trim(), ...(unit ? { unit } : {}) };
 }
 
+function partRowHtml(p: PartDef): string {
+  const fx = (k: keyof PartDef, label: string, only = '') =>
+    `<label class="${['x', 'y', 'z', 'when'].includes(k) ? 'wide' : ''}" ${only ? `data-only="${only}"` : ''} ${only && only !== p.shape ? 'hidden' : ''}>${label}<input data-f="${k}" class="mono" value="${esc(p[k])}" autocapitalize="off" spellcheck="false" /></label>`;
+  const zyl = p.shape === 'zylinder';
+  return `<div class="tpl-row sortable" data-part>
+    ${dragHandleHtml('Bauteil verschieben')}
+    <div class="tpl-fields part">
+      <label>Name<input data-f="name" value="${esc(p.name)}" /></label>
+      <label>Form<select data-f="shape"><option value="quader" ${zyl ? '' : 'selected'}>Quader</option><option value="zylinder" ${zyl ? 'selected' : ''}>Zylinder</option></select></label>
+      <label>Farbe<input data-f="color" type="color" value="${esc(p.color || '#9aa7b4')}" /></label>
+      ${fx('sx', 'Breite X', 'quader')}${fx('sy', 'Länge Y', 'quader')}${fx('sz', 'Höhe Z', 'quader')}
+      ${fx('d', 'Durchmesser', 'zylinder')}${fx('l', 'Länge', 'zylinder')}
+      <label data-only="zylinder" ${zyl ? '' : 'hidden'}>Achse<select data-f="axis">${(['x', 'y', 'z'] as const).map((a) => `<option value="${a}" ${p.axis === a ? 'selected' : ''}>${a.toUpperCase()}${a === 'x' ? ' (quer)' : a === 'y' ? ' (längs)' : ' (hoch)'}</option>`).join('')}</select></label>
+      ${fx('x', 'Mitte X')}${fx('y', 'Mitte Y')}${fx('z', 'Mitte Z')}
+      ${fx('count', 'Anzahl')}${fx('dx', 'Abstand X')}${fx('dy', 'Abstand Y')}
+      ${fx('dz', 'Abstand Z')}${fx('rot', 'Drehung um Z (°)')}${fx('when', 'nur wenn')}
+      <p class="tpl-result small" data-result></p>
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Bauteil entfernen">✕</button>
+  </div>`;
+}
+
+function readPartRow(row: HTMLElement): PartDef {
+  const out = newPart();
+  for (const k of Object.keys(out) as (keyof PartDef)[]) {
+    const el = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`);
+    if (el) (out as unknown as Record<string, string>)[k] = el.value.trim();
+  }
+  return out;
+}
+
+const PART_HELP = `<details class="small"><summary>Hilfe zu Bauteilen</summary>
+  <p>Jedes Feld ist eine Formel (mm). Achsen wie beim Asset: X quer, Y Förderrichtung, Z oben; 0/0/0 ist der Nullpunkt. „Mitte“ ist die Mitte des Bauteils.</p>
+  <p><strong>Anzahl</strong> wiederholt das Bauteil, jedes weitere Stück um „Abstand“ versetzt. In allen Feldern gibt es zusätzlich <span class="mono">nr</span> = 1, 2, 3 … (das wievielte Stück). Beispiel (nur zur Info): Y = <span class="mono">-(rollen - nr) * teilung</span>.</p>
+  <p><strong>nur wenn</strong>: Bauteil nur zeigen, wenn die Bedingung stimmt, z. B. <span class="mono">tisch</span> oder <span class="mono">antrieb = "kette"</span>. Ein Maß von 0 lässt das Stück weg.</p>
+</details>`;
+
 const HELP = `<details class="small"><summary>Hilfe zu Formeln</summary>
   <p>Schreibweise wie im deutschen Excel, ohne Gleichheitszeichen am Anfang. Argumente mit Semikolon trennen, Text in Anführungszeichen. Groß-/Kleinschreibung ist egal. Beispiele (nur zur Info):</p>
   <ul class="mono">
@@ -129,6 +166,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     { id: 'allgemein', label: 'Allgemein' },
     { id: 'param', label: 'Parameter' },
     { id: 'formeln', label: 'Formeln & Preis' },
+    { id: 'teile', label: 'Bauteile' },
     { id: 'test', label: 'Ausprobieren' },
   ];
   let tab: TabId = 'param';
@@ -179,6 +217,13 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
               <p class="tpl-result small" data-price-result></p>
             </fieldset>
           </div>
+          <div class="ap-panel" data-panel="teile">
+            <fieldset><legend>Bauteile (3D-Modell)</legend>
+              ${PART_HELP}
+              <div class="tpl-list" data-parts>${(v.parts ?? []).map(partRowHtml).join('')}</div>
+              <button type="button" class="btn" data-add-part>+ Bauteil</button>
+            </fieldset>
+          </div>
           <div class="ap-panel" data-panel="test">
             <fieldset><legend>Ausprobieren</legend>
               <p class="muted small">Werte zum Testen ändern. Sie werden nicht gespeichert. Ergebnisse stehen links.</p>
@@ -194,6 +239,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const msg = form.querySelector<HTMLElement>('.msg')!;
   const paramsEl = form.querySelector<HTMLElement>('[data-params]')!;
   const formulasEl = form.querySelector<HTMLElement>('[data-formulas]')!;
+  const partsEl = form.querySelector<HTMLElement>('[data-parts]')!;
   const testEl = form.querySelector<HTMLElement>('[data-test]')!;
   const resultsEl = form.querySelector<HTMLElement>('[data-results]')!;
   const dirtyBadge = form.querySelector<HTMLElement>('[data-dirty]')!;
@@ -217,6 +263,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       params: [...paramsEl.querySelectorAll<HTMLElement>('[data-param]')].map(readParamRow),
       formulas: [...formulasEl.querySelectorAll<HTMLElement>('[data-formula]')].map(readFormulaRow),
       priceExpr: String(d.get('priceExpr') ?? '').trim(),
+      parts: [...partsEl.querySelectorAll<HTMLElement>('[data-part]')].map(readPartRow),
     };
   };
 
@@ -278,11 +325,24 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       }),
       `<span>Preis (zusätzlich zum Grundpreis)</span><strong class="${r.priceError ? 'err' : ''}">${r.priceError ? 'Fehler' : formatEuro(r.price ?? 0)}</strong>`,
     ].join('');
+    const parts = evaluateParts(cur, test, r);
+    partsEl.querySelectorAll<HTMLElement>('[data-part]').forEach((row, i) => {
+      const out = row.querySelector<HTMLElement>('[data-result]')!;
+      const err = parts.errors[i];
+      const n = parts.instances.filter((x) => x.part === i).length;
+      out.className = `tpl-result small ${err ? 'err' : ''}`;
+      out.textContent = err ? `Fehler: ${err}` : n === 1 ? '1 Stück' : `${n} Stück`;
+    });
     await ready;
     if (!viewer) return;
-    const dim = (k: string) => { const x = r.vars[k]; return typeof x === 'number' && x > 0 ? x : 0; };
-    const d = { laenge: dim('laenge'), breite: dim('breite'), hoehe: dim('hoehe') };
-    viewer.showBox(d.laenge && d.breite && d.hoehe ? d : { laenge: 1000, breite: 1000, hoehe: 1000 }, shown);
+    if (parts.instances.length) {
+      const { buildParts } = await import('@/render3d/parametric');
+      viewer.showObject(buildParts(parts.instances), shown);
+    } else {
+      const dim = (k: string) => { const x = r.vars[k]; return typeof x === 'number' && x > 0 ? x : 0; };
+      const d = { laenge: dim('laenge'), breite: dim('breite'), hoehe: dim('hoehe') };
+      viewer.showBox(d.laenge && d.breite && d.hoehe ? d : { laenge: 1000, breite: 1000, hoehe: 1000 }, shown);
+    }
     shown = true;
   };
   let timer = 0;
@@ -309,6 +369,11 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       if (t.dataset.f === 'kind') { p.default = p.kind === 'bool' ? false : p.kind === 'choice' ? '' : 0; if (p.kind === 'choice' && !p.choices) p.choices = []; }
       row.outerHTML = paramRowHtml(p);
     }
+    const prow = t.closest<HTMLElement>('[data-part]');
+    if (prow && t.dataset.f === 'shape') {
+      const shape = (t as HTMLSelectElement).value;
+      prow.querySelectorAll<HTMLElement>('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== shape; });
+    }
     setDirty(true);
     schedule();
   });
@@ -321,7 +386,12 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   };
   form.querySelector('[data-add-param]')!.addEventListener('click', () => addRow(paramsEl, paramRowHtml({ key: '', label: '', kind: 'mm', default: 0 })));
   form.querySelector('[data-add-formula]')!.addEventListener('click', () => addRow(formulasEl, formulaRowHtml({ key: '', expr: '' })));
-  for (const list of [paramsEl, formulasEl]) {
+  form.querySelector('[data-add-part]')!.addEventListener('click', () => {
+    partsEl.insertAdjacentHTML('beforeend', partRowHtml(newPart(`Bauteil ${partsEl.children.length + 1}`)));
+    setDirty(true);
+    schedule();
+  });
+  for (const list of [paramsEl, formulasEl, partsEl]) {
     list.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-remove]');
       if (!b) return;

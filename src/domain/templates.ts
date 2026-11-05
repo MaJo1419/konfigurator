@@ -3,7 +3,8 @@
  * Werden im Admin-Reiter „Vorlagen“ gepflegt und in der Datenbank gespeichert.
  */
 import { evalFormula, FormulaError, FUNCTION_NAMES, parseFormula, type FValue } from './formula';
-import { cleanValue, type ParamSpec, type ParamValues } from './parametric';
+import { cleanValue, registerTemplates, type ParamSpec, type ParamTemplate, type ParamValues } from './parametric';
+import { formatValue } from './formula';
 
 export interface FormulaDef {
   /** Name, unter dem andere Formeln das Ergebnis verwenden (klein, ohne Leerzeichen) */
@@ -12,12 +13,43 @@ export interface FormulaDef {
   unit?: string;
 }
 
+/**
+ * Bauteil einer Vorlage. Alle Maße und Lagen sind Formeln (mm, Achsen wie beim Asset:
+ * X quer, Y Förderrichtung, Z oben, Ursprung = Nullpunkt). Lage = Mitte des Bauteils.
+ * In den Formeln steht zusätzlich `nr` zur Verfügung: 1, 2, 3 … bei Wiederholung.
+ */
+export interface PartDef {
+  name: string;
+  shape: 'quader' | 'zylinder';
+  /** Quader: Breite (X), Länge (Y), Höhe (Z) */
+  sx: string; sy: string; sz: string;
+  /** Zylinder: Durchmesser, Länge und Achsrichtung */
+  d: string; l: string; axis: 'x' | 'y' | 'z';
+  /** Lage der Mitte */
+  x: string; y: string; z: string;
+  /** Drehung um die Hochachse in Grad */
+  rot: string;
+  /** Wiederholung: Anzahl und Abstand je Stück */
+  count: string;
+  dx: string; dy: string; dz: string;
+  /** nur wenn (leer = immer) */
+  when: string;
+  color: string;
+}
+
+export const newPart = (name = ''): PartDef => ({
+  name, shape: 'quader', sx: '100', sy: '100', sz: '100', d: '100', l: '500', axis: 'x',
+  x: '0', y: '0', z: '50', rot: '', count: '1', dx: '', dy: '', dz: '', when: '', color: '#9aa7b4',
+});
+
 export interface Vorlage {
   id: string;
   name: string;
   description: string;
   params: ParamSpec[];
   formulas: FormulaDef[];
+  /** Bauteile für das 3D-Modell (fehlt bei älteren Vorlagen) */
+  parts?: PartDef[];
   /** Preis zusätzlich zum Grundpreis des Assets, z. B. rollen * 450 */
   priceExpr: string;
   createdAt: number;
@@ -89,8 +121,106 @@ export function evaluateVorlage(v: Pick<Vorlage, 'params' | 'formulas' | 'priceE
   return { vars, errors, price, priceError };
 }
 
+/** Ein berechnetes Bauteil (ein Stück) */
+export interface PartInstance {
+  part: number;
+  name: string;
+  shape: 'quader' | 'zylinder';
+  /** Quader: [x, y, z]; Zylinder: [Durchmesser, Länge, 0] */
+  size: [number, number, number];
+  axis: 'x' | 'y' | 'z';
+  pos: [number, number, number];
+  rot: number;
+  color: string;
+}
+
+export const MAX_PART_COUNT = 500;
+const MAX_INSTANCES = 5000;
+
+/** Bauteile berechnen. Fehler je Bauteil (Index) in `errors`. */
+export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'parts'>, overrides?: ParamValues, base?: VorlageResult):
+  { instances: PartInstance[]; errors: Record<number, string> } {
+  const r = base ?? evaluateVorlage(v, overrides);
+  const instances: PartInstance[] = [];
+  const errors: Record<number, string> = {};
+  (v.parts ?? []).forEach((p, pi) => {
+    try {
+      const look = (nr: number) => (name: string): FValue => {
+        if (name === 'nr') return nr;
+        if (name in r.vars) return r.vars[name];
+        throw new FormulaError(r.errors[name] !== undefined || v.formulas.some((f) => f.key.toLowerCase() === name) ? `Formel „${name}“ hat einen Fehler` : `„${name}“ gibt es nicht`);
+      };
+      const n = (expr: string, nr: number, fallback: number, what: string): number => {
+        if (!expr.trim()) return fallback;
+        const val = evalFormula(parseFormula(expr), look(nr));
+        if (typeof val !== 'number') {
+          if (typeof val === 'boolean') return val ? 1 : 0;
+          throw new FormulaError(`${what}: Ergebnis ist keine Zahl`);
+        }
+        return val;
+      };
+      if (p.when.trim()) {
+        const w = evalFormula(parseFormula(p.when), look(1));
+        if (!(w === true || (typeof w === 'number' && w !== 0))) return;
+      }
+      const count = Math.round(n(p.count, 1, 1, 'Anzahl'));
+      if (count <= 0) return;
+      if (count > MAX_PART_COUNT) throw new FormulaError(`Anzahl ${count} ist zu groß (höchstens ${MAX_PART_COUNT})`);
+      for (let nr = 1; nr <= count && instances.length < MAX_INSTANCES; nr++) {
+        const k = nr - 1;
+        const size: [number, number, number] = p.shape === 'zylinder'
+          ? [n(p.d, nr, 0, 'Durchmesser'), n(p.l, nr, 0, 'Länge'), 0]
+          : [n(p.sx, nr, 0, 'Breite'), n(p.sy, nr, 0, 'Länge'), n(p.sz, nr, 0, 'Höhe')];
+        if (size.slice(0, p.shape === 'zylinder' ? 2 : 3).some((s) => s <= 0)) continue; // Maß 0 = Bauteil weglassen
+        instances.push({
+          part: pi, name: p.name, shape: p.shape, size, axis: p.axis,
+          pos: [n(p.x, nr, 0, 'X') + k * n(p.dx, nr, 0, 'Abstand X'), n(p.y, nr, 0, 'Y') + k * n(p.dy, nr, 0, 'Abstand Y'), n(p.z, nr, 0, 'Z') + k * n(p.dz, nr, 0, 'Abstand Z')],
+          rot: n(p.rot, nr, 0, 'Drehung'), color: p.color || '#9aa7b4',
+        });
+      }
+    } catch (e) { errors[pi] = errText(e); }
+  });
+  return { instances, errors };
+}
+
+/** Vorlage aus dem Baukasten so aufbereiten, dass Assets sie wie eine fest programmierte nutzen können */
+export function vorlageToTemplate(v: Vorlage): ParamTemplate {
+  const label = (p: ParamSpec, val: ParamValues[string]) => {
+    if (p.kind === 'bool') return val === true ? p.label : '';
+    if (p.kind === 'choice') return `${p.label} ${p.choices?.find((c) => c.value === val)?.label ?? val}`;
+    return `${p.label} ${Number(val).toLocaleString('de-DE')}${p.kind === 'mm' ? ' mm' : ''}`;
+  };
+  return {
+    id: v.id,
+    name: v.name,
+    fromDb: true,
+    params: v.params,
+    prices: [],
+    quantities: () => ({}),
+    price: (vals) => evaluateVorlage(v, vals).price ?? 0,
+    summary: (vals) => v.params.map((p) => label(p, vals[p.key])).filter(Boolean).join(' · '),
+    derived: (vals) => {
+      const r = evaluateVorlage(v, vals);
+      return v.formulas.map((f) => ({
+        label: f.key,
+        value: r.errors[f.key] ? 'Fehler' : `${formatValue(r.vars[f.key.toLowerCase()])}${f.unit ? ` ${f.unit}` : ''}`,
+      }));
+    },
+    originText: 'Nullpunkt der Vorlage: X = 0, Y = 0, Z = 0 in den Formeln der Bauteile.',
+  };
+}
+
+/** Geladene Vorlagen aus dem Baukasten (für die 3D-Berechnung von Assets) */
+let vorlagen = new Map<string, Vorlage>();
+export const getVorlage = (id: string) => vorlagen.get(id);
+/** Beim Laden des Katalogs aufrufen: macht die Vorlagen für Assets nutzbar */
+export function registerVorlagen(list: Vorlage[]): void {
+  vorlagen = new Map(list.map((v) => [v.id, v]));
+  registerTemplates(list.map(vorlageToTemplate));
+}
+
 /** Prüft Namen und Formeln. Liefert verständliche Fehler (leer = alles in Ordnung). */
-export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr'>): string[] {
+export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts'>): string[] {
   const out: string[] = [];
   if (!v.name.trim()) out.push('Bitte einen Namen für die Vorlage eingeben.');
   const seen = new Set<string>();
@@ -116,16 +246,24 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
     try { parseFormula(f.expr); } catch (e) { out.push(`Formel „${f.key}“: ${errText(e)}`); }
   }
   if (v.priceExpr.trim()) { try { parseFormula(v.priceExpr); } catch (e) { out.push(`Preisformel: ${errText(e)}`); } }
+  (v.parts ?? []).forEach((p, i) => {
+    const name = p.name || `Bauteil ${i + 1}`;
+    for (const [k, expr] of Object.entries(p)) {
+      if (['name', 'shape', 'axis', 'color'].includes(k) || !String(expr).trim()) continue;
+      try { parseFormula(String(expr)); } catch (e) { out.push(`${name}: ${errText(e)}`); break; }
+    }
+  });
   if (!out.length) {
     const r = evaluateVorlage(v);
     for (const [k, msg] of Object.entries(r.errors)) out.push(`Formel „${k}“: ${msg}`);
     if (r.priceError) out.push(`Preisformel: ${r.priceError}`);
+    for (const [i, msg] of Object.entries(evaluateParts(v, undefined, r).errors)) out.push(`${v.parts![Number(i)].name || `Bauteil ${Number(i) + 1}`}: ${msg}`);
   }
   return out;
 }
 
 /** Beispiel zum Lernen: Rollentransporteur mit Parametern und Formeln (ohne Bauteile) */
-export function exampleVorlage(): Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'description'> {
+export function exampleVorlage(): Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'description' | 'parts'> {
   return {
     description: 'Beispiel: Länge, Antriebe und Preis eines Rollentransporteurs',
     params: [
@@ -134,6 +272,7 @@ export function exampleVorlage(): Pick<Vorlage, 'params' | 'formulas' | 'priceEx
       { key: 'anfang', label: 'Überstand Anfang', kind: 'mm', default: 150, min: 0, max: 3000 },
       { key: 'ende', label: 'Überstand Ende', kind: 'mm', default: 150, min: 0, max: 3000 },
       { key: 'rollenlaenge', label: 'Rollenlänge', kind: 'mm', default: 1200, min: 100, max: 6000 },
+      { key: 'durchmesser', label: 'Rollendurchmesser', kind: 'mm', default: 265, min: 50, max: 1000 },
       { key: 'hoehe_ok', label: 'Höhe Oberkante Rolle', kind: 'mm', default: 1000, min: 300, max: 5000 },
       {
         key: 'antrieb', label: 'Antriebsart', kind: 'choice', default: 'kette',
@@ -147,5 +286,24 @@ export function exampleVorlage(): Pick<Vorlage, 'params' | 'formulas' | 'priceEx
       { key: 'antriebe', expr: 'WENN(antrieb = "zahn"; AUFRUNDEN(rollen / 3); 1)' },
     ],
     priceExpr: 'rollen * 450 + antriebe * 1800',
+    parts: [
+      {
+        ...newPart('Rolle'), shape: 'zylinder', d: 'durchmesser', l: 'rollenlaenge', axis: 'x', color: '#a9bfd6',
+        x: '0', y: '-(rollen - nr) * teilung', z: 'hoehe_ok - durchmesser / 2', count: 'rollen',
+      },
+      {
+        ...newPart('Seitenwange'), sx: '12', sy: 'laenge', sz: '220', color: '#cfd3d8',
+        x: 'WENN(nr = 1; -1; 1) * (rollenlaenge / 2 + 21)', y: 'ende - laenge / 2', z: 'hoehe_ok - durchmesser / 2 - 50', count: '2',
+      },
+      {
+        ...newPart('Stütze'), sx: '80', sy: '80', sz: 'hoehe_ok - durchmesser / 2 - 160', color: '#8d949e',
+        x: 'WENN(REST(nr; 2) = 1; -1; 1) * (rollenlaenge / 2 + 21)', y: 'WENN(nr <= 2; ende - 150; ende - laenge + 150)',
+        z: '(hoehe_ok - durchmesser / 2 - 160) / 2', count: '4',
+      },
+      {
+        ...newPart('Getriebemotor'), sx: '150', sy: '250', sz: '250', color: '#4b5563',
+        x: 'rollenlaenge / 2 + 130', y: '0', z: 'hoehe_ok - durchmesser / 2', count: 'antriebe', dy: '-3 * teilung',
+      },
+    ],
   };
 }
