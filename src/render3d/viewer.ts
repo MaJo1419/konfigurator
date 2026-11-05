@@ -14,7 +14,8 @@ import type { Drawing } from './drawing';
  */
 export interface Viewer {
   showBox(d: Dims): void;
-  showObject(obj: THREE.Object3D): void;
+  /** Objekt zeigen; keepView = Kamera bleibt stehen (z. B. bei Änderung eines Parameters) */
+  showObject(obj: THREE.Object3D, keepView?: boolean): void;
   /**
    * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
    * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
@@ -206,13 +207,20 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   };
   loop();
 
-  function setContent(obj: THREE.Object3D) {
+  function setContent(obj: THREE.Object3D, keepView = false) {
     drawing?.dispose();
     drawing = null;
+    if (keepView && content) {
+      // Größe deutlich anders (z. B. viel mehr Rollen): doch neu einpassen
+      const a = new THREE.Box3().setFromObject(content).getSize(new THREE.Vector3());
+      const b = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
+      const ra = Math.max(a.x, a.y, a.z, 1);
+      if (Math.abs(Math.max(b.x, b.y, b.z) - ra) / ra > 0.25) keepView = false;
+    }
     if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
     holder.add(obj);
-    fit();
+    fit(!keepView);
     if (drawingOn) void applyDrawing();
   }
 

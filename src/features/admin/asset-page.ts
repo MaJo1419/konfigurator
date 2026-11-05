@@ -7,8 +7,9 @@ import { renderLayout } from '@/ui/layout';
 import { renderAdminLogin } from './admin-page';
 import { assetFormParts, bindAssetForm, openAssetWindow, readAssetForm, removeAsset } from './assets-tab';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
+import { attachParamSection, paramTabHtml, readParametric } from './param-section';
 
-type TabId = 'allgemein' | 'masse' | 'datei' | 'ngo';
+type TabId = 'allgemein' | 'masse' | 'datei' | 'param' | 'ngo';
 const TAB_KEY = 'konfigurator.assetTab';
 
 /**
@@ -40,15 +41,21 @@ export function renderAssetPage(root: HTMLElement): void | (() => void) {
 
 function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: boolean): () => void {
   const group = isGroup(asset);
+  const param = !group && !!asset.parametric;
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
     { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${parts.comps}${parts.infos}${parts.used}` },
-    { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset)}` },
-    ...(group ? [] : [{ id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() }]),
+    // Parametrisch: Maße, Nullpunkt und Modell ergeben sich aus den Parametern
+    ...(param ? [{ id: 'param' as TabId, label: 'Parameter', html: paramTabHtml(asset) }] : [
+      { id: 'masse' as TabId, label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset)}` },
+      ...(group ? [] : [{ id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() }]),
+    ]),
     { id: 'ngo', label: 'Optionen (NGO)', html: parts.ngo },
   ];
   let tab: TabId = 'allgemein';
   try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'allgemein'; } catch { /* egal */ }
+  if (param && (tab === 'masse' || tab === 'datei')) tab = 'param';
+  if (!param && tab === 'param') tab = 'masse';
   if (!tabs.some((t) => t.id === tab)) tab = 'allgemein';
 
   main.innerHTML = `
@@ -93,7 +100,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   showTab(tab);
 
   bindAssetForm(form, form, c, asset, parts);
-  const model = group ? null : attachModelSection(form, asset);
+  const model = group || param ? null : attachModelSection(form, asset);
+  const paramView = param ? attachParamSection(form, asset) : null;
 
   // Ungespeicherte Änderungen
   let dirty = false;
@@ -120,7 +128,11 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     try {
       const data = readAssetForm(c, asset, group, form);
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
-      await saveAsset({ ...base, ...data });
+      if (param) {
+        const parametric = readParametric(form, asset.parametric!);
+        // Außenmaße mit den Standardwerten (für Listen und spätere Platzierung)
+        await saveAsset({ ...base, ...data, parametric, dims: paramView?.dims() ?? base.dims, origin: undefined });
+      } else await saveAsset({ ...base, ...data });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
@@ -172,5 +184,6 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('beforeunload', onUnload);
     model?.dispose();
+    paramView?.dispose();
   };
 }

@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { defaultParametric, paramPrice, paramValues, rtDriveRolls, rtLength } from './parametric';
+import { basePrice, type Asset } from './catalog';
+
+describe('Rollentransporteur', () => {
+  it('Länge = (n−1) × Teilung + Anfang + Ende', () => {
+    expect(rtLength({ rollen: 6, teilung: 800, anfang: 150, ende: 150 })).toBe(4300);
+  });
+  it('Antriebe: Kette 1, Zahnriemen 1 je 3 Rollen ab letzter Rolle', () => {
+    expect(rtDriveRolls(13, 'kette')).toEqual([12]);
+    expect(rtDriveRolls(7, 'zahn')).toEqual([6, 3, 0]);
+    expect(rtDriveRolls(6, 'zahn')).toEqual([5, 2]);
+  });
+  it('Konfigurator-Werte nur freigegeben und im Bereich', () => {
+    const def = defaultParametric('rollentransporteur');
+    def.ranges.rollen = { min: 3, max: 8 };
+    def.free = ['rollen'];
+    const v = paramValues(def, { rollen: 20, teilung: 50 });
+    expect(v.rollen).toBe(8);
+    expect(v.teilung).toBe(800);
+  });
+  it('Höhe mindestens Rollen-Ø + 150', () => {
+    const def = defaultParametric('rollentransporteur');
+    def.values.hoehe = 200;
+    expect(paramValues(def).hoehe).toBe(415);
+  });
+  it('Preis = Grundpreis + je Rolle + je Antrieb', () => {
+    const def = defaultParametric('rollentransporteur');
+    def.prices = { rolle: 100, antrieb: 1000 };
+    expect(paramPrice(def, paramValues(def, { rollen: 6, antrieb: 'zahn' }))).toBe(600 + 2000);
+    const a = { id: 'X', price: 5000, parametric: def, components: [] } as unknown as Asset;
+    expect(basePrice(a, new Map())).toBe(5000 + 600 + 1000);
+    expect(basePrice(a, new Map(), new Set(), { rollen: 9, antrieb: 'zahn' })).toBe(5000 + 900 + 3000);
+  });
+});

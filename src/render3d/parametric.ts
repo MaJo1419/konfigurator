@@ -1,0 +1,139 @@
+import * as THREE from 'three';
+import { paramValues, rtDriveRolls, type ParametricDef, type ParamValues } from '@/domain/parametric';
+
+/**
+ * 3D-Modelle parametrischer Assets, live aus den Werten berechnet.
+ * Das Modell liegt schon in Asset-Koordinaten: der Nullpunkt (Einfügepunkt) ist der Ursprung.
+ */
+export function buildParametric(def: ParametricDef, overrides?: ParamValues): THREE.Group {
+  const v = paramValues(def, overrides);
+  switch (def.template) {
+    case 'rollentransporteur': return buildRollentransporteur(v);
+    default: return new THREE.Group();
+  }
+}
+
+const mat = (color: number, metalness = 0.3, roughness = 0.55) => new THREE.MeshStandardMaterial({ color, metalness, roughness });
+
+/**
+ * Rollentransporteur.
+ * Nullpunkt: Z = Unterkante (Boden), X = Mitte Breite, Y = Mitte letzte Rolle.
+ * Die Rollen liegen in Förderrichtung (+Y) davor, also bei negativem Y; die erste Rolle am Anfang.
+ * Höhe = Oberkante Rolle. Links/rechts in Förderrichtung gesehen (links = −X).
+ */
+export function buildRollentransporteur(v: ParamValues): THREE.Group {
+  const n = Number(v.rollen);
+  const t = Number(v.teilung);
+  const d = Number(v.durchmesser);
+  const B = Number(v.breite);
+  const H = Number(v.hoehe);
+  const r = d / 2;
+  const zAx = H - r; // Rollenachse
+  const yRoll = (i: number) => -(n - 1 - i) * t;
+  const y0 = yRoll(0) - Number(v.anfang); // Anfang
+  const y1 = Number(v.ende); // Ende
+  const L = y1 - y0;
+  const driveSide = v.ww === 'rechts' ? -1 : 1; // Antrieb gegenüber dem Werkzeugwechsel
+
+  const m = {
+    rolle: mat(0xa9bfd6, 0.4, 0.4),
+    achse: mat(0x7a808a, 0.6, 0.35),
+    wange: mat(0xcfd3d8),
+    fuss: mat(0x8d949e),
+    schutz: mat(0xe2b33c, 0.1, 0.6),
+    motor: mat(0x4b5563, 0.3, 0.5),
+    einfassung: mat(0xb8bec6),
+  };
+  const g = new THREE.Group();
+  g.name = 'Rollentransporteur';
+  /** Quader mit Mittelpunkt (x, y, z) und Größe (sx quer, sy längs, sz hoch) */
+  const box = (name: string, material: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(sx, 1), Math.max(sy, 1), Math.max(sz, 1)), material);
+    mesh.position.set(x, y, z);
+    mesh.name = name;
+    g.add(mesh);
+    return mesh;
+  };
+  /** Zylinder; Achse X (quer), Y (längs) oder Z (hoch) */
+  const cyl = (name: string, material: THREE.Material, axis: 'x' | 'y' | 'z', x: number, y: number, z: number, radius: number, len: number, seg = 48) => {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, Math.max(len, 1), seg), material);
+    if (axis === 'x') mesh.rotation.z = Math.PI / 2;
+    if (axis === 'z') mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(x, y, z);
+    mesh.name = name;
+    g.add(mesh);
+    return mesh;
+  };
+
+  // Seitenwangen (Blech) links und rechts, über die ganze Länge
+  const gap = 15; // Rollenende bis Wange
+  const tw = 12; // Blechdicke
+  const xw = B / 2 + gap + tw / 2; // Mitte Wange
+  const wTop = zAx + r * 0.3;
+  const wH = Math.max(200, d * 0.8);
+  const wBot = wTop - wH;
+  for (const s of [-1, 1]) box(s < 0 ? 'Wange links' : 'Wange rechts', m.wange, s * xw, (y0 + y1) / 2, wTop - wH / 2, tw, L, wH);
+
+  // Rollen mit Achsen
+  const shaftR = Math.min(30, r * 0.3);
+  for (let i = 0; i < n; i++) {
+    cyl(`Rolle ${i + 1}`, m.rolle, 'x', 0, yRoll(i), zAx, r, B);
+    cyl(`Achse ${i + 1}`, m.achse, 'x', 0, yRoll(i), zAx, shaftR, 2 * (xw + tw / 2 + 20), 24);
+  }
+
+  // Füße: Stützen unter den Wangen, Fußplatten, Querstrebe; Abstand höchstens 2.400 mm
+  const post = 80;
+  const inset = Math.min(150, L / 4);
+  const fy0 = y0 + inset;
+  const fy1 = y1 - inset;
+  const fields = Math.max(1, Math.ceil((fy1 - fy0) / 2400));
+  const postH = Math.max(wBot, 1);
+  for (let k = 0; k <= fields; k++) {
+    const fy = fy0 + ((fy1 - fy0) * k) / fields;
+    for (const s of [-1, 1]) {
+      box('Stütze', m.fuss, s * xw, fy, postH / 2, post, post, postH);
+      box('Fußplatte', m.fuss, s * xw, fy, 6, 160, 160, 12);
+    }
+    if (postH > 300) box('Querstrebe', m.fuss, 0, fy, Math.min(250, postH / 2), 2 * xw, 60, 60);
+  }
+
+  // Antrieb: Schutz (Kette über alle Rollen, Zahnriemen je Gruppe von 3 Rollen) und Getriebemotor
+  const xs = driveSide * (xw + tw / 2); // Außenseite der Wange auf der Antriebsseite
+  const guardW = 70;
+  const guardH = Math.max(120, d * 0.75);
+  const reach = Math.max(60, r * 0.6);
+  const guard = (from: number, to: number) => {
+    const a = yRoll(from) - reach;
+    const b = yRoll(to) + reach;
+    box(v.antrieb === 'zahn' ? 'Riemenschutz' : 'Kettenschutz', m.schutz, xs + driveSide * guardW / 2, (a + b) / 2, zAx, guardW, b - a, guardH);
+  };
+  const drives = rtDriveRolls(n, String(v.antrieb));
+  if (v.antrieb === 'zahn') drives.forEach((k) => guard(Math.max(0, k - 2), k));
+  else guard(0, n - 1);
+  const gbW = 150;
+  const gbH = Math.max(180, Math.min(320, d));
+  const motorR = 90;
+  const motorL = 320;
+  for (const k of drives) {
+    const y = yRoll(k);
+    const xg = xs + driveSide * (guardW + gbW / 2);
+    box('Getriebe', m.motor, xg, y, zAx, gbW, gbH, gbH);
+    // Motor hängt unter dem Getriebe (macht den Transporteur nicht länger)
+    const ml = Math.max(80, Math.min(motorL, zAx - gbH / 2 - 60));
+    const mz = zAx - gbH / 2 - ml / 2;
+    cyl('Motor', m.motor, 'z', xg, y, mz, motorR, ml, 32);
+    box('Klemmkasten', m.motor, xg + driveSide * (motorR + 30), y, mz, 60, 110, Math.min(100, ml));
+  }
+
+  // Einfassung: stehendes Blech zwischen Rollenende und Wange, ab Anfang
+  const einf = (side: -1 | 1, on: ParamValues[string], len: ParamValues[string]) => {
+    if (on !== true) return;
+    const l = Math.min(Number(len) > 0 ? Number(len) : L, L);
+    const top = H + 120;
+    box(side < 0 ? 'Einfassung links' : 'Einfassung rechts', m.einfassung, side * (B / 2 + gap / 2), y0 + l / 2, (wTop + top) / 2, 10, l, top - wTop);
+  };
+  einf(-1, v.einfL, v.einfLLaenge);
+  einf(1, v.einfR, v.einfRLaenge);
+
+  return g;
+}
