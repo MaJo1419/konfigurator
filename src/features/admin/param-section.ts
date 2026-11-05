@@ -121,7 +121,10 @@ export function attachParamSection(form: HTMLFormElement, asset: Asset): { dims:
   let disposed = false;
   let built = false;
 
-  const ready = Promise.all([import('@/render3d/viewer'), import('@/render3d/parametric'), import('three')]).then(([vm, pm, three]) => {
+  const ready = Promise.all([
+    import('@/render3d/viewer'), import('@/render3d/parametric'), import('three'), import('@/render3d/glb-parts'), import('@/data/model-storage'), import('@/domain/templates'),
+  ]).then(async ([vm, pm, three, gp, ms, tm]) => {
+    await gp.loadGlbParts(tm.vorlageFileIds(asset.parametric!.template), ms.fileUrl);
     if (disposed) return null;
     viewerEl.innerHTML = '';
     viewer = vm.createViewer(viewerEl, { measure: {} });

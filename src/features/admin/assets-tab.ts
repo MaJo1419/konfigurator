@@ -453,12 +453,12 @@ const mbStr = (b: number) => (b < 1e6
 /** Anzeige: belegter Speicher der 3D-Modelle, nicht mehr verwendete Dateien aufräumen */
 async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
   try {
-    const u = await modelStorageUsage(c.assets);
+    const u = await modelStorageUsage(c.assets, c.templates.flatMap((t) => (t.files ?? []).map((f) => f.fileId)));
     const pct = (u.used / FREE_BYTES) * 100;
     el.innerHTML = `3D-Modelle belegen <strong>${mbStr(u.used)}</strong> von 1 GB kostenlosem Speicher (${pct.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %).
       ${u.unused.length ? ` <button type="button" class="btn small" data-cleanup>Nicht verwendete Dateien löschen (${mbStr(u.unusedBytes)})</button>` : ''}`;
     el.querySelector<HTMLButtonElement>('[data-cleanup]')?.addEventListener('click', async (e) => {
-      if (!confirm(`${u.unused.length} Dateien gehören zu keinem Asset mehr (z. B. von gelöschten Assets). Endgültig löschen?`)) return;
+      if (!confirm(`${u.unused.length} Dateien gehören zu keinem Asset und keiner Vorlage mehr (z. B. von gelöschten Assets). Endgültig löschen?`)) return;
       (e.currentTarget as HTMLButtonElement).disabled = true;
       for (const id of u.unused) await deleteFile(id);
       void drawStorage(el, c);

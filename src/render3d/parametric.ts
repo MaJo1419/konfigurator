@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { paramValues, rtDriveRolls, type ParametricDef, type ParamValues } from '@/domain/parametric';
 import { evaluateParts, getVorlage, type PartInstance } from '@/domain/templates';
+import { glbObject } from './glb-parts';
 
 /**
  * 3D-Modelle parametrischer Assets, live aus den Werten berechnet.
@@ -24,6 +25,14 @@ export function buildParts(instances: PartInstance[]): THREE.Group {
     return m;
   };
   for (const it of instances) {
+    if (it.shape === 'glb') {
+      const o = glbObject(it.file!, it.stretch);
+      o.position.set(...it.pos);
+      o.rotation.z = (it.rot * Math.PI) / 180;
+      o.name = it.name;
+      g.add(o);
+      continue;
+    }
     let mesh: THREE.Mesh;
     if (it.shape === 'zylinder') {
       // d = Durchmesser am Anfang der Achse (−X, −Y, −Z), size[2] = am Ende (+); verschieden = Kegel

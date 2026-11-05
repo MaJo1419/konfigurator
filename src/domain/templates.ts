@@ -22,13 +22,23 @@ export interface FormulaDef {
  */
 export interface PartDef {
   name: string;
-  /** keil = Dreieck in der Draufsicht (rechter Winkel bei +X/+Y), so hoch wie sz */
-  shape: 'quader' | 'zylinder' | 'keil';
+  /**
+   * keil = Dreieck in der Draufsicht (rechter Winkel bei +X/+Y), so hoch wie sz;
+   * glb = hochgeladene 3D-Datei der Vorlage (Lage = Nullpunkt der Datei)
+   */
+  shape: PartShape;
   /** Quader und Keil: Breite (X), Länge (Y), Höhe (Z) */
   sx: string; sy: string; sz: string;
   /** Zylinder: Durchmesser, Länge und Achsrichtung; d2 = Durchmesser am anderen Ende (leer = gleich, sonst Kegel) */
   d: string; l: string; axis: 'x' | 'y' | 'z';
   d2?: string;
+  /** GLB: Schlüssel der Datei (Vorlage.files) */
+  file?: string;
+  /** GLB: Dehnzone – Achse, Bereich in der Datei (mm ab ihrem Nullpunkt) und gewünschte Gesamtlänge (Formeln) */
+  stretchAxis?: 'x' | 'y' | 'z';
+  stretchFrom?: string;
+  stretchTo?: string;
+  stretchLen?: string;
   /** Lage der Mitte */
   x: string; y: string; z: string;
   /** Drehung um die Hochachse in Grad */
@@ -39,6 +49,20 @@ export interface PartDef {
   /** nur wenn (leer = immer) */
   when: string;
   color: string;
+}
+
+export type PartShape = 'quader' | 'zylinder' | 'keil' | 'glb';
+
+/** Kleine 3D-Datei (GLB) einer Vorlage, gespeichert wie die Modelle der Assets */
+export interface TemplateFile {
+  /** Name, unter dem Bauteile die Datei wählen */
+  key: string;
+  /** ursprünglicher Dateiname */
+  name: string;
+  /** ID in der Dateiablage (modelFiles) */
+  fileId: string;
+  /** Größe in Byte (unkomprimiert) */
+  size: number;
 }
 
 export const newPart = (name = ''): PartDef => ({
@@ -54,6 +78,8 @@ export interface Vorlage {
   formulas: FormulaDef[];
   /** Bauteile für das 3D-Modell (fehlt bei älteren Vorlagen) */
   parts?: PartDef[];
+  /** hochgeladene GLB-Dateien für Bauteile */
+  files?: TemplateFile[];
   /** Preis zusätzlich zum Grundpreis des Assets, z. B. rollen * 450 */
   priceExpr: string;
   /** Preise, die je Asset eingetragen werden; in Formeln als preis_<name> */
@@ -141,20 +167,27 @@ export function evaluateVorlage(
 export interface PartInstance {
   part: number;
   name: string;
-  shape: 'quader' | 'zylinder' | 'keil';
-  /** Quader/Keil: [x, y, z]; Zylinder: [Durchmesser, Länge, Durchmesser am anderen Ende] */
+  shape: PartShape;
+  /** Quader/Keil: [x, y, z]; Zylinder: [Durchmesser, Länge, Durchmesser am anderen Ende]; GLB: [0, 0, 0] */
   size: [number, number, number];
   axis: 'x' | 'y' | 'z';
   pos: [number, number, number];
   rot: number;
   color: string;
+  /** GLB: ID in der Dateiablage */
+  file?: string;
+  /** GLB: Dehnzone */
+  stretch?: GlbStretch;
 }
+
+/** Dehnzone einer GLB-Datei: Bereich [from, to] entlang der Achse wird so gedehnt, dass die Datei len lang ist */
+export interface GlbStretch { axis: 'x' | 'y' | 'z'; from: number; to: number; len: number }
 
 export const MAX_PART_COUNT = 500;
 const MAX_INSTANCES = 5000;
 
 /** Bauteile berechnen. Fehler je Bauteil (Index) in `errors`. */
-export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices'>, overrides?: ParamValues, base?: VorlageResult):
+export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'files'>, overrides?: ParamValues, base?: VorlageResult):
   { instances: PartInstance[]; errors: Record<number, string> } {
   const r = base ?? evaluateVorlage(v, overrides);
   const instances: PartInstance[] = [];
@@ -182,16 +215,28 @@ export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExp
       const count = Math.round(n(p.count, 1, 1, 'Anzahl'));
       if (count <= 0) return;
       if (count > MAX_PART_COUNT) throw new FormulaError(`Anzahl ${count} ist zu groß (höchstens ${MAX_PART_COUNT})`);
+      const file = p.shape === 'glb' ? v.files?.find((f) => f.key === p.file) : undefined;
+      if (p.shape === 'glb' && !file) throw new FormulaError(p.file ? `Datei „${p.file}“ gibt es nicht mehr` : 'Bitte eine 3D-Datei wählen');
       for (let nr = 1; nr <= count && instances.length < MAX_INSTANCES; nr++) {
         const k = nr - 1;
+        const pos: [number, number, number] = [n(p.x, nr, 0, 'X') + k * n(p.dx, nr, 0, 'Abstand X'), n(p.y, nr, 0, 'Y') + k * n(p.dy, nr, 0, 'Abstand Y'), n(p.z, nr, 0, 'Z') + k * n(p.dz, nr, 0, 'Abstand Z')];
+        if (file) {
+          let stretch: GlbStretch | undefined;
+          if (p.stretchAxis) {
+            stretch = { axis: p.stretchAxis, from: n(p.stretchFrom ?? '', nr, 0, 'Dehnzone von'), to: n(p.stretchTo ?? '', nr, 0, 'Dehnzone bis'), len: n(p.stretchLen ?? '', nr, 0, 'Länge gesamt') };
+            if (stretch.to <= stretch.from) throw new FormulaError('Dehnzone: „bis“ muss größer als „von“ sein');
+            if (stretch.len <= 0) continue; // Länge 0 = Stück weglassen
+          }
+          instances.push({ part: pi, name: p.name, shape: 'glb', size: [0, 0, 0], axis: p.axis, pos, rot: n(p.rot, nr, 0, 'Drehung'), color: p.color || '#9aa7b4', file: file.fileId, ...(stretch ? { stretch } : {}) });
+          continue;
+        }
         const size: [number, number, number] = p.shape === 'zylinder'
           ? [n(p.d, nr, 0, 'Durchmesser'), n(p.l, nr, 0, 'Länge'), 0]
           : [n(p.sx, nr, 0, 'Breite'), n(p.sy, nr, 0, 'Länge'), n(p.sz, nr, 0, 'Höhe')];
         if (size.slice(0, p.shape === 'zylinder' ? 2 : 3).some((s) => s <= 0)) continue; // Maß 0 = Bauteil weglassen
         if (p.shape === 'zylinder') size[2] = Math.max(0, n(p.d2 ?? '', nr, size[0], 'Durchmesser 2'));
         instances.push({
-          part: pi, name: p.name, shape: p.shape, size, axis: p.axis,
-          pos: [n(p.x, nr, 0, 'X') + k * n(p.dx, nr, 0, 'Abstand X'), n(p.y, nr, 0, 'Y') + k * n(p.dy, nr, 0, 'Abstand Y'), n(p.z, nr, 0, 'Z') + k * n(p.dz, nr, 0, 'Abstand Z')],
+          part: pi, name: p.name, shape: p.shape, size, axis: p.axis, pos,
           rot: n(p.rot, nr, 0, 'Drehung'), color: p.color || '#9aa7b4',
         });
       }
@@ -242,6 +287,8 @@ export function vorlageToTemplate(v: Vorlage): ParamTemplate {
 /** Geladene Vorlagen aus dem Baukasten (für die 3D-Berechnung von Assets) */
 let vorlagen = new Map<string, Vorlage>();
 export const getVorlage = (id: string) => vorlagen.get(id);
+/** IDs der GLB-Dateien, die eine Vorlage braucht (zum Vorladen vor dem 3D-Aufbau) */
+export const vorlageFileIds = (id: string): string[] => (vorlagen.get(id)?.files ?? []).map((f) => f.fileId);
 /** Beim Laden des Katalogs aufrufen: macht die Vorlagen für Assets nutzbar */
 export function registerVorlagen(list: Vorlage[]): void {
   vorlagen = new Map(list.map((v) => [v.id, v]));
@@ -285,7 +332,7 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
   (v.parts ?? []).forEach((p, i) => {
     const name = p.name || `Bauteil ${i + 1}`;
     for (const [k, expr] of Object.entries(p)) {
-      if (['name', 'shape', 'axis', 'color'].includes(k) || !String(expr).trim()) continue;
+      if (['name', 'shape', 'axis', 'color', 'file', 'stretchAxis'].includes(k) || !String(expr).trim()) continue;
       try { parseFormula(String(expr)); } catch (e) { out.push(`${name}: ${errText(e)}`); break; }
     }
   });
