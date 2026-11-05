@@ -5,7 +5,7 @@ import {
   GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
-import { attachModelSection, dimsFieldsHtml, modelSectionHtml, readDims } from './model-section';
+import { attachModelSection, dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
 import { esc, num, onAction } from '@/ui/dom';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
@@ -160,6 +160,7 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
         ngoIds,
         ngoChoices,
         dims: readDims(d),
+        origin: readOrigin(d),
         ...(group ? { components } : {}),
       };
       // `latest` enthält ein evtl. im Dialog hochgeladenes Modell

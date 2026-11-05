@@ -54,6 +54,25 @@ export interface Component { assetId: string; qty: number }
 export interface Dims { laenge: number; breite: number; hoehe: number }
 
 /** Benanntes Koordinatensystem aus der STEP-Datei (für spätere Andockpunkte). */
+/**
+ * Nullpunkt (Einfügepunkt) eines Assets.
+ *  - ins:         Koordinatensystem „INS“ aus der STEP-Datei (Lage und Ausrichtung)
+ *  - unten-mitte: Mitte der Unterkante der Außenmaße
+ *  - unten-ecke:  Ecke unten bei kleinstem X und Y
+ *  - cad:         Ursprung aus Solid Edge
+ * Danach Verschiebung (mm, in den Achsen des Assets) und Drehung um die Hochachse.
+ */
+export type OriginPreset = 'ins' | 'unten-mitte' | 'unten-ecke' | 'cad';
+export interface OriginDef { preset: OriginPreset; offset: [number, number, number]; rotZ: 0 | 90 | 180 | 270 }
+export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
+  { id: 'ins', label: 'Koordinatensystem „INS“ aus Solid Edge' },
+  { id: 'unten-mitte', label: 'Unten Mitte' },
+  { id: 'unten-ecke', label: 'Unten Ecke (kleinstes X und Y)' },
+  { id: 'cad', label: 'Ursprung aus Solid Edge' },
+];
+/** Name des Einfügepunkt-Koordinatensystems in Solid Edge */
+export const INS_FRAME = 'INS';
+
 export interface ModelFrame { name: string; origin: [number, number, number]; z: [number, number, number]; x: [number, number, number] }
 
 /**
@@ -98,6 +117,8 @@ export interface Asset {
   ngoChoices?: Record<string, string[]>;
   /** Außenmaße; ohne Modell wird das Asset als Quader in dieser Größe gezeigt */
   dims?: Dims;
+  /** Nullpunkt; fehlt = automatisch (INS, sonst unten Mitte) */
+  origin?: OriginDef;
   /** Aktuelles 3D-Modell */
   model?: ModelRef;
   /** Frühere Modelle (neueste zuerst) */

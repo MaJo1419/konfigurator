@@ -1,5 +1,5 @@
 import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
-import type { Asset, Dims, ModelRef } from '@/domain/catalog';
+import { ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
 
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
@@ -42,11 +42,40 @@ export function modelSectionHtml(a: Asset | null): string {
       </label>
       <button type="button" class="btn" data-take-dims hidden>Maße aus Modell übernehmen</button>
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
+      <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, das Original bleibt gespeichert. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn es komprimiert unter 15 MB bleibt. Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „INS“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
     <p class="small" data-model-status role="status"></p>
     <div data-model-info></div>
+    <fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>
   </fieldset>`;
+}
+
+const hasIns = (a: Asset) => !!a.model?.frames?.some((f) => f.name.trim().toUpperCase() === 'INS');
+/** Nullpunkt, wie er gilt: gespeichert, sonst INS, sonst unten Mitte */
+const originOf = (a: Asset): OriginDef => a.origin ?? { preset: hasIns(a) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
+
+function originFieldsHtml(a: Asset): string {
+  const o = originOf(a);
+  const ins = hasIns(a);
+  const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
+  const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
+  return `<legend>Nullpunkt (Einfügepunkt)</legend>
+    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y</span>, <span style="color:#3e63dd">blau = Z</span>. Änderungen mit „Speichern“ übernehmen.</p>
+    <div class="grid2">
+      <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
+      <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>
+    </div>
+    <p class="muted small">Verschiebung des Nullpunkts:</p>
+    <div class="grid3">${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}</div>`;
+}
+
+/** Nullpunkt aus dem Formular (undefined, wenn das Asset keinen Bereich dafür hat) */
+export function readOrigin(d: FormData): OriginDef | undefined {
+  const preset = d.get('origin-preset');
+  if (preset === null) return undefined;
+  const rot = Number(d.get('origin-rot')) as OriginDef['rotZ'];
+  return { preset: String(preset) as OriginPreset, offset: [num(d.get('origin-x')), num(d.get('origin-y')), num(d.get('origin-z'))], rotZ: [0, 90, 180, 270].includes(rot) ? rot : 0 };
 }
 
 /**
@@ -67,11 +96,23 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
 
   type V = import('@/render3d/viewer').Viewer;
   let viewer: V | null = null;
+  const originBox = box.querySelector<HTMLElement>('[data-origin]')!;
+  const keepStep = box.querySelector<HTMLInputElement>('[data-keep-step]')!;
+  const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
     viewer = m.createViewer(viewerEl);
     return viewer;
   });
+  /** Nullpunkt aus dem Formular in der Ansicht zeigen */
+  async function applyOrigin() {
+    const [v, o] = await Promise.all([viewerReady, originMod]);
+    const def = readOrigin(new FormData(dlg.querySelector('form')!)) ?? originOf(current);
+    const frames = current.model?.frames;
+    v.setOrigin((b) => o.originMatrix(def, b, frames));
+  }
+  originBox.addEventListener('input', () => void applyOrigin());
+  originBox.addEventListener('change', () => void applyOrigin());
   dlg.addEventListener('close', () => viewer?.dispose());
 
   const formDims = (): Dims => {
@@ -92,6 +133,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       }
     } else v.showBox(formDims());
     drawInfo();
+    await applyOrigin();
   }
 
   function drawInfo() {
@@ -105,7 +147,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
         ${m.stepSkippedBytes ? `<br /><span class="muted">STEP-Original (${mb(m.stepSkippedBytes)}) war zu groß zum Speichern. Bitte in Solid Edge aufbewahren.</span>` : ''}</p>
         ${m.frames?.length ? `<details><summary class="small">${m.frames.length} benannte Koordinatensysteme gefunden</summary>
           <ul class="small mono">${m.frames.slice(0, 50).map((f) => `<li>${esc(f.name)}: (${f.origin.join(', ')})</li>`).join('')}</ul></details>`
-          : m.stepPath ? '<p class="muted small">Keine benannten Koordinatensysteme in der STEP-Datei gefunden.</p>' : ''}
+          : /\.(stp|step)\b/i.test(m.fileName) ? '<p class="muted small">Keine benannten Koordinatensysteme in der STEP-Datei gefunden.</p>' : ''}
         <div class="row wrap">${dlButtons(m)}</div>`
         : '<p class="muted small">Noch kein Modell. Angezeigt wird ein Quader mit den Maßen oben.</p>'}
       ${hist.length ? `<details><summary class="small">Frühere Versionen (${hist.length})</summary>
@@ -188,7 +230,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       const preview = await v.snapshot(480, 360, 'image/jpeg');
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
-        glb: imported.glb, preview, step, fileName: glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name, measured, frames: imported.frames,
+        glb: imported.glb, preview, step: keepStep.checked ? step : undefined, fileName: glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name, measured, frames: imported.frames,
         triangles: imported.triangles, ratio: imported.ratio,
       });
       // Maße übernehmen, wenn noch keine eingetragen sind
@@ -196,6 +238,8 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       if (empty) takeDims.click();
       setStatus('Modell gespeichert.', 'ok');
       drawInfo();
+      if (!current.origin) originBox.innerHTML = originFieldsHtml(current);
+      await applyOrigin();
     } catch (e) {
       setStatus(`Fehler: ${(e as Error).message}`, 'err');
     } finally {
