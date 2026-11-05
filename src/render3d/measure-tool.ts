@@ -32,7 +32,7 @@ export function createMeasureTool(ctx: {
 }) {
   const { container, dom, scene, opts } = ctx;
   let active = false;
-  const points: { p: THREE.Vector3; kind: SnapKind }[] = [];
+  const points: { p: THREE.Vector3; kind: SnapKind; label: string }[] = [];
   /** Gewählte Werte je Achse: Zeile 0 = Punkt 1, 1 = Punkt 2, 2 = Abstand (null = Achse nicht gewählt) */
   let sel: (number | null)[] = [null, null, null];
   /** von Hand überschriebene Werte je Achse */
@@ -101,7 +101,7 @@ export function createMeasureTool(ctx: {
     if (on) { setHint(); void getSnapper(); }
   }
 
-  function setHint(text = 'Klicke einen Punkt im Modell an. Ecken, Kantenmitten und Kanten rasten ein, der blaue Ring zeigt vorher, wo.') {
+  function setHint(text = 'Klicke einen Punkt im Modell an. Ecken, Kreismitten, Kantenmitten und Kanten rasten ein, der blaue Ring zeigt vorher, wo.') {
     panel.hidden = false;
     panel.innerHTML = `<strong>Messen</strong><span>${text}</span>`;
   }
@@ -154,7 +154,7 @@ export function createMeasureTool(ctx: {
     const rect = dom.getBoundingClientRect();
     const s = r.point.clone().project(ctx.camera());
     tip.hidden = false;
-    tip.textContent = r.kind;
+    tip.textContent = r.label;
     tip.style.left = `${((s.x + 1) / 2) * rect.width + 14}px`;
     tip.style.top = `${((1 - s.y) / 2) * rect.height - 26}px`;
   }
@@ -166,7 +166,7 @@ export function createMeasureTool(ctx: {
     if (points.length >= 2) clear();
     sel = [null, null, null];
     manual = [null, null, null];
-    points.push({ p: r.point, kind: r.kind });
+    points.push({ p: r.point, kind: r.kind, label: r.label });
     const m = new THREE.Mesh(markerGeo, markerMat);
     m.position.copy(r.point);
     m.renderOrder = 21;
@@ -183,8 +183,8 @@ export function createMeasureTool(ctx: {
   const AX = ['X', 'Y', 'Z'] as const;
   const rowsOf = () => {
     const [a, b] = points;
-    const rows: { label: string; v: THREE.Vector3; kind?: SnapKind; delta?: boolean }[] = [{ label: 'Punkt 1', v: a.p, kind: a.kind }];
-    if (b) rows.push({ label: 'Punkt 2', v: b.p, kind: b.kind }, { label: `Abstand ${fmt(b.p.distanceTo(a.p))} mm`, v: b.p.clone().sub(a.p), delta: true });
+    const rows: { label: string; v: THREE.Vector3; kind?: string; delta?: boolean }[] = [{ label: 'Punkt 1', v: a.p, kind: a.label }];
+    if (b) rows.push({ label: 'Punkt 2', v: b.p, kind: b.label }, { label: `Abstand ${fmt(b.p.distanceTo(a.p))} mm`, v: b.p.clone().sub(a.p), delta: true });
     return rows;
   };
 
