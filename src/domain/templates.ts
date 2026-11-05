@@ -3,7 +3,7 @@
  * Werden im Admin-Reiter „Vorlagen“ gepflegt und in der Datenbank gespeichert.
  */
 import { evalFormula, FormulaError, FUNCTION_NAMES, parseFormula, type FValue } from './formula';
-import { cleanValue, registerTemplates, type ParamSpec, type ParamTemplate, type ParamValues, type PriceSpec } from './parametric';
+import { cleanValue, registerTemplates, type DockPoint, type ParamSpec, type ParamTemplate, type ParamValues, type PriceSpec } from './parametric';
 import { formatValue } from './formula';
 
 export interface FormulaDef {
@@ -53,6 +53,35 @@ export interface PartDef {
 
 export type PartShape = 'quader' | 'zylinder' | 'keil' | 'glb';
 
+/** Richtung eines Andockpunkts: Achse und Vorzeichen (y+ = in Förderrichtung) */
+export type DockDir = 'y+' | 'y-' | 'x+' | 'x-' | 'z+' | 'z-';
+export const DOCK_DIRS: { id: DockDir; label: string; v: [number, number, number] }[] = [
+  { id: 'y+', label: '+Y (in Förderrichtung, z. B. Auslauf)', v: [0, 1, 0] },
+  { id: 'y-', label: '−Y (gegen Förderrichtung, z. B. Einlauf)', v: [0, -1, 0] },
+  { id: 'x+', label: '+X (rechts)', v: [1, 0, 0] },
+  { id: 'x-', label: '−X (links)', v: [-1, 0, 0] },
+  { id: 'z+', label: '+Z (oben)', v: [0, 0, 1] },
+  { id: 'z-', label: '−Z (unten)', v: [0, 0, -1] },
+];
+
+/** Andockpunkt einer Vorlage; Lage, Anzahl und Bedingung sind Formeln (wie bei Bauteilen, mit nr) */
+export interface DockDef {
+  name: string;
+  kind: 'andock' | 'anbau';
+  typ: string;
+  dir: DockDir;
+  x: string; y: string; z: string;
+  /** zusätzliche Drehung der Richtung um Z in Grad (leer = 0) */
+  rot: string;
+  count: string;
+  dx: string; dy: string; dz: string;
+  when: string;
+}
+
+export const newDock = (name = ''): DockDef => ({
+  name, kind: 'andock', typ: 'Förderer', dir: 'y+', x: '0', y: '0', z: '0', rot: '', count: '1', dx: '', dy: '', dz: '', when: '',
+});
+
 /** Kleine 3D-Datei (GLB) einer Vorlage, gespeichert wie die Modelle der Assets */
 export interface TemplateFile {
   /** Name, unter dem Bauteile die Datei wählen */
@@ -80,6 +109,8 @@ export interface Vorlage {
   parts?: PartDef[];
   /** hochgeladene GLB-Dateien für Bauteile */
   files?: TemplateFile[];
+  /** Andockpunkte (fehlt bei älteren Vorlagen) */
+  docks?: DockDef[];
   /** Preis zusätzlich zum Grundpreis des Assets, z. B. rollen * 450 */
   priceExpr: string;
   /** Preise, die je Asset eingetragen werden; in Formeln als preis_<name> */
@@ -245,6 +276,52 @@ export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExp
   return { instances, errors };
 }
 
+/** Andockpunkte berechnen. Fehler je Andockpunkt (Index) in `errors`. */
+export function evaluateDocks(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'prices' | 'docks'>, overrides?: ParamValues, base?: VorlageResult):
+  { docks: DockPoint[]; errors: Record<number, string> } {
+  const r = base ?? evaluateVorlage(v, overrides);
+  const docks: DockPoint[] = [];
+  const errors: Record<number, string> = {};
+  (v.docks ?? []).forEach((d, di) => {
+    try {
+      const look = (nr: number) => (name: string): FValue => {
+        if (name === 'nr') return nr;
+        if (name in r.vars) return r.vars[name];
+        throw new FormulaError(`„${name}“ gibt es nicht oder hat einen Fehler`);
+      };
+      const n = (expr: string, nr: number, what: string): number => {
+        if (!expr.trim()) return 0;
+        const val = evalFormula(parseFormula(expr), look(nr));
+        if (typeof val === 'boolean') return val ? 1 : 0;
+        if (typeof val !== 'number') throw new FormulaError(`${what}: Ergebnis ist keine Zahl`);
+        return val;
+      };
+      if (d.when.trim()) {
+        const w = evalFormula(parseFormula(d.when), look(1));
+        if (!(w === true || (typeof w === 'number' && w !== 0))) return;
+      }
+      const count = Math.round(d.count.trim() ? n(d.count, 1, 'Anzahl') : 1);
+      if (count > 100) throw new FormulaError(`Anzahl ${count} ist zu groß (höchstens 100)`);
+      const base = DOCK_DIRS.find((x) => x.id === d.dir)?.v ?? [0, 1, 0];
+      for (let nr = 1; nr <= count; nr++) {
+        const k = nr - 1;
+        const a = (n(d.rot, nr, 'Drehung') * Math.PI) / 180;
+        const dir: [number, number, number] = [
+          Math.round((base[0] * Math.cos(a) - base[1] * Math.sin(a)) * 1e9) / 1e9,
+          Math.round((base[0] * Math.sin(a) + base[1] * Math.cos(a)) * 1e9) / 1e9,
+          base[2],
+        ];
+        docks.push({
+          name: count > 1 ? `${d.name} ${nr}` : d.name, kind: d.kind, typ: d.typ,
+          pos: [n(d.x, nr, 'X') + k * n(d.dx, nr, 'Abstand X'), n(d.y, nr, 'Y') + k * n(d.dy, nr, 'Abstand Y'), n(d.z, nr, 'Z') + k * n(d.dz, nr, 'Abstand Z')],
+          dir,
+        });
+      }
+    } catch (e) { errors[di] = errText(e); }
+  });
+  return { docks, errors };
+}
+
 /** Vorlage aus dem Baukasten so aufbereiten, dass Assets sie wie eine fest programmierte nutzen können */
 export function vorlageToTemplate(v: Vorlage): ParamTemplate {
   const label = (p: ParamSpec, val: ParamValues[string]) => {
@@ -260,6 +337,7 @@ export function vorlageToTemplate(v: Vorlage): ParamTemplate {
     prices: v.prices ?? [],
     quantities: () => ({}),
     price: (vals, pr) => evaluateVorlage(v, vals, pr).price ?? 0,
+    docks: (vals) => evaluateDocks(v, vals).docks,
     summary: (vals) => {
       if (v.summaryExpr?.trim()) {
         try {
@@ -296,7 +374,7 @@ export function registerVorlagen(list: Vorlage[]): void {
 }
 
 /** Prüft Namen und Formeln. Liefert verständliche Fehler (leer = alles in Ordnung). */
-export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'summaryExpr'>): string[] {
+export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'summaryExpr' | 'docks'>): string[] {
   const out: string[] = [];
   if (!v.name.trim()) out.push('Bitte einen Namen für die Vorlage eingeben.');
   const seen = new Set<string>();
@@ -336,11 +414,19 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
       try { parseFormula(String(expr)); } catch (e) { out.push(`${name}: ${errText(e)}`); break; }
     }
   });
+  (v.docks ?? []).forEach((d, i) => {
+    if (!d.name.trim()) out.push(`Andockpunkt ${i + 1}: Bitte einen Namen eingeben.`);
+    for (const k of ['x', 'y', 'z', 'rot', 'count', 'dx', 'dy', 'dz', 'when'] as const) {
+      if (!d[k].trim()) continue;
+      try { parseFormula(d[k]); } catch (e) { out.push(`Andockpunkt ${d.name || i + 1}: ${errText(e)}`); break; }
+    }
+  });
   if (!out.length) {
     const r = evaluateVorlage(v);
     for (const [k, msg] of Object.entries(r.errors)) out.push(`Formel „${k}“: ${msg}`);
     if (r.priceError) out.push(`Preisformel: ${r.priceError}`);
     for (const [i, msg] of Object.entries(evaluateParts(v, undefined, r).errors)) out.push(`${v.parts![Number(i)].name || `Bauteil ${Number(i) + 1}`}: ${msg}`);
+    for (const [i, msg] of Object.entries(evaluateDocks(v, undefined, r).errors)) out.push(`Andockpunkt ${v.docks![Number(i)].name || Number(i) + 1}: ${msg}`);
   }
   return out;
 }

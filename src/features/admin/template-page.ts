@@ -4,14 +4,15 @@ import { navigate, routeParam } from '@/core/router';
 import { formatEuro } from '@/domain/catalog';
 import { formatValue } from '@/domain/formula';
 import { isBuiltinTemplate, type ParamSpec, type ParamValues, type PriceSpec } from '@/domain/parametric';
-import { checkVorlage, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type TemplateFile, type Vorlage } from '@/domain/templates';
+import { RT_ID, rtDocks } from '@/domain/rt-vorlage';
+import { checkVorlage, DOCK_DIRS, evaluateDocks, newDock, type DockDef, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type TemplateFile, type Vorlage } from '@/domain/templates';
 import { deleteFile, fileUrl, putFile } from '@/data/model-storage';
 import { esc, num, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { renderAdminLogin } from './admin-page';
 
-type TabId = 'allgemein' | 'param' | 'formeln' | 'teile' | 'test';
+type TabId = 'allgemein' | 'param' | 'formeln' | 'teile' | 'docks' | 'test';
 const TAB_KEY = 'konfigurator.templateTab';
 
 const KINDS: { id: ParamSpec['kind']; label: string }[] = [
@@ -183,6 +184,39 @@ function readPartRow(row: HTMLElement): PartDef {
   return out;
 }
 
+function dockRowHtml(d: DockDef): string {
+  const fx = (k: keyof DockDef, label: string, wide = false) =>
+    `<label class="${wide ? 'wide' : ''}">${label}<input data-f="${k}" class="mono" value="${esc(d[k])}" autocapitalize="off" spellcheck="false" /></label>`;
+  return `<div class="tpl-row sortable" data-dock>
+    ${dragHandleHtml('Andockpunkt verschieben')}
+    <div class="tpl-fields part">
+      <label>Name<input data-f="name" value="${esc(d.name)}" /></label>
+      <label>Art<select data-f="kind"><option value="andock" ${d.kind === 'andock' ? 'selected' : ''}>Andocken</option><option value="anbau" ${d.kind === 'anbau' ? 'selected' : ''}>Anbau</option></select></label>
+      <label>Typ<input data-f="typ" value="${esc(d.typ)}" /></label>
+      <label class="wide">Richtung<select data-f="dir">${DOCK_DIRS.map((x) => `<option value="${x.id}" ${x.id === d.dir ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+      ${fx('x', 'Lage X', true)}${fx('y', 'Lage Y', true)}${fx('z', 'Lage Z', true)}
+      ${fx('count', 'Anzahl')}${fx('dx', 'Abstand X')}${fx('dy', 'Abstand Y')}
+      ${fx('dz', 'Abstand Z')}${fx('rot', 'Richtung drehen um Z (°)')}${fx('when', 'nur wenn', true)}
+      <p class="tpl-result small" data-result></p>
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Andockpunkt entfernen">✕</button>
+  </div>`;
+}
+
+function readDockRow(row: HTMLElement): DockDef {
+  const out = newDock();
+  for (const k of Object.keys(out) as (keyof DockDef)[]) {
+    const el = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`);
+    if (el) (out as unknown as Record<string, string>)[k] = el.value.trim();
+  }
+  return out;
+}
+
+const DOCK_HELP = `<details class="small"><summary>Hilfe zu Andockpunkten</summary>
+  <p>Ein Andockpunkt ist eine Stelle, an der später ein anderes Asset anschließt (<strong>Andocken</strong>, z. B. Einlauf und Auslauf eines Förderers) oder ein Zubehör angebaut wird (<strong>Anbau</strong>). Die <strong>Richtung</strong> zeigt vom Asset weg zum Nachbarn. Nur Punkte mit gleichem <strong>Typ</strong> passen zusammen.</p>
+  <p>Lage, Anzahl, Abstand und „nur wenn“ sind Formeln wie bei den Bauteilen (mm, mit <span class="mono">nr</span>). Links sind die Punkte als Pfeile zu sehen: grün = Andocken, orange = Anbau.</p>
+</details>`;
+
 const PART_HELP = `<details class="small"><summary>Hilfe zu Bauteilen</summary>
   <p>Jedes Feld ist eine Formel (mm). Achsen wie beim Asset: X quer, Y Förderrichtung, Z oben; 0/0/0 ist der Nullpunkt. „Mitte“ ist die Mitte des Bauteils.</p>
   <p><strong>Anzahl</strong> wiederholt das Bauteil, jedes weitere Stück um „Abstand“ versetzt. In allen Feldern gibt es zusätzlich <span class="mono">nr</span> = 1, 2, 3 … (das wievielte Stück). Beispiel (nur zur Info): Y = <span class="mono">-(rollen - nr) * teilung</span>.</p>
@@ -213,6 +247,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     { id: 'param', label: 'Parameter' },
     { id: 'formeln', label: 'Formeln & Preis' },
     { id: 'teile', label: 'Bauteile' },
+    { id: 'docks', label: 'Andockpunkte' },
     { id: 'test', label: 'Ausprobieren' },
   ];
   let tab: TabId = 'param';
@@ -288,6 +323,14 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
               <button type="button" class="btn" data-add-part>+ Bauteil</button>
             </fieldset>
           </div>
+          <div class="ap-panel" data-panel="docks">
+            <fieldset><legend>Andockpunkte</legend>
+              ${DOCK_HELP}
+              <div class="tpl-list" data-docks>${(v.docks ?? []).map(dockRowHtml).join('')}</div>
+              <button type="button" class="btn" data-add-dock>+ Andockpunkt</button>
+              ${v.id === RT_ID ? '<button type="button" class="btn" data-rt-docks>Einlauf und Auslauf einfügen</button>' : ''}
+            </fieldset>
+          </div>
           <div class="ap-panel" data-panel="test">
             <fieldset><legend>Ausprobieren</legend>
               <p class="muted small">Werte zum Testen ändern. Sie werden nicht gespeichert. Ergebnisse stehen links.</p>
@@ -306,6 +349,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const partsEl = form.querySelector<HTMLElement>('[data-parts]')!;
   const pricesEl = form.querySelector<HTMLElement>('[data-prices]')!;
   const filesEl = form.querySelector<HTMLElement>('[data-files]')!;
+  const docksEl = form.querySelector<HTMLElement>('[data-docks]')!;
   const uploadStatus = form.querySelector<HTMLElement>('[data-upload-status]')!;
   let files: TemplateFile[] = [...(v.files ?? [])];
   const testEl = form.querySelector<HTMLElement>('[data-test]')!;
@@ -336,6 +380,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       originText: String(d.get('originText') ?? '').trim(),
       parts: [...partsEl.querySelectorAll<HTMLElement>('[data-part]')].map(readPartRow),
       files,
+      docks: [...docksEl.querySelectorAll<HTMLElement>('[data-dock]')].map(readDockRow),
     };
   };
 
@@ -419,6 +464,18 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       out.className = `tpl-result small ${err ? 'err' : ''}`;
       out.textContent = err ? `Fehler: ${err}` : `${n === 1 ? '1 Stück' : `${n} Stück`}${info}`;
     });
+    const dk = evaluateDocks(cur, test, r);
+    docksEl.querySelectorAll<HTMLElement>('[data-dock]').forEach((row, i) => {
+      const out = row.querySelector<HTMLElement>('[data-result]')!;
+      const err = dk.errors[i];
+      const mine = err || !cur.docks?.[i] ? [] : evaluateDocks({ ...cur, docks: [cur.docks[i]] }, test, r).docks;
+      const fmt = (x: number) => Math.round(x).toLocaleString('de-DE');
+      out.className = `tpl-result small ${err ? 'err' : ''}`;
+      out.textContent = err ? `Fehler: ${err}`
+        : !mine.length ? 'nicht vorhanden (Bedingung oder Anzahl 0)'
+          : mine.length === 1 ? `bei X ${fmt(mine[0].pos[0])} · Y ${fmt(mine[0].pos[1])} · Z ${fmt(mine[0].pos[2])} mm`
+            : `${mine.length} Punkte, der erste bei X ${fmt(mine[0].pos[0])} · Y ${fmt(mine[0].pos[1])} · Z ${fmt(mine[0].pos[2])} mm`;
+    });
     await ready;
     if (!viewer || disposed) return;
     if (parts.instances.length) {
@@ -429,6 +486,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       const d = { laenge: dim('laenge'), breite: dim('breite'), hoehe: dim('hoehe') };
       viewer.showBox(d.laenge && d.breite && d.hoehe ? d : { laenge: 1000, breite: 1000, hoehe: 1000 }, shown);
     }
+    viewer.showDocks(dk.docks);
     shown = true;
   };
   let timer = 0;
@@ -480,7 +538,17 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     setDirty(true);
     schedule();
   });
-  for (const list of [paramsEl, formulasEl, pricesEl, partsEl]) {
+  form.querySelector('[data-add-dock]')!.addEventListener('click', () => {
+    docksEl.insertAdjacentHTML('beforeend', dockRowHtml(newDock(`Andockpunkt ${docksEl.children.length + 1}`)));
+    setDirty(true);
+    schedule();
+  });
+  form.querySelector('[data-rt-docks]')?.addEventListener('click', () => {
+    docksEl.insertAdjacentHTML('beforeend', rtDocks().map(dockRowHtml).join(''));
+    setDirty(true);
+    schedule();
+  });
+  for (const list of [paramsEl, formulasEl, pricesEl, partsEl, docksEl]) {
     list.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-remove]');
       if (!b) return;
