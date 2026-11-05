@@ -122,7 +122,8 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     ngo: `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        ${c.ngos.length ? `<div class="ngo-assign">${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>`
+        ${c.ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
+          <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
           : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
       </fieldset>`,
     used: usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : '',
@@ -175,19 +176,14 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
 
 /** Verhalten im Formular: NGO-Einträge, Typauswahl, Bestandteile mit Gesamtpreis */
 export function bindAssetForm(scope: HTMLElement, form: HTMLFormElement, c: Catalog, a: Asset | null, parts: ReturnType<typeof assetFormParts>): void {
-  // Einträge einer Auswahllisten-NGO nur zeigen, wenn die NGO angehakt ist
-  const syncNgo = () => scope.querySelectorAll<HTMLElement>('[data-ngo-choices]').forEach((box) => {
-    const on = scope.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(box.dataset.ngoChoices!)}"]`)?.checked;
-    box.hidden = !on;
-  });
-  scope.querySelectorAll('input[name=ngo]').forEach((cb) => cb.addEventListener('change', syncNgo));
+  // NGO-Liste: auf-/zuklappen, suchen, filtern, sortieren
+  bindNgoList(scope, form);
   scope.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
     const boxes = [...scope.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
     const target = !boxes.every((x) => x.checked);
     boxes.forEach((x) => { x.checked = target; });
     form.dispatchEvent(new Event('input', { bubbles: true }));
   }));
-  syncNgo();
 
   // Typauswahl folgt der Kategorie
   const catSel = scope.querySelector<HTMLSelectElement>('select[name=category]');
@@ -255,24 +251,183 @@ function newAssetDialog(c: Catalog, group: boolean): void {
   bindAssetForm(dlg, dlg.querySelector('form')!, c, null, parts);
 }
 
-/** Zuordnung einer NGO zum Asset; bei Auswahllisten zusätzlich die angebotenen Einträge. */
+/** Suche, Filter und Sortierung über der NGO-Liste */
+function ngoToolbarHtml(): string {
+  return `<div class="ngo-tools">
+    <input type="search" class="grow" placeholder="Suchen in Optionen und Einträgen" aria-label="Optionen durchsuchen" data-ngo-search />
+    <select data-ngo-filter aria-label="Filter">
+      <option value="">Alle Optionen</option>
+      <option value="on">Nur zugeordnete</option>
+      <option value="off">Nur nicht zugeordnete</option>
+    </select>
+    <select data-ngo-sort aria-label="Sortierung">
+      <option value="name">Name A → Z</option>
+      <option value="name-desc">Name Z → A</option>
+      <option value="price">Aufpreis aufsteigend</option>
+      <option value="price-desc">Aufpreis absteigend</option>
+      <option value="catalog">Reihenfolge wie im Katalog</option>
+    </select>
+    <button type="button" class="btn small" data-ngo-expand="1">Alle aufklappen</button>
+    <button type="button" class="btn small" data-ngo-expand="0">Alle zuklappen</button>
+  </div>`;
+}
+
+/** Zuordnung einer NGO zum Asset; bei Auswahllisten zusätzlich die angebotenen Einträge (ein-/ausklappbar). */
 function ngoAssignHtml(n: Ngo, a: Asset | null): string {
   const on = !!a?.ngoIds.includes(n.id);
-  const head = `<label class="check"><input type="checkbox" name="ngo" value="${esc(n.id)}" ${on ? 'checked' : ''} /> <strong>${esc(n.name)}</strong></label>`;
-  if (n.kind !== 'choice') return `<div class="ngo-item">${head}</div>`;
+  const price = n.kind === 'bool' ? n.surcharge : n.kind === 'number' ? n.unitPrice : 0;
+  const info = n.kind === 'bool' ? `Ja/Nein${n.surcharge ? ` · + ${formatEuro(n.surcharge)}` : ''}`
+    : n.kind === 'number' ? `Zahl${n.unit ? ` in ${esc(n.unit)}` : ''} · ${formatEuro(n.unitPrice)} je Einheit`
+      : `${n.choices.length} Einträge`;
+  const check = `<input type="checkbox" name="ngo" value="${esc(n.id)}" ${on ? 'checked' : ''} aria-label="${esc(n.name)} zuordnen" />`;
+  if (n.kind !== 'choice') {
+    return `<div class="ngo-item" data-ngo-item data-name="${esc(n.name)}" data-price="${price}">
+      <div class="ngo-head"><span class="ngo-toggle-spacer"></span>${check}<strong class="grow">${esc(n.name)}</strong><span class="muted small">${info}</span></div>
+    </div>`;
+  }
   const allowed = a?.ngoChoices?.[n.id];
   const isOn = (key: string) => !allowed || allowed.includes(key);
-  return `<div class="ngo-item">
-    ${head}
-    <div class="ngo-choices" data-ngo-choices="${esc(n.id)}">
-      <div class="row"><span class="muted small grow">Angebotene Einträge bei diesem Asset:</span>
-        <button type="button" class="btn ghost small" data-all="${esc(n.id)}">alle / keine</button></div>
-      <div class="checks">
-        ${n.choices.map((ch, i) => `<label class="check"><input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(choiceKey(ch)) ? 'checked' : ''} />
-          <span><span class="muted small">${i + 1}.</span> ${esc(ch.label)}${ch.surcharge ? ` <span class="muted small">+ ${formatEuro(ch.surcharge)}</span>` : ''}</span></label>`).join('')}
+  const maxPrice = Math.max(0, ...n.choices.map((ch) => ch.surcharge || 0));
+  return `<div class="ngo-item" data-ngo-item data-name="${esc(n.name)}" data-price="${maxPrice}">
+    <div class="ngo-head">
+      <button type="button" class="ngo-toggle" data-ngo-toggle aria-expanded="false" aria-label="${esc(n.name)} auf- oder zuklappen">▸</button>
+      ${check}
+      <button type="button" class="ngo-name grow" data-ngo-toggle>${esc(n.name)}</button>
+      <span class="muted small" data-ngo-count></span>
+    </div>
+    <div class="ngo-choices" data-ngo-choices="${esc(n.id)}" hidden>
+      <div class="ngo-table-head">
+        <button type="button" class="btn ghost small" data-all="${esc(n.id)}">alle / keine</button>
+        <button type="button" class="ngo-col" data-col-sort="name">Eintrag <span data-arrow></span></button>
+        <button type="button" class="ngo-col right" data-col-sort="price">Aufpreis <span data-arrow></span></button>
+      </div>
+      <div class="ngo-rows" data-ngo-rows>
+        ${n.choices.map((ch, i) => `<label class="ngo-row" data-choice data-name="${esc(ch.label)}" data-price="${ch.surcharge || 0}" data-idx="${i}">
+          <input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(choiceKey(ch)) ? 'checked' : ''} />
+          <span class="grow">${esc(ch.label)}</span>
+          <span class="muted small right">${ch.surcharge ? `+ ${formatEuro(ch.surcharge)}` : '–'}</span></label>`).join('')}
       </div>
     </div>
   </div>`;
+}
+
+const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+
+/** Auf-/Zuklappen, Suche, Filter und Sortierung der NGO-Liste */
+function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
+  const list = scope.querySelector<HTMLElement>('[data-ngo-list]');
+  if (!list) return;
+  const search = scope.querySelector<HTMLInputElement>('[data-ngo-search]')!;
+  const filter = scope.querySelector<HTMLSelectElement>('[data-ngo-filter]')!;
+  const sortSel = scope.querySelector<HTMLSelectElement>('[data-ngo-sort]')!;
+  const empty = scope.querySelector<HTMLElement>('[data-ngo-empty]')!;
+  const items = [...list.querySelectorAll<HTMLElement>('[data-ngo-item]')];
+  const catalogOrder = new Map(items.map((el, i) => [el, i]));
+  const SORT_KEY = 'konfigurator.ngoSort';
+  try { const v = localStorage.getItem(SORT_KEY); if (v && [...sortSel.options].some((o) => o.value === v)) sortSel.value = v; } catch { /* egal */ }
+
+  const setOpen = (item: HTMLElement, open: boolean) => {
+    const box = item.querySelector<HTMLElement>('[data-ngo-choices]');
+    if (!box) return;
+    box.hidden = !open;
+    const t = item.querySelector<HTMLElement>('.ngo-toggle')!;
+    t.textContent = open ? '▾' : '▸';
+    t.setAttribute('aria-expanded', String(open));
+  };
+  const isOpen = (item: HTMLElement) => !item.querySelector<HTMLElement>('[data-ngo-choices]')?.hidden;
+  const count = (item: HTMLElement) => {
+    const el = item.querySelector<HTMLElement>('[data-ngo-count]');
+    if (!el) return;
+    const boxes = [...item.querySelectorAll<HTMLInputElement>('[data-choice] input')];
+    const n = boxes.filter((b) => b.checked).length;
+    el.textContent = n === boxes.length ? `alle ${boxes.length} Einträge` : `${n} von ${boxes.length} Einträgen`;
+  };
+
+  // Sortierung: Optionen und Einträge; Spaltenköpfe überschreiben die Auswahl (wie in Excel)
+  const cmp = (mode: string) => (x: HTMLElement, y: HTMLElement) => {
+    if (mode === 'catalog') return Number(x.dataset.idx ?? catalogOrder.get(x)) - Number(y.dataset.idx ?? catalogOrder.get(y));
+    if (mode.startsWith('price')) {
+      const d = Number(x.dataset.price) - Number(y.dataset.price);
+      return (mode === 'price-desc' ? -d : d) || collator.compare(x.dataset.name!, y.dataset.name!);
+    }
+    const d = collator.compare(x.dataset.name!, y.dataset.name!);
+    return mode === 'name-desc' ? -d : d;
+  };
+  const sortRows = (item: HTMLElement, mode: string) => {
+    const rows = item.querySelector<HTMLElement>('[data-ngo-rows]');
+    if (!rows) return;
+    [...rows.children as HTMLCollectionOf<HTMLElement>].sort(cmp(mode)).forEach((r) => rows.append(r));
+    item.dataset.sort = mode;
+    item.querySelectorAll<HTMLElement>('[data-col-sort]').forEach((b) => {
+      const col = b.dataset.colSort!;
+      const active = mode === col || mode === `${col}-desc`;
+      b.classList.toggle('on', active);
+      b.querySelector('[data-arrow]')!.textContent = active ? (mode.endsWith('-desc') ? '▼' : '▲') : '';
+    });
+  };
+  const sortAll = () => {
+    const mode = sortSel.value;
+    try { localStorage.setItem(SORT_KEY, mode); } catch { /* egal */ }
+    items.slice().sort(cmp(mode)).forEach((el) => list.append(el));
+    items.forEach((el) => sortRows(el, mode));
+  };
+
+  // Suche und Filter: Option sichtbar, wenn Name oder ein Eintrag passt; passende Einträge klappen auf
+  const apply = () => {
+    const q = search.value.trim().toLowerCase();
+    const f = filter.value;
+    let shown = 0;
+    for (const item of items) {
+      const on = item.querySelector<HTMLInputElement>('input[name=ngo]')!.checked;
+      const nameHit = !q || item.dataset.name!.toLowerCase().includes(q);
+      const rows = [...item.querySelectorAll<HTMLElement>('[data-choice]')];
+      let rowHits = 0;
+      for (const r of rows) {
+        const hit = nameHit || r.dataset.name!.toLowerCase().includes(q);
+        r.hidden = !hit;
+        if (hit) rowHits++;
+      }
+      const visible = (nameHit || rowHits > 0) && (!f || (f === 'on') === on);
+      item.hidden = !visible;
+      if (visible) shown++;
+      if (q && !nameHit && rowHits) setOpen(item, true);
+    }
+    empty.hidden = shown > 0;
+  };
+
+  list.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const item = t.closest<HTMLElement>('[data-ngo-item]');
+    if (!item) return;
+    if (t.closest('[data-ngo-toggle]')) { setOpen(item, !isOpen(item)); return; }
+    const col = t.closest<HTMLElement>('[data-col-sort]');
+    if (col) {
+      const c = col.dataset.colSort!;
+      sortRows(item, item.dataset.sort === c ? `${c}-desc` : c);
+    }
+  });
+  list.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    const item = t.closest<HTMLElement>('[data-ngo-item]');
+    if (!item) return;
+    count(item);
+    // Option neu zugeordnet → Einträge zeigen
+    if (t.name === 'ngo' && t.checked) setOpen(item, true);
+    if (filter.value) apply();
+  });
+  form.addEventListener('input', (e) => {
+    if ((e.target as HTMLElement).closest?.('[data-ngo-list]')) return;
+    items.forEach(count); // „alle / keine“ meldet sich über ein input-Ereignis am Formular
+  });
+  scope.querySelectorAll<HTMLButtonElement>('[data-ngo-expand]').forEach((b) => b.addEventListener('click', () => {
+    items.forEach((el) => setOpen(el, b.dataset.ngoExpand === '1'));
+  }));
+  search.addEventListener('input', (e) => { e.stopPropagation(); apply(); });
+  filter.addEventListener('change', (e) => { e.stopPropagation(); apply(); });
+  sortSel.addEventListener('change', (e) => { e.stopPropagation(); sortAll(); });
+  items.forEach(count);
+  sortAll();
+  apply();
 }
 
 const mbStr = (b: number) => (b < 1e6

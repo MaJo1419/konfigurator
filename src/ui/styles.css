@@ -210,11 +210,28 @@ legend { font-weight: 600; padding: 0 6px; }
 }
 
 /* ---------- NGO-Zuordnung im Asset ---------- */
-.ngo-assign { display: grid; gap: 8px; }
-.ngo-item { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; }
-.ngo-choices { padding: 4px 0 8px 32px; display: grid; gap: 4px; }
+.ngo-assign { display: grid; gap: 6px; }
+.ngo-item { border: 1px solid var(--border); border-radius: 10px; padding: 2px 10px; background: var(--surface); }
+.ngo-item[hidden] { display: none; }
+.ngo-head { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.ngo-head input[type=checkbox] { width: 22px; height: 22px; flex-shrink: 0; }
+.ngo-toggle, .ngo-toggle-spacer { width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 0.9rem; flex-shrink: 0; }
+.ngo-toggle:hover { color: var(--accent); }
+.ngo-name { border: 0; background: transparent; padding: 6px 0; min-height: 0; text-align: left; justify-content: flex-start; font-weight: 600; color: var(--fg); }
+.ngo-choices { padding: 0 0 10px 40px; display: grid; gap: 2px; }
 .ngo-choices[hidden] { display: none; }
-.ngo-choices .row { display: flex; align-items: center; gap: 8px; }
+.ngo-table-head { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.ngo-col { border: 0; background: transparent; min-height: 32px; padding: 0 4px; font-size: 0.8rem; font-weight: 600; color: var(--muted); justify-content: flex-start; }
+.ngo-col.right { justify-content: flex-end; }
+.ngo-col.on { color: var(--accent); }
+.ngo-rows { display: grid; }
+.ngo-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; min-height: 40px; padding: 0 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); cursor: pointer; font-weight: 400; }
+.ngo-row:hover { background: var(--surface-2); }
+.ngo-row[hidden] { display: none; }
+.ngo-row .right, .right { text-align: right; white-space: nowrap; }
+.ngo-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.ngo-tools .grow { flex: 1 1 220px; width: auto; }
+.ngo-tools select { width: auto; flex: 0 1 auto; }
 .btn.small { min-height: 40px; font-size: 0.85rem; }
 
 /* 3D-Modelle (0.004) */
