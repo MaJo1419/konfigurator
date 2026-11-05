@@ -325,3 +325,16 @@ button.measure-val:hover { border-color: currentColor; }
 .list-row-split { display: flex; gap: 6px; align-items: stretch; }
 .list-row-split .list-row { flex: 1; min-width: 0; }
 .list-row-split .open-win { min-width: var(--touch); padding: 0 12px; font-size: 1.1rem; }
+
+/* Reihenfolge per Ziehen (0.015) */
+.drag-handle {
+  display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 40px; border-radius: 8px;
+  color: var(--muted); cursor: grab; touch-action: none; user-select: none; font-size: 1.1rem; flex-shrink: 0;
+}
+.drag-handle:hover, .drag-handle:focus-visible { color: var(--accent); background: var(--surface-2); outline: none; }
+.sorting, .sorting * { cursor: grabbing !important; user-select: none; }
+.dragging { opacity: 0.85; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); outline: 2px solid var(--accent); border-radius: 10px; position: relative; z-index: 2; background: var(--surface); }
+.sort-row { display: flex; align-items: center; gap: 6px; }
+.sort-row .list-row { flex: 1; min-width: 0; }
+.choice-row.sortable { grid-template-columns: 32px 1fr 140px var(--touch); }
+@media (max-width: 600px) { .choice-row.sortable { grid-template-columns: 32px 1fr 100px var(--touch); } }

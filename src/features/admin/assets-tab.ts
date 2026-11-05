@@ -8,6 +8,7 @@ import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
 import { navigate } from '@/core/router';
 import { esc, num, onAction } from '@/ui/dom';
+import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
 export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
@@ -62,7 +63,8 @@ function componentRow(c: Catalog, selfId: string | null, comp?: Component): stri
     .filter((a) => !selfId || !createsCycle(selfId, a.id, byId))
     .map((a) => `<option value="${esc(a.id)}" ${comp?.assetId === a.id ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
     .join('');
-  return `<div class="choice-row">
+  return `<div class="choice-row sortable">
+    ${dragHandleHtml('Bestandteil verschieben')}
     <select name="comp-asset" aria-label="Asset"><option value="">– Asset oder Gruppe wählen –</option>${options}</select>
     <input name="comp-qty" type="number" inputmode="numeric" min="1" step="1" value="${comp?.qty ?? 1}" aria-label="Anzahl" />
     <button type="button" class="icon-btn" data-remove aria-label="Zeile entfernen">✕</button>
@@ -221,6 +223,7 @@ export function bindAssetForm(scope: HTMLElement, form: HTMLFormElement, c: Cata
     });
     form.addEventListener('input', calc);
     form.addEventListener('change', calc);
+    makeSortable(comps, { item: '.choice-row', onChange: () => form.dispatchEvent(new Event('input', { bubbles: true })) });
     calc();
   }
 }

@@ -2,22 +2,39 @@ import type { Catalog } from '@/data/catalog-repo';
 import { deleteField, saveField } from '@/data/catalog-repo';
 import type { FieldDef } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
-import { esc, num, onAction } from '@/ui/dom';
+import { esc, num, onAction, toast } from '@/ui/dom';
+import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 /** Zusätzliche Infofelder für alle Assets (Gewicht, Schmierstellen …). */
 export function renderFieldsTab(panel: HTMLElement, c: Catalog): void {
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted grow">Beschreibung und Preis hat jedes Asset immer. Hier legst du weitere Felder an.</p>
+      <p class="muted grow">Beschreibung und Preis hat jedes Asset immer. Hier legst du weitere Felder an. Reihenfolge: am Griff ⠿ ziehen.</p>
       <button type="button" class="btn accent" data-action="new">+ Infofeld</button>
     </div>
-    <div class="list">
+    <div class="list" data-sort-list>
       ${c.fields.map((f) => `
+        <div class="sort-row" data-key="${esc(f.key)}">
+        ${dragHandleHtml(`${esc(f.label)} verschieben`)}
         <button type="button" class="list-row" data-action="edit" data-id="${esc(f.key)}">
           <strong class="grow">${esc(f.label)}</strong>
           <span class="muted">${f.type === 'number' ? 'Zahl' : 'Text'}${f.unit ? ` · ${esc(f.unit)}` : ''}</span>
-        </button>`).join('') || '<p class="muted">Noch keine Infofelder.</p>'}
+        </button></div>`).join('') || '<p class="muted">Noch keine Infofelder.</p>'}
     </div>`;
+  // Reihenfolge per Ziehen: neue Positionen 10, 20, 30 … speichern
+  makeSortable(panel.querySelector<HTMLElement>('[data-sort-list]')!, {
+    item: '.sort-row',
+    onChange: async (rows) => {
+      const byKey = new Map(c.fields.map((f) => [f.key, f]));
+      try {
+        await Promise.all(rows.map((r, i) => {
+          const f = byKey.get(r.dataset.key!);
+          return f && f.sort !== (i + 1) * 10 ? saveField({ ...f, sort: (i + 1) * 10 }) : undefined;
+        }));
+        toast('Reihenfolge gespeichert');
+      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${(e as Error).message}`, 'err'); }
+    },
+  });
   onAction(panel, {
     new: () => fieldDialog(c, null),
     edit: (el) => fieldDialog(c, c.fields.find((f) => f.key === el.dataset.id) ?? null),
