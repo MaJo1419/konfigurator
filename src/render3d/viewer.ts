@@ -11,6 +11,11 @@ import type { Dims } from '@/domain/catalog';
 export interface Viewer {
   showBox(d: Dims): void;
   showObject(obj: THREE.Object3D): void;
+  /**
+   * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
+   * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
+   */
+  setOrigin(fn: ((box: THREE.Box3) => THREE.Matrix4) | null): void;
   loadGlb(url: string): Promise<void>;
   /** Bild der aktuellen Ansicht (Standard PNG) */
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
@@ -50,6 +55,11 @@ export function createViewer(container: HTMLElement): Viewer {
 
   let grid: THREE.GridHelper | null = null;
   let content: THREE.Object3D | null = null;
+  let axes: THREE.AxesHelper | null = null;
+  let originFn: ((box: THREE.Box3) => THREE.Matrix4) | null = null;
+  const holder = new THREE.Group(); // trägt die Nullpunkt-Umrechnung
+  holder.matrixAutoUpdate = false;
+  scene.add(holder);
 
   const resize = () => {
     const w = container.clientWidth || 300;
@@ -67,10 +77,20 @@ export function createViewer(container: HTMLElement): Viewer {
   loop();
 
   function setContent(obj: THREE.Object3D) {
-    if (content) { scene.remove(content); disposeTree(content); }
+    if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
-    scene.add(obj);
-    const box = new THREE.Box3().setFromObject(obj, true);
+    holder.add(obj);
+    fit();
+  }
+
+  function fit(moveCamera = true) {
+    if (!content) return;
+    holder.matrix.identity();
+    holder.updateMatrixWorld(true);
+    const raw = new THREE.Box3().setFromObject(content, true);
+    if (originFn) holder.matrix.copy(originFn(raw));
+    holder.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(holder, true);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const r = Math.max(size.x, size.y, size.z, 100);
@@ -78,8 +98,16 @@ export function createViewer(container: HTMLElement): Viewer {
     const step = niceStep(r);
     grid = new THREE.GridHelper(step * 20, 20, css('--border', '#ccc'), css('--border', '#ccc'));
     grid.rotation.x = Math.PI / 2;
-    grid.position.set(center.x, center.y, box.min.z);
+    grid.position.set(originFn ? 0 : center.x, originFn ? 0 : center.y, originFn ? 0 : box.min.z);
     scene.add(grid);
+    if (axes) { scene.remove(axes); axes.dispose(); axes = null; }
+    if (originFn) {
+      axes = new THREE.AxesHelper(r * 0.35); // rot = X, grün = Y, blau = Z
+      axes.renderOrder = 10;
+      (axes.material as THREE.Material).depthTest = false;
+      scene.add(axes);
+    }
+    if (!moveCamera) return;
     camera.position.set(center.x + r * 1.4, center.y - r * 1.8, center.z + r * 1.1);
     controls.target.copy(center);
     camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
@@ -97,6 +125,7 @@ export function createViewer(container: HTMLElement): Viewer {
       setContent(g);
     },
     showObject: setContent,
+    setOrigin(fn) { originFn = fn; fit(false); },
     async loadGlb(url) {
       const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));
