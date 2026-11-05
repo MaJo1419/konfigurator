@@ -1,0 +1,384 @@
+import { isAdmin } from '@/data/auth';
+import { deleteTemplate, saveTemplate, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { navigate, routeParam } from '@/core/router';
+import { formatEuro } from '@/domain/catalog';
+import { formatValue } from '@/domain/formula';
+import type { ParamSpec, ParamValues } from '@/domain/parametric';
+import { checkVorlage, evaluateVorlage, vorlageValues, type FormulaDef, type Vorlage } from '@/domain/templates';
+import { esc, num, toast } from '@/ui/dom';
+import { renderLayout } from '@/ui/layout';
+import { dragHandleHtml, makeSortable } from '@/ui/sortable';
+import { renderAdminLogin } from './admin-page';
+
+type TabId = 'allgemein' | 'param' | 'formeln' | 'test';
+const TAB_KEY = 'konfigurator.templateTab';
+
+const KINDS: { id: ParamSpec['kind']; label: string }[] = [
+  { id: 'mm', label: 'Länge (mm)' },
+  { id: 'int', label: 'Ganze Zahl' },
+  { id: 'choice', label: 'Auswahl' },
+  { id: 'bool', label: 'Ein/aus' },
+];
+
+/** Seite einer Vorlage aus dem Baukasten: links Vorschau und Ergebnisse, rechts Reiter zum Bearbeiten. */
+export function renderTemplatePage(root: HTMLElement): void | (() => void) {
+  const main = renderLayout(root, { title: 'Admin', back: true });
+  if (!isAdmin()) return renderAdminLogin(main);
+  const id = routeParam('id') ?? '';
+  main.classList.add('full');
+  main.innerHTML = '<p class="muted">Vorlage wird geladen …</p>';
+  let cleanup = () => {};
+  let started = false;
+  const stop = watchCatalog(
+    (c) => {
+      if (started) return;
+      const v = c.templates.find((x) => x.id === id);
+      if (!v) { main.innerHTML = `<p class="err">Vorlage nicht gefunden.</p><p><a class="btn" href="#/admin">Zum Admin-Bereich</a></p>`; return; }
+      started = true;
+      cleanup = renderEditor(main, c, v);
+    },
+    (e) => { main.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },
+  );
+  return () => { stop(); cleanup(); };
+}
+
+// ---------- Zeilen ----------
+
+const choicesText = (p: ParamSpec) => (p.choices ?? []).map((c) => (c.label && c.label !== c.value ? `${c.value} = ${c.label}` : c.value)).join('; ');
+function parseChoices(text: string): { value: string; label: string }[] {
+  return text.split(/[;\n]/).map((s) => s.trim()).filter(Boolean).map((s) => {
+    const [value, ...rest] = s.split('=');
+    const v = value.trim();
+    return { value: v, label: rest.join('=').trim() || v };
+  }).filter((c) => c.value);
+}
+
+function paramRowHtml(p: ParamSpec): string {
+  const numeric = p.kind === 'int' || p.kind === 'mm';
+  let def = '';
+  if (p.kind === 'bool') def = `<select data-f="default"><option value="1" ${p.default === true ? 'selected' : ''}>ein</option><option value="0" ${p.default === true ? '' : 'selected'}>aus</option></select>`;
+  else if (p.kind === 'choice') def = `<select data-f="default">${(p.choices ?? []).map((c) => `<option value="${esc(c.value)}" ${c.value === p.default ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
+  else def = `<input data-f="default" type="number" inputmode="decimal" step="${p.kind === 'int' ? 1 : 'any'}" value="${esc(p.default)}" />`;
+  return `<div class="tpl-row sortable" data-param>
+    ${dragHandleHtml('Parameter verschieben')}
+    <div class="tpl-fields">
+      <label>Name in Formeln<input data-f="key" class="mono" value="${esc(p.key)}" autocapitalize="off" spellcheck="false" /></label>
+      <label>Bezeichnung<input data-f="label" value="${esc(p.label)}" /></label>
+      <label>Art<select data-f="kind">${KINDS.map((k) => `<option value="${k.id}" ${k.id === p.kind ? 'selected' : ''}>${k.label}</option>`).join('')}</select></label>
+      <label>Standard${def}</label>
+      ${numeric ? `<label>von<input data-f="min" type="number" inputmode="decimal" step="any" value="${esc(p.min ?? '')}" /></label>
+        <label>bis<input data-f="max" type="number" inputmode="decimal" step="any" value="${esc(p.max ?? '')}" /></label>` : ''}
+      ${p.kind === 'choice' ? `<label class="wide">Einträge <span class="muted small">(Wert = Anzeige; getrennt mit Semikolon)</span>
+        <input data-f="choices" value="${esc(choicesText(p))}" /></label>` : ''}
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Parameter entfernen">✕</button>
+  </div>`;
+}
+
+function readParamRow(row: HTMLElement): ParamSpec {
+  const f = (k: string) => row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`)?.value ?? '';
+  const kind = f('kind') as ParamSpec['kind'];
+  const p: ParamSpec = { key: f('key').trim(), label: f('label').trim() || f('key').trim(), kind, default: 0 };
+  if (kind === 'bool') p.default = f('default') === '1';
+  else if (kind === 'choice') {
+    p.choices = parseChoices(f('choices'));
+    p.default = p.choices.some((c) => c.value === f('default')) ? f('default') : p.choices[0]?.value ?? '';
+  } else {
+    p.default = num(f('default'));
+    if (f('min').trim() !== '') p.min = num(f('min'));
+    if (f('max').trim() !== '') p.max = num(f('max'));
+  }
+  return p;
+}
+
+function formulaRowHtml(f: FormulaDef): string {
+  return `<div class="tpl-row sortable" data-formula>
+    ${dragHandleHtml('Formel verschieben')}
+    <div class="tpl-fields formula">
+      <label>Name<input data-f="key" class="mono" value="${esc(f.key)}" autocapitalize="off" spellcheck="false" /></label>
+      <label class="wide">Formel<input data-f="expr" class="mono" value="${esc(f.expr)}" autocapitalize="off" spellcheck="false" /></label>
+      <label>Einheit<input data-f="unit" value="${esc(f.unit ?? '')}" /></label>
+      <p class="tpl-result small" data-result></p>
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Formel entfernen">✕</button>
+  </div>`;
+}
+
+function readFormulaRow(row: HTMLElement): FormulaDef {
+  const f = (k: string) => row.querySelector<HTMLInputElement>(`[data-f="${k}"]`)?.value ?? '';
+  const unit = f('unit').trim();
+  return { key: f('key').trim(), expr: f('expr').trim(), ...(unit ? { unit } : {}) };
+}
+
+const HELP = `<details class="small"><summary>Hilfe zu Formeln</summary>
+  <p>Schreibweise wie im deutschen Excel, ohne Gleichheitszeichen am Anfang. Argumente mit Semikolon trennen, Text in Anführungszeichen. Groß-/Kleinschreibung ist egal. Beispiele (nur zur Info):</p>
+  <ul class="mono">
+    <li>(rollen - 1) * teilung + anfang + ende</li>
+    <li>WENN(antrieb = "zahn"; AUFRUNDEN(rollen / 3); 1)</li>
+    <li>WENN(UND(tisch; tischlaenge &gt; 2000); 2; 1)</li>
+  </ul>
+  <p>Rechenzeichen: + − * / ^ &amp; (Text verbinden), Vergleiche: = &lt;&gt; &lt; &gt; &lt;= &gt;=.<br />
+  Funktionen: WENN, UND, ODER, NICHT, MIN, MAX, SUMME, ABS, RUNDEN, AUFRUNDEN, ABRUNDEN, GANZZAHL, REST, WURZEL, POTENZ, PI, SIN, COS, TAN, ARCSIN, ARCCOS, ARCTAN, BOGENMASS, GRAD. Werte: WAHR, FALSCH.</p>
+  <p>Formeln mit den Namen <span class="mono">laenge</span>, <span class="mono">breite</span> und <span class="mono">hoehe</span> (mm) zeigen links eine Vorschau als Quader.</p>
+</details>`;
+
+// ---------- Seite ----------
+
+export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => void {
+  const tabs: { id: TabId; label: string }[] = [
+    { id: 'allgemein', label: 'Allgemein' },
+    { id: 'param', label: 'Parameter' },
+    { id: 'formeln', label: 'Formeln & Preis' },
+    { id: 'test', label: 'Ausprobieren' },
+  ];
+  let tab: TabId = 'param';
+  try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'param'; } catch { /* egal */ }
+  if (!tabs.some((t) => t.id === tab)) tab = 'param';
+
+  main.innerHTML = `
+    <form class="asset-page tpl-page" novalidate>
+      <header class="ap-head">
+        <a class="btn ghost" href="#/admin" data-close-link>← Vorlagen</a>
+        <span class="code">Vorlage</span>
+        <strong class="ap-title" data-title>${esc(v.name)}</strong>
+        <span class="badge warn" data-dirty hidden>Nicht gespeichert</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn danger" data-delete>Löschen</button>
+        <button type="submit" class="btn primary-inline" data-save>Speichern</button>
+      </header>
+      <p class="msg err" role="alert"></p>
+      <div class="ap-grid">
+        <section class="ap-view">
+          <div class="viewer tools" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
+          <div class="price-box tpl-results" data-results></div>
+        </section>
+        <section class="ap-side">
+          <nav class="tabs" role="tablist">${tabs.map((t) => `<button type="button" role="tab" class="tab" data-tab="${t.id}">${t.label}</button>`).join('')}</nav>
+          <div class="ap-panel" data-panel="allgemein">
+            <fieldset><legend>Vorlage</legend>
+              <label>Name <input name="name" value="${esc(v.name)}" required /></label>
+              <label>Beschreibung <textarea name="description" rows="3">${esc(v.description)}</textarea></label>
+            </fieldset>
+          </div>
+          <div class="ap-panel" data-panel="param">
+            <fieldset><legend>Parameter (einstellbare Werte)</legend>
+              <p class="muted small">Der <strong>Name in Formeln</strong> wird in den Formeln verwendet (klein, ohne Leerzeichen, z. B. <span class="mono">rollen</span>). Die <strong>Bezeichnung</strong> sieht der Vertrieb.</p>
+              <div class="tpl-list" data-params>${v.params.map(paramRowHtml).join('')}</div>
+              <button type="button" class="btn" data-add-param>+ Parameter</button>
+            </fieldset>
+          </div>
+          <div class="ap-panel" data-panel="formeln">
+            <fieldset><legend>Formeln</legend>
+              ${HELP}
+              <div class="tpl-list" data-formulas>${v.formulas.map(formulaRowHtml).join('')}</div>
+              <button type="button" class="btn" data-add-formula>+ Formel</button>
+            </fieldset>
+            <fieldset><legend>Preis</legend>
+              <p class="muted small">Preis in €, zusätzlich zum Grundpreis des Assets. Leer = 0.</p>
+              <label>Preisformel<input name="priceExpr" class="mono" value="${esc(v.priceExpr)}" autocapitalize="off" spellcheck="false" /></label>
+              <p class="tpl-result small" data-price-result></p>
+            </fieldset>
+          </div>
+          <div class="ap-panel" data-panel="test">
+            <fieldset><legend>Ausprobieren</legend>
+              <p class="muted small">Werte zum Testen ändern. Sie werden nicht gespeichert. Ergebnisse stehen links.</p>
+              <div class="grid2" data-test></div>
+              <button type="button" class="btn small" data-test-reset>Auf Standardwerte zurücksetzen</button>
+            </fieldset>
+          </div>
+        </section>
+      </div>
+    </form>`;
+
+  const form = main.querySelector<HTMLFormElement>('form')!;
+  const msg = form.querySelector<HTMLElement>('.msg')!;
+  const paramsEl = form.querySelector<HTMLElement>('[data-params]')!;
+  const formulasEl = form.querySelector<HTMLElement>('[data-formulas]')!;
+  const testEl = form.querySelector<HTMLElement>('[data-test]')!;
+  const resultsEl = form.querySelector<HTMLElement>('[data-results]')!;
+  const dirtyBadge = form.querySelector<HTMLElement>('[data-dirty]')!;
+  let test: ParamValues = {};
+
+  const showTab = (t: TabId) => {
+    tab = t;
+    try { localStorage.setItem(TAB_KEY, t); } catch { /* egal */ }
+    form.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+    form.querySelectorAll<HTMLElement>('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== t; });
+  };
+  form.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab as TabId)));
+  showTab(tab);
+
+  const read = (): Vorlage => {
+    const d = new FormData(form);
+    return {
+      ...v,
+      name: String(d.get('name') ?? '').trim(),
+      description: String(d.get('description') ?? '').trim(),
+      params: [...paramsEl.querySelectorAll<HTMLElement>('[data-param]')].map(readParamRow),
+      formulas: [...formulasEl.querySelectorAll<HTMLElement>('[data-formula]')].map(readFormulaRow),
+      priceExpr: String(d.get('priceExpr') ?? '').trim(),
+    };
+  };
+
+  // Testwerte: Eingabefelder je Parameter, Werte bleiben beim Neuzeichnen erhalten
+  let testSig = '';
+  const drawTest = (cur: Vorlage) => {
+    const sig = JSON.stringify(cur.params);
+    if (sig === testSig) return;
+    testSig = sig;
+    const vals = vorlageValues(cur, test);
+    testEl.innerHTML = cur.params.filter((p) => p.key).map((p) => {
+      const val = vals[p.key];
+      if (p.kind === 'bool') return `<label class="check"><input type="checkbox" data-t="${esc(p.key)}" ${val === true ? 'checked' : ''} /> ${esc(p.label)}</label>`;
+      if (p.kind === 'choice') return `<label>${esc(p.label)}<select data-t="${esc(p.key)}">${(p.choices ?? []).map((ch) => `<option value="${esc(ch.value)}" ${ch.value === val ? 'selected' : ''}>${esc(ch.label)}</option>`).join('')}</select></label>`;
+      return `<label>${esc(p.label)}${p.kind === 'mm' ? ' (mm)' : ''} <span class="muted small">${p.min ?? ''} bis ${p.max ?? ''}</span>
+        <input type="number" inputmode="decimal" step="${p.kind === 'int' ? 1 : 'any'}" data-t="${esc(p.key)}" value="${esc(val)}" /></label>`;
+    }).join('') || '<p class="muted small">Noch keine Parameter.</p>';
+  };
+  const readTest = () => {
+    test = {};
+    testEl.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-t]').forEach((el) => {
+      test[el.dataset.t!] = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value;
+    });
+  };
+
+  // 3D-Vorschau (Quader aus laenge/breite/hoehe)
+  type V = import('@/render3d/viewer').Viewer;
+  let viewer: V | null = null;
+  let disposed = false;
+  let shown = false;
+  const ready = Promise.all([import('@/render3d/viewer'), import('three')]).then(([vm, three]) => {
+    if (disposed) return;
+    const el = form.querySelector<HTMLElement>('[data-viewer]')!;
+    el.innerHTML = '';
+    viewer = vm.createViewer(el, { measure: {} });
+    viewer.setOrigin(() => new three.Matrix4());
+  });
+
+  const update = async () => {
+    const cur = read();
+    drawTest(cur);
+    const r = evaluateVorlage(cur, test);
+    // Ergebnis je Formel
+    formulasEl.querySelectorAll<HTMLElement>('[data-formula]').forEach((row, i) => {
+      const f = cur.formulas[i];
+      const out = row.querySelector<HTMLElement>('[data-result]')!;
+      const err = f && r.errors[f.key];
+      const val = f && r.vars[f.key.toLowerCase()];
+      out.className = `tpl-result small ${err ? 'err' : ''}`;
+      out.textContent = !f?.key || !f.expr ? '' : err ? `Fehler: ${err}` : `= ${formatValue(val)}${f.unit ? ` ${f.unit}` : ''}`;
+    });
+    const pr = form.querySelector<HTMLElement>('[data-price-result]')!;
+    pr.className = `tpl-result small ${r.priceError ? 'err' : ''}`;
+    pr.textContent = r.priceError ? `Fehler: ${r.priceError}` : `= ${formatEuro(r.price ?? 0)}`;
+    resultsEl.innerHTML = [
+      ...cur.formulas.filter((f) => f.key).map((f) => {
+        const err = r.errors[f.key];
+        return `<span class="mono">${esc(f.key)}</span><strong class="${err ? 'err' : ''}">${err ? 'Fehler' : `${esc(formatValue(r.vars[f.key.toLowerCase()]))}${f.unit ? ` ${esc(f.unit)}` : ''}`}</strong>`;
+      }),
+      `<span>Preis (zusätzlich zum Grundpreis)</span><strong class="${r.priceError ? 'err' : ''}">${r.priceError ? 'Fehler' : formatEuro(r.price ?? 0)}</strong>`,
+    ].join('');
+    await ready;
+    if (!viewer) return;
+    const dim = (k: string) => { const x = r.vars[k]; return typeof x === 'number' && x > 0 ? x : 0; };
+    const d = { laenge: dim('laenge'), breite: dim('breite'), hoehe: dim('hoehe') };
+    viewer.showBox(d.laenge && d.breite && d.hoehe ? d : { laenge: 1000, breite: 1000, hoehe: 1000 }, shown);
+    shown = true;
+  };
+  let timer = 0;
+  const schedule = () => { clearTimeout(timer); timer = window.setTimeout(() => void update(), 150); };
+
+  // Ungespeichert
+  let dirty = false;
+  const setDirty = (on: boolean) => { dirty = on; dirtyBadge.hidden = !on; };
+  form.addEventListener('input', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-test]')) { readTest(); schedule(); return; }
+    if (t.closest('.viewer')) return;
+    if (t.getAttribute('name') === 'name') form.querySelector('[data-title]')!.textContent = (t as HTMLInputElement).value || 'Vorlage';
+    setDirty(true);
+    schedule();
+  });
+  form.addEventListener('change', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-test]')) { readTest(); schedule(); return; }
+    // Art oder Einträge geändert: Zeile neu aufbauen (andere Felder)
+    const row = t.closest<HTMLElement>('[data-param]');
+    if (row && (t.dataset.f === 'kind' || t.dataset.f === 'choices')) {
+      const p = readParamRow(row);
+      if (t.dataset.f === 'kind') { p.default = p.kind === 'bool' ? false : p.kind === 'choice' ? '' : 0; if (p.kind === 'choice' && !p.choices) p.choices = []; }
+      row.outerHTML = paramRowHtml(p);
+    }
+    setDirty(true);
+    schedule();
+  });
+
+  const addRow = (list: HTMLElement, html: string) => {
+    list.insertAdjacentHTML('beforeend', html);
+    list.lastElementChild?.querySelector<HTMLInputElement>('[data-f="key"]')?.focus();
+    setDirty(true);
+    schedule();
+  };
+  form.querySelector('[data-add-param]')!.addEventListener('click', () => addRow(paramsEl, paramRowHtml({ key: '', label: '', kind: 'mm', default: 0 })));
+  form.querySelector('[data-add-formula]')!.addEventListener('click', () => addRow(formulasEl, formulaRowHtml({ key: '', expr: '' })));
+  for (const list of [paramsEl, formulasEl]) {
+    list.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-remove]');
+      if (!b) return;
+      b.closest('.tpl-row')!.remove();
+      setDirty(true);
+      schedule();
+    });
+    makeSortable(list, { item: '.tpl-row', onChange: () => { setDirty(true); schedule(); } });
+  }
+  form.querySelector('[data-test-reset]')!.addEventListener('click', () => { test = {}; testSig = ''; schedule(); });
+
+  // Speichern / Löschen
+  const saveBtn = form.querySelector<HTMLButtonElement>('[data-save]')!;
+  async function save() {
+    if (saveBtn.disabled) return;
+    msg.textContent = '';
+    const cur = read();
+    const problems = checkVorlage(cur);
+    if (cur.name && c.templates.some((t) => t.id !== v.id && t.name.toLowerCase() === cur.name.toLowerCase())) problems.unshift('Eine andere Vorlage hat schon diesen Namen.');
+    if (problems.length) { msg.innerHTML = `Nicht gespeichert:<br />${problems.map(esc).join('<br />')}`; return; }
+    saveBtn.disabled = true;
+    try {
+      await saveTemplate(cur);
+      v = cur;
+      setDirty(false);
+      toast('Gespeichert');
+    } catch (e) {
+      msg.textContent = e instanceof Error ? e.message : String(e);
+    } finally { saveBtn.disabled = false; }
+  }
+  form.addEventListener('submit', (e) => { e.preventDefault(); void save(); });
+  const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); } };
+  document.addEventListener('keydown', onKey);
+  const onUnload = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onUnload);
+  form.querySelector('[data-close-link]')!.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Trotzdem schließen?')) return;
+    setDirty(false);
+    navigate('/admin');
+  });
+  form.querySelector('[data-delete]')!.addEventListener('click', async () => {
+    const users = c.assets.filter((a) => a.parametric?.template === v.id).map((a) => a.id);
+    if (users.length) { msg.textContent = `Wird noch verwendet in: ${users.join(', ')}`; return; }
+    if (!confirm(`Vorlage „${v.name}“ wirklich löschen?`)) return;
+    await deleteTemplate(v.id);
+    setDirty(false);
+    toast('Gelöscht');
+    navigate('/admin');
+  });
+
+  void update();
+  return () => {
+    disposed = true;
+    clearTimeout(timer);
+    document.removeEventListener('keydown', onKey);
+    window.removeEventListener('beforeunload', onUnload);
+    viewer?.dispose();
+  };
+}

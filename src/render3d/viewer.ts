@@ -13,7 +13,8 @@ import type { Drawing } from './drawing';
  * Welt der App: mm, Z oben. GLB-Dateien (glTF-Norm: Meter, Y oben) werden beim Laden umgerechnet.
  */
 export interface Viewer {
-  showBox(d: Dims): void;
+  /** Quader in diesen Maßen; keepView = Kamera bleibt stehen */
+  showBox(d: Dims, keepView?: boolean): void;
   /** Objekt zeigen; keepView = Kamera bleibt stehen (z. B. bei Änderung eines Parameters) */
   showObject(obj: THREE.Object3D, keepView?: boolean): void;
   /**
@@ -273,14 +274,14 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   }
 
   return {
-    showBox(d) {
+    showBox(d, keepView = false) {
       const geo = new THREE.BoxGeometry(d.breite || 1000, d.laenge || 1000, d.hoehe || 1000);
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: css('--accent', '#2563eb'), transparent: true, opacity: 0.35 }));
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: css('--accent', '#2563eb') }));
       const g = new THREE.Group();
       g.add(mesh, edges);
       g.position.z = (d.hoehe || 1000) / 2; // Einfügepunkt: Unterkante
-      setContent(g);
+      setContent(g, keepView);
     },
     showObject: setContent,
     setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },

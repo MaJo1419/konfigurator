@@ -351,3 +351,19 @@ button.measure-val:hover { border-color: currentColor; }
 .param-head { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
 .param-group { grid-column: 1 / -1; font-weight: 600; margin-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
 .param-name { font-size: 0.9rem; line-height: 1.25; }
+
+/* ---------- Vorlagen (Baukasten) ---------- */
+.tpl-list { display: grid; gap: 8px; }
+.tpl-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) var(--touch); gap: 8px; align-items: start; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.tpl-row .drag-handle { margin-top: 26px; }
+.tpl-row [data-remove] { margin-top: 22px; }
+.tpl-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.tpl-fields label { font-size: 0.8rem; }
+.tpl-fields input, .tpl-fields select { margin-top: 2px; padding: 0 8px; min-width: 0; }
+.tpl-fields .wide { grid-column: 1 / -1; }
+.tpl-fields.formula { grid-template-columns: minmax(90px, 1fr) minmax(70px, 0.6fr); }
+.tpl-fields.formula .wide { grid-row: 2; }
+.tpl-result { grid-column: 1 / -1; margin: 0; color: var(--muted); font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
+.tpl-result.err, .tpl-results .err { color: var(--err); }
+.tpl-page .ap-view .viewer.tools { height: calc(60dvh - 120px); min-height: 300px; }
+.tpl-results { margin-top: 12px; max-height: 30dvh; overflow: auto; }

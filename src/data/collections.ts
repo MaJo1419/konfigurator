@@ -11,6 +11,8 @@ export const COLLECTIONS = {
   ngos: 'ngos',
   assets: 'assets',
   counters: 'counters',
+  /** Vorlagen aus dem Baukasten (parametrische Maschinentypen) */
+  templates: 'templates',
   /** 3D-Modelle als komprimierte Datei-Stücke (Unter-Collection chunks) */
   modelFiles: 'modelFiles',
   /** Anlagen aus dem Konfigurator */
