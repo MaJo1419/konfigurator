@@ -130,3 +130,57 @@ export async function removeModel(asset: Asset): Promise<Asset> {
   await saveAsset(updated);
   return updated;
 }
+
+/** Alle Dateien eines Modell-Standes (GLB, Vorschau, STEP) */
+const filesOf = (m: ModelRef) => [m.glbPath, m.previewPath, m.stepPath].filter((x): x is string => !!x);
+
+/** Eine gespeicherte Datei samt aller Stücke löschen. */
+export async function deleteFile(id: string): Promise<void> {
+  const { db } = getFirebase();
+  const head = doc(db, COLLECTIONS.modelFiles, id);
+  const chunks = await getDocs(collection(head, 'chunks'));
+  const refs = [...chunks.docs.map((d) => d.ref), head];
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+  const url = urlCache.get(id);
+  urlCache.delete(id);
+  url?.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+}
+
+/** Eine frühere Version endgültig löschen (Dateien und Eintrag). */
+export async function deleteModelVersion(asset: Asset, version: string): Promise<Asset> {
+  const old = asset.modelHistory?.find((m) => m.version === version);
+  if (!old) return asset;
+  const updated: Asset = { ...asset, modelHistory: (asset.modelHistory ?? []).filter((m) => m.version !== version) };
+  for (const f of filesOf(old)) await deleteFile(f);
+  await saveAsset(updated);
+  return updated;
+}
+
+/** Alle Modell-Dateien eines Assets löschen (beim Löschen des Assets). */
+export async function deleteAllModelFiles(asset: Asset): Promise<void> {
+  const all = [asset.model, ...(asset.modelHistory ?? [])].filter((m): m is ModelRef => !!m);
+  for (const m of all) for (const f of filesOf(m)) await deleteFile(f);
+}
+
+/** Speicherbelegung der 3D-Modelle und nicht mehr verwendete Dateien. */
+export async function modelStorageUsage(assets: Asset[]): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
+  const { db } = getFirebase();
+  const heads = await getDocs(collection(db, COLLECTIONS.modelFiles));
+  const referenced = new Set(assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)));
+  let used = 0;
+  let unusedBytes = 0;
+  const unused: string[] = [];
+  for (const d of heads.docs) {
+    const stored = (d.get('stored') as number | undefined) ?? 0;
+    used += stored;
+    if (!referenced.has(d.id)) { unused.push(d.id); unusedBytes += stored; }
+  }
+  return { used, unused, unusedBytes };
+}
+
+/** Kostenloser Firestore-Speicher (Spark-Tarif) */
+export const FREE_BYTES = 1024 ** 3;
