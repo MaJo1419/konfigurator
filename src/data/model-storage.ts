@@ -167,10 +167,10 @@ export async function deleteAllModelFiles(asset: Asset): Promise<void> {
 }
 
 /** Speicherbelegung der 3D-Modelle und nicht mehr verwendete Dateien. */
-export async function modelStorageUsage(assets: Asset[]): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
+export async function modelStorageUsage(assets: Asset[], otherFiles: string[] = []): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
   const { db } = getFirebase();
   const heads = await getDocs(collection(db, COLLECTIONS.modelFiles));
-  const referenced = new Set(assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)));
+  const referenced = new Set([...otherFiles, ...assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf))]);
   let used = 0;
   let unusedBytes = 0;
   const unused: string[] = [];

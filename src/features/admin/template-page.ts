@@ -4,7 +4,8 @@ import { navigate, routeParam } from '@/core/router';
 import { formatEuro } from '@/domain/catalog';
 import { formatValue } from '@/domain/formula';
 import { isBuiltinTemplate, type ParamSpec, type ParamValues, type PriceSpec } from '@/domain/parametric';
-import { checkVorlage, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type Vorlage } from '@/domain/templates';
+import { checkVorlage, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type TemplateFile, type Vorlage } from '@/domain/templates';
+import { deleteFile, fileUrl, putFile } from '@/data/model-storage';
 import { esc, num, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -129,21 +130,32 @@ function readPriceRow(row: HTMLElement): PriceSpec {
   return { key: f('key'), label: f('label') || f('key') };
 }
 
-function partRowHtml(p: PartDef): string {
+/** Höchstgröße einer GLB-Datei für Bauteile (unkomprimiert) */
+const MAX_PART_FILE = 5 * 1024 * 1024;
+
+const fileOptions = (files: TemplateFile[], cur = '') =>
+  `<option value="">– Datei wählen –</option>${files.map((f) => `<option value="${esc(f.key)}" ${f.key === cur ? 'selected' : ''}>${esc(f.key)}</option>`).join('')}${
+    cur && !files.some((f) => f.key === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (fehlt)</option>` : ''}`;
+
+function partRowHtml(p: PartDef, files: TemplateFile[]): string {
   const fx = (k: keyof PartDef, label: string, only = '') =>
     `<label class="${['x', 'y', 'z', 'when'].includes(k) ? 'wide' : ''}" ${only ? `data-only="${only}"` : ''} ${only && !only.split(' ').includes(p.shape) ? 'hidden' : ''}>${label}<input data-f="${k}" class="mono" value="${esc(p[k] ?? '')}" autocapitalize="off" spellcheck="false" /></label>`;
   const zyl = p.shape === 'zylinder';
-  const shapes: [PartDef['shape'], string][] = [['quader', 'Quader'], ['zylinder', 'Zylinder / Kegel'], ['keil', 'Keil (Dreieck)']];
+  const shapes: [PartDef['shape'], string][] = [['quader', 'Quader'], ['zylinder', 'Zylinder / Kegel'], ['keil', 'Keil (Dreieck)'], ['glb', '3D-Datei (GLB)']];
+  const glb = p.shape === 'glb';
   return `<div class="tpl-row sortable" data-part>
     ${dragHandleHtml('Bauteil verschieben')}
     <div class="tpl-fields part">
       <label>Name<input data-f="name" value="${esc(p.name)}" /></label>
       <label>Form<select data-f="shape">${shapes.map(([id, l]) => `<option value="${id}" ${p.shape === id ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Farbe<input data-f="color" type="color" value="${esc(p.color || '#9aa7b4')}" /></label>
+      <label data-only="quader zylinder keil" ${glb ? 'hidden' : ''}>Farbe<input data-f="color" type="color" value="${esc(p.color || '#9aa7b4')}" /></label>
+      <label data-only="glb" ${glb ? '' : 'hidden'}>Datei<select data-f="file">${fileOptions(files, p.file)}</select></label>
       ${fx('sx', 'Breite X', 'quader keil')}${fx('sy', 'Länge Y', 'quader keil')}${fx('sz', 'Höhe Z', 'quader keil')}
       ${fx('d', 'Durchmesser', 'zylinder')}${fx('d2', 'Ø anderes Ende', 'zylinder')}${fx('l', 'Länge', 'zylinder')}
       <label data-only="zylinder" ${zyl ? '' : 'hidden'}>Achse<select data-f="axis">${(['x', 'y', 'z'] as const).map((a) => `<option value="${a}" ${p.axis === a ? 'selected' : ''}>${a.toUpperCase()}${a === 'x' ? ' (quer)' : a === 'y' ? ' (längs)' : ' (hoch)'}</option>`).join('')}</select></label>
-      ${fx('x', 'Mitte X')}${fx('y', 'Mitte Y')}${fx('z', 'Mitte Z')}
+      <label data-only="glb" ${glb ? '' : 'hidden'}>Dehnen entlang<select data-f="stretchAxis">${([['', 'nicht dehnen'], ['x', 'X (quer)'], ['y', 'Y (längs)'], ['z', 'Z (hoch)']] as const).map(([a, l]) => `<option value="${a}" ${(p.stretchAxis ?? '') === a ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${fx('stretchFrom', 'Dehnzone von (mm)', 'glb')}${fx('stretchTo', 'Dehnzone bis (mm)', 'glb')}${fx('stretchLen', 'Länge gesamt (mm)', 'glb')}
+      ${fx('x', glb ? 'Nullpunkt der Datei X' : 'Mitte X')}${fx('y', glb ? 'Nullpunkt der Datei Y' : 'Mitte Y')}${fx('z', glb ? 'Nullpunkt der Datei Z' : 'Mitte Z')}
       ${fx('count', 'Anzahl')}${fx('dx', 'Abstand X')}${fx('dy', 'Abstand Y')}
       ${fx('dz', 'Abstand Z')}${fx('rot', 'Drehung um Z (°)')}${fx('when', 'nur wenn')}
       <p class="tpl-result small" data-result></p>
@@ -158,8 +170,16 @@ function readPartRow(row: HTMLElement): PartDef {
     const el = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`);
     if (el) (out as unknown as Record<string, string>)[k] = el.value.trim();
   }
-  // Firestore speichert kein undefined: leeres „Ø anderes Ende“ ganz weglassen
+  // Firestore speichert kein undefined: leere Zusatzfelder ganz weglassen
   if (out.shape !== 'zylinder' || !out.d2) delete out.d2;
+  if (out.shape === 'glb') {
+    const f = (k: string) => row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`)?.value.trim() ?? '';
+    out.file = f('file');
+    const ax = f('stretchAxis');
+    if (ax === 'x' || ax === 'y' || ax === 'z') {
+      Object.assign(out, { stretchAxis: ax, stretchFrom: f('stretchFrom'), stretchTo: f('stretchTo'), stretchLen: f('stretchLen') });
+    }
+  }
   return out;
 }
 
@@ -168,6 +188,7 @@ const PART_HELP = `<details class="small"><summary>Hilfe zu Bauteilen</summary>
   <p><strong>Anzahl</strong> wiederholt das Bauteil, jedes weitere Stück um „Abstand“ versetzt. In allen Feldern gibt es zusätzlich <span class="mono">nr</span> = 1, 2, 3 … (das wievielte Stück). Beispiel (nur zur Info): Y = <span class="mono">-(rollen - nr) * teilung</span>.</p>
   <p><strong>nur wenn</strong>: Bauteil nur zeigen, wenn die Bedingung stimmt, z. B. <span class="mono">tisch</span> oder <span class="mono">antrieb = "kette"</span>. Ein Maß von 0 lässt das Stück weg.</p>
   <p><strong>Zylinder / Kegel</strong>: „Durchmesser“ gilt am Anfang der Achse (links, hinten bzw. unten), „Ø anderes Ende“ am anderen Ende. Leer = gleich (Zylinder).<br />
+  <strong>3D-Datei</strong>: eine oben hochgeladene GLB-Datei. Ihr Nullpunkt kommt an die angegebene Stelle. <strong>Dehnzone</strong>: Der Bereich „von“ bis „bis“ (mm, gemessen ab dem Nullpunkt der Datei) wird so gestreckt oder gestaucht, dass die Datei entlang der Achse „Länge gesamt“ lang ist. Alles außerhalb der Zone behält seine Form.<br />
   <strong>Keil</strong>: Dreieck in der Draufsicht, der rechte Winkel liegt rechts hinten (+X, +Y). Mit „Drehung“ 90, 180 oder 270 zeigt er in eine andere Ecke.</p>
 </details>`;
 
@@ -255,9 +276,15 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
             </fieldset>
           </div>
           <div class="ap-panel" data-panel="teile">
+            <fieldset><legend>3D-Dateien für Bauteile (GLB)</legend>
+              <p class="muted small">Kleine GLB-Dateien (höchstens 5 MB), z. B. Motor oder Gestell. Sie werden mit der Vorlage gespeichert. Ein Bauteil der Form „3D-Datei“ verwendet sie.</p>
+              <div class="tpl-files" data-files></div>
+              <label class="btn">+ GLB-Datei hochladen<input type="file" accept=".glb,model/gltf-binary" data-upload hidden /></label>
+              <p class="small muted" data-upload-status></p>
+            </fieldset>
             <fieldset><legend>Bauteile (3D-Modell)</legend>
               ${PART_HELP}
-              <div class="tpl-list" data-parts>${(v.parts ?? []).map(partRowHtml).join('')}</div>
+              <div class="tpl-list" data-parts>${(v.parts ?? []).map((p) => partRowHtml(p, v.files ?? [])).join('')}</div>
               <button type="button" class="btn" data-add-part>+ Bauteil</button>
             </fieldset>
           </div>
@@ -278,6 +305,9 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const formulasEl = form.querySelector<HTMLElement>('[data-formulas]')!;
   const partsEl = form.querySelector<HTMLElement>('[data-parts]')!;
   const pricesEl = form.querySelector<HTMLElement>('[data-prices]')!;
+  const filesEl = form.querySelector<HTMLElement>('[data-files]')!;
+  const uploadStatus = form.querySelector<HTMLElement>('[data-upload-status]')!;
+  let files: TemplateFile[] = [...(v.files ?? [])];
   const testEl = form.querySelector<HTMLElement>('[data-test]')!;
   const resultsEl = form.querySelector<HTMLElement>('[data-results]')!;
   const dirtyBadge = form.querySelector<HTMLElement>('[data-dirty]')!;
@@ -305,6 +335,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       summaryExpr: String(d.get('summaryExpr') ?? '').trim(),
       originText: String(d.get('originText') ?? '').trim(),
       parts: [...partsEl.querySelectorAll<HTMLElement>('[data-part]')].map(readPartRow),
+      files,
     };
   };
 
@@ -375,15 +406,21 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       `<span>Preis (zusätzlich zum Grundpreis)</span><strong class="${r.priceError ? 'err' : ''}">${r.priceError ? 'Fehler' : formatEuro(r.price ?? 0)}</strong>`,
     ].join('');
     const parts = evaluateParts(cur, test, r);
+    const gp = await import('@/render3d/glb-parts');
+    await gp.loadGlbParts(files.map((f) => f.fileId), fileUrl);
     partsEl.querySelectorAll<HTMLElement>('[data-part]').forEach((row, i) => {
       const out = row.querySelector<HTMLElement>('[data-result]')!;
       const err = parts.errors[i];
       const n = parts.instances.filter((x) => x.part === i).length;
+      const p = cur.parts?.[i];
+      const fb = p?.shape === 'glb' ? gp.glbBox(files.find((f) => f.key === p.file)?.fileId ?? '') : undefined;
+      const mm = (a: number, b: number) => `${Math.round(a).toLocaleString('de-DE')} bis ${Math.round(b).toLocaleString('de-DE')}`;
+      const info = fb ? ` · Datei: X ${mm(fb.min.x, fb.max.x)}, Y ${mm(fb.min.y, fb.max.y)}, Z ${mm(fb.min.z, fb.max.z)} mm` : '';
       out.className = `tpl-result small ${err ? 'err' : ''}`;
-      out.textContent = err ? `Fehler: ${err}` : n === 1 ? '1 Stück' : `${n} Stück`;
+      out.textContent = err ? `Fehler: ${err}` : `${n === 1 ? '1 Stück' : `${n} Stück`}${info}`;
     });
     await ready;
-    if (!viewer) return;
+    if (!viewer || disposed) return;
     if (parts.instances.length) {
       const { buildParts } = await import('@/render3d/parametric');
       viewer.showObject(buildParts(parts.instances), shown);
@@ -420,9 +457,11 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     }
     const prow = t.closest<HTMLElement>('[data-part]');
     if (prow && t.dataset.f === 'shape') {
-      const shape = (t as HTMLSelectElement).value;
-      prow.querySelectorAll<HTMLElement>('[data-only]').forEach((el) => { el.hidden = !el.dataset.only!.split(' ').includes(shape); });
+      // andere Form: Zeile neu aufbauen (andere Felder und Beschriftungen)
+      prow.outerHTML = partRowHtml(readPartRow(prow), files);
+      drawFiles();
     }
+    if (prow && t.dataset.f === 'file') drawFiles();
     setDirty(true);
     schedule();
   });
@@ -437,7 +476,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   form.querySelector('[data-add-formula]')!.addEventListener('click', () => addRow(formulasEl, formulaRowHtml({ key: '', expr: '' })));
   form.querySelector('[data-add-price]')!.addEventListener('click', () => addRow(pricesEl, priceRowHtml({ key: '', label: '' })));
   form.querySelector('[data-add-part]')!.addEventListener('click', () => {
-    partsEl.insertAdjacentHTML('beforeend', partRowHtml(newPart(`Bauteil ${partsEl.children.length + 1}`)));
+    partsEl.insertAdjacentHTML('beforeend', partRowHtml(newPart(`Bauteil ${partsEl.children.length + 1}`), files));
     setDirty(true);
     schedule();
   });
@@ -452,6 +491,55 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     makeSortable(list, { item: '.tpl-row', onChange: () => { setDirty(true); schedule(); } });
   }
   form.querySelector('[data-test-reset]')!.addEventListener('click', () => { test = {}; testSig = ''; schedule(); });
+
+  // GLB-Dateien
+  const kb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`);
+  const drawFiles = () => {
+    const used = new Set((read().parts ?? []).filter((p) => p.shape === 'glb').map((p) => p.file));
+    filesEl.innerHTML = files.map((f, i) => `<div class="tpl-file">
+        <span class="mono">${esc(f.key)}</span><span class="muted small grow">${esc(f.name)} · ${kb(f.size)}</span>
+        ${used.has(f.key) ? '<span class="muted small">verwendet</span>' : `<button type="button" class="icon-btn" data-file-remove="${i}" aria-label="Datei ${esc(f.key)} entfernen">✕</button>`}
+      </div>`).join('') || '<p class="muted small">Noch keine Dateien.</p>';
+    partsEl.querySelectorAll<HTMLSelectElement>('select[data-f="file"]').forEach((sel) => { sel.innerHTML = fileOptions(files, sel.value); });
+  };
+  drawFiles();
+  filesEl.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-file-remove]');
+    if (!b) return;
+    files = files.filter((_, i) => i !== Number(b.dataset.fileRemove));
+    drawFiles();
+    setDirty(true);
+    schedule();
+  });
+  form.querySelector<HTMLInputElement>('[data-upload]')!.addEventListener('change', async (e) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    uploadStatus.className = 'small muted';
+    try {
+      if (!/\.glb$/i.test(file.name)) throw new Error('Bitte eine GLB-Datei wählen.');
+      if (file.size > MAX_PART_FILE) throw new Error(`Die Datei ist ${kb(file.size)} groß. Erlaubt sind höchstens 5 MB. Bitte das Modell vereinfachen.`);
+      uploadStatus.textContent = `${file.name} wird geprüft …`;
+      const { parseGlb } = await import('@/render3d/glb-parts');
+      const info = await parseGlb(await file.arrayBuffer());
+      const base = file.name.replace(/\.glb$/i, '').toLowerCase().replace(/[^a-z0-9äöüß_]+/g, '_').replace(/^[^a-zäöüß]+/, '') || 'datei';
+      let key = base;
+      for (let n = 2; files.some((f) => f.key === key); n++) key = `${base}_${n}`;
+      uploadStatus.textContent = `${file.name} wird gespeichert …`;
+      const fileId = `vorlage_${v.id}_${Date.now()}_${key}.glb`;
+      await putFile(fileId, file, 'model/gltf-binary');
+      files = [...files, { key, name: file.name, fileId, size: file.size }];
+      drawFiles();
+      setDirty(true);
+      schedule();
+      const s3 = info.size;
+      uploadStatus.textContent = `„${key}“ hochgeladen: ${Math.round(s3.x).toLocaleString('de-DE')} × ${Math.round(s3.y).toLocaleString('de-DE')} × ${Math.round(s3.z).toLocaleString('de-DE')} mm (X × Y × Z), ${Math.round(info.triangles).toLocaleString('de-DE')} Dreiecke. Bitte die Vorlage speichern.`;
+    } catch (err) {
+      uploadStatus.className = 'small err';
+      uploadStatus.textContent = err instanceof Error ? err.message : String(err);
+    }
+  });
 
   // Speichern / Löschen
   const saveBtn = form.querySelector<HTMLButtonElement>('[data-save]')!;
@@ -492,6 +580,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       if (!confirm(`Vorlage „${v.name}“ wirklich löschen?`)) return;
     }
     await deleteTemplate(v.id);
+    for (const f of v.files ?? []) await deleteFile(f.fileId).catch(() => { /* bleibt als „nicht verwendet“ */ });
     setDirty(false);
     toast('Gelöscht');
     navigate('/admin');

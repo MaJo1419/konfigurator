@@ -371,3 +371,6 @@ button.measure-val:hover { border-color: currentColor; }
 .tpl-fields input[type=color] { padding: 2px; height: var(--touch); }
 .card.note { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 12px; }
 .card.note p { margin: 0; flex: 1 1 320px; }
+.tpl-files { display: grid; gap: 6px; margin-bottom: 10px; }
+.tpl-file { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.tpl-file .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

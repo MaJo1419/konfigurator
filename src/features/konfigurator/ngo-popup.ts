@@ -117,8 +117,12 @@ function attachPreview(dlg: HTMLDialogElement, asset: Asset, params?: ParamValue
     const v = m.createViewer(el);
     dispose = () => v.dispose();
     if (asset.parametric) {
-      const [{ buildParametric }, three] = await Promise.all([import('@/render3d/parametric'), import('three')]);
+      const [{ buildParametric }, three, { loadGlbParts }, { fileUrl }, { vorlageFileIds }] = await Promise.all([
+        import('@/render3d/parametric'), import('three'), import('@/render3d/glb-parts'), import('@/data/model-storage'), import('@/domain/templates'),
+      ]);
       const def = asset.parametric;
+      await loadGlbParts(vorlageFileIds(def.template), fileUrl);
+      if (!dlg.open) return;
       v.setOrigin(() => new three.Matrix4());
       v.showObject(buildParametric(def, params));
       rebuild = (p) => v.showObject(buildParametric(def, p), true);

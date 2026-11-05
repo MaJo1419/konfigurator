@@ -326,6 +326,7 @@ function niceStep(r: number): number {
 function disposeTree(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
+    if (m.userData.shared) return; // zwischengespeicherte Geometrie (GLB-Bauteile) behalten
     m.geometry?.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
     (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
