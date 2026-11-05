@@ -33,3 +33,14 @@ describe('Rollentransporteur', () => {
     expect(basePrice(a, new Map(), new Set(), { rollen: 9, antrieb: 'zahn' })).toBe(5000 + 900 + 3000);
   });
 });
+
+describe('Ausstattung Anfang', () => {
+  it('Preise nur, wenn eingeschaltet; Anlaufbleche je Stück, höchstens n−1', () => {
+    const def = defaultParametric('rollentransporteur');
+    def.prices = { hue: 100, bleche: 10, tisch: 1000 };
+    expect(paramPrice(def, paramValues(def))).toBe(0);
+    const v = paramValues(def, { hue: true, bleche: true, blecheAnz: 12, rollen: 4, tisch: true });
+    expect(v.blecheAnz).toBe(3);
+    expect(paramPrice(def, v)).toBe(100 + 30 + 1000);
+  });
+});

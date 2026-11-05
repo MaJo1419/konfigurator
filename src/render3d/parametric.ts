@@ -135,5 +135,56 @@ export function buildRollentransporteur(v: ParamValues): THREE.Group {
   einf(-1, v.einfL, v.einfLLaenge);
   einf(1, v.einfR, v.einfRLaenge);
 
+  // ----- Ausstattung Anfang (Formen vereinfacht, Maße ungefähr) -----
+  const sensor = mat(0x2f9e5b, 0.1, 0.5);
+
+  // Höhenüberwachung: zwei Pfosten außen, oben Querträger mit Lichtschranke
+  if (v.hue === true) {
+    const y = y0 + Math.min(Number(v.huePos), L);
+    const xp = xw + tw / 2 + 60;
+    const top = H + 600;
+    for (const s of [-1, 1]) {
+      box('Höhenüberwachung Pfosten', m.fuss, s * xp, y, top / 2, 50, 50, top);
+      box('Höhenüberwachung Sensor', sensor, s * (xp - 45), y, H + 250, 40, 60, 80);
+    }
+    box('Höhenüberwachung Träger', m.fuss, 0, y, top - 25, 2 * xp + 50, 50, 50);
+  }
+
+  // Anlaufbleche: flaches Blech zwischen zwei Rollen, knapp unter Oberkante Rolle, ab Anfang
+  if (v.bleche === true) {
+    const k = Math.min(Number(v.blecheAnz), n - 1);
+    const len = Math.max(20, t - d - 40);
+    for (let i = 0; i < k; i++) {
+      box('Anlaufblech', m.einfassung, 0, (yRoll(i) + yRoll(i + 1)) / 2, H - 25, B * 0.6, len, 10);
+    }
+  }
+
+  // Anlauftisch: Tischplatte vor dem Anfang, Oberkante bündig mit den Rollen, mit Füßen
+  const tl = v.tisch === true ? Number(v.tischLaenge) : 0;
+  if (tl > 0) {
+    const yc = y0 - tl / 2;
+    box('Anlauftisch Platte', m.einfassung, 0, yc, H - 10, B + 2 * (gap + tw), tl, 20);
+    for (const fy of [y0 - tl + 60, ...(tl > 400 ? [y0 - 60] : [])]) {
+      for (const s of [-1, 1]) box('Anlauftisch Fuß', m.fuss, s * xw, fy, (H - 20) / 2, 60, 60, H - 20);
+    }
+  }
+  const front = y0 - tl; // vorderste Kante (Tisch oder Anfang)
+
+  // Anlaufeinheit: Zylinder mit Stange, vor dem Anfang in Förderrichtung ausgerichtet
+  if (v.anlEinheit === true) {
+    const z = H + 120;
+    cyl('Anlaufeinheit Zylinder', m.motor, 'y', 0, front - 250, z, 70, 500, 32);
+    cyl('Anlaufeinheit Stange', m.achse, 'y', 0, front + 100, z, 25, 400, 24);
+    box('Anlaufeinheit Halter', m.fuss, 0, front - 250, (z - 70) / 2, 80, 80, z - 70);
+    box('Anlaufeinheit Fußplatte', m.fuss, 0, front - 250, 6, 200, 200, 12);
+  }
+
+  // Kettenanlauf: Gehäuse am Anfang unter der Förderebene mit zwei Kettenrädern
+  if (v.kettenanlauf === true) {
+    const zc = zAx - r - 120;
+    box('Kettenanlauf Gehäuse', m.schutz, 0, y0 + 150, zc, 220, 300, 160);
+    for (const s of [-1, 1]) cyl('Kettenanlauf Rad', m.motor, 'x', s * 125, y0 + 150, zc, 90, 30, 32);
+  }
+
   return g;
 }

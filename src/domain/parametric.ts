@@ -77,6 +77,15 @@ export function rtDriveRolls(n: number, antrieb: string): number[] {
 export const rtLength = (v: ParamValues) =>
   (Number(v.rollen) - 1) * Number(v.teilung) + Number(v.anfang) + Number(v.ende);
 
+/** Eingeschaltete Ausstattung als Text */
+const rtExtras = (v: ParamValues): string[] => [
+  v.hue === true && 'Höhenüberwachung',
+  v.bleche === true && Number(v.blecheAnz) > 0 && `${v.blecheAnz} Anlaufbleche`,
+  v.anlEinheit === true && 'Anlaufeinheit',
+  v.kettenanlauf === true && 'Kettenanlauf',
+  v.tisch === true && `Anlauftisch ${fmt(Number(v.tischLaenge))} mm`,
+].filter((x): x is string => !!x);
+
 const rollentransporteur: ParamTemplate = {
   id: 'rollentransporteur',
   name: 'Rollentransporteur',
@@ -100,22 +109,49 @@ const rollentransporteur: ParamTemplate = {
     { key: 'einfLLaenge', label: 'Länge Einfassung links', kind: 'mm', default: 0, min: 0, max: 60000, hint: '0 = ganze Länge, gemessen ab Anfang' },
     { key: 'einfR', label: 'Einfassung rechts', kind: 'bool', default: true },
     { key: 'einfRLaenge', label: 'Länge Einfassung rechts', kind: 'mm', default: 0, min: 0, max: 60000, hint: '0 = ganze Länge, gemessen ab Anfang' },
+    { key: 'hue', label: 'Höhenüberwachung', kind: 'bool', default: false, group: 'Ausstattung Anfang' },
+    { key: 'huePos', label: 'Position Höhenüberwachung', kind: 'mm', default: 400, min: 0, max: 60000, hint: 'ab Anfang' },
+    { key: 'bleche', label: 'Anlaufbleche', kind: 'bool', default: false },
+    { key: 'blecheAnz', label: 'Anzahl Anlaufbleche', kind: 'int', default: 3, min: 1, max: 12, hint: 'je eines zwischen den Rollen ab Anfang' },
+    { key: 'anlEinheit', label: 'Anlaufeinheit', kind: 'bool', default: false },
+    { key: 'kettenanlauf', label: 'Kettenanlauf', kind: 'bool', default: false },
+    { key: 'tisch', label: 'Anlauftisch', kind: 'bool', default: false },
+    { key: 'tischLaenge', label: 'Länge Anlauftisch', kind: 'mm', default: 1000, min: 100, max: 10000, hint: 'vor dem Anfang' },
   ],
-  prices: [{ key: 'rolle', label: 'Preis je Rolle' }, { key: 'antrieb', label: 'Preis je Antrieb' }],
-  quantities: (v) => ({ rolle: Number(v.rollen), antrieb: rtDriveRolls(Number(v.rollen), String(v.antrieb)).length }),
+  prices: [
+    { key: 'rolle', label: 'Preis je Rolle' }, { key: 'antrieb', label: 'Preis je Antrieb' },
+    { key: 'hue', label: 'Preis Höhenüberwachung' }, { key: 'bleche', label: 'Preis je Anlaufblech' },
+    { key: 'anlEinheit', label: 'Preis Anlaufeinheit' }, { key: 'kettenanlauf', label: 'Preis Kettenanlauf' },
+    { key: 'tisch', label: 'Preis Anlauftisch' },
+  ],
+  quantities: (v) => ({
+    rolle: Number(v.rollen),
+    antrieb: rtDriveRolls(Number(v.rollen), String(v.antrieb)).length,
+    hue: v.hue === true ? 1 : 0,
+    bleche: v.bleche === true ? Number(v.blecheAnz) : 0,
+    anlEinheit: v.anlEinheit === true ? 1 : 0,
+    kettenanlauf: v.kettenanlauf === true ? 1 : 0,
+    tisch: v.tisch === true ? 1 : 0,
+  }),
   fix(v) {
     // Rolle muss über dem Boden Platz haben (Gestell darunter)
     const min = Number(v.durchmesser) + 150;
     if (Number(v.hoehe) < min) v.hoehe = min;
+    // höchstens ein Anlaufblech je Rollenzwischenraum; Höhenüberwachung auf dem Transporteur
+    v.blecheAnz = Math.max(0, Math.min(Number(v.blecheAnz), Number(v.rollen) - 1));
+    v.huePos = Math.min(Number(v.huePos), rtLength(v));
   },
   summary(v) {
     const ant = v.antrieb === 'zahn' ? 'Zahnriemen' : 'Kette';
-    return `${v.rollen} Rollen · Teilung ${fmt(Number(v.teilung))} · Ø ${fmt(Number(v.durchmesser))} · L ${fmt(rtLength(v))} × B ${fmt(Number(v.breite))} · H ${fmt(Number(v.hoehe))} mm · ${ant} · WW ${v.ww === 'rechts' ? 'rechts' : 'links'}`;
+    const extra = rtExtras(v);
+    return `${v.rollen} Rollen · Teilung ${fmt(Number(v.teilung))} · Ø ${fmt(Number(v.durchmesser))} · L ${fmt(rtLength(v))} × B ${fmt(Number(v.breite))} · H ${fmt(Number(v.hoehe))} mm · ${ant} · WW ${v.ww === 'rechts' ? 'rechts' : 'links'}${extra.length ? ` · ${extra.join(', ')}` : ''}`;
   },
   derived(v) {
     const n = rtDriveRolls(Number(v.rollen), String(v.antrieb)).length;
+    const extra = rtExtras(v);
     return [
       { label: 'Länge', value: `${fmt(rtLength(v))} mm` },
+      ...(extra.length ? [{ label: 'Ausstattung', value: extra.join(', ') }] : []),
       { label: 'Antriebe', value: String(n) },
       { label: 'Antrieb sitzt', value: v.ww === 'rechts' ? 'links' : 'rechts' },
     ];
