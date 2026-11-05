@@ -44,3 +44,13 @@ describe('Ausstattung Anfang', () => {
     expect(paramPrice(def, v)).toBe(100 + 30 + 1000);
   });
 });
+
+describe('Ausstattung Ende', () => {
+  it('Preise je Paar nur wenn eingeschaltet; Öffnung höchstens Rollenlänge', () => {
+    const def = defaultParametric('rollentransporteur');
+    def.prices = { rv: 500, leitplanken: 300, leitkeile: 200 };
+    const v = paramValues(def, { rv: true, leitkeile: true, trichterOeffnung: 5000, breite: 1000 });
+    expect(paramPrice(def, v)).toBe(700);
+    expect(v.trichterOeffnung).toBe(1000);
+  });
+});

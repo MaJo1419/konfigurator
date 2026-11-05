@@ -186,5 +186,60 @@ export function buildRollentransporteur(v: ParamValues): THREE.Group {
     for (const s of [-1, 1]) cyl('Kettenanlauf Rad', m.motor, 'x', s * 125, y0 + 150, zc, 90, 30, 32);
   }
 
+  // ----- Ausstattung Ende (Formen vereinfacht, Maße ungefähr) -----
+  const keil = mat(0xe07b39, 0.1, 0.6);
+
+  // Ausrichtrollen: 2 leicht konische Rollen (außen dicker), heben das Rundholz etwas an und richten es mittig aus
+  if (v.rv === true) {
+    const y = Number(v.rvPos) > 0 ? y0 + Number(v.rvPos) : n > 1 ? (yRoll(n - 2) + yRoll(n - 1)) / 2 : y0 + L / 2;
+    const half = B / 2 - 10;
+    const ro = Math.min(r * 0.7, Math.max(40, t / 2 - r - 20)); // passt zwischen die Tragrollen
+    const rm = ro * 0.75;
+    const za = H + 30 - ro; // außen 30 mm über Oberkante Rolle
+    for (const s of [-1, 1]) {
+      // Zylinder-Achse Y → nach Drehung um Z (+90°) zeigt das „obere“ Ende nach −X
+      const geo = new THREE.CylinderGeometry(s < 0 ? ro : rm, s < 0 ? rm : ro, half, 48);
+      const mesh = new THREE.Mesh(geo, m.rolle);
+      mesh.rotation.z = Math.PI / 2;
+      mesh.position.set((s * (half + 20)) / 2, y, za);
+      mesh.name = 'Ausrichtrolle';
+      g.add(mesh);
+    }
+    cyl('Ausrichtrollen Achse', m.achse, 'x', 0, y, za, Math.min(25, rm * 0.4), 2 * (xw + tw / 2 + 20), 24);
+  }
+
+  // Trichter zum Ende hin: von der vollen Breite auf die Öffnung
+  const tLen = Number(v.trichterLaenge) > 0 ? Number(v.trichterLaenge) : Math.min(2 * t, L);
+  const open = Number(v.trichterOeffnung);
+  const xFull = B / 2 - 5;
+
+  // Leitplanken: schräge Bleche über den Rollen
+  if (v.leitplanken === true) {
+    for (const s of [-1, 1]) {
+      const xa = s * xFull; const ya = y1 - tLen;
+      const xb = s * (open / 2 + 5); const yb = y1;
+      const len = Math.hypot(xb - xa, yb - ya);
+      const plank = box('Leitplanke', m.einfassung, (xa + xb) / 2, (ya + yb) / 2, H + 100, 10, len, 160);
+      plank.rotation.z = Math.atan2(-(xb - xa), yb - ya);
+    }
+  }
+
+  // Leitkeile: dreieckige Keile am Ende außerhalb der Öffnung
+  if (v.leitkeile === true) {
+    const kl = Math.min(400, tLen);
+    for (const s of [-1, 1]) {
+      const shape = new THREE.Shape();
+      shape.moveTo(s * (open / 2 + 10), y1);
+      shape.lineTo(s * (B / 2 + gap), y1);
+      shape.lineTo(s * (B / 2 + gap), y1 - kl);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 200, bevelEnabled: false });
+      const mesh = new THREE.Mesh(geo, keil);
+      mesh.position.z = H + 10;
+      mesh.name = 'Leitkeil';
+      g.add(mesh);
+    }
+  }
+
   return g;
 }
