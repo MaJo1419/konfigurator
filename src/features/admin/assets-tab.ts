@@ -1,11 +1,12 @@
 import type { Catalog } from '@/data/catalog-repo';
-import { createAsset, deleteAsset, saveAsset } from '@/data/catalog-repo';
+import { createAsset, deleteAsset } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
   GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
-import { attachModelSection, dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
+import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
+import { navigate } from '@/core/router';
 import { esc, num, onAction } from '@/ui/dom';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
@@ -34,11 +35,14 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     const f = filter?.value ?? '';
     const rows = items.filter((a) => (!f || a.category === f) && (!q || a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)));
     list.innerHTML = rows.map((a) => `
+      <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
         <span class="code">${esc(a.id)}</span>
         <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
         <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
-      </button>`).join('')
+      </button>
+      <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(a.id)} in eigenem Fenster öffnen">↗</button>
+      </div>`).join('')
       || `<p class="muted">${items.length ? 'Nichts gefunden.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</p>`;
   };
   search.addEventListener('input', draw);
@@ -46,8 +50,9 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   draw();
 
   onAction(panel, {
-    new: () => assetDialog(c, null, groups),
-    edit: (el) => { const a = byId.get(el.dataset.id!); if (a) assetDialog(c, a, groups); },
+    new: () => newAssetDialog(c, groups),
+    edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
+    window: (el) => openAssetWindow(el.dataset.id!),
   });
 }
 
@@ -64,18 +69,27 @@ function componentRow(c: Catalog, selfId: string | null, comp?: Component): stri
   </div>`;
 }
 
-function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
+/** Adresse der Asset-Seite */
+export const assetHref = (id: string) => `#/admin/asset?id=${encodeURIComponent(id)}`;
+
+/** Asset in einem eigenen Browserfenster öffnen (verschiebbar, auch auf einen zweiten Bildschirm) */
+export function openAssetWindow(id: string): void {
+  const w = Math.min(1600, screen.availWidth - 40);
+  const h = Math.min(1000, screen.availHeight - 40);
+  const win = window.open(`${location.pathname}${assetHref(id)}&fenster=1`, `asset-${id}`, `popup,width=${w},height=${h}`);
+  win?.focus();
+}
+
+/** Bausteine des Asset-Formulars (für die Asset-Seite und das Anlegen-Fenster) */
+export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
   const cats = c.categories.filter((x) => (x.code === GROUP_CATEGORY) === group);
   const startCat = a?.category ?? cats[0]?.code ?? '';
   const typeOptions = (cat: string) => c.types.filter((t) => t.category === cat)
     .map((t) => `<option value="${esc(t.code)}" ${a?.type === t.code ? 'selected' : ''}>${esc(t.code)} – ${esc(t.name)}</option>`).join('');
   const usedIn = a ? c.assets.filter((x) => x.components?.some((k) => k.assetId === a.id)).map((x) => x.id) : [];
-
-  const dlg = openDialog({
-    title: a ? a.id : group ? 'Neue Maschinengruppe' : 'Neues Asset',
-    wide: true,
-    submitLabel: a ? 'Speichern' : 'Anlegen',
-    body: `
+  return {
+    startCat, typeOptions, usedIn,
+    ident: `
       <div class="grid2">
         ${group ? `<input type="hidden" name="category" value="${GROUP_CATEGORY}" />` : `
         <label>Kategorie
@@ -86,139 +100,159 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
         </label>
       </div>
       <p class="muted small" data-type-hint></p>
-      <p class="muted small">${a ? 'ID, Kategorie und Typ sind fest.' : 'Die ID wird beim Anlegen automatisch vergeben, z. B. KATEGORIE-TYP-0001.'}</p>
+      <p class="muted small">${a ? 'ID, Kategorie und Typ sind fest.' : 'Die ID wird beim Anlegen automatisch vergeben, z. B. KATEGORIE-TYP-0001.'}</p>`,
+    general: `
       <label>Name <input name="name" value="${esc(a?.name ?? '')}" required /></label>
-      <label>Beschreibung <textarea name="description" rows="3">${esc(a?.description ?? '')}</textarea></label>
+      <label>Beschreibung <textarea name="description" rows="4">${esc(a?.description ?? '')}</textarea></label>
       <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
-      </label>
-      ${dimsFieldsHtml(a)}
-      ${group ? '' : modelSectionHtml(a)}
-      ${group ? `
+      </label>`,
+    comps: group ? `
       <fieldset>
         <legend>Bestandteile (Assets oder andere Gruppen)</legend>
         <div class="components">${(a?.components?.length ? a.components : [undefined]).map((k) => componentRow(c, a?.id ?? null, k)).join('')}</div>
         <button type="button" class="btn" data-add-comp>+ Bestandteil</button>
         <p class="small">Gesamtpreis: <strong data-total></strong></p>
-      </fieldset>` : ''}
-      ${c.fields.length ? `<fieldset><legend>Infos</legend><div class="grid2">
+      </fieldset>` : '',
+    infos: c.fields.length ? `<fieldset><legend>Infos</legend><div class="grid2">
         ${c.fields.map((f) => `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}
           <input name="f-${esc(f.key)}" ${f.type === 'number' ? 'type="number" inputmode="decimal" step="any"' : ''} value="${esc(a?.fields?.[f.key] ?? '')}" /></label>`).join('')}
-      </div></fieldset>` : ''}
+      </div></fieldset>` : '',
+    dims: dimsFieldsHtml(a),
+    ngo: `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
         ${c.ngos.length ? `<div class="ngo-assign">${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>`
           : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
-      </fieldset>
-      ${usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : ''}`,
-    danger: a ? {
-      label: 'Löschen',
-      onClick: async () => {
-        if (usedIn.length) fail(`Wird noch verwendet in: ${usedIn.join(', ')}`);
-        if (a.model || a.modelHistory?.length) {
-          if (!confirm('Das Asset hat 3D-Modelle. Diese werden mit allen Versionen endgültig gelöscht. Fortfahren?')) fail('Löschen abgebrochen.');
-        }
-        await deleteAllModelFiles(a);
-        await deleteAsset(a.id);
-      },
-    } : undefined,
-    onSubmit: async (form) => {
-      const d = new FormData(form);
-      const category = a?.category ?? String(d.get('category'));
-      const type = a?.type ?? String(d.get('type') ?? '');
-      const name = String(d.get('name')).trim();
-      if (!category) fail('Bitte zuerst eine Kategorie anlegen.');
-      if (!type) fail('Bitte einen Typ wählen. Typen legst du im Reiter „Kategorien & Typen“ an.');
-      if (!name) fail('Bitte einen Namen eingeben.');
-      const fields: Record<string, string | number> = {};
-      for (const f of c.fields) {
-        const raw = String(d.get(`f-${f.key}`) ?? '').trim();
-        if (raw !== '') fields[f.key] = f.type === 'number' ? num(raw) : raw;
-      }
-      let components: Component[] | undefined;
-      if (group) {
-        const ids = d.getAll('comp-asset').map(String);
-        const qtys = d.getAll('comp-qty').map(num);
-        components = ids.map((assetId, i) => ({ assetId, qty: Math.max(1, Math.round(qtys[i] || 1)) })).filter((x) => x.assetId);
-        if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
-      }
-      const ngoIds = d.getAll('ngo').map(String);
-      // Je Auswahllisten-NGO: welche Einträge dieses Asset anbietet (alle angehakt = keine Einschränkung)
-      const ngoChoices: Record<string, string[]> = {};
-      for (const id of ngoIds) {
-        const n = c.ngos.find((x) => x.id === id);
-        if (n?.kind !== 'choice') continue;
-        const keys = d.getAll(`ngoch-${id}`).map(String);
-        if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
-        if (keys.length < n.choices.length) ngoChoices[id] = keys;
-      }
-      const data = {
-        category, type, name,
-        description: String(d.get('description') ?? '').trim(),
-        price: num(d.get('price')),
-        fields,
-        ngoIds,
-        ngoChoices,
-        dims: readDims(d),
-        origin: readOrigin(d),
-        ...(group ? { components } : {}),
-      };
-      // `latest` enthält ein evtl. im Dialog hochgeladenes Modell
-      if (a) await saveAsset({ ...(latest() ?? a), ...data });
-      else await createAsset(data);
-    },
-  });
+      </fieldset>`,
+    used: usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : '',
+  };
+}
 
-  // 3D-Modell (nur bei bestehenden Einzel-Assets)
-  const latest = !group && a ? attachModelSection(dlg, a) : () => a;
+/** Formulardaten → Asset-Daten (wirft verständliche Fehler bei fehlenden Angaben) */
+export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form: HTMLFormElement) {
+  const d = new FormData(form);
+  const category = a?.category ?? String(d.get('category'));
+  const type = a?.type ?? String(d.get('type') ?? '');
+  const name = String(d.get('name')).trim();
+  if (!category) fail('Bitte zuerst eine Kategorie anlegen.');
+  if (!type) fail('Bitte einen Typ wählen. Typen legst du im Reiter „Kategorien & Typen“ an.');
+  if (!name) fail('Bitte einen Namen eingeben.');
+  const fields: Record<string, string | number> = {};
+  for (const f of c.fields) {
+    const raw = String(d.get(`f-${f.key}`) ?? '').trim();
+    if (raw !== '') fields[f.key] = f.type === 'number' ? num(raw) : raw;
+  }
+  let components: Component[] | undefined;
+  if (group) {
+    const ids = d.getAll('comp-asset').map(String);
+    const qtys = d.getAll('comp-qty').map(num);
+    components = ids.map((assetId, i) => ({ assetId, qty: Math.max(1, Math.round(qtys[i] || 1)) })).filter((x) => x.assetId);
+    if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
+  }
+  const ngoIds = d.getAll('ngo').map(String);
+  // Je Auswahllisten-NGO: welche Einträge dieses Asset anbietet (alle angehakt = keine Einschränkung)
+  const ngoChoices: Record<string, string[]> = {};
+  for (const id of ngoIds) {
+    const n = c.ngos.find((x) => x.id === id);
+    if (n?.kind !== 'choice') continue;
+    const keys = d.getAll(`ngoch-${id}`).map(String);
+    if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
+    if (keys.length < n.choices.length) ngoChoices[id] = keys;
+  }
+  return {
+    category, type, name,
+    description: String(d.get('description') ?? '').trim(),
+    price: num(d.get('price')),
+    fields,
+    ngoIds,
+    ngoChoices,
+    dims: readDims(d),
+    origin: readOrigin(d),
+    ...(group ? { components } : {}),
+  };
+}
 
+/** Verhalten im Formular: NGO-Einträge, Typauswahl, Bestandteile mit Gesamtpreis */
+export function bindAssetForm(scope: HTMLElement, form: HTMLFormElement, c: Catalog, a: Asset | null, parts: ReturnType<typeof assetFormParts>): void {
   // Einträge einer Auswahllisten-NGO nur zeigen, wenn die NGO angehakt ist
-  const syncNgo = () => dlg.querySelectorAll<HTMLElement>('[data-ngo-choices]').forEach((box) => {
-    const on = dlg.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(box.dataset.ngoChoices!)}"]`)?.checked;
+  const syncNgo = () => scope.querySelectorAll<HTMLElement>('[data-ngo-choices]').forEach((box) => {
+    const on = scope.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(box.dataset.ngoChoices!)}"]`)?.checked;
     box.hidden = !on;
   });
-  dlg.querySelectorAll('input[name=ngo]').forEach((cb) => cb.addEventListener('change', syncNgo));
-  dlg.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
-    const boxes = [...dlg.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
+  scope.querySelectorAll('input[name=ngo]').forEach((cb) => cb.addEventListener('change', syncNgo));
+  scope.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
+    const boxes = [...scope.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
     const target = !boxes.every((x) => x.checked);
     boxes.forEach((x) => { x.checked = target; });
+    form.dispatchEvent(new Event('input', { bubbles: true }));
   }));
   syncNgo();
 
   // Typauswahl folgt der Kategorie
-  const catSel = dlg.querySelector<HTMLSelectElement>('select[name=category]');
-  const typeSel = dlg.querySelector<HTMLSelectElement>('select[name=type]')!;
-  const hint = dlg.querySelector<HTMLElement>('[data-type-hint]')!;
+  const catSel = scope.querySelector<HTMLSelectElement>('select[name=category]');
+  const typeSel = scope.querySelector<HTMLSelectElement>('select[name=type]')!;
+  const hint = scope.querySelector<HTMLElement>('[data-type-hint]')!;
   const syncTypes = () => {
-    const cat = catSel?.value ?? startCat;
-    if (!a) typeSel.innerHTML = typeOptions(cat);
+    const cat = catSel?.value ?? parts.startCat;
+    if (!a) typeSel.innerHTML = parts.typeOptions(cat);
     hint.textContent = typeSel.options.length ? '' : 'Für diese Kategorie gibt es noch keinen Typ. Lege ihn im Reiter „Kategorien & Typen“ an.';
   };
   catSel?.addEventListener('change', syncTypes);
   syncTypes();
 
   // Bestandteile einer Gruppe
-  const comps = dlg.querySelector<HTMLElement>('.components');
+  const comps = scope.querySelector<HTMLElement>('.components');
   if (comps) {
     const byId = new Map(c.assets.map((x) => [x.id, x]));
-    const total = dlg.querySelector<HTMLElement>('[data-total]')!;
+    const total = scope.querySelector<HTMLElement>('[data-total]')!;
     const calc = () => {
-      const d = new FormData(dlg.querySelector('form')!);
+      const d = new FormData(form);
       const ids = d.getAll('comp-asset').map(String);
       const qtys = d.getAll('comp-qty').map(num);
       let sum = num(d.get('price'));
       ids.forEach((id, i) => { const x = byId.get(id); if (x) sum += Math.max(1, qtys[i] || 1) * basePrice(x, byId); });
       total.textContent = formatEuro(sum);
     };
-    dlg.querySelector('[data-add-comp]')!.addEventListener('click', () => { comps.insertAdjacentHTML('beforeend', componentRow(c, a?.id ?? null)); calc(); });
+    scope.querySelector('[data-add-comp]')!.addEventListener('click', () => {
+      comps.insertAdjacentHTML('beforeend', componentRow(c, a?.id ?? null));
+      calc();
+      form.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     comps.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-remove]');
-      if (b && comps.children.length > 1) { b.parentElement!.remove(); calc(); }
+      if (b && comps.children.length > 1) { b.parentElement!.remove(); calc(); form.dispatchEvent(new Event('input', { bubbles: true })); }
     });
-    dlg.addEventListener('input', calc);
-    dlg.addEventListener('change', calc);
+    form.addEventListener('input', calc);
+    form.addEventListener('change', calc);
     calc();
   }
+}
+
+/** Asset löschen (fragt bei 3D-Modellen nach). Wirft bei Abbruch oder Verwendung in Gruppen. */
+export async function removeAsset(a: Asset, usedIn: string[]): Promise<void> {
+  if (usedIn.length) fail(`Wird noch verwendet in: ${usedIn.join(', ')}`);
+  if (a.model || a.modelHistory?.length) {
+    if (!confirm('Das Asset hat 3D-Modelle. Diese werden mit allen Versionen endgültig gelöscht. Fortfahren?')) fail('Löschen abgebrochen.');
+  }
+  await deleteAllModelFiles(a);
+  await deleteAsset(a.id);
+}
+
+/** Fenster zum Anlegen. Danach öffnet sich die Seite des neuen Assets. */
+function newAssetDialog(c: Catalog, group: boolean): void {
+  const parts = assetFormParts(c, null, group);
+  const dlg = openDialog({
+    title: group ? 'Neue Maschinengruppe' : 'Neues Asset',
+    wide: true,
+    submitLabel: 'Anlegen',
+    body: `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
+    onSubmit: async (form) => {
+      const created = await createAsset(readAssetForm(c, null, group, form));
+      navigate(assetHref(created.id).slice(1));
+    },
+  });
+  bindAssetForm(dlg, dlg.querySelector('form')!, c, null, parts);
 }
 
 /** Zuordnung einer NGO zum Asset; bei Auswahllisten zusätzlich die angebotenen Einträge. */

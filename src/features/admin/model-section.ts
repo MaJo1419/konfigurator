@@ -30,12 +30,22 @@ export function readDims(d: FormData): Dims | undefined {
   return dims.laenge || dims.breite || dims.hoehe ? dims : undefined;
 }
 
+/** Hinweis im Formular für neue Assets (Modell erst nach dem Anlegen) */
 export function modelSectionHtml(a: Asset | null): string {
-  if (!a) return `<fieldset><legend>3D-Modell</legend>
+  return a ? '' : `<fieldset><legend>3D-Modell</legend>
     <p class="muted small">Lege das Asset zuerst an. Danach kannst du hier ein 3D-Modell hochladen.</p></fieldset>`;
-  return `<fieldset data-model>
+}
+
+/** 3D-Ansicht mit Statuszeile (Asset-Seite, links) */
+export function modelViewerHtml(): string {
+  return `<div class="viewer tools" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
+    <p class="small" data-model-status role="status"></p>`;
+}
+
+/** Hochladen, aktuelles Modell, Versionen (Asset-Seite, Reiter „3D-Datei“) */
+export function modelFileHtml(): string {
+  return `<fieldset>
     <legend>3D-Modell</legend>
-    <div class="viewer tools" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
     <div class="row wrap">
       <label class="btn accent file-btn">3D-Modell hochladen
         <input type="file" accept=".glb,.step,.stp" multiple data-file hidden />
@@ -45,10 +55,13 @@ export function modelSectionHtml(a: Asset | null): string {
       <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
     <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „Basis“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
-    <p class="small" data-model-status role="status"></p>
     <div data-model-info></div>
-    <fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>
   </fieldset>`;
+}
+
+/** Nullpunkt-Felder (Asset-Seite, Reiter „Maße & Nullpunkt“) */
+export function originFieldsetHtml(a: Asset): string {
+  return `<fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>`;
 }
 
 const hasIns = (a: Asset) => !!a.model?.frames?.some((f) => isBasisFrame(f.name));
@@ -61,7 +74,7 @@ function originFieldsHtml(a: Asset): string {
   const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
-    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der Ansicht einen Punkt anklicken, die gewünschten Werte (X, Y, Z) anklicken und „Nullpunkt verschieben“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
+    <p class="muted small">In der 3D-Ansicht zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der 3D-Ansicht einen Punkt anklicken, die gewünschten Werte (X, Y, Z) anklicken und „Nullpunkt verschieben“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
     <div class="grid2">
       <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
       <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>
@@ -82,10 +95,10 @@ export function readOrigin(d: FormData): OriginDef | undefined {
  * Bindet Ansicht, Hochladen und Versionen an den Dialog.
  * Gibt eine Funktion zurück, die den aktuellen Stand des Assets liefert (inkl. neuem Modell).
  */
-export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => Asset {
+export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: () => Asset; dispose: () => void } {
   let current = asset;
-  const box = dlg.querySelector<HTMLElement>('[data-model]');
-  if (!box) return () => current;
+  const box = dlg;
+  const formEl = dlg instanceof HTMLFormElement ? dlg : dlg.querySelector('form')!;
   const viewerEl = box.querySelector<HTMLElement>('[data-viewer]')!;
   const status = box.querySelector<HTMLElement>('[data-model-status]')!;
   const info = box.querySelector<HTMLElement>('[data-model-info]')!;
@@ -107,7 +120,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
   async function applyOrigin() {
     const [v, o] = await Promise.all([viewerReady, originMod]);
-    const def = readOrigin(new FormData(dlg.querySelector('form')!)) ?? originOf(current);
+    const def = readOrigin(new FormData(formEl)) ?? originOf(current);
     const frames = current.model?.frames;
     v.setOrigin((b) => o.originMatrix(def, b, frames));
   }
@@ -118,14 +131,14 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       el.value = String(Math.round((num(el.value) + p[i]) * 10) / 10);
     });
     void applyOrigin();
+    formEl.dispatchEvent(new Event('origin-changed'));
     setStatus('Nullpunkt verschoben. Mit „Speichern“ übernehmen.', 'ok');
   }
   originBox.addEventListener('input', () => void applyOrigin());
   originBox.addEventListener('change', () => void applyOrigin());
-  dlg.addEventListener('close', () => viewer?.dispose());
 
   const formDims = (): Dims => {
-    const d = new FormData(dlg.querySelector('form')!);
+    const d = new FormData(formEl);
     return readDims(d) ?? { laenge: 1000, breite: 1000, hoehe: 1000 };
   };
 
@@ -212,6 +225,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
     (['laenge', 'breite', 'hoehe'] as const).forEach((k) => {
       (dlg.querySelector<HTMLInputElement>(`[name=dim-${k}]`)!).value = String(m[k]);
     });
+    formEl.dispatchEvent(new Event('input', { bubbles: true }));
   });
 
   // Maße ändern → Quader live anpassen (nur ohne Modell)
@@ -257,5 +271,9 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
   });
 
   void show();
-  return () => current;
+  let disposed = false;
+  return {
+    latest: () => current,
+    dispose: () => { disposed = true; viewer?.dispose(); void viewerReady.then((v) => { if (disposed) v.dispose(); }); },
+  };
 }

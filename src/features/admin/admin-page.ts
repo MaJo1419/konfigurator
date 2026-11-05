@@ -64,7 +64,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   );
 }
 
-function renderAdminLogin(main: HTMLElement): void {
+export function renderAdminLogin(main: HTMLElement): void {
   main.innerHTML = `
     <form class="card login-card" novalidate>
       <h1>Admin-Bereich</h1>
