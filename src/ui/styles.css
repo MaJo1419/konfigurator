@@ -272,3 +272,11 @@ button.measure-val:hover { border-color: currentColor; }
 .measure-actions { align-items: center; }
 .measure-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .measure-actions .btn.small { min-height: 32px; }
+/* Fangen und Werte überschreiben (0.013) */
+.snap-tip { position: absolute; z-index: 3; pointer-events: none; padding: 2px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; background: #0ea5e9; color: #fff; white-space: nowrap; }
+.snap-tip[hidden] { display: none; }
+.snap-kind { font-size: 0.7rem; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }
+.measure-edit { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: 0.8rem; }
+.measure-edit.x { color: #e5484d; } .measure-edit.y { color: #30a46c; } .measure-edit.z { color: #3e63dd; }
+.measure-edit input { width: 84px; min-height: 32px; padding: 2px 8px; font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid currentColor; border-radius: 6px; color: var(--fg); background: var(--surface); }
+.measure-edit input.invalid { border-color: var(--err); background: color-mix(in srgb, var(--err) 10%, var(--surface)); }
