@@ -280,3 +280,31 @@ button.measure-val:hover { border-color: currentColor; }
 .measure-edit.x { color: #e5484d; } .measure-edit.y { color: #30a46c; } .measure-edit.z { color: #3e63dd; }
 .measure-edit input { width: 84px; min-height: 32px; padding: 2px 8px; font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid currentColor; border-radius: 6px; color: var(--fg); background: var(--surface); }
 .measure-edit input.invalid { border-color: var(--err); background: color-mix(in srgb, var(--err) 10%, var(--surface)); }
+
+/* Asset-Seite (0.014): 3D links fest, Reiter rechts */
+.content.full { max-width: none; padding: 0 16px 24px; }
+.asset-page { display: grid; gap: 8px; }
+.ap-head {
+  position: sticky; top: 64px; z-index: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.ap-title { font-size: 1.1rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.badge.warn { background: color-mix(in srgb, #f59e0b 22%, var(--surface)); color: var(--fg); border: 1px solid #f59e0b; }
+.asset-page > .msg:empty { display: none; }
+.ap-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); gap: 20px; align-items: start; }
+.asset-page.no-view .ap-grid { grid-template-columns: minmax(0, 860px); justify-content: center; }
+.ap-view { position: sticky; top: 136px; }
+.ap-view .viewer.tools { height: calc(100dvh - 190px); min-height: 380px; }
+.ap-side { display: grid; gap: 12px; min-width: 0; }
+.ap-side .tabs { position: sticky; top: 128px; z-index: 5; background: var(--bg); margin-top: 0; }
+.ap-panel { display: grid; gap: 14px; }
+.ap-panel[hidden] { display: none; }
+@media (max-width: 900px) {
+  .ap-grid { grid-template-columns: minmax(0, 1fr); }
+  .ap-view { position: static; }
+  .ap-view .viewer.tools { height: 60vh; min-height: 300px; }
+  .ap-side .tabs { position: static; }
+}
+.list-row-split { display: flex; gap: 6px; align-items: stretch; }
+.list-row-split .list-row { flex: 1; min-width: 0; }
+.list-row-split .open-win { min-width: var(--touch); padding: 0 12px; font-size: 1.1rem; }
