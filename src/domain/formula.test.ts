@@ -47,3 +47,27 @@ describe('Vorlagen', () => {
     expect(checkVorlage({ ...v, formulas: [{ key: 'a', expr: '1' }, { key: 'A', expr: '2' }] }).join()).toMatch(/doppelt/);
   });
 });
+
+describe('Bauteile', () => {
+  it('Beispiel: Rollen werden wiederholt, Motoren je Antrieb', async () => {
+    const { evaluateParts } = await import('./templates');
+    const v = { name: 'T', ...exampleVorlage() };
+    expect(checkVorlage(v)).toEqual([]);
+    const { instances, errors } = evaluateParts(v, { rollen: 7, antrieb: 'zahn' });
+    expect(errors).toEqual({});
+    const rollen = instances.filter((i) => i.name === 'Rolle');
+    expect(rollen).toHaveLength(7);
+    expect(rollen[6].pos[1]).toBe(0);
+    expect(rollen[0].pos[1]).toBe(-4800);
+    expect(instances.filter((i) => i.name === 'Getriebemotor').map((i) => i.pos[1])).toEqual([0, -2400, -4800]);
+  });
+  it('nur wenn und Fehler je Bauteil', async () => {
+    const { evaluateParts, newPart } = await import('./templates');
+    const v = { params: [{ key: 'an', label: 'an', kind: 'bool' as const, default: false }], formulas: [], priceExpr: '',
+      parts: [{ ...newPart('A'), when: 'an' }, { ...newPart('B'), sx: 'gibtsnicht' }] };
+    const r = evaluateParts(v);
+    expect(r.instances).toHaveLength(0);
+    expect(r.errors[1]).toMatch(/gibt es nicht/);
+    expect(evaluateParts(v, { an: true }).instances).toHaveLength(1);
+  });
+});

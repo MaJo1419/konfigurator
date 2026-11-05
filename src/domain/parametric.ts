@@ -28,10 +28,11 @@ export interface ParamSpec {
 /** Mengenpreis einer Vorlage, z. B. „je Rolle“ */
 export interface PriceSpec { key: string; label: string }
 
+/** Fest programmierte Vorlagen; Vorlagen aus dem Baukasten haben eine eigene ID aus der Datenbank */
 export type TemplateId = 'rollentransporteur';
 
 export interface ParamTemplate {
-  id: TemplateId;
+  id: string;
   name: string;
   params: ParamSpec[];
   prices: PriceSpec[];
@@ -43,11 +44,18 @@ export interface ParamTemplate {
   summary(v: ParamValues): string;
   /** Berechnete Werte zur Anzeige */
   derived(v: ParamValues): { label: string; value: string }[];
+  /** Zusatzpreis aus einer Preisformel (Vorlagen aus dem Baukasten) */
+  price?(v: ParamValues): number;
+  /** Beschreibung des Nullpunkts */
+  originText?: string;
+  /** true = aus dem Baukasten (Datenbank) */
+  fromDb?: boolean;
 }
 
 /** So ist ein parametrisches Asset in der Datenbank gespeichert */
 export interface ParametricDef {
-  template: TemplateId;
+  /** fest programmierte Vorlage (z. B. rollentransporteur) oder ID einer Vorlage aus dem Baukasten */
+  template: string;
   /** Standardwerte dieses Assets */
   values: ParamValues;
   /** erlaubter Bereich je Zahlenwert (im Konfigurator) */
@@ -177,13 +185,21 @@ const rollentransporteur: ParamTemplate = {
 };
 
 export const TEMPLATES: Record<TemplateId, ParamTemplate> = { rollentransporteur };
-export const TEMPLATE_LIST = Object.values(TEMPLATES);
 
-export const getTemplate = (id: string): ParamTemplate | undefined => TEMPLATES[id as TemplateId];
+/** Vorlagen aus dem Baukasten (werden beim Laden des Katalogs eingetragen) */
+let dbTemplates = new Map<string, ParamTemplate>();
+export function registerTemplates(list: ParamTemplate[]): void {
+  dbTemplates = new Map(list.map((t) => [t.id, t]));
+}
+
+/** Alle Vorlagen: fest programmierte und aus dem Baukasten */
+export const templateList = (): ParamTemplate[] => [...Object.values(TEMPLATES), ...dbTemplates.values()];
+
+export const getTemplate = (id: string): ParamTemplate | undefined => TEMPLATES[id as TemplateId] ?? dbTemplates.get(id);
 
 /** Neues parametrisches Asset: Standardwerte der Vorlage, alles im Konfigurator änderbar */
-export function defaultParametric(id: TemplateId): ParametricDef {
-  const t = TEMPLATES[id];
+export function defaultParametric(id: string): ParametricDef {
+  const t = getTemplate(id)!;
   const values: ParamValues = {};
   const ranges: ParametricDef['ranges'] = {};
   for (const p of t.params) {
@@ -231,5 +247,5 @@ export function paramPrice(def: ParametricDef, values: ParamValues): number {
   const t = getTemplate(def.template);
   if (!t) return 0;
   const q = t.quantities(values);
-  return t.prices.reduce((s, p) => s + (q[p.key] ?? 0) * (def.prices[p.key] || 0), 0);
+  return t.prices.reduce((s, p) => s + (q[p.key] ?? 0) * (def.prices[p.key] || 0), 0) + (t.price?.(values) ?? 0);
 }

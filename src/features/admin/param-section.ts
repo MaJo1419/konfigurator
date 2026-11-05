@@ -1,7 +1,7 @@
 import type { Asset, Dims } from '@/domain/catalog';
 import { formatEuro } from '@/domain/catalog';
 import {
-  cleanValue, getTemplate, paramPrice, paramValues, TEMPLATE_LIST,
+  cleanValue, getTemplate, paramPrice, paramValues, templateList,
   type ParametricDef, type ParamSpec, type ParamTemplate, type ParamValues,
 } from '@/domain/parametric';
 import { fail } from '@/ui/dialog';
@@ -12,7 +12,7 @@ export function sourceSelectHtml(): string {
   return `<label>Quelle des 3D-Modells
     <select name="source">
       <option value="">3D-Datei (GLB/STEP) oder einfacher Quader</option>
-      ${TEMPLATE_LIST.map((t) => `<option value="${t.id}">Parametrisch: ${esc(t.name)}</option>`).join('')}
+      ${templateList().map((t) => `<option value="${esc(t.id)}">Parametrisch: ${esc(t.name)}${t.fromDb ? ' (Vorlage)' : ''}</option>`).join('')}
     </select></label>
     <p class="muted small" data-source-hint hidden>Das 3D-Modell wird aus einstellbaren Werten berechnet (Reiter „Parameter“ nach dem Anlegen). Es braucht keinen Speicher.</p>`;
 }
@@ -51,9 +51,10 @@ export function paramTabHtml(a: Asset): string {
     </fieldset>
     <fieldset>
       <legend>Preis</legend>
-      <p class="muted small">Preis = Grundpreis (Reiter „Allgemein“) ${t.prices.map((p) => `+ ${esc(p.label)}`).join(' ')} × Menge.</p>
+      ${t.prices.length ? `<p class="muted small">Preis = Grundpreis (Reiter „Allgemein“) ${t.prices.map((p) => `+ ${esc(p.label)}`).join(' ')} × Menge.</p>
       <div class="grid2">${t.prices.map((p) => `<label>${esc(p.label)} in €
-        <input name="pprice-${p.key}" type="number" inputmode="decimal" step="any" value="${def.prices[p.key] ?? 0}" /></label>`).join('')}</div>
+        <input name="pprice-${p.key}" type="number" inputmode="decimal" step="any" value="${def.prices[p.key] ?? 0}" /></label>`).join('')}</div>`
+        : '<p class="muted small">Preis = Grundpreis (Reiter „Allgemein“) + Preisformel der Vorlage (Admin → Vorlagen).</p>'}
     </fieldset>
     <fieldset>
       <legend>Ergebnis mit den Standardwerten</legend>
@@ -61,7 +62,7 @@ export function paramTabHtml(a: Asset): string {
     </fieldset>
     <fieldset>
       <legend>Nullpunkt (Einfügepunkt)</legend>
-      <p class="muted small">Fest: Unterkante (Boden), Mitte der Breite, Mitte der letzten Rolle. Der Transporteur liegt in Förderrichtung (Y) davor.
+      <p class="muted small">${esc(t.originText ?? 'Fest: Unterkante (Boden), Mitte der Breite, Mitte der letzten Rolle. Der Transporteur liegt in Förderrichtung (Y) davor.')}
         Achsenkreuz: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>.</p>
     </fieldset>`;
 }

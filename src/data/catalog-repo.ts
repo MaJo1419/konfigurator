@@ -5,7 +5,7 @@ import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetId,
   type Asset, type AssetType, type Category, type FieldDef, type Ngo,
 } from '@/domain/catalog';
-import type { Vorlage } from '@/domain/templates';
+import { registerVorlagen, type Vorlage } from '@/domain/templates';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -38,6 +38,7 @@ export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => v
     onSnapshot(collection(db, name), (snap) => {
       (state[key] as unknown[]) = snap.docs.map((d) => d.data());
       loaded.add(key);
+      if (key === 'templates') registerVorlagen(state.templates);
       if (loaded.size === SOURCES.length) cb(sorted(state));
     }, (e) => onError?.(e)),
   );
