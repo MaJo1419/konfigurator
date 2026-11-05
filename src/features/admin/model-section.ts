@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
+import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
 import type { Asset, Dims, ModelRef } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
 
@@ -112,7 +112,8 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
         <div class="list">${hist.map((h) => `<div class="list-row small">
           <span class="grow">${esc(h.fileName)} · ${new Date(h.uploadedAt).toLocaleString('de-DE')}</span>
           ${dlButtons(h)}
-          <button type="button" class="btn small" data-restore="${esc(h.version)}">Wiederherstellen</button></div>`).join('')}</div>
+          <button type="button" class="btn small" data-restore="${esc(h.version)}">Wiederherstellen</button>
+          <button type="button" class="btn small danger" data-delete-version="${esc(h.version)}">Löschen</button></div>`).join('')}</div>
       </details>` : ''}`;
   }
 
@@ -130,6 +131,15 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
       }
       catch (err) { setStatus(`Herunterladen fehlgeschlagen: ${(err as Error).message}`, 'err'); }
       finally { d.disabled = false; }
+      return;
+    }
+    const del = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-delete-version]');
+    if (del) {
+      const h = current.modelHistory?.find((x) => x.version === del.dataset.deleteVersion);
+      if (!h || !confirm(`Version „${h.fileName}“ vom ${new Date(h.uploadedAt).toLocaleString('de-DE')} endgültig löschen?\nDas kann nicht rückgängig gemacht werden.`)) return;
+      del.disabled = true;
+      try { current = await deleteModelVersion(current, h.version); toast('Version gelöscht'); drawInfo(); }
+      catch (err) { setStatus(`Löschen fehlgeschlagen: ${(err as Error).message}`, 'err'); del.disabled = false; }
       return;
     }
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-restore]');

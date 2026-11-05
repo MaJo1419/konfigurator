@@ -1,5 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { createAsset, deleteAsset, saveAsset } from '@/data/catalog-repo';
+import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
   GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
@@ -21,7 +22,9 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
+    ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}
     <div class="list" data-list></div>`;
+  if (!groups) void drawStorage(panel.querySelector<HTMLElement>('[data-storage]')!, c);
 
   const list = panel.querySelector<HTMLElement>('[data-list]')!;
   const search = panel.querySelector<HTMLInputElement>('[data-search]')!;
@@ -112,6 +115,10 @@ function assetDialog(c: Catalog, a: Asset | null, group: boolean): void {
       label: 'Löschen',
       onClick: async () => {
         if (usedIn.length) fail(`Wird noch verwendet in: ${usedIn.join(', ')}`);
+        if (a.model || a.modelHistory?.length) {
+          if (!confirm('Das Asset hat 3D-Modelle. Diese werden mit allen Versionen endgültig gelöscht. Fortfahren?')) fail('Löschen abgebrochen.');
+        }
+        await deleteAllModelFiles(a);
         await deleteAsset(a.id);
       },
     } : undefined,
@@ -231,4 +238,26 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
       </div>
     </div>
   </div>`;
+}
+
+const mbStr = (b: number) => (b < 1e6
+  ? `${Math.max(1, Math.round(b / 1e3))} kB`
+  : `${(b / 1e6).toLocaleString('de-DE', { maximumFractionDigits: b < 1e7 ? 1 : 0 })} MB`);
+
+/** Anzeige: belegter Speicher der 3D-Modelle, nicht mehr verwendete Dateien aufräumen */
+async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
+  try {
+    const u = await modelStorageUsage(c.assets);
+    const pct = (u.used / FREE_BYTES) * 100;
+    el.innerHTML = `3D-Modelle belegen <strong>${mbStr(u.used)}</strong> von 1 GB kostenlosem Speicher (${pct.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %).
+      ${u.unused.length ? ` <button type="button" class="btn small" data-cleanup>Nicht verwendete Dateien löschen (${mbStr(u.unusedBytes)})</button>` : ''}`;
+    el.querySelector<HTMLButtonElement>('[data-cleanup]')?.addEventListener('click', async (e) => {
+      if (!confirm(`${u.unused.length} Dateien gehören zu keinem Asset mehr (z. B. von gelöschten Assets). Endgültig löschen?`)) return;
+      (e.currentTarget as HTMLButtonElement).disabled = true;
+      for (const id of u.unused) await deleteFile(id);
+      void drawStorage(el, c);
+    });
+  } catch (e) {
+    el.textContent = `Speicherbelegung konnte nicht ermittelt werden: ${(e as Error).message}`;
+  }
 }
