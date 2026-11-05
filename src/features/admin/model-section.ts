@@ -61,7 +61,7 @@ function originFieldsHtml(a: Asset): string {
   const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
-    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der Ansicht einen Punkt anklicken und „als Nullpunkt“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
+    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der Ansicht einen Punkt anklicken, die gewünschten Werte (X, Y, Z) anklicken und „Nullpunkt verschieben“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
     <div class="grid2">
       <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
       <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>
@@ -111,7 +111,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
     const frames = current.model?.frames;
     v.setOrigin((b) => o.originMatrix(def, b, frames));
   }
-  /** Gemessenen Punkt (mm, bezogen auf den bisherigen Nullpunkt) zum neuen Nullpunkt machen */
+  /** Nullpunkt um gemessene Werte verschieben (mm je Achse, 0 = Achse bleibt) */
   function setOriginAt(p: [number, number, number]) {
     (['x', 'y', 'z'] as const).forEach((axis, i) => {
       const el = originBox.querySelector<HTMLInputElement>(`[name="origin-${axis}"]`)!;

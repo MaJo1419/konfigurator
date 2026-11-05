@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * Koordinaten bezogen auf den Nullpunkt anzeigen, zweiter Punkt → Abstand und ΔX/ΔY/ΔZ.
  */
 export interface MeasureOptions {
-  /** Angeklickten Punkt (Asset-Koordinaten, mm) als neuen Nullpunkt übernehmen */
+  /** Nullpunkt um diese Werte verschieben (mm je Achse, 0 = Achse bleibt) */
   onSetOrigin?: (p: [number, number, number]) => void;
 }
 
@@ -23,6 +23,8 @@ export function createMeasureTool(ctx: {
   const { container, dom, scene, opts } = ctx;
   let active = false;
   const points: { p: THREE.Vector3; snapped: boolean }[] = [];
+  /** Gewählte Werte je Achse: Zeile 0 = Punkt 1, 1 = Punkt 2, 2 = Abstand (null = Achse nicht gewählt) */
+  let sel: (number | null)[] = [null, null, null];
 
   // Anzeige im 3D-Raum (immer sichtbar, auch hinter dem Modell)
   const group = new THREE.Group();
@@ -61,6 +63,7 @@ export function createMeasureTool(ctx: {
 
   function clear() {
     points.length = 0;
+    sel = [null, null, null];
     markers.forEach((m) => group.remove(m));
     markers.length = 0;
     group.children.slice().forEach((c) => { group.remove(c); if (c instanceof THREE.Line) c.geometry.dispose(); });
@@ -107,6 +110,7 @@ export function createMeasureTool(ctx: {
       if (d < bestPx) { bestPx = d; best = v; snapped = true; }
     }
     if (points.length >= 2) clear();
+    sel = [null, null, null];
     points.push({ p: best, snapped });
     const m = new THREE.Mesh(markerGeo, markerMat);
     m.position.copy(best);
@@ -121,32 +125,59 @@ export function createMeasureTool(ctx: {
     render();
   }
 
-  function coordRow(label: string, p: THREE.Vector3, snapped: boolean) {
-    return `<div class="measure-row"><span class="muted">${label}${snapped ? ' (Ecke)' : ''}</span>
-      <span class="x">X ${fmt(p.x)}</span><span class="y">Y ${fmt(p.y)}</span><span class="z">Z ${fmt(p.z)}</span></div>`;
-  }
+  const AX = ['X', 'Y', 'Z'] as const;
+  const rowsOf = () => {
+    const [a, b] = points;
+    const rows: { label: string; v: THREE.Vector3; snapped?: boolean; delta?: boolean }[] = [{ label: 'Punkt 1', v: a.p, snapped: a.snapped }];
+    if (b) rows.push({ label: 'Punkt 2', v: b.p, snapped: b.snapped }, { label: `Abstand ${fmt(b.p.distanceTo(a.p))} mm`, v: b.p.clone().sub(a.p), delta: true });
+    return rows;
+  };
 
   function render() {
     panel.hidden = false;
-    const [a, b] = points;
-    let html = coordRow('Punkt 1', a.p, a.snapped);
-    if (b) {
-      html += coordRow('Punkt 2', b.p, b.snapped);
-      const d = b.p.clone().sub(a.p);
-      html += `<div class="measure-row total"><strong>Abstand ${fmt(d.length())} mm</strong>
-        <span class="x">ΔX ${fmt(d.x)}</span><span class="y">ΔY ${fmt(d.y)}</span><span class="z">ΔZ ${fmt(d.z)}</span></div>`;
-    } else {
-      html += `<div class="muted">Werte in mm, gemessen vom Nullpunkt. Zweiten Punkt anklicken für den Abstand.</div>`;
-    }
-    if (opts.onSetOrigin) {
-      html += `<div class="measure-actions">${points.map((_, i) => `<button type="button" class="btn small" data-set-origin="${i}">Punkt ${i + 1} als Nullpunkt</button>`).join('')}</div>`;
+    const rows = rowsOf();
+    const canPick = !!opts.onSetOrigin;
+    let html = rows.map((r, ri) => {
+      const label = `${r.label}${r.snapped ? ' (Ecke)' : ''}`;
+      const head = canPick
+        ? `<button type="button" class="measure-label${r.delta ? ' total' : ''}" data-row="${ri}" title="Alle drei Werte dieser Zeile wählen">${label}</button>`
+        : `<span class="measure-label${r.delta ? ' total' : ''}">${label}</span>`;
+      const chips = AX.map((ax, i) => {
+        const text = `${r.delta ? 'Δ' : ''}${ax} ${fmt(r.v.getComponent(i))}`;
+        return canPick
+          ? `<button type="button" class="measure-val ${ax.toLowerCase()}${sel[i] === ri ? ' on' : ''}" data-row="${ri}" data-axis="${i}" aria-pressed="${sel[i] === ri}">${text}</button>`
+          : `<span class="measure-val ${ax.toLowerCase()}">${text}</span>`;
+      }).join('');
+      return `<div class="measure-row">${head}${chips}</div>`;
+    }).join('');
+    if (rows.length === 1) html += `<div class="muted">Werte in mm, gemessen vom Nullpunkt. Zweiten Punkt anklicken für den Abstand.</div>`;
+    if (canPick) {
+      const chosen = sel.map((r, i) => (r === null ? null : `${rows[r].delta ? 'Δ' : ''}${AX[i]} ${fmt(rows[r].v.getComponent(i))}`)).filter(Boolean);
+      html += `<div class="measure-actions">
+        <button type="button" class="btn small accent" data-apply ${chosen.length ? '' : 'disabled'}>Nullpunkt verschieben${chosen.length ? `: ${chosen.join(', ')}` : ''}</button>
+        <span class="muted">${chosen.length ? '' : 'Werte anklicken, die übernommen werden sollen.'}</span></div>`;
     }
     panel.innerHTML = html;
-    panel.querySelectorAll<HTMLButtonElement>('[data-set-origin]').forEach((el) => el.addEventListener('click', (e) => {
+    panel.querySelectorAll<HTMLButtonElement>('[data-axis]').forEach((el) => el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const p = points[Number(el.dataset.setOrigin)].p;
-      opts.onSetOrigin?.([p.x, p.y, p.z]);
+      const ri = Number(el.dataset.row);
+      const i = Number(el.dataset.axis);
+      sel[i] = sel[i] === ri ? null : ri; // je Achse höchstens ein Wert
+      render();
     }));
+    panel.querySelectorAll<HTMLButtonElement>('.measure-label[data-row]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const ri = Number(el.dataset.row);
+      const all = sel.every((r) => r === ri);
+      sel = sel.map(() => (all ? null : ri));
+      render();
+    }));
+    panel.querySelector<HTMLButtonElement>('[data-apply]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // genau den angezeigten (auf 0,1 mm gerundeten) Wert übernehmen
+      const shift = sel.map((r, i) => (r === null ? 0 : Math.round(rows[r].v.getComponent(i) * 10) / 10)) as [number, number, number];
+      opts.onSetOrigin?.(shift);
+    });
   }
 
   return {
