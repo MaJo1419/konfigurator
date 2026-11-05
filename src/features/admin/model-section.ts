@@ -35,7 +35,7 @@ export function modelSectionHtml(a: Asset | null): string {
     <p class="muted small">Lege das Asset zuerst an. Danach kannst du hier ein 3D-Modell hochladen.</p></fieldset>`;
   return `<fieldset data-model>
     <legend>3D-Modell</legend>
-    <div class="viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
+    <div class="viewer tools" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
     <div class="row wrap">
       <label class="btn accent file-btn">3D-Modell hochladen
         <input type="file" accept=".glb,.step,.stp" multiple data-file hidden />
@@ -61,7 +61,7 @@ function originFieldsHtml(a: Asset): string {
   const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
-    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Änderungen mit „Speichern“ übernehmen.</p>
+    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der Ansicht einen Punkt anklicken und „als Nullpunkt“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
     <div class="grid2">
       <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
       <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>
@@ -101,7 +101,7 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl);
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt } });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
@@ -110,6 +110,15 @@ export function attachModelSection(dlg: HTMLDialogElement, asset: Asset): () => 
     const def = readOrigin(new FormData(dlg.querySelector('form')!)) ?? originOf(current);
     const frames = current.model?.frames;
     v.setOrigin((b) => o.originMatrix(def, b, frames));
+  }
+  /** Gemessenen Punkt (mm, bezogen auf den bisherigen Nullpunkt) zum neuen Nullpunkt machen */
+  function setOriginAt(p: [number, number, number]) {
+    (['x', 'y', 'z'] as const).forEach((axis, i) => {
+      const el = originBox.querySelector<HTMLInputElement>(`[name="origin-${axis}"]`)!;
+      el.value = String(Math.round((num(el.value) + p[i]) * 10) / 10);
+    });
+    void applyOrigin();
+    setStatus('Nullpunkt verschoben. Mit „Speichern“ übernehmen.', 'ok');
   }
   originBox.addEventListener('input', () => void applyOrigin());
   originBox.addEventListener('change', () => void applyOrigin());

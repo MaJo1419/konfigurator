@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
+import { createViewCube } from './view-cube';
+import { createMeasureTool, type MeasureOptions } from './measure-tool';
 
 /**
  * Kleine 3D-Ansicht für ein einzelnes Asset.
@@ -37,16 +39,24 @@ export function gltfToApp(obj: THREE.Object3D): THREE.Group {
 const css = (name: string, fallback: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-export function createViewer(container: HTMLElement): Viewer {
+export interface ViewerOptions {
+  /** Messen-Werkzeug und Vollbild anbieten (Admin) */
+  measure?: MeasureOptions;
+}
+
+export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   container.append(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(40, 1, 10, 1e6);
+  // Parallelprojektion wie im CAD: gerade Ansichten sind wirklich gerade, Maße bleiben unverzerrt
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
   camera.up.set(0, 0, 1);
+  let viewSize = 1000; // sichtbare Höhe in mm bei Zoom 1
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
+  controls.zoomToCursor = true;
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -65,15 +75,74 @@ export function createViewer(container: HTMLElement): Viewer {
     const w = container.clientWidth || 300;
     const h = container.clientHeight || 220;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    setFrustum(w / h);
   };
+  function setFrustum(aspect: number) {
+    camera.top = viewSize / 2; camera.bottom = -viewSize / 2;
+    camera.left = (-viewSize / 2) * aspect; camera.right = (viewSize / 2) * aspect;
+    camera.updateProjectionMatrix();
+  }
   const ro = new ResizeObserver(resize);
   ro.observe(container);
   resize();
 
+  // Ausrichtungswürfel: Klick auf eine Seite dreht die Ansicht gerade darauf
+  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number } | null = null;
+  function turnTo(dir: THREE.Vector3) {
+    const to = dir.clone().normalize();
+    // senkrecht von oben/unten: minimal kippen, damit Y (Förderrichtung) auf dem Bildschirm nach oben zeigt
+    if (Math.abs(to.z) > 0.999) to.set(0, -1e-4, Math.sign(to.z)).normalize();
+    anim = { from: camera.position.clone().sub(controls.target).normalize(), to, t0: performance.now() };
+  }
+  /** Pfeile am Würfel: um 90° zur Nachbarseite drehen (Richtung auf dem Bildschirm, auf die nächste Achse gerundet) */
+  function turnBy(dx: number, dy: number) {
+    const e = camera.matrixWorld.elements;
+    const v = new THREE.Vector3(e[0] * dx + e[4] * dy, e[1] * dx + e[5] * dy, e[2] * dx + e[6] * dy);
+    const a = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+    const i = a.indexOf(Math.max(...a));
+    const axis = new THREE.Vector3();
+    axis.setComponent(i, Math.sign(v.getComponent(i)));
+    turnTo(axis);
+  }
+  const cube = createViewCube(container, turnTo, () => fit(true), turnBy);
+
+  // Werkzeugleiste (Admin): Messen und Vollbild
+  let tool: ReturnType<typeof createMeasureTool> | null = null;
+  if (options.measure) {
+    const bar = document.createElement('div');
+    bar.className = 'viewer-bar';
+    tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, opts: options.measure });
+    const big = document.createElement('button');
+    big.type = 'button';
+    big.className = 'viewer-tool';
+    big.textContent = 'Vergrößern';
+    big.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const on = container.classList.toggle('max');
+      big.textContent = on ? 'Verkleinern' : 'Vergrößern';
+      big.classList.toggle('on', on);
+    });
+    bar.append(tool.button, big);
+    container.append(bar);
+  }
+
   let raf = 0;
-  const loop = () => { controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
+  const loop = () => {
+    if (anim) {
+      const t = Math.min(1, (performance.now() - anim.t0) / 350);
+      const k = t * t * (3 - 2 * t);
+      const d = camera.position.distanceTo(controls.target);
+      const dir = anim.from.clone().lerp(anim.to, k);
+      if (dir.lengthSq() < 1e-6) dir.copy(anim.to); // genau gegenüber: direkt springen
+      camera.position.copy(controls.target).addScaledVector(dir.normalize(), d);
+      if (t >= 1) anim = null;
+    }
+    controls.update();
+    cube.update(camera);
+    tool?.update(viewSize / camera.zoom / (container.clientHeight || 220));
+    renderer.render(scene, camera);
+    raf = requestAnimationFrame(loop);
+  };
   loop();
 
   function setContent(obj: THREE.Object3D) {
@@ -85,6 +154,8 @@ export function createViewer(container: HTMLElement): Viewer {
 
   function fit(moveCamera = true) {
     if (!content) return;
+    // bisherige Lage merken: bei geändertem Nullpunkt bleibt das Modell auf dem Bildschirm stehen
+    const before = new THREE.Box3().setFromObject(content, true).getCenter(new THREE.Vector3());
     holder.matrix.identity();
     holder.updateMatrixWorld(true);
     const raw = new THREE.Box3().setFromObject(content, true);
@@ -107,10 +178,22 @@ export function createViewer(container: HTMLElement): Viewer {
       (axes.material as THREE.Material).depthTest = false;
       scene.add(axes);
     }
-    if (!moveCamera) return;
-    camera.position.set(center.x + r * 1.4, center.y - r * 1.8, center.z + r * 1.1);
+    tool?.reset();
+    // Kamera weit genug weg, dass nichts abgeschnitten wird (Zoom ändert bei Parallelprojektion nur den Maßstab)
+    camera.near = r / 100; camera.far = r * 100;
+    if (!moveCamera) {
+      const shift = center.clone().sub(before);
+      camera.position.add(shift); controls.target.add(shift);
+      camera.updateProjectionMatrix();
+      return;
+    }
+    anim = null;
+    const dist = r * 10;
+    camera.position.copy(center).addScaledVector(new THREE.Vector3(1.4, -1.8, 1.1).normalize(), dist);
     controls.target.copy(center);
-    camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+    camera.zoom = 1;
+    viewSize = Math.max(size.x, size.y, size.z, 1) * 1.7;
+    setFrustum((container.clientWidth || 300) / (container.clientHeight || 220));
     controls.update();
   }
 
@@ -133,7 +216,7 @@ export function createViewer(container: HTMLElement): Viewer {
     snapshot(width = 640, height = 480, type = 'image/png') {
       const old = renderer.getSize(new THREE.Vector2());
       renderer.setSize(width, height, false);
-      camera.aspect = width / height; camera.updateProjectionMatrix();
+      setFrustum(width / height);
       renderer.render(scene, camera);
       return new Promise((resolve, reject) => {
         renderer.domElement.toBlob((b) => {
@@ -146,6 +229,8 @@ export function createViewer(container: HTMLElement): Viewer {
       cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
+      cube.dispose();
+      tool?.dispose();
       if (content) disposeTree(content);
       renderer.dispose();
       renderer.domElement.remove();
