@@ -51,7 +51,7 @@ export function paramTabHtml(a: Asset): string {
     </fieldset>
     <fieldset>
       <legend>Preis</legend>
-      ${t.prices.length ? `<p class="muted small">Preis = Grundpreis (Reiter „Allgemein“) ${t.prices.map((p) => `+ ${esc(p.label)}`).join(' ')} × Menge.</p>
+      ${t.prices.length ? `<p class="muted small">${t.fromDb ? 'Preis = Grundpreis (Reiter „Allgemein“) + Preisformel der Vorlage. Die Preisformel rechnet mit diesen Preisen:' : `Preis = Grundpreis (Reiter „Allgemein“) ${t.prices.map((p) => `+ ${esc(p.label)}`).join(' ')} × Menge.`}</p>
       <div class="grid2">${t.prices.map((p) => `<label>${esc(p.label)} in €
         <input name="pprice-${p.key}" type="number" inputmode="decimal" step="any" value="${def.prices[p.key] ?? 0}" /></label>`).join('')}</div>`
         : '<p class="muted small">Preis = Grundpreis (Reiter „Allgemein“) + Preisformel der Vorlage (Admin → Vorlagen).</p>'}

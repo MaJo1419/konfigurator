@@ -369,3 +369,5 @@ button.measure-val:hover { border-color: currentColor; }
 .tpl-results { margin-top: 12px; max-height: 30dvh; overflow: auto; }
 .tpl-fields label[hidden] { display: none; }
 .tpl-fields input[type=color] { padding: 2px; height: var(--touch); }
+.card.note { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 12px; }
+.card.note p { margin: 0; flex: 1 1 320px; }

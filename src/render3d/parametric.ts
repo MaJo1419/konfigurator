@@ -8,9 +8,9 @@ import { evaluateParts, getVorlage, type PartInstance } from '@/domain/templates
  */
 export function buildParametric(def: ParametricDef, overrides?: ParamValues): THREE.Group {
   const v = paramValues(def, overrides);
-  if (def.template === 'rollentransporteur') return buildRollentransporteur(v);
   const vorlage = getVorlage(def.template);
-  return vorlage ? buildParts(evaluateParts(vorlage, v).instances) : new THREE.Group();
+  if (vorlage) return buildParts(evaluateParts(vorlage, v).instances);
+  return def.template === 'rollentransporteur' ? buildRollentransporteur(v) : new THREE.Group();
 }
 
 /** 3D-Modell aus den berechneten Bauteilen einer Vorlage (Baukasten) */
@@ -26,7 +26,12 @@ export function buildParts(instances: PartInstance[]): THREE.Group {
   for (const it of instances) {
     let mesh: THREE.Mesh;
     if (it.shape === 'zylinder') {
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(it.size[0] / 2, it.size[0] / 2, it.size[1], 48), matFor(it.color));
+      // d = Durchmesser am Anfang der Achse (−X, −Y, −Z), size[2] = am Ende (+); verschieden = Kegel
+      const r1 = it.size[0] / 2;
+      const r2 = (it.size[2] || it.size[0]) / 2;
+      // Die Grundform zeigt mit „oben“ nach +Y; Achse X dreht „oben“ nach −X
+      const [top, bottom] = it.axis === 'x' ? [r1, r2] : [r2, r1];
+      mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, it.size[1], 48), matFor(it.color));
       // Zylinder-Achse ist Y; für X um Z drehen, für Z um X drehen
       const inner = new THREE.Group();
       if (it.axis === 'x') mesh.rotation.z = Math.PI / 2;
@@ -38,7 +43,18 @@ export function buildParts(instances: PartInstance[]): THREE.Group {
       g.add(inner);
       continue;
     }
-    mesh = new THREE.Mesh(new THREE.BoxGeometry(...it.size), matFor(it.color));
+    if (it.shape === 'keil') {
+      // Dreieck in der Draufsicht, rechter Winkel bei +X/+Y, mittig um die Lage
+      const [a, b, h] = [it.size[0] / 2, it.size[1] / 2, it.size[2]];
+      const shape = new THREE.Shape();
+      shape.moveTo(a, b);
+      shape.lineTo(-a, b);
+      shape.lineTo(a, -b);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+      geo.translate(0, 0, -h / 2);
+      mesh = new THREE.Mesh(geo, matFor(it.color));
+    } else mesh = new THREE.Mesh(new THREE.BoxGeometry(...it.size), matFor(it.color));
     mesh.position.set(...it.pos);
     mesh.rotation.z = (it.rot * Math.PI) / 180;
     mesh.name = it.name;
