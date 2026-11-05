@@ -5,6 +5,7 @@ import { allowedChoices, defaultNgoValue, findChoice, formatEuro, isGroup, itemP
 import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
+import { getTemplate, paramValues } from '@/domain/parametric';
 
 /** Eine Anlage bearbeiten: Assets aus dem Katalog hinzufügen, Optionen wählen, Preis sehen. */
 export function renderProjectPage(root: HTMLElement): () => void {
@@ -73,7 +74,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const a = byId.get(it.assetId);
       if (!a) return `<div class="list-row"><span class="grow err">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
-      const price = itemPrice(a, it.selections, byId, ngos);
+      const price = itemPrice(a, it.selections, byId, ngos, it.params);
+      const pinfo = a.parametric ? getTemplate(a.parametric.template)?.summary(paramValues(a.parametric, it.params)) ?? '' : '';
       sum += price;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
@@ -84,8 +86,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="grow linklike" data-action="options" data-uid="${esc(it.uid)}">
             <span class="code">${esc(a.id)}</span> <strong>${esc(a.name)}</strong><br />
             ${comps ? `<span class="muted small">enthält ${esc(comps)}</span><br />` : ''}
-            <span class="muted small">${opts ? esc(opts) : a.ngoIds.length ? '' : 'keine Optionen'}</span>
-            ${a.ngoIds.length ? '<span class="small accent-text">Optionen wählen ›</span>' : a.model || a.dims ? '<span class="small accent-text">3D-Ansicht ›</span>' : ''}
+            ${pinfo ? `<span class="muted small">${esc(pinfo)}</span><br />` : ''}
+            <span class="muted small">${opts ? esc(opts) : a.ngoIds.length || pinfo ? '' : 'keine Optionen'}</span>
+            ${a.parametric ? '<span class="small accent-text">Maße und Optionen ›</span>' : a.ngoIds.length ? '<span class="small accent-text">Optionen wählen ›</span>' : a.model || a.dims ? '<span class="small accent-text">3D-Ansicht ›</span>' : ''}
           </button>
           <strong class="price">${formatEuro(price)}</strong>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
@@ -108,7 +111,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const item = { uid: newId('pos'), assetId: asset.id, selections: {} };
       void persist({ ...project, items: [...project.items, item] });
       toast(`${asset.id} hinzugefügt`);
-      if (asset.ngoIds.length) openOptions(item.uid);
+      if (asset.ngoIds.length || asset.parametric) openOptions(item.uid);
     },
     remove: (el) => {
       if (!project) return;
@@ -124,10 +127,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const asset: Asset | undefined = it && byId.get(it.assetId);
     if (!it || !asset) return;
     openNgoPopup({
-      asset, selections: it.selections, byId, ngos,
-      onSave: async (selections) => {
+      asset, selections: it.selections, params: it.params, byId, ngos,
+      onSave: async (selections, params) => {
         if (!project) return;
-        await persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, selections } : x)) });
+        await persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, selections, ...(params ? { params } : {}) } : x)) });
       },
     });
   }

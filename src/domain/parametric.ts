@@ -1,0 +1,181 @@
+/**
+ * Parametrische Assets: Das 3D-Modell wird aus Werten berechnet (z. B. Rollenzahl, Teilung).
+ * Hier nur Daten und Rechenregeln, keine Grafik (die steht in src/render3d/parametric).
+ *
+ * Koordinaten wie bei allen Assets: mm, Y = Förderrichtung, Z = oben, X = quer.
+ * Links/rechts ist immer in Förderrichtung gesehen (links = −X, rechts = +X).
+ */
+
+export type ParamValue = number | string | boolean;
+export type ParamValues = Record<string, ParamValue>;
+
+/** Ein einstellbarer Wert einer Vorlage */
+export interface ParamSpec {
+  key: string;
+  label: string;
+  /** int = ganze Zahl, mm = Länge, choice = Auswahl, bool = ein/aus */
+  kind: 'int' | 'mm' | 'choice' | 'bool';
+  default: ParamValue;
+  /** feste Grenzen der Vorlage (der Admin kann nur enger einstellen) */
+  min?: number;
+  max?: number;
+  choices?: { value: string; label: string }[];
+  hint?: string;
+  /** Zwischenüberschrift vor diesem Wert */
+  group?: string;
+}
+
+/** Mengenpreis einer Vorlage, z. B. „je Rolle“ */
+export interface PriceSpec { key: string; label: string }
+
+export type TemplateId = 'rollentransporteur';
+
+export interface ParamTemplate {
+  id: TemplateId;
+  name: string;
+  params: ParamSpec[];
+  prices: PriceSpec[];
+  /** Mengen für die Mengenpreise (Schlüssel wie in `prices`) */
+  quantities(v: ParamValues): Record<string, number>;
+  /** Weitere Grenzen, die von anderen Werten abhängen (z. B. Höhe ≥ Rollen-Ø) */
+  fix?(v: ParamValues): void;
+  /** Kurzbeschreibung für Listen */
+  summary(v: ParamValues): string;
+  /** Berechnete Werte zur Anzeige */
+  derived(v: ParamValues): { label: string; value: string }[];
+}
+
+/** So ist ein parametrisches Asset in der Datenbank gespeichert */
+export interface ParametricDef {
+  template: TemplateId;
+  /** Standardwerte dieses Assets */
+  values: ParamValues;
+  /** erlaubter Bereich je Zahlenwert (im Konfigurator) */
+  ranges: Record<string, { min: number; max: number }>;
+  /** Werte, die im Konfigurator geändert werden dürfen */
+  free: string[];
+  /** Mengenpreise in € (Schlüssel wie in ParamTemplate.prices) */
+  prices: Record<string, number>;
+}
+
+const fmt = (n: number) => Math.round(n).toLocaleString('de-DE');
+
+// ---------------------------------------------------------------------------
+// Rollentransporteur
+// ---------------------------------------------------------------------------
+
+/** Index der angetriebenen Rollen (0 = erste Rolle am Anfang, n−1 = letzte Rolle am Nullpunkt) */
+export function rtDriveRolls(n: number, antrieb: string): number[] {
+  if (n < 1) return [];
+  if (antrieb !== 'zahn') return [n - 1];
+  const out: number[] = [];
+  for (let i = n - 1; i >= 0; i -= 3) out.push(i); // letzte Rolle, dann viertletzte usw.
+  return out;
+}
+
+/** Länge = (n − 1) × Teilung + Überstand Anfang + Überstand Ende */
+export const rtLength = (v: ParamValues) =>
+  (Number(v.rollen) - 1) * Number(v.teilung) + Number(v.anfang) + Number(v.ende);
+
+const rollentransporteur: ParamTemplate = {
+  id: 'rollentransporteur',
+  name: 'Rollentransporteur',
+  params: [
+    { key: 'rollen', label: 'Anzahl Rollen', kind: 'int', default: 6, min: 1, max: 13, group: 'Rollen' },
+    { key: 'teilung', label: 'Rollenteilung', kind: 'mm', default: 800, min: 100, max: 5000, hint: 'Abstand Rollenmitte zu Rollenmitte' },
+    { key: 'durchmesser', label: 'Rollendurchmesser', kind: 'mm', default: 265, min: 30, max: 1000 },
+    { key: 'breite', label: 'Rollenlänge (Breite)', kind: 'mm', default: 1200, min: 100, max: 6000 },
+    { key: 'hoehe', label: 'Höhe Oberkante Rolle', kind: 'mm', default: 1000, min: 150, max: 5000 },
+    { key: 'anfang', label: 'Überstand Anfang', kind: 'mm', default: 150, min: 0, max: 3000, hint: 'ab Mitte erste Rolle', group: 'Länge' },
+    { key: 'ende', label: 'Überstand Ende', kind: 'mm', default: 150, min: 0, max: 3000, hint: 'ab Mitte letzte Rolle' },
+    {
+      key: 'antrieb', label: 'Antriebsart', kind: 'choice', default: 'kette', group: 'Antrieb', hint: 'Kette: 1 Antrieb. Zahnriemen: 1 Antrieb je 3 Rollen',
+      choices: [{ value: 'kette', label: 'Kette' }, { value: 'zahn', label: 'Zahnriemen' }],
+    },
+    {
+      key: 'ww', label: 'Werkzeugwechsel', kind: 'choice', default: 'links', hint: 'Der Antrieb sitzt auf der anderen Seite',
+      choices: [{ value: 'links', label: 'WWL (links)' }, { value: 'rechts', label: 'WWR (rechts)' }],
+    },
+    { key: 'einfL', label: 'Einfassung links', kind: 'bool', default: true, group: 'Einfassung' },
+    { key: 'einfLLaenge', label: 'Länge Einfassung links', kind: 'mm', default: 0, min: 0, max: 60000, hint: '0 = ganze Länge, gemessen ab Anfang' },
+    { key: 'einfR', label: 'Einfassung rechts', kind: 'bool', default: true },
+    { key: 'einfRLaenge', label: 'Länge Einfassung rechts', kind: 'mm', default: 0, min: 0, max: 60000, hint: '0 = ganze Länge, gemessen ab Anfang' },
+  ],
+  prices: [{ key: 'rolle', label: 'Preis je Rolle' }, { key: 'antrieb', label: 'Preis je Antrieb' }],
+  quantities: (v) => ({ rolle: Number(v.rollen), antrieb: rtDriveRolls(Number(v.rollen), String(v.antrieb)).length }),
+  fix(v) {
+    // Rolle muss über dem Boden Platz haben (Gestell darunter)
+    const min = Number(v.durchmesser) + 150;
+    if (Number(v.hoehe) < min) v.hoehe = min;
+  },
+  summary(v) {
+    const ant = v.antrieb === 'zahn' ? 'Zahnriemen' : 'Kette';
+    return `${v.rollen} Rollen · Teilung ${fmt(Number(v.teilung))} · Ø ${fmt(Number(v.durchmesser))} · L ${fmt(rtLength(v))} × B ${fmt(Number(v.breite))} · H ${fmt(Number(v.hoehe))} mm · ${ant} · WW ${v.ww === 'rechts' ? 'rechts' : 'links'}`;
+  },
+  derived(v) {
+    const n = rtDriveRolls(Number(v.rollen), String(v.antrieb)).length;
+    return [
+      { label: 'Länge', value: `${fmt(rtLength(v))} mm` },
+      { label: 'Antriebe', value: String(n) },
+      { label: 'Antrieb sitzt', value: v.ww === 'rechts' ? 'links' : 'rechts' },
+    ];
+  },
+};
+
+export const TEMPLATES: Record<TemplateId, ParamTemplate> = { rollentransporteur };
+export const TEMPLATE_LIST = Object.values(TEMPLATES);
+
+export const getTemplate = (id: string): ParamTemplate | undefined => TEMPLATES[id as TemplateId];
+
+/** Neues parametrisches Asset: Standardwerte der Vorlage, alles im Konfigurator änderbar */
+export function defaultParametric(id: TemplateId): ParametricDef {
+  const t = TEMPLATES[id];
+  const values: ParamValues = {};
+  const ranges: ParametricDef['ranges'] = {};
+  for (const p of t.params) {
+    values[p.key] = p.default;
+    if (p.min !== undefined && p.max !== undefined) ranges[p.key] = { min: p.min, max: p.max };
+  }
+  return { template: id, values, ranges, free: t.params.map((p) => p.key), prices: Object.fromEntries(t.prices.map((p) => [p.key, 0])) };
+}
+
+/** Wert in den Typ des Parameters bringen und auf Grenzen beschneiden */
+export function cleanValue(p: ParamSpec, raw: unknown, range?: { min: number; max: number }): ParamValue {
+  if (p.kind === 'bool') return raw === true || raw === 'true' || raw === 'on';
+  if (p.kind === 'choice') {
+    const s = String(raw ?? '');
+    return p.choices?.some((c) => c.value === s) ? s : p.default;
+  }
+  let n = typeof raw === 'number' ? raw : Number(String(raw ?? '').replace(',', '.'));
+  if (!Number.isFinite(n) || String(raw ?? '').trim() === '') n = Number(p.default);
+  if (p.kind === 'int') n = Math.round(n);
+  const lo = Math.max(p.min ?? -Infinity, range?.min ?? -Infinity);
+  const hi = Math.min(p.max ?? Infinity, range?.max ?? Infinity);
+  return Math.min(hi, Math.max(lo, n));
+}
+
+/**
+ * Gültige Werte eines Assets: Standardwerte des Assets, darüber die im Konfigurator gewählten
+ * (nur freigegebene Werte, innerhalb der erlaubten Bereiche).
+ */
+export function paramValues(def: ParametricDef, overrides?: ParamValues): ParamValues {
+  const t = getTemplate(def.template);
+  if (!t) return {};
+  const out: ParamValues = {};
+  const free = new Set(def.free);
+  for (const p of t.params) {
+    const base = cleanValue(p, def.values[p.key] ?? p.default);
+    const o = overrides?.[p.key];
+    out[p.key] = o !== undefined && free.has(p.key) ? cleanValue(p, o, def.ranges[p.key]) : base;
+  }
+  t.fix?.(out);
+  return out;
+}
+
+/** Aufpreis aus den Mengenpreisen (z. B. 6 Rollen × Preis je Rolle) */
+export function paramPrice(def: ParametricDef, values: ParamValues): number {
+  const t = getTemplate(def.template);
+  if (!t) return 0;
+  const q = t.quantities(values);
+  return t.prices.reduce((s, p) => s + (q[p.key] ?? 0) * (def.prices[p.key] || 0), 0);
+}

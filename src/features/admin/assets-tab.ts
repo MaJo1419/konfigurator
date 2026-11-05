@@ -9,6 +9,8 @@ import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-
 import { navigate } from '@/core/router';
 import { esc, num, onAction } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
+import { defaultParametric, getTemplate } from '@/domain/parametric';
+import { sourceSelectHtml } from './param-section';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
 export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
@@ -39,7 +41,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
         <span class="code">${esc(a.id)}</span>
-        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
+        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.parametric ? ` · parametrisch (${esc(getTemplate(a.parametric.template)?.name ?? a.parametric.template)})` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
         <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
       </button>
       <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(a.id)} in eigenem Fenster öffnen">↗</button>
@@ -106,7 +108,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     general: `
       <label>Name <input name="name" value="${esc(a?.name ?? '')}" required /></label>
       <label>Beschreibung <textarea name="description" rows="4">${esc(a?.description ?? '')}</textarea></label>
-      <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
+      <label data-price-label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : a?.parametric ? 'Grundpreis in € (dazu kommen die Preise je Menge im Reiter „Parameter“)' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
       </label>`,
     comps: group ? `
@@ -172,6 +174,8 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     ngoChoices,
     dims: readDims(d),
     origin: readOrigin(d),
+    // Quelle wird nur beim Anlegen gewählt
+    ...(!a && getTemplate(String(d.get('source') ?? '')) ? { parametric: defaultParametric(getTemplate(String(d.get('source')))!.id), dims: undefined } : {}),
     ...(group ? { components } : {}),
   };
 }
@@ -245,13 +249,22 @@ function newAssetDialog(c: Catalog, group: boolean): void {
     title: group ? 'Neue Maschinengruppe' : 'Neues Asset',
     wide: true,
     submitLabel: 'Anlegen',
-    body: `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
+    body: `${parts.ident}${group ? '' : sourceSelectHtml()}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
     onSubmit: async (form) => {
       const created = await createAsset(readAssetForm(c, null, group, form));
       navigate(assetHref(created.id).slice(1));
     },
   });
   bindAssetForm(dlg, dlg.querySelector('form')!, c, null, parts);
+  // Parametrisch: keine Maße und kein Modell-Hinweis (wird berechnet)
+  const src = dlg.querySelector<HTMLSelectElement>('select[name=source]');
+  src?.addEventListener('change', () => {
+    const param = !!src.value;
+    dlg.querySelector<HTMLElement>('[data-source-hint]')!.hidden = !param;
+    dlg.querySelectorAll<HTMLElement>('input[name^="dim-"]').forEach((el) => { el.closest('fieldset')!.hidden = param; });
+    const modelHint = [...dlg.querySelectorAll<HTMLElement>('fieldset')].find((f) => f.querySelector('legend')?.textContent === '3D-Modell');
+    if (modelHint) modelHint.hidden = param;
+  });
 }
 
 /** Suche, Filter und Sortierung über der NGO-Liste */

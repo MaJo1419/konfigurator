@@ -343,3 +343,11 @@ button.measure-val:hover { border-color: currentColor; }
 .viewer-bar { flex-wrap: wrap; right: 120px; }
 .align-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .align-panel .btn.small { min-height: 32px; padding: 0 10px; }
+
+/* ---------- Parametrische Assets ---------- */
+.param-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 36px; gap: 6px 8px; align-items: center; }
+.param-grid input:not([type=checkbox]), .param-grid select { margin: 0; padding: 0 8px; min-width: 0; }
+.param-grid .check { min-height: var(--touch); }
+.param-head { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
+.param-group { grid-column: 1 / -1; font-weight: 600; margin-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
+.param-name { font-size: 0.9rem; line-height: 1.25; }
