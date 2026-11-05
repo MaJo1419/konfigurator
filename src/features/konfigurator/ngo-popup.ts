@@ -96,7 +96,7 @@ function attachPreview(dlg: HTMLDialogElement, asset: Asset) {
     dispose = () => v.dispose();
     const o = await import('@/render3d/origin');
     const def = asset.origin ?? o.defaultOrigin(asset.model?.frames);
-    v.setOrigin((b) => o.originMatrix(def, b, asset.model?.frames));
+    v.setOrigin((b) => o.originMatrix(def, b, asset.model?.frames), o.alignMatrix(def));
     const box = () => v.showBox(asset.dims ?? asset.model!.measured);
     if (!asset.model) return box();
     try { await v.loadGlb(await fileUrl(asset.model.glbPath)); }

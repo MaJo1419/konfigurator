@@ -79,6 +79,8 @@ function originFieldsHtml(a: Asset): string {
       <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
       <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>
     </div>
+    <input type="hidden" name="origin-align" value="${o.align?.join(',') ?? ''}" />
+    <p class="muted small" data-align-note ${o.align ? '' : 'hidden'}>Das Modell ist gedreht (mit „Ausrichten“ in der 3D-Ansicht).</p>
     <p class="muted small">Verschiebung des Nullpunkts:</p>
     <div class="grid3">${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}</div>`;
 }
@@ -88,7 +90,13 @@ export function readOrigin(d: FormData): OriginDef | undefined {
   const preset = d.get('origin-preset');
   if (preset === null) return undefined;
   const rot = Number(d.get('origin-rot')) as OriginDef['rotZ'];
-  return { preset: String(preset) as OriginPreset, offset: [num(d.get('origin-x')), num(d.get('origin-y')), num(d.get('origin-z'))], rotZ: [0, 90, 180, 270].includes(rot) ? rot : 0 };
+  const align = String(d.get('origin-align') ?? '').split(',').filter((x) => x.trim() !== '').map(Number);
+  return {
+    preset: String(preset) as OriginPreset,
+    offset: [num(d.get('origin-x')), num(d.get('origin-y')), num(d.get('origin-z'))],
+    rotZ: [0, 90, 180, 270].includes(rot) ? rot : 0,
+    align: align.length === 9 && align.every(Number.isFinite) ? align : undefined,
+  };
 }
 
 /**
@@ -114,7 +122,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: ()
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt } });
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt }, align: { onChange: setAlign } });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
@@ -122,7 +130,17 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: ()
     const [v, o] = await Promise.all([viewerReady, originMod]);
     const def = readOrigin(new FormData(formEl)) ?? originOf(current);
     const frames = current.model?.frames;
-    v.setOrigin((b) => o.originMatrix(def, b, frames));
+    v.setOrigin((b) => o.originMatrix(def, b, frames), o.alignMatrix(def));
+  }
+  /** Modell drehen (Ausrichten in der 3D-Ansicht) */
+  async function setAlign(m: import('three').Matrix4 | null) {
+    const o = await originMod;
+    const field = originBox.querySelector<HTMLInputElement>('[name="origin-align"]')!;
+    field.value = (m && o.alignToDef(m)?.join(',')) || '';
+    originBox.querySelector<HTMLElement>('[data-align-note]')!.hidden = !field.value;
+    await applyOrigin();
+    formEl.dispatchEvent(new Event('origin-changed'));
+    setStatus(m ? 'Modell gedreht. Mit „Speichern“ übernehmen.' : 'Ausrichtung zurückgesetzt. Mit „Speichern“ übernehmen.', 'ok');
   }
   /** Nullpunkt um gemessene Werte verschieben (mm je Achse, 0 = Achse bleibt) */
   function setOriginAt(p: [number, number, number]) {
@@ -220,7 +238,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: ()
   });
 
   takeDims.addEventListener('click', () => {
-    const m = current.model?.measured;
+    // so, wie das Modell gerade steht (gedreht/ausgerichtet), sonst die beim Hochladen gemessenen Maße
+    const m = current.model ? viewer?.dims() ?? current.model.measured : undefined;
     if (!m) return;
     (['laenge', 'breite', 'hoehe'] as const).forEach((k) => {
       (dlg.querySelector<HTMLInputElement>(`[name=dim-${k}]`)!).value = String(m[k]);

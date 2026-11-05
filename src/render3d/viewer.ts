@@ -5,6 +5,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
+import { createAlignTool } from './align-tool';
+import type { Drawing } from './drawing';
 
 /**
  * Kleine 3D-Ansicht für ein einzelnes Asset.
@@ -17,7 +19,9 @@ export interface Viewer {
    * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
    * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
    */
-  setOrigin(fn: ((box: THREE.Box3) => THREE.Matrix4) | null): void;
+  setOrigin(fn: ((box: THREE.Box3) => THREE.Matrix4) | null, align?: THREE.Matrix4): void;
+  /** Außenmaße so, wie das Modell gerade gezeigt wird (mit Ausrichtung und Nullpunkt-Drehung) */
+  dims(): Dims | null;
   loadGlb(url: string): Promise<void>;
   /** Bild der aktuellen Ansicht (Standard PNG) */
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
@@ -42,6 +46,8 @@ const css = (name: string, fallback: string) =>
 export interface ViewerOptions {
   /** Messen-Werkzeug und Vollbild anbieten (Admin) */
   measure?: MeasureOptions;
+  /** Modell ausrichten anbieten (Admin): neue Ausrichtung in Modell-Achsen, null = zurücksetzen */
+  align?: { onChange: (align: THREE.Matrix4 | null) => void };
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -67,6 +73,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   let content: THREE.Object3D | null = null;
   let axes: THREE.AxesHelper | null = null;
   let originFn: ((box: THREE.Box3) => THREE.Matrix4) | null = null;
+  let pre = new THREE.Matrix4(); // Ausrichtung des Modells (vor dem Nullpunkt)
   const holder = new THREE.Group(); // trägt die Nullpunkt-Umrechnung
   holder.matrixAutoUpdate = false;
   scene.add(holder);
@@ -106,25 +113,77 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   }
   const cube = createViewCube(container, turnTo, () => fit(true), turnBy);
 
-  // Werkzeugleiste (Admin): Messen und Vollbild
+  // Werkzeugleiste: Zeichnung (immer), Messen, Ausrichten und Vollbild (Admin)
+  const bar = document.createElement('div');
+  bar.className = 'viewer-bar';
+  const mkBtn = (text: string, title: string) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'viewer-tool';
+    b.textContent = text;
+    b.title = title;
+    return b;
+  };
   let tool: ReturnType<typeof createMeasureTool> | null = null;
+  let aligner: ReturnType<typeof createAlignTool> | null = null;
   if (options.measure) {
-    const bar = document.createElement('div');
-    bar.className = 'viewer-bar';
-    tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, holder, opts: options.measure });
-    const big = document.createElement('button');
-    big.type = 'button';
-    big.className = 'viewer-tool';
-    big.textContent = 'Vergrößern';
+    tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, holder, opts: options.measure,
+      onActivate: () => aligner?.setActive(false) });
+    bar.append(tool.button);
+  }
+  if (options.align) {
+    const onChange = options.align.onChange;
+    aligner = createAlignTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content,
+      onActivate: () => tool?.setActive(false),
+      opts: {
+        onRotate(d) {
+          if (!d) return onChange(null);
+          // Drehung in Asset-Achsen → neue Ausrichtung in Modell-Achsen: A' = A · L⁻¹ · D · L
+          const L = new THREE.Matrix4().extractRotation(holder.matrix);
+          const Li = L.clone().transpose();
+          onChange(pre.clone().multiply(Li).multiply(d).multiply(L));
+        },
+      } });
+    bar.append(aligner.button);
+  }
+  // Zeichnungsansicht
+  let drawing: Drawing | null = null;
+  let drawingOn = false;
+  const drawBtn = mkBtn('Zeichnung', 'Wie eine Zeichnung: weiß mit schwarzen Außen- und Körperkanten');
+  async function applyDrawing() {
+    drawing?.dispose();
+    drawing = null;
+    container.classList.toggle('drawing', drawingOn);
+    if (grid) grid.visible = !drawingOn;
+    if (!drawingOn || !content) return;
+    const target = content;
+    drawBtn.disabled = true;
+    drawBtn.textContent = 'Zeichnung …';
+    await new Promise((r) => setTimeout(r, 30)); // Hinweis zuerst anzeigen
+    const { createDrawing } = await import('./drawing');
+    drawBtn.disabled = false;
+    drawBtn.textContent = 'Zeichnung';
+    if (!drawingOn || content !== target) return;
+    drawing = createDrawing(target);
+  }
+  drawBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    drawingOn = !drawingOn;
+    drawBtn.classList.toggle('on', drawingOn);
+    void applyDrawing();
+  });
+  bar.append(drawBtn);
+  if (options.measure) {
+    const big = mkBtn('Vergrößern', 'Ansicht größer machen');
     big.addEventListener('click', (e) => {
       e.stopPropagation();
       const on = container.classList.toggle('max');
       big.textContent = on ? 'Verkleinern' : 'Vergrößern';
       big.classList.toggle('on', on);
     });
-    bar.append(tool.button, big);
-    container.append(bar);
+    bar.append(big);
   }
+  container.append(bar);
 
   let raf = 0;
   const loop = () => {
@@ -140,26 +199,32 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     controls.update();
     cube.update(camera);
     tool?.update(viewSize / camera.zoom / (container.clientHeight || 220));
+    aligner?.update(viewSize / camera.zoom / (container.clientHeight || 220));
+    drawing?.update(camera);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
   loop();
 
   function setContent(obj: THREE.Object3D) {
+    drawing?.dispose();
+    drawing = null;
     if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
     holder.add(obj);
     fit();
+    if (drawingOn) void applyDrawing();
   }
 
   function fit(moveCamera = true) {
     if (!content) return;
     // bisherige Lage merken: bei geändertem Nullpunkt bleibt das Modell auf dem Bildschirm stehen
     const before = new THREE.Box3().setFromObject(content, true).getCenter(new THREE.Vector3());
-    holder.matrix.identity();
+    holder.matrix.copy(pre); // Außenmaße des ausgerichteten Modells
     holder.updateMatrixWorld(true);
-    const raw = new THREE.Box3().setFromObject(content, true);
+    const raw = new THREE.Box3().setFromObject(holder, true);
     if (originFn) holder.matrix.copy(originFn(raw));
+    else holder.matrix.copy(pre);
     holder.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(holder, true);
     const size = box.getSize(new THREE.Vector3());
@@ -169,6 +234,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     const step = niceStep(r);
     grid = new THREE.GridHelper(step * 20, 20, css('--border', '#ccc'), css('--border', '#ccc'));
     grid.rotation.x = Math.PI / 2;
+    grid.visible = !drawingOn;
     grid.position.set(originFn ? 0 : center.x, originFn ? 0 : center.y, originFn ? 0 : box.min.z);
     scene.add(grid);
     if (axes) { scene.remove(axes); axes.dispose(); axes = null; }
@@ -179,6 +245,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       scene.add(axes);
     }
     tool?.reset();
+    aligner?.reset();
     // Kamera weit genug weg, dass nichts abgeschnitten wird (Zoom ändert bei Parallelprojektion nur den Maßstab)
     camera.near = r / 100; camera.far = r * 100;
     if (!moveCamera) {
@@ -208,7 +275,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       setContent(g);
     },
     showObject: setContent,
-    setOrigin(fn) { originFn = fn; fit(false); },
+    setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },
+    dims() { return content ? measure(holder) : null; },
     async loadGlb(url) {
       const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));
@@ -231,6 +299,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       controls.dispose();
       cube.dispose();
       tool?.dispose();
+      aligner?.dispose();
+      drawing?.dispose();
       if (content) disposeTree(content);
       renderer.dispose();
       renderer.domElement.remove();

@@ -29,6 +29,8 @@ export function createMeasureTool(ctx: {
   target: () => THREE.Object3D | null;
   holder: THREE.Object3D;
   opts: MeasureOptions;
+  /** wird beim Einschalten aufgerufen (anderes Werkzeug aus) */
+  onActivate?: () => void;
 }) {
   const { container, dom, scene, opts } = ctx;
   let active = false;
@@ -93,6 +95,7 @@ export function createMeasureTool(ctx: {
   btn.addEventListener('click', (e) => { e.stopPropagation(); setActive(!active); });
 
   function setActive(on: boolean) {
+    if (on && !active) ctx.onActivate?.();
     active = on;
     btn.classList.toggle('on', on);
     container.classList.toggle('measuring', on);
@@ -260,6 +263,7 @@ export function createMeasureTool(ctx: {
 
   return {
     button: btn,
+    setActive,
     /** Marker und Ring bleiben auf dem Bildschirm gleich groß */
     update(worldPerPx: number) {
       markers.forEach((m) => m.scale.setScalar(worldPerPx * 5));
