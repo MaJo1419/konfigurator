@@ -111,7 +111,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   if (options.measure) {
     const bar = document.createElement('div');
     bar.className = 'viewer-bar';
-    tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, opts: options.measure });
+    tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, holder, opts: options.measure });
     const big = document.createElement('button');
     big.type = 'button';
     big.className = 'viewer-tool';
