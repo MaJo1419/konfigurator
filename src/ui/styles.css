@@ -338,3 +338,8 @@ button.measure-val:hover { border-color: currentColor; }
 .sort-row .list-row { flex: 1; min-width: 0; }
 .choice-row.sortable { grid-template-columns: 32px 1fr 140px var(--touch); }
 @media (max-width: 600px) { .choice-row.sortable { grid-template-columns: 32px 1fr 100px var(--touch); } }
+/* Ausrichten und Zeichnungsansicht (0.017) */
+.viewer.drawing { background: #fff; }
+.viewer-bar { flex-wrap: wrap; right: 120px; }
+.align-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.align-panel .btn.small { min-height: 32px; padding: 0 10px; }

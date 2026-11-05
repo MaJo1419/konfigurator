@@ -63,7 +63,13 @@ export interface Dims { laenge: number; breite: number; hoehe: number }
  * Danach Verschiebung (mm, in den Achsen des Assets) und Drehung um die Hochachse.
  */
 export type OriginPreset = 'ins' | 'unten-mitte' | 'unten-ecke' | 'cad';
-export interface OriginDef { preset: OriginPreset; offset: [number, number, number]; rotZ: 0 | 90 | 180 | 270 }
+export interface OriginDef {
+  preset: OriginPreset;
+  offset: [number, number, number];
+  rotZ: 0 | 90 | 180 | 270;
+  /** Ausrichtung des Modells (Drehmatrix 3×3, zeilenweise), wird vor allem anderen angewendet; fehlt = unverändert */
+  align?: number[];
+}
 export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
   { id: 'ins', label: 'Koordinatensystem „Basis“ aus Solid Edge' },
   { id: 'unten-mitte', label: 'Unten Mitte' },
