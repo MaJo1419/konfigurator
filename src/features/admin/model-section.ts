@@ -1,5 +1,5 @@
 import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
-import { ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
+import { isBasisFrame, ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
 
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
@@ -44,15 +44,15 @@ export function modelSectionHtml(a: Asset | null): string {
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
       <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „INS“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „Basis“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
     <p class="small" data-model-status role="status"></p>
     <div data-model-info></div>
     <fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>
   </fieldset>`;
 }
 
-const hasIns = (a: Asset) => !!a.model?.frames?.some((f) => f.name.trim().toUpperCase() === 'INS');
-/** Nullpunkt, wie er gilt: gespeichert, sonst INS, sonst unten Mitte */
+const hasIns = (a: Asset) => !!a.model?.frames?.some((f) => isBasisFrame(f.name));
+/** Nullpunkt, wie er gilt: gespeichert, sonst Koordinatensystem „Basis“, sonst unten Mitte */
 const originOf = (a: Asset): OriginDef => a.origin ?? { preset: hasIns(a) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 
 function originFieldsHtml(a: Asset): string {
@@ -61,7 +61,7 @@ function originFieldsHtml(a: Asset): string {
   const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
-    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y</span>, <span style="color:#3e63dd">blau = Z</span>. Änderungen mit „Speichern“ übernehmen.</p>
+    <p class="muted small">In der 3D-Ansicht oben zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Änderungen mit „Speichern“ übernehmen.</p>
     <div class="grid2">
       <label>Lage<select name="origin-preset">${ORIGIN_PRESETS.map((p) => opt(p.id, p.label)).join('')}</select></label>
       <label>Drehung um die Hochachse<select name="origin-rot">${[0, 90, 180, 270].map((r) => `<option value="${r}" ${o.rotZ === r ? 'selected' : ''}>${r}°</option>`).join('')}</select></label>

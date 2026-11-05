@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { INS_FRAME, type ModelFrame, type OriginDef, type OriginPreset } from '@/domain/catalog';
+import { isBasisFrame, type ModelFrame, type OriginDef, type OriginPreset } from '@/domain/catalog';
 
-/** Koordinatensystem „INS“ suchen (Groß-/Kleinschreibung egal) */
-export const findIns = (frames?: ModelFrame[]) => frames?.find((f) => f.name.trim().toUpperCase() === INS_FRAME);
+/** Koordinatensystem „Basis“ suchen (Groß-/Kleinschreibung egal) */
+export const findIns = (frames?: ModelFrame[]) => frames?.find((f) => isBasisFrame(f.name));
 
-/** Standard, wenn nichts eingestellt ist: INS, sonst unten Mitte */
+/** Standard, wenn nichts eingestellt ist: Koordinatensystem „Basis“, sonst unten Mitte */
 export function defaultOrigin(frames?: ModelFrame[]): OriginDef {
   return { preset: findIns(frames) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 }
 
-/** Tatsächlich verwendete Vorgabe (INS fällt auf „unten Mitte“ zurück, wenn es fehlt) */
+/** Tatsächlich verwendete Vorgabe („Basis“ fällt auf „unten Mitte“ zurück, wenn es fehlt) */
 export function effectivePreset(def: OriginDef, frames?: ModelFrame[]): OriginPreset {
   return def.preset === 'ins' && !findIns(frames) ? 'unten-mitte' : def.preset;
 }
