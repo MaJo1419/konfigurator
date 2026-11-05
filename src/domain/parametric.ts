@@ -84,6 +84,9 @@ const rtExtras = (v: ParamValues): string[] => [
   v.anlEinheit === true && 'Anlaufeinheit',
   v.kettenanlauf === true && 'Kettenanlauf',
   v.tisch === true && `Anlauftisch ${fmt(Number(v.tischLaenge))} mm`,
+  v.rv === true && 'Ausrichtrollen',
+  v.leitplanken === true && 'Leitplanken',
+  v.leitkeile === true && 'Leitkeile',
 ].filter((x): x is string => !!x);
 
 const rollentransporteur: ParamTemplate = {
@@ -117,12 +120,20 @@ const rollentransporteur: ParamTemplate = {
     { key: 'kettenanlauf', label: 'Kettenanlauf', kind: 'bool', default: false },
     { key: 'tisch', label: 'Anlauftisch', kind: 'bool', default: false },
     { key: 'tischLaenge', label: 'Länge Anlauftisch', kind: 'mm', default: 1000, min: 100, max: 10000, hint: 'vor dem Anfang' },
+    { key: 'rv', label: 'Ausrichtrollen', kind: 'bool', default: false, group: 'Ausstattung Ende', hint: '2 leicht konische Rollen, richten Rundholz mittig aus' },
+    { key: 'rvPos', label: 'Position Ausrichtrollen', kind: 'mm', default: 0, min: 0, max: 60000, hint: 'ab Anfang; 0 = zwischen den letzten beiden Rollen' },
+    { key: 'leitplanken', label: 'Leitplanken', kind: 'bool', default: false, hint: 'Trichter zum Ende hin' },
+    { key: 'leitkeile', label: 'Leitkeile', kind: 'bool', default: false, hint: 'am Ende, links und rechts der Öffnung' },
+    { key: 'trichterLaenge', label: 'Länge Trichter', kind: 'mm', default: 0, min: 0, max: 20000, hint: 'bis zum Ende; 0 = 2 Rollenteilungen' },
+    { key: 'trichterOeffnung', label: 'Öffnung am Ende', kind: 'mm', default: 600, min: 50, max: 6000, hint: 'lichte Weite zwischen den Leitplanken' },
   ],
   prices: [
     { key: 'rolle', label: 'Preis je Rolle' }, { key: 'antrieb', label: 'Preis je Antrieb' },
     { key: 'hue', label: 'Preis Höhenüberwachung' }, { key: 'bleche', label: 'Preis je Anlaufblech' },
     { key: 'anlEinheit', label: 'Preis Anlaufeinheit' }, { key: 'kettenanlauf', label: 'Preis Kettenanlauf' },
     { key: 'tisch', label: 'Preis Anlauftisch' },
+    { key: 'rv', label: 'Preis Ausrichtrollen (Paar)' }, { key: 'leitplanken', label: 'Preis Leitplanken (Paar)' },
+    { key: 'leitkeile', label: 'Preis Leitkeile (Paar)' },
   ],
   quantities: (v) => ({
     rolle: Number(v.rollen),
@@ -132,6 +143,9 @@ const rollentransporteur: ParamTemplate = {
     anlEinheit: v.anlEinheit === true ? 1 : 0,
     kettenanlauf: v.kettenanlauf === true ? 1 : 0,
     tisch: v.tisch === true ? 1 : 0,
+    rv: v.rv === true ? 1 : 0,
+    leitplanken: v.leitplanken === true ? 1 : 0,
+    leitkeile: v.leitkeile === true ? 1 : 0,
   }),
   fix(v) {
     // Rolle muss über dem Boden Platz haben (Gestell darunter)
@@ -140,6 +154,10 @@ const rollentransporteur: ParamTemplate = {
     // höchstens ein Anlaufblech je Rollenzwischenraum; Höhenüberwachung auf dem Transporteur
     v.blecheAnz = Math.max(0, Math.min(Number(v.blecheAnz), Number(v.rollen) - 1));
     v.huePos = Math.min(Number(v.huePos), rtLength(v));
+    v.rvPos = Math.min(Number(v.rvPos), rtLength(v));
+    // Trichter höchstens so lang wie der Transporteur, Öffnung höchstens die Rollenlänge
+    v.trichterLaenge = Math.min(Number(v.trichterLaenge), rtLength(v));
+    v.trichterOeffnung = Math.min(Number(v.trichterOeffnung), Number(v.breite));
   },
   summary(v) {
     const ant = v.antrieb === 'zahn' ? 'Zahnriemen' : 'Kette';
