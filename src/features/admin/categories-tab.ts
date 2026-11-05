@@ -2,7 +2,8 @@ import type { Catalog } from '@/data/catalog-repo';
 import { deleteCategory, deleteType, saveCategory, saveType } from '@/data/catalog-repo';
 import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, type AssetType, type Category } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
-import { esc, num, onAction } from '@/ui/dom';
+import { esc, num, onAction, toast } from '@/ui/dom';
+import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 /** Kategorien (erster Teil der ID) und Typen (zweiter Teil der ID). */
 export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
@@ -11,12 +12,13 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
       <p class="muted grow">Die Asset-ID setzt sich zusammen aus <strong>Kategorie-Typ-Nummer</strong>, z. B. FT-RG-0001. Die Nummer wird automatisch vergeben.</p>
       <button type="button" class="btn accent" data-action="new-cat">+ Kategorie</button>
     </div>
-    <div class="cat-list">
+    <div class="cat-list" data-sort-list>
       ${c.categories.map((cat) => {
         const types = c.types.filter((t) => t.category === cat.code);
         return `
-        <div class="card cat">
+        <div class="card cat" data-code="${esc(cat.code)}">
           <div class="row">
+            ${dragHandleHtml(`Kategorie ${esc(cat.name)} verschieben`)}
             <span class="code">${esc(cat.code)}</span>
             <strong class="grow">${esc(cat.name)}</strong>
             <button type="button" class="btn" data-action="edit-cat" data-id="${esc(cat.code)}">Bearbeiten</button>
@@ -28,6 +30,21 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
         </div>`;
       }).join('') || '<p class="muted">Noch keine Kategorien.</p>'}
     </div>`;
+
+  // Reihenfolge der Kategorien per Ziehen
+  makeSortable(panel.querySelector<HTMLElement>('[data-sort-list]')!, {
+    item: '.cat',
+    onChange: async (cards) => {
+      const byCode = new Map(c.categories.map((x) => [x.code, x]));
+      try {
+        await Promise.all(cards.map((el, i) => {
+          const cat = byCode.get(el.dataset.code!);
+          return cat && cat.sort !== (i + 1) * 10 ? saveCategory({ ...cat, sort: (i + 1) * 10 }) : undefined;
+        }));
+        toast('Reihenfolge gespeichert');
+      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${(e as Error).message}`, 'err'); }
+    },
+  });
 
   onAction(panel, {
     'new-cat': () => categoryDialog(c, null),

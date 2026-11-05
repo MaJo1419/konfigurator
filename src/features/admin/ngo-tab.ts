@@ -3,6 +3,7 @@ import { deleteNgo, newId, saveNgo } from '@/data/catalog-repo';
 import { choiceKey, formatEuro, type Ngo, type NgoChoice } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction } from '@/ui/dom';
+import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 const KIND_LABEL = { choice: 'Auswahlliste', bool: 'Ja / Nein', number: 'Zahl' } as const;
 
@@ -38,7 +39,8 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
 function choiceRow(ch?: NgoChoice): string {
   const label = ch?.label ?? '';
   const surcharge = ch?.surcharge ?? 0;
-  return `<div class="choice-row">
+  return `<div class="choice-row sortable">
+    ${dragHandleHtml('Eintrag verschieben')}
     <input type="hidden" name="ch-id" value="${esc(ch ? choiceKey(ch) : '')}" />
     <input name="ch-label" value="${esc(label)}" placeholder="Bezeichnung, z. B. 5,5 kW" aria-label="Bezeichnung" />
     <input name="ch-price" type="number" inputmode="decimal" step="any" value="${surcharge}" aria-label="Aufpreis in €" />
@@ -60,7 +62,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
       </label>
       <fieldset data-kind="choice">
         <legend>Auswahlmöglichkeiten und Aufpreis in €</legend>
-        <p class="muted small">Die erste Zeile ist die Standardauswahl. Welche Einträge ein Asset anbietet, legst du beim Asset fest.</p>
+        <p class="muted small">Die erste Zeile ist die Standardauswahl. Reihenfolge: am Griff ⠿ ziehen. Welche Einträge ein Asset anbietet, legst du beim Asset fest.</p>
         <div class="choices">${(n?.kind === 'choice' ? n.choices : [{ label: '', surcharge: 0 }]).map((ch) => choiceRow(ch.label ? ch : undefined)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Auswahl</button>
       </fieldset>
@@ -120,6 +122,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
   sync();
   const choices = dlg.querySelector<HTMLElement>('.choices')!;
   dlg.querySelector('[data-add-choice]')!.addEventListener('click', () => choices.insertAdjacentHTML('beforeend', choiceRow()));
+  makeSortable(choices, { item: '.choice-row' });
   choices.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('[data-remove]');
     if (b && choices.children.length > 1) b.parentElement!.remove();
