@@ -3,7 +3,7 @@
  * Werden im Admin-Reiter „Vorlagen“ gepflegt und in der Datenbank gespeichert.
  */
 import { evalFormula, FormulaError, FUNCTION_NAMES, parseFormula, type FValue } from './formula';
-import { cleanValue, registerTemplates, type ParamSpec, type ParamTemplate, type ParamValues } from './parametric';
+import { cleanValue, registerTemplates, type ParamSpec, type ParamTemplate, type ParamValues, type PriceSpec } from './parametric';
 import { formatValue } from './formula';
 
 export interface FormulaDef {
@@ -11,6 +11,8 @@ export interface FormulaDef {
   key: string;
   expr: string;
   unit?: string;
+  /** true = Zwischenergebnis, wird beim Asset nicht angezeigt */
+  hidden?: boolean;
 }
 
 /**
@@ -20,11 +22,13 @@ export interface FormulaDef {
  */
 export interface PartDef {
   name: string;
-  shape: 'quader' | 'zylinder';
-  /** Quader: Breite (X), Länge (Y), Höhe (Z) */
+  /** keil = Dreieck in der Draufsicht (rechter Winkel bei +X/+Y), so hoch wie sz */
+  shape: 'quader' | 'zylinder' | 'keil';
+  /** Quader und Keil: Breite (X), Länge (Y), Höhe (Z) */
   sx: string; sy: string; sz: string;
-  /** Zylinder: Durchmesser, Länge und Achsrichtung */
+  /** Zylinder: Durchmesser, Länge und Achsrichtung; d2 = Durchmesser am anderen Ende (leer = gleich, sonst Kegel) */
   d: string; l: string; axis: 'x' | 'y' | 'z';
+  d2?: string;
   /** Lage der Mitte */
   x: string; y: string; z: string;
   /** Drehung um die Hochachse in Grad */
@@ -38,7 +42,7 @@ export interface PartDef {
 }
 
 export const newPart = (name = ''): PartDef => ({
-  name, shape: 'quader', sx: '100', sy: '100', sz: '100', d: '100', l: '500', axis: 'x',
+  name, shape: 'quader', sx: '100', sy: '100', sz: '100', d: '100', d2: '', l: '500', axis: 'x',
   x: '0', y: '0', z: '50', rot: '', count: '1', dx: '', dy: '', dz: '', when: '', color: '#9aa7b4',
 });
 
@@ -52,9 +56,18 @@ export interface Vorlage {
   parts?: PartDef[];
   /** Preis zusätzlich zum Grundpreis des Assets, z. B. rollen * 450 */
   priceExpr: string;
+  /** Preise, die je Asset eingetragen werden; in Formeln als preis_<name> */
+  prices?: PriceSpec[];
+  /** Kurzbeschreibung für Listen als Formel (leer = alle Werte) */
+  summaryExpr?: string;
+  /** Beschreibung des Nullpunkts */
+  originText?: string;
   createdAt: number;
   updatedAt: number;
 }
+
+/** Name eines Asset-Preises in Formeln */
+export const priceVar = (key: string) => `preis_${key.toLowerCase()}`;
 
 /** Erlaubte Namen: Buchstabe am Anfang, dann Buchstaben, Ziffern, _ */
 export const KEY_PATTERN = /^[a-zäöüß_][a-z0-9äöüß_]*$/;
@@ -79,10 +92,13 @@ export function vorlageValues(v: Pick<Vorlage, 'params'>, overrides?: ParamValue
 const errText = (e: unknown) => (e instanceof FormulaError || e instanceof Error ? e.message : String(e));
 
 /** Alle Formeln und den Preis mit diesen Werten berechnen (Reihenfolge egal, Zirkelbezüge werden gemeldet). */
-export function evaluateVorlage(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr'>, overrides?: ParamValues): VorlageResult {
+export function evaluateVorlage(
+  v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'prices'>, overrides?: ParamValues, assetPrices?: Record<string, number>,
+): VorlageResult {
   const vars: Record<string, FValue> = {};
   const values = vorlageValues(v, overrides);
   for (const p of v.params) vars[p.key.toLowerCase()] = values[p.key];
+  for (const p of v.prices ?? []) vars[priceVar(p.key)] = Number(assetPrices?.[p.key]) || 0;
   const byKey = new Map(v.formulas.map((f) => [f.key.toLowerCase(), f]));
   const errors: Record<string, string> = {};
   const state = new Map<string, 'busy' | 'done' | 'err'>();
@@ -125,8 +141,8 @@ export function evaluateVorlage(v: Pick<Vorlage, 'params' | 'formulas' | 'priceE
 export interface PartInstance {
   part: number;
   name: string;
-  shape: 'quader' | 'zylinder';
-  /** Quader: [x, y, z]; Zylinder: [Durchmesser, Länge, 0] */
+  shape: 'quader' | 'zylinder' | 'keil';
+  /** Quader/Keil: [x, y, z]; Zylinder: [Durchmesser, Länge, Durchmesser am anderen Ende] */
   size: [number, number, number];
   axis: 'x' | 'y' | 'z';
   pos: [number, number, number];
@@ -138,7 +154,7 @@ export const MAX_PART_COUNT = 500;
 const MAX_INSTANCES = 5000;
 
 /** Bauteile berechnen. Fehler je Bauteil (Index) in `errors`. */
-export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'parts'>, overrides?: ParamValues, base?: VorlageResult):
+export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices'>, overrides?: ParamValues, base?: VorlageResult):
   { instances: PartInstance[]; errors: Record<number, string> } {
   const r = base ?? evaluateVorlage(v, overrides);
   const instances: PartInstance[] = [];
@@ -172,6 +188,7 @@ export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExp
           ? [n(p.d, nr, 0, 'Durchmesser'), n(p.l, nr, 0, 'Länge'), 0]
           : [n(p.sx, nr, 0, 'Breite'), n(p.sy, nr, 0, 'Länge'), n(p.sz, nr, 0, 'Höhe')];
         if (size.slice(0, p.shape === 'zylinder' ? 2 : 3).some((s) => s <= 0)) continue; // Maß 0 = Bauteil weglassen
+        if (p.shape === 'zylinder') size[2] = Math.max(0, n(p.d2 ?? '', nr, size[0], 'Durchmesser 2'));
         instances.push({
           part: pi, name: p.name, shape: p.shape, size, axis: p.axis,
           pos: [n(p.x, nr, 0, 'X') + k * n(p.dx, nr, 0, 'Abstand X'), n(p.y, nr, 0, 'Y') + k * n(p.dy, nr, 0, 'Abstand Y'), n(p.z, nr, 0, 'Z') + k * n(p.dz, nr, 0, 'Abstand Z')],
@@ -195,18 +212,30 @@ export function vorlageToTemplate(v: Vorlage): ParamTemplate {
     name: v.name,
     fromDb: true,
     params: v.params,
-    prices: [],
+    prices: v.prices ?? [],
     quantities: () => ({}),
-    price: (vals) => evaluateVorlage(v, vals).price ?? 0,
-    summary: (vals) => v.params.map((p) => label(p, vals[p.key])).filter(Boolean).join(' · '),
+    price: (vals, pr) => evaluateVorlage(v, vals, pr).price ?? 0,
+    summary: (vals) => {
+      if (v.summaryExpr?.trim()) {
+        try {
+          const r = evaluateVorlage(v, vals);
+          const s = evalFormula(parseFormula(v.summaryExpr), (name) => {
+            if (name in r.vars) return r.vars[name];
+            throw new FormulaError(`„${name}“ gibt es nicht`);
+          });
+          return typeof s === 'string' ? s : formatValue(s);
+        } catch { /* dann alle Werte */ }
+      }
+      return v.params.map((p) => label(p, vals[p.key])).filter(Boolean).join(' · ');
+    },
     derived: (vals) => {
       const r = evaluateVorlage(v, vals);
-      return v.formulas.map((f) => ({
+      return v.formulas.filter((f) => !f.hidden).map((f) => ({
         label: f.key,
         value: r.errors[f.key] ? 'Fehler' : `${formatValue(r.vars[f.key.toLowerCase()])}${f.unit ? ` ${f.unit}` : ''}`,
       }));
     },
-    originText: 'Nullpunkt der Vorlage: X = 0, Y = 0, Z = 0 in den Formeln der Bauteile.',
+    originText: v.originText?.trim() || 'Nullpunkt der Vorlage: X = 0, Y = 0, Z = 0 in den Formeln der Bauteile.',
   };
 }
 
@@ -220,7 +249,7 @@ export function registerVorlagen(list: Vorlage[]): void {
 }
 
 /** Prüft Namen und Formeln. Liefert verständliche Fehler (leer = alles in Ordnung). */
-export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts'>): string[] {
+export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'summaryExpr'>): string[] {
   const out: string[] = [];
   if (!v.name.trim()) out.push('Bitte einen Namen für die Vorlage eingeben.');
   const seen = new Set<string>();
@@ -241,11 +270,18 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
       else if (Number(p.default) < p.min || Number(p.default) > p.max) out.push(`Parameter „${p.key}“: Der Standardwert liegt nicht zwischen von und bis.`);
     }
   }
+  for (const p of v.prices ?? []) {
+    if (!p.key) { out.push('Preis je Asset: Bitte einen Namen eingeben.'); continue; }
+    if (!KEY_PATTERN.test(p.key.toLowerCase())) out.push(`Preis je Asset „${p.key}“: Nur Kleinbuchstaben, Ziffern und _ erlaubt, am Anfang ein Buchstabe.`);
+    if (seen.has(priceVar(p.key))) out.push(`Der Name „${priceVar(p.key)}“ kommt doppelt vor.`);
+    seen.add(priceVar(p.key));
+  }
   for (const f of v.formulas) {
     checkKey(f.key, 'Formel');
     try { parseFormula(f.expr); } catch (e) { out.push(`Formel „${f.key}“: ${errText(e)}`); }
   }
   if (v.priceExpr.trim()) { try { parseFormula(v.priceExpr); } catch (e) { out.push(`Preisformel: ${errText(e)}`); } }
+  if (v.summaryExpr?.trim()) { try { parseFormula(v.summaryExpr); } catch (e) { out.push(`Kurzbeschreibung: ${errText(e)}`); } }
   (v.parts ?? []).forEach((p, i) => {
     const name = p.name || `Bauteil ${i + 1}`;
     for (const [k, expr] of Object.entries(p)) {

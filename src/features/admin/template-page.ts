@@ -3,8 +3,8 @@ import { deleteTemplate, saveTemplate, watchCatalog, type Catalog } from '@/data
 import { navigate, routeParam } from '@/core/router';
 import { formatEuro } from '@/domain/catalog';
 import { formatValue } from '@/domain/formula';
-import type { ParamSpec, ParamValues } from '@/domain/parametric';
-import { checkVorlage, evaluateParts, evaluateVorlage, newPart, vorlageValues, type FormulaDef, type PartDef, type Vorlage } from '@/domain/templates';
+import { isBuiltinTemplate, type ParamSpec, type ParamValues, type PriceSpec } from '@/domain/parametric';
+import { checkVorlage, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type Vorlage } from '@/domain/templates';
 import { esc, num, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -98,6 +98,7 @@ function formulaRowHtml(f: FormulaDef): string {
       <label>Name<input data-f="key" class="mono" value="${esc(f.key)}" autocapitalize="off" spellcheck="false" /></label>
       <label class="wide">Formel<input data-f="expr" class="mono" value="${esc(f.expr)}" autocapitalize="off" spellcheck="false" /></label>
       <label>Einheit<input data-f="unit" value="${esc(f.unit ?? '')}" /></label>
+      <label class="check" title="Zwischenergebnis: wird beim Asset nicht angezeigt"><input type="checkbox" data-f="hidden" ${f.hidden ? 'checked' : ''} /> intern</label>
       <p class="tpl-result small" data-result></p>
     </div>
     <button type="button" class="icon-btn" data-remove aria-label="Formel entfernen">✕</button>
@@ -107,21 +108,40 @@ function formulaRowHtml(f: FormulaDef): string {
 function readFormulaRow(row: HTMLElement): FormulaDef {
   const f = (k: string) => row.querySelector<HTMLInputElement>(`[data-f="${k}"]`)?.value ?? '';
   const unit = f('unit').trim();
-  return { key: f('key').trim(), expr: f('expr').trim(), ...(unit ? { unit } : {}) };
+  const hidden = row.querySelector<HTMLInputElement>('[data-f="hidden"]')?.checked === true;
+  return { key: f('key').trim(), expr: f('expr').trim(), ...(unit ? { unit } : {}), ...(hidden ? { hidden } : {}) };
+}
+
+function priceRowHtml(p: PriceSpec): string {
+  return `<div class="tpl-row sortable" data-price>
+    ${dragHandleHtml('Preis verschieben')}
+    <div class="tpl-fields">
+      <label>Name<input data-f="key" class="mono" value="${esc(p.key)}" autocapitalize="off" spellcheck="false" /></label>
+      <label class="wide">Bezeichnung beim Asset<input data-f="label" value="${esc(p.label)}" /></label>
+      <p class="tpl-result small mono" data-result>${p.key ? esc(priceVar(p.key)) : ''}</p>
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Preis entfernen">✕</button>
+  </div>`;
+}
+
+function readPriceRow(row: HTMLElement): PriceSpec {
+  const f = (k: string) => row.querySelector<HTMLInputElement>(`[data-f="${k}"]`)?.value.trim() ?? '';
+  return { key: f('key'), label: f('label') || f('key') };
 }
 
 function partRowHtml(p: PartDef): string {
   const fx = (k: keyof PartDef, label: string, only = '') =>
-    `<label class="${['x', 'y', 'z', 'when'].includes(k) ? 'wide' : ''}" ${only ? `data-only="${only}"` : ''} ${only && only !== p.shape ? 'hidden' : ''}>${label}<input data-f="${k}" class="mono" value="${esc(p[k])}" autocapitalize="off" spellcheck="false" /></label>`;
+    `<label class="${['x', 'y', 'z', 'when'].includes(k) ? 'wide' : ''}" ${only ? `data-only="${only}"` : ''} ${only && !only.split(' ').includes(p.shape) ? 'hidden' : ''}>${label}<input data-f="${k}" class="mono" value="${esc(p[k] ?? '')}" autocapitalize="off" spellcheck="false" /></label>`;
   const zyl = p.shape === 'zylinder';
+  const shapes: [PartDef['shape'], string][] = [['quader', 'Quader'], ['zylinder', 'Zylinder / Kegel'], ['keil', 'Keil (Dreieck)']];
   return `<div class="tpl-row sortable" data-part>
     ${dragHandleHtml('Bauteil verschieben')}
     <div class="tpl-fields part">
       <label>Name<input data-f="name" value="${esc(p.name)}" /></label>
-      <label>Form<select data-f="shape"><option value="quader" ${zyl ? '' : 'selected'}>Quader</option><option value="zylinder" ${zyl ? 'selected' : ''}>Zylinder</option></select></label>
+      <label>Form<select data-f="shape">${shapes.map(([id, l]) => `<option value="${id}" ${p.shape === id ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Farbe<input data-f="color" type="color" value="${esc(p.color || '#9aa7b4')}" /></label>
-      ${fx('sx', 'Breite X', 'quader')}${fx('sy', 'Länge Y', 'quader')}${fx('sz', 'Höhe Z', 'quader')}
-      ${fx('d', 'Durchmesser', 'zylinder')}${fx('l', 'Länge', 'zylinder')}
+      ${fx('sx', 'Breite X', 'quader keil')}${fx('sy', 'Länge Y', 'quader keil')}${fx('sz', 'Höhe Z', 'quader keil')}
+      ${fx('d', 'Durchmesser', 'zylinder')}${fx('d2', 'Ø anderes Ende', 'zylinder')}${fx('l', 'Länge', 'zylinder')}
       <label data-only="zylinder" ${zyl ? '' : 'hidden'}>Achse<select data-f="axis">${(['x', 'y', 'z'] as const).map((a) => `<option value="${a}" ${p.axis === a ? 'selected' : ''}>${a.toUpperCase()}${a === 'x' ? ' (quer)' : a === 'y' ? ' (längs)' : ' (hoch)'}</option>`).join('')}</select></label>
       ${fx('x', 'Mitte X')}${fx('y', 'Mitte Y')}${fx('z', 'Mitte Z')}
       ${fx('count', 'Anzahl')}${fx('dx', 'Abstand X')}${fx('dy', 'Abstand Y')}
@@ -138,6 +158,8 @@ function readPartRow(row: HTMLElement): PartDef {
     const el = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`);
     if (el) (out as unknown as Record<string, string>)[k] = el.value.trim();
   }
+  // Firestore speichert kein undefined: leeres „Ø anderes Ende“ ganz weglassen
+  if (out.shape !== 'zylinder' || !out.d2) delete out.d2;
   return out;
 }
 
@@ -145,6 +167,8 @@ const PART_HELP = `<details class="small"><summary>Hilfe zu Bauteilen</summary>
   <p>Jedes Feld ist eine Formel (mm). Achsen wie beim Asset: X quer, Y Förderrichtung, Z oben; 0/0/0 ist der Nullpunkt. „Mitte“ ist die Mitte des Bauteils.</p>
   <p><strong>Anzahl</strong> wiederholt das Bauteil, jedes weitere Stück um „Abstand“ versetzt. In allen Feldern gibt es zusätzlich <span class="mono">nr</span> = 1, 2, 3 … (das wievielte Stück). Beispiel (nur zur Info): Y = <span class="mono">-(rollen - nr) * teilung</span>.</p>
   <p><strong>nur wenn</strong>: Bauteil nur zeigen, wenn die Bedingung stimmt, z. B. <span class="mono">tisch</span> oder <span class="mono">antrieb = "kette"</span>. Ein Maß von 0 lässt das Stück weg.</p>
+  <p><strong>Zylinder / Kegel</strong>: „Durchmesser“ gilt am Anfang der Achse (links, hinten bzw. unten), „Ø anderes Ende“ am anderen Ende. Leer = gleich (Zylinder).<br />
+  <strong>Keil</strong>: Dreieck in der Draufsicht, der rechte Winkel liegt rechts hinten (+X, +Y). Mit „Drehung“ 90, 180 oder 270 zeigt er in eine andere Ecke.</p>
 </details>`;
 
 const HELP = `<details class="small"><summary>Hilfe zu Formeln</summary>
@@ -155,7 +179,8 @@ const HELP = `<details class="small"><summary>Hilfe zu Formeln</summary>
     <li>WENN(UND(tisch; tischlaenge &gt; 2000); 2; 1)</li>
   </ul>
   <p>Rechenzeichen: + − * / ^ &amp; (Text verbinden), Vergleiche: = &lt;&gt; &lt; &gt; &lt;= &gt;=.<br />
-  Funktionen: WENN, UND, ODER, NICHT, MIN, MAX, SUMME, ABS, RUNDEN, AUFRUNDEN, ABRUNDEN, GANZZAHL, REST, WURZEL, POTENZ, PI, SIN, COS, TAN, ARCSIN, ARCCOS, ARCTAN, BOGENMASS, GRAD. Werte: WAHR, FALSCH.</p>
+  Funktionen: WENN, UND, ODER, NICHT, MIN, MAX, SUMME, ABS, RUNDEN, AUFRUNDEN, ABRUNDEN, GANZZAHL, REST, WURZEL, POTENZ, PI, SIN, COS, TAN, ARCSIN, ARCCOS, ARCTAN, BOGENMASS, GRAD, TEXTVERKETTEN. Werte: WAHR, FALSCH.</p>
+  <p>Häkchen <strong>intern</strong>: Zwischenergebnis, das beim Asset nicht angezeigt wird.</p>
   <p>Formeln mit den Namen <span class="mono">laenge</span>, <span class="mono">breite</span> und <span class="mono">hoehe</span> (mm) zeigen links eine Vorschau als Quader.</p>
 </details>`;
 
@@ -197,6 +222,13 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
               <label>Name <input name="name" value="${esc(v.name)}" required /></label>
               <label>Beschreibung <textarea name="description" rows="3">${esc(v.description)}</textarea></label>
             </fieldset>
+            <fieldset><legend>Anzeige beim Asset</legend>
+              <label>Kurzbeschreibung (Formel) <span class="muted small">für Listen und Projekt; leer = alle Werte</span>
+                <input name="summaryExpr" class="mono" value="${esc(v.summaryExpr ?? '')}" autocapitalize="off" spellcheck="false" /></label>
+              <p class="tpl-result small" data-summary-result></p>
+              <label>Beschreibung des Nullpunkts <textarea name="originText" rows="2">${esc(v.originText ?? '')}</textarea></label>
+            </fieldset>
+            ${isBuiltinTemplate(v.id) ? `<p class="muted small">Diese Vorlage ersetzt die fest programmierte Version „${esc(v.name)}“. „Löschen“ schaltet alle Assets wieder auf die fest programmierte Version zurück; ihre Werte bleiben erhalten.</p>` : ''}
           </div>
           <div class="ap-panel" data-panel="param">
             <fieldset><legend>Parameter (einstellbare Werte)</legend>
@@ -211,8 +243,13 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
               <div class="tpl-list" data-formulas>${v.formulas.map(formulaRowHtml).join('')}</div>
               <button type="button" class="btn" data-add-formula>+ Formel</button>
             </fieldset>
+            <fieldset><legend>Preise je Asset</legend>
+              <p class="muted small">Diese Preise trägt man bei jedem Asset ein (Reiter „Parameter“). In der Preisformel heißen sie <span class="mono">preis_</span> + Name, z. B. <span class="mono">preis_rolle</span>.</p>
+              <div class="tpl-list" data-prices>${(v.prices ?? []).map(priceRowHtml).join('')}</div>
+              <button type="button" class="btn" data-add-price>+ Preis je Asset</button>
+            </fieldset>
             <fieldset><legend>Preis</legend>
-              <p class="muted small">Preis in €, zusätzlich zum Grundpreis des Assets. Leer = 0.</p>
+              <p class="muted small">Preis in €, zusätzlich zum Grundpreis des Assets. Leer = 0. Zum Ausprobieren zählt jeder Preis je Asset als 100 €.</p>
               <label>Preisformel<input name="priceExpr" class="mono" value="${esc(v.priceExpr)}" autocapitalize="off" spellcheck="false" /></label>
               <p class="tpl-result small" data-price-result></p>
             </fieldset>
@@ -240,6 +277,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const paramsEl = form.querySelector<HTMLElement>('[data-params]')!;
   const formulasEl = form.querySelector<HTMLElement>('[data-formulas]')!;
   const partsEl = form.querySelector<HTMLElement>('[data-parts]')!;
+  const pricesEl = form.querySelector<HTMLElement>('[data-prices]')!;
   const testEl = form.querySelector<HTMLElement>('[data-test]')!;
   const resultsEl = form.querySelector<HTMLElement>('[data-results]')!;
   const dirtyBadge = form.querySelector<HTMLElement>('[data-dirty]')!;
@@ -263,6 +301,9 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       params: [...paramsEl.querySelectorAll<HTMLElement>('[data-param]')].map(readParamRow),
       formulas: [...formulasEl.querySelectorAll<HTMLElement>('[data-formula]')].map(readFormulaRow),
       priceExpr: String(d.get('priceExpr') ?? '').trim(),
+      prices: [...pricesEl.querySelectorAll<HTMLElement>('[data-price]')].map(readPriceRow),
+      summaryExpr: String(d.get('summaryExpr') ?? '').trim(),
+      originText: String(d.get('originText') ?? '').trim(),
       parts: [...partsEl.querySelectorAll<HTMLElement>('[data-part]')].map(readPartRow),
     };
   };
@@ -305,7 +346,15 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const update = async () => {
     const cur = read();
     drawTest(cur);
-    const r = evaluateVorlage(cur, test);
+    const r = evaluateVorlage(cur, test, Object.fromEntries((cur.prices ?? []).map((p) => [p.key, 100])));
+    pricesEl.querySelectorAll<HTMLElement>('[data-price]').forEach((row, i) => {
+      const k = cur.prices?.[i]?.key;
+      row.querySelector<HTMLElement>('[data-result]')!.textContent = k ? priceVar(k) : '';
+    });
+    const sr = form.querySelector<HTMLElement>('[data-summary-result]')!;
+    if (cur.summaryExpr) {
+      sr.textContent = vorlageToTemplate(cur).summary(vorlageValues(cur, test));
+    } else sr.textContent = '';
     // Ergebnis je Formel
     formulasEl.querySelectorAll<HTMLElement>('[data-formula]').forEach((row, i) => {
       const f = cur.formulas[i];
@@ -319,7 +368,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     pr.className = `tpl-result small ${r.priceError ? 'err' : ''}`;
     pr.textContent = r.priceError ? `Fehler: ${r.priceError}` : `= ${formatEuro(r.price ?? 0)}`;
     resultsEl.innerHTML = [
-      ...cur.formulas.filter((f) => f.key).map((f) => {
+      ...cur.formulas.filter((f) => f.key && !f.hidden).map((f) => {
         const err = r.errors[f.key];
         return `<span class="mono">${esc(f.key)}</span><strong class="${err ? 'err' : ''}">${err ? 'Fehler' : `${esc(formatValue(r.vars[f.key.toLowerCase()]))}${f.unit ? ` ${esc(f.unit)}` : ''}`}</strong>`;
       }),
@@ -372,7 +421,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     const prow = t.closest<HTMLElement>('[data-part]');
     if (prow && t.dataset.f === 'shape') {
       const shape = (t as HTMLSelectElement).value;
-      prow.querySelectorAll<HTMLElement>('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== shape; });
+      prow.querySelectorAll<HTMLElement>('[data-only]').forEach((el) => { el.hidden = !el.dataset.only!.split(' ').includes(shape); });
     }
     setDirty(true);
     schedule();
@@ -386,12 +435,13 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   };
   form.querySelector('[data-add-param]')!.addEventListener('click', () => addRow(paramsEl, paramRowHtml({ key: '', label: '', kind: 'mm', default: 0 })));
   form.querySelector('[data-add-formula]')!.addEventListener('click', () => addRow(formulasEl, formulaRowHtml({ key: '', expr: '' })));
+  form.querySelector('[data-add-price]')!.addEventListener('click', () => addRow(pricesEl, priceRowHtml({ key: '', label: '' })));
   form.querySelector('[data-add-part]')!.addEventListener('click', () => {
     partsEl.insertAdjacentHTML('beforeend', partRowHtml(newPart(`Bauteil ${partsEl.children.length + 1}`)));
     setDirty(true);
     schedule();
   });
-  for (const list of [paramsEl, formulasEl, partsEl]) {
+  for (const list of [paramsEl, formulasEl, pricesEl, partsEl]) {
     list.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-remove]');
       if (!b) return;
@@ -435,8 +485,12 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   });
   form.querySelector('[data-delete]')!.addEventListener('click', async () => {
     const users = c.assets.filter((a) => a.parametric?.template === v.id).map((a) => a.id);
-    if (users.length) { msg.textContent = `Wird noch verwendet in: ${users.join(', ')}`; return; }
-    if (!confirm(`Vorlage „${v.name}“ wirklich löschen?`)) return;
+    if (isBuiltinTemplate(v.id)) {
+      if (!confirm(`Vorlage „${v.name}“ löschen? ${users.length ? `${users.length} Assets nutzen` : 'Assets nutzen'} dann wieder die fest programmierte Version. Ihre Werte bleiben erhalten.`)) return;
+    } else {
+      if (users.length) { msg.textContent = `Wird noch verwendet in: ${users.join(', ')}`; return; }
+      if (!confirm(`Vorlage „${v.name}“ wirklich löschen?`)) return;
+    }
     await deleteTemplate(v.id);
     setDirty(false);
     toast('Gelöscht');

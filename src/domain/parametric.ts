@@ -44,8 +44,8 @@ export interface ParamTemplate {
   summary(v: ParamValues): string;
   /** Berechnete Werte zur Anzeige */
   derived(v: ParamValues): { label: string; value: string }[];
-  /** Zusatzpreis aus einer Preisformel (Vorlagen aus dem Baukasten) */
-  price?(v: ParamValues): number;
+  /** Zusatzpreis aus einer Preisformel (Vorlagen aus dem Baukasten); prices = Preise des Assets */
+  price?(v: ParamValues, prices: Record<string, number>): number;
   /** Beschreibung des Nullpunkts */
   originText?: string;
   /** true = aus dem Baukasten (Datenbank) */
@@ -192,10 +192,20 @@ export function registerTemplates(list: ParamTemplate[]): void {
   dbTemplates = new Map(list.map((t) => [t.id, t]));
 }
 
-/** Alle Vorlagen: fest programmierte und aus dem Baukasten */
-export const templateList = (): ParamTemplate[] => [...Object.values(TEMPLATES), ...dbTemplates.values()];
+/**
+ * Alle Vorlagen: fest programmierte und aus dem Baukasten.
+ * Eine Vorlage aus dem Baukasten mit derselben ID ersetzt die fest programmierte
+ * (so wurde der Rollentransporteur in den Baukasten übernommen, ohne Assets zu ändern).
+ */
+export const templateList = (): ParamTemplate[] => [
+  ...Object.values(TEMPLATES).filter((t) => !dbTemplates.has(t.id)),
+  ...dbTemplates.values(),
+];
 
-export const getTemplate = (id: string): ParamTemplate | undefined => TEMPLATES[id as TemplateId] ?? dbTemplates.get(id);
+export const getTemplate = (id: string): ParamTemplate | undefined => dbTemplates.get(id) ?? TEMPLATES[id as TemplateId];
+
+/** true = fest programmierte Vorlage mit dieser ID (auch wenn sie gerade durch den Baukasten ersetzt ist) */
+export const isBuiltinTemplate = (id: string): boolean => id in TEMPLATES;
 
 /** Neues parametrisches Asset: Standardwerte der Vorlage, alles im Konfigurator änderbar */
 export function defaultParametric(id: string): ParametricDef {
@@ -247,5 +257,5 @@ export function paramPrice(def: ParametricDef, values: ParamValues): number {
   const t = getTemplate(def.template);
   if (!t) return 0;
   const q = t.quantities(values);
-  return t.prices.reduce((s, p) => s + (q[p.key] ?? 0) * (def.prices[p.key] || 0), 0) + (t.price?.(values) ?? 0);
+  return t.prices.reduce((s, p) => s + (q[p.key] ?? 0) * (def.prices[p.key] || 0), 0) + (t.price?.(values, def.prices ?? {}) ?? 0);
 }

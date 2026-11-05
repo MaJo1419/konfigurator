@@ -181,6 +181,11 @@ const FUNCS: Record<string, Fn> = {
   ARCSIN: num1(Math.asin), ARCCOS: num1(Math.acos), ARCTAN: num1(Math.atan),
   BOGENMASS: num1((x) => (x * Math.PI) / 180),
   GRAD: num1((x) => (x * 180) / Math.PI),
+  /** TEXTVERKETTEN(Trennzeichen; leere_ignorieren; Text1; …) wie in Excel */
+  TEXTVERKETTEN: {
+    min: 3, max: 99,
+    f: (a) => a.slice(2).map(toStr).filter((s) => !toBool(a[1]) || s !== '').join(toStr(a[0])),
+  },
 };
 export const FUNCTION_NAMES = Object.keys(FUNCS);
 
