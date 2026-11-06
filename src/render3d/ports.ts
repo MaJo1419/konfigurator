@@ -7,17 +7,18 @@ import { autoPorts, handPorts, insertPort, isDockFrame, type Port, type PortDef,
  * box = Außenmaße in Asset-Koordinaten, toAsset = Umrechnung Modell → Asset (Ausrichtung + Nullpunkt).
  */
 export function assetPorts(
-  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert'> & { model?: { frames?: ModelFrame[] } },
+  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } },
   box: THREE.Box3 | null,
   toAsset: THREE.Matrix4 | null,
   hand?: PortDef[],
   insert: V3 | undefined | null = a.insert,
+  insertOffset: V3 | undefined | null = a.insertOffset,
 ): Port[] {
   const out: Port[] = [];
   if (box && !box.isEmpty()) {
     const min = box.min.toArray() as V3, max = box.max.toArray() as V3;
     // Einfügepunkt YE ersetzt den automatischen Punkt „Hinten“ (gleiche Seite)
-    out.push(insertPort(min, max, insert ?? undefined));
+    out.push(insertPort(min, max, insert ?? undefined, insertOffset ?? undefined));
     if (!a.noAutoPorts) out.push(...autoPorts(min, max).filter((p) => p.name !== 'Hinten'));
   }
   if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset));

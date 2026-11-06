@@ -59,6 +59,10 @@ export function originMatrix(def: OriginDef, box: THREE.Box3, frames?: ModelFram
     p.set(...f.origin).applyMatrix4(A);
   } else if (preset === 'unten-mitte' && !box.isEmpty()) {
     p.set((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, box.min.z);
+  } else if (preset === 'ya-mitte' && !box.isEmpty()) {
+    p.set((box.min.x + box.max.x) / 2, box.max.y, box.min.z);
+  } else if (preset === 'ye-mitte' && !box.isEmpty()) {
+    p.set((box.min.x + box.max.x) / 2, box.min.y, box.min.z);
   } else if (preset === 'unten-ecke' && !box.isEmpty()) {
     p.set(box.min.x, box.min.y, box.min.z);
   }

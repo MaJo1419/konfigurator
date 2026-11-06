@@ -1,4 +1,4 @@
-import { saveAsset, type Catalog } from '@/data/catalog-repo';
+import { patchAsset, type Catalog } from '@/data/catalog-repo';
 import { displayName, isGroup, kennung, type Asset } from '@/domain/catalog';
 import type { Port } from '@/domain/ports';
 import { cleanRule, family, INSERT_NAME, portRuleDir, reverseRules, RULE_DIRS, type Rule, type RuleDir } from '@/domain/rules';
@@ -146,7 +146,7 @@ export function bindRules(form: HTMLFormElement, c: Catalog, a: Asset, ports: ()
       if (!confirm(`Die ${r.rules.length} Regel(n) dieser Maschine auf ${others.length} weitere Maschinen „${family(a.name)}…“ übertragen?\nDeren bisherige Regeln werden dabei ersetzt.`)) return;
       copy.disabled = true;
       try {
-        await Promise.all(others.map((o) => saveAsset({ ...o, rules: r.rules })));
+        await Promise.all(others.map((o) => patchAsset(o.id, (x) => ({ ...x, rules: r.rules }))));
         toast(`Auf ${others.length} Maschinen übertragen`);
         form.requestSubmit(); // diese Maschine mitspeichern
       } catch (err) {

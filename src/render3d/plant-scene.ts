@@ -15,7 +15,7 @@ import { createViewCube } from './view-cube';
  *   beim Weiterziehen springt sie zum nächsten Punkt. Tab, Mausrad oder zweiter Finger wechselt den eigenen Punkt.
  * Welt: mm, Z oben, Y = Förderrichtung. Jedes Element steht mit seinem Nullpunkt auf `place`.
  */
-export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert'> & { model?: { frames?: ModelFrame[] } };
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } };
 
 /** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
 export interface SceneRelation { own: string; gap: number; preferred: boolean }

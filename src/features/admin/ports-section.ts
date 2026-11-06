@@ -7,7 +7,7 @@ import type { Viewer } from '@/render3d/viewer';
  * Reiter „Anschlusspunkte“ auf der Asset-Seite.
  * Zeigt automatische Punkte (Mitte jeder Seite), Punkte aus Solid Edge (DOCK…) und von Hand gesetzte.
  */
-export function portsTabHtml(a: Asset): string {
+export function portsTabHtml(a: Asset, insertExtra = ''): string {
   return `<fieldset class="ports" data-ports>
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
@@ -15,12 +15,20 @@ export function portsTabHtml(a: Asset): string {
       <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto">grau = automatisch</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
     <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
-      Verschieben: Häkchen „Automatisch“ entfernen und X/Y/Z ändern – oder in der 3D-Ansicht „Messen“, Punkt anklicken (rastet ein) und „als Einfügepunkt YE“. Werte in mm vom Nullpunkt der Maschine.</p>
-    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> Automatisch: Mitte der Einlaufseite, unten</label>
+      Automatisch sitzt er in der Mitte der Einlaufkante unten; eine Verschiebung ab dort passt bei jeder Baulänge.
+      Ganz frei setzen: Häkchen „Automatisch“ entfernen und X/Y/Z (mm vom Nullpunkt) eingeben – oder in der 3D-Ansicht „Messen“, Punkt anklicken und „als Einfügepunkt YE“.</p>
+    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> Automatisch: Mitte der Einlaufkante, unten</label>
+    <div data-ins-offset ${a.insert ? 'hidden' : ''}>
+      <p class="muted small">Verschiebung ab dieser Stelle (mm):</p>
+      <div class="port-row ins-row">
+        ${(['X', 'Y', 'Z'] as const).map((ax, k) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="ins-off-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${a.insertOffset?.[k] ?? 0}" /></label>`).join('')}
+      </div>
+    </div>
     <div class="port-row ins-row" data-ins-manual ${a.insert ? '' : 'hidden'}>
       ${(['X', 'Y', 'Z'] as const).map((ax, k) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="ins-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${a.insert ? a.insert[k] : ''}" /></label>`).join('')}
     </div>
     <div data-ports-ins class="port-list"></div>
+    ${insertExtra}
     <h3>Anschlusspunkte</h3>
     <label class="check"><input type="checkbox" name="ports-auto" ${a.noAutoPorts ? '' : 'checked'} /> Automatische Punkte in der Mitte jeder Seite (vorne, links, rechts, oben, unten – hinten ist der Einfügepunkt YE)</label>
     <div data-ports-auto class="port-list"></div>
@@ -46,26 +54,30 @@ function handRowHtml(p: PortDef, i: number): string {
 }
 
 /** Von Hand gesetzte Punkte und Schalter aus dem Formular (undefined = Reiter nicht vorhanden) */
-export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean; insert: V3 | undefined } | undefined {
+export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined } | undefined {
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
   const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String);
   const ports = names.map((name, i) => cleanPortDef({ name, pos: [num(xs[i]), num(ys[i]), num(zs[i])], dir: dirs[i] }, i));
   const r1 = (v: FormDataEntryValue | null) => Math.round(num(v) * 10) / 10 + 0;
-  const insert = d.get('ins-auto') === null ? [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3 : undefined;
-  return { ports, noAutoPorts: d.get('ports-auto') === null, insert };
+  const auto = d.get('ins-auto') !== null;
+  const insert = auto ? undefined : [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3;
+  const off = [r1(d.get('ins-off-x')), r1(d.get('ins-off-y')), r1(d.get('ins-off-z'))] as V3;
+  const insertOffset = auto && off.some((v) => v !== 0) ? off : undefined;
+  return { ports, noAutoPorts: d.get('ports-auto') === null, insert, insertOffset };
 }
 
 /**
  * Verhalten: Punkte hinzufügen/entfernen, Listen und Pfeile live aktualisieren.
  * compute liefert aus den aktuellen Formularwerten alle Punkte (mit Quelle).
  */
-export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined) => Port[]) {
+export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined) => Port[]) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
   let current: Port[] = [];
   if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, current: () => current };
   const insEl = box.querySelector<HTMLElement>('[data-ports-ins]')!;
   const insManual = box.querySelector<HTMLElement>('[data-ins-manual]')!;
+  const insOffset = box.querySelector<HTMLElement>('[data-ins-offset]')!;
   const handEl = box.querySelector<HTMLElement>('[data-ports-hand]')!;
   const autoEl = box.querySelector<HTMLElement>('[data-ports-auto]')!;
   const cadEl = box.querySelector<HTMLElement>('[data-ports-cad]')!;
@@ -76,9 +88,10 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   function refresh() {
     const r = readPorts(new FormData(form));
     if (!r) return;
-    const all = compute(r.ports, !r.noAutoPorts, r.insert);
+    const all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset);
     current = all;
     insManual.hidden = !r.insert;
+    insOffset.hidden = !!r.insert;
     insEl.innerHTML = all.filter((p) => p.source === 'ins').map(line).join('');
     const auto = all.filter((p) => p.source === 'auto');
     const cad = all.filter((p) => p.source === 'cad');

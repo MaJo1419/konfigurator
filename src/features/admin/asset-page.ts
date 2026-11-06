@@ -8,6 +8,7 @@ import { renderAdminLogin } from './admin-page';
 import { assetFormParts, bindAssetForm, openAssetWindow, readAssetForm, removeAsset } from './assets-tab';
 import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
+import { bindFamilyCopy, familyCopyHtml } from './family-copy';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'masse' | 'ports' | 'regeln' | 'datei' | 'ngo';
@@ -45,9 +46,9 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
     { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${parts.comps}${parts.infos}${parts.used}` },
-    { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset)}` },
+    { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
-      { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset) },
+      { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset, familyCopyHtml('insert', asset, c)) },
       { id: 'regeln' as TabId, label: 'Regeln', html: rulesTabHtml(asset, c) },
       { id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() },
     ]),
@@ -106,12 +107,13 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   });
   if (model) {
     let calc: typeof import('@/render3d/ports') | null = null;
-    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert) => {
+    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset) => {
       const v = model.viewer();
       if (!calc || !v) return [];
-      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto }, v.assetBox(), v.toAsset(), hand, insert ?? null);
+      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto }, v.assetBox(), v.toAsset(), hand, insert ?? null, insertOffset ?? null);
     });
     bindRules(form, c, asset, () => ports?.current() ?? []);
+    bindFamilyCopy(form, c, asset);
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
   }
 
