@@ -1,4 +1,5 @@
 import type { Catalog } from '@/data/catalog-repo';
+import { normalizeKurz } from '@/domain/placement';
 import { createAsset, deleteAsset } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
@@ -107,6 +108,8 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
       <p class="muted small">${a ? 'ID, Kategorie und Typ sind fest.' : 'Die ID wird beim Anlegen automatisch vergeben, z. B. KATEGORIE-TYP-0001.'}</p>`,
     general: `
       <label>Name <input name="name" value="${esc(a?.name ?? '')}" required /></label>
+      <label>Kurzzeichen in der Anlage <span class="muted small">z. B. RT ergibt RT1, RT2 … (leer = Typ-Kürzel)</span>
+        <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" autocapitalize="characters" placeholder="${esc(a?.type ?? '')}" /></label>
       <label>Beschreibung <textarea name="description" rows="4">${esc(a?.description ?? '')}</textarea></label>
       <label data-price-label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : a?.parametric ? 'Grundpreis in € (dazu kommen die Preise je Menge im Reiter „Parameter“)' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
@@ -167,6 +170,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   }
   return {
     category, type, name,
+    kurz: normalizeKurz(String(d.get('kurz') ?? '')) || undefined,
     description: String(d.get('description') ?? '').trim(),
     price: num(d.get('price')),
     fields,
