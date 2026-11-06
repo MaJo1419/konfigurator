@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
-import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, type WBox, type WorldPort } from '@/domain/docking';
+import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import type { Port, V3 } from '@/domain/ports';
 import { assetPorts } from './ports';
@@ -15,10 +15,15 @@ import { createViewCube } from './view-cube';
  *   beim Weiterziehen springt sie zum nächsten Punkt. Tab, Mausrad oder zweiter Finger wechselt den eigenen Punkt.
  * Welt: mm, Z oben, Y = Förderrichtung. Jedes Element steht mit seinem Nullpunkt auf `place`.
  */
-export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports'> & { model?: { frames?: ModelFrame[] } };
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert'> & { model?: { frames?: ModelFrame[] } };
+
+/** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
+export interface SceneRelation { own: string; gap: number; preferred: boolean }
 
 export interface SceneItem {
   uid: string;
+  /** Maschine (Nummer im Katalog) */
+  assetId: string;
   /** Kurzzeichen, z. B. RT1 */
   label: string;
   /** ändert sich der Schlüssel, wird das 3D-Objekt neu aufgebaut */
@@ -46,6 +51,8 @@ export interface PlantSceneOptions {
   onTool(uid: string, action: ToolAction): void;
   /** neues Element wurde in der Anlage losgelassen */
   onDrop(src: NewSource, place: Placement): void;
+  /** Regelwerk: darf die Maschine `assetId` am Punkt `port` von Element `uid` ansetzen? */
+  relate?(uid: string, port: Port, assetId: string): SceneRelation | null;
 }
 
 export interface PlantScene {
@@ -58,8 +65,12 @@ export interface PlantScene {
   setActivePlus(t: PortRef | null): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
   dragNew(src: NewSource, e: PointerEvent): void;
-  /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt */
+  /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk) */
   attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
+  /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
+  preferredTarget(assetId: string, uid: string | null): PortRef | null;
+  /** Anschlusspunkt hinter einem Verweis */
+  portOf(t: PortRef): Port | null;
   /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
   portTitle(t: PortRef): string;
   dispose(): void;
@@ -67,6 +78,7 @@ export interface PlantScene {
 
 interface Node {
   uid: string;
+  assetId: string;
   key: string;
   label: string;
   asset: PortAsset;
@@ -236,11 +248,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.group.updateMatrixWorld(true);
   }
 
-  function newNode(uid: string, label: string, asset: PortAsset): Node {
+  function newNode(uid: string, assetId: string, label: string, asset: PortAsset): Node {
     const tag = document.createElement('div');
     tag.className = 'ps-tag';
     overlay.append(tag);
-    const n: Node = { uid, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], tag, building: 0 };
+    const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], tag, building: 0 };
     n.group.userData.uid = uid;
     world.add(n.group);
     return n;
@@ -338,7 +350,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     for (const it of items) {
       let n = nodes.get(it.uid);
-      if (!n) { n = newNode(it.uid, it.label, it.asset); nodes.set(it.uid, n); }
+      if (!n) { n = newNode(it.uid, it.assetId, it.label, it.asset); nodes.set(it.uid, n); }
+      n.assetId = it.assetId;
       n.label = it.label;
       n.asset = it.asset;
       n.tag.textContent = it.label;
@@ -447,7 +460,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     plusLayer.innerHTML = plusList.map((t, i) => {
       const p = nodes.get(t.uid)!.ports[t.port];
       const on = activePlus && activePlus.uid === t.uid && activePlus.port === t.port;
-      return `<button type="button" class="ps-plus${p.source !== 'auto' ? ' real' : ''}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
+      return `<button type="button" class="ps-plus${p.source === 'ins' ? ' ins' : p.source !== 'auto' ? ' real' : ''}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
     }).join('');
   }
 
@@ -472,6 +485,24 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return { x: cx - r.left, y: cy - r.top };
   };
 
+  // ---------- Regelwerk ----------
+  function relOf(t: PortRef, assetId: string): SceneRelation | null {
+    const n = nodes.get(t.uid);
+    const p = n?.ports[t.port];
+    return n && p && opts.relate ? opts.relate(t.uid, p, assetId) : null;
+  }
+  /** Eigene Punkte, die an den Zielpunkt passen; mit Regel zuerst der Punkt aus der Regel (meist der Einfügepunkt YE) */
+  function ownOrder(ports: Port[], wp: WorldPort, rel: SceneRelation | null): number[] {
+    const m = matchingPorts(ports, wp);
+    const ri = rel ? ports.findIndex((p) => p.name === rel.own) : -1;
+    return ri >= 0 && m.includes(ri) ? [ri, ...m.filter((i) => i !== ri)] : m;
+  }
+  /** Lage am Zielpunkt; mit Regel und deren Punkt im Abstand aus der Regel */
+  function placeAt(ports: Port[], own: number, wp: WorldPort, rel: SceneRelation | null, rot = 0): Placement | null {
+    const useGap = rel && ports[own]?.name === rel.own;
+    return dockPlace(ports[own], useGap ? withGap(wp, rel.gap) : wp, rot);
+  }
+
   // ---------- Ziehen mit Magnet ----------
   const ghostLayer = document.createElement('div');
   overlay.append(ghostLayer);
@@ -485,7 +516,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     sx: number; sy: number; active: boolean;
     off: { x: number; y: number }; z: number; rot: number; start?: Placement;
     cands: Target[];
-    snap: { t: Target; own: number[]; i: number } | null;
+    rels: (SceneRelation | null)[];
+    snap: { t: Target; own: number[]; i: number; rel: SceneRelation | null } | null;
     cx: number; cy: number;
   } | null = null;
   let downEmpty: { x: number; y: number } | null = null;
@@ -500,6 +532,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!drag) return;
     drag.active = true;
     drag.cands = targets(drag.isNew ? undefined : drag.node.uid);
+    const id = drag.node.assetId;
+    drag.rels = drag.cands.map((t) => relOf(t, id));
     controls.enabled = false;
     dom.style.cursor = 'grabbing';
     container.classList.add('dragging');
@@ -516,16 +550,20 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 1) Magnet: nächster freier Punkt in der Nähe des Zeigers
     const dist = (t: Target) => { const q = toScreen(t.show); return Math.hypot(q.x - s.x, q.y - s.y); };
     if (d.snap && dist(d.snap.t) > RELEASE_PX) d.snap = null;
-    let best: Target | null = null, bd = MAGNET_PX;
-    for (const t of d.cands) {
-      if (d.snap && t === d.snap.t) continue;
-      const k = dist(t);
-      if (k < bd && matchingPorts(n.ports, t.wp).length) { bd = k; best = t; }
-    }
+    // bevorzugte Punkte aus dem Regelwerk ziehen stärker an
+    let best: Target | null = null, bd = Infinity, bi = -1;
+    d.cands.forEach((t, i) => {
+      if (d.snap && t === d.snap.t) return;
+      const k = dist(t) / (d.rels[i]?.preferred ? 1.6 : 1);
+      if (k < MAGNET_PX && k < bd && matchingPorts(n.ports, t.wp).length) { bd = k; best = t; bi = i; }
+    });
     // weiterziehen: ein anderer Punkt ist näher als der jetzige → dorthin springen
-    if (best && (!d.snap || bd < dist(d.snap.t) - 8)) d.snap = { t: best, own: matchingPorts(n.ports, best.wp), i: 0 };
+    if (best && (!d.snap || bd < dist(d.snap.t) - 8)) {
+      const rel = d.rels[bi] ?? null;
+      d.snap = { t: best, own: ownOrder(n.ports, (best as Target).wp, rel), i: 0, rel };
+    }
     let place: Placement | null = null;
-    if (d.snap) place = dockPlace(n.ports[d.snap.own[d.snap.i]], d.snap.t.wp, d.rot);
+    if (d.snap) place = placeAt(n.ports, d.snap.own[d.snap.i], d.snap.t.wp, d.snap.rel, d.rot);
     // 2) frei im Raster
     if (!place) {
       d.snap = null;
@@ -549,11 +587,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function drawGhostPorts() {
     const d = drag;
     if (!d?.active) { ghostLayer.innerHTML = ''; snapTag.hidden = true; return; }
-    ghostLayer.innerHTML = d.cands.map((t, i) => `<span class="ps-dot${d.snap?.t === t ? ' on' : ''}" data-dot="${i}"></span>`).join('');
+    ghostLayer.innerHTML = d.cands.map((t, i) => {
+      const r = d.rels[i];
+      return `<span class="ps-dot${r ? ' ok' : ''}${r?.preferred ? ' pref' : ''}${d.snap?.t === t ? ' on' : ''}" data-dot="${i}"></span>`;
+    }).join('');
     if (d.snap) {
       const own = d.node.ports[d.snap.own[d.snap.i]];
       const more = d.snap.own.length > 1 ? `<small>mit ${esc(own.name)} · Tab/Mausrad wechselt</small>` : `<small>mit ${esc(own.name)}</small>`;
-      snapTag.innerHTML = `🧲 rastet ein: ${esc(d.snap.t.title)}${more}`;
+      const rel = d.snap.rel;
+      const rule = rel ? `<small class="ok">✓ erlaubt${rel.gap && own.name === rel.own ? ` · Abstand ${rel.gap.toLocaleString('de-DE')} mm` : ''}</small>` : '';
+      snapTag.innerHTML = `🧲 rastet ein: ${esc(d.snap.t.title)}${more}${rule}`;
       snapTag.hidden = false;
     } else snapTag.hidden = true;
   }
@@ -623,7 +666,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const f = floorAt(e.clientX, e.clientY, n.place.z) ?? new THREE.Vector3(n.place.x, n.place.y, 0);
     drag = { node: n, isNew: false, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
       off: { x: f.x - n.place.x, y: f.y - n.place.y }, z: n.place.z, rot: n.place.rot, start: { ...n.place },
-      cands: [], snap: null, cx: e.clientX, cy: e.clientY };
+      cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY };
     listenDoc();
   };
   const onCanvasUp = (e: PointerEvent) => {
@@ -646,11 +689,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function dragNew(src: NewSource, e: PointerEvent) {
     if (drag) endDrag(true);
-    const n = newNode('__new', src.label, src.asset);
+    const n = newNode('__new', src.id, src.label, src.asset);
     n.tag.textContent = src.label;
     n.tag.classList.add('new');
     drag = { node: n, isNew: true, src, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
-      off: { x: 0, y: 0 }, z: 0, rot: 0, cands: [], snap: null, cx: e.clientX, cy: e.clientY };
+      off: { x: 0, y: 0 }, z: 0, rot: 0, cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY };
     listenDoc();
     beginDrag();
     void buildInto(n, src.build).then((ok) => {
@@ -666,14 +709,24 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const target = targets().find((x) => x.uid === t.uid && x.port === t.port)
       ?? (() => { const n = nodes.get(t.uid); return n?.place && n.ports[t.port] ? { wp: toWorld(n.ports[t.port], n.place) } as Target : null; })();
     if (!target) return null;
-    const tmp = newNode('__tmp', '', src.asset);
+    const tmp = newNode('__tmp', src.id, '', src.asset);
     tmp.tag.remove();
     const ok = await buildInto(tmp, src.build);
     world.remove(tmp.group);
     if (tmp.obj) disposeTree(tmp.obj);
     if (!ok) return null;
-    const own = matchingPorts(tmp.ports, target.wp)[0];
-    return own === undefined ? null : dockPlace(tmp.ports[own], target.wp);
+    const rel = relOf(t, src.id);
+    const own = ownOrder(tmp.ports, target.wp, rel)[0];
+    return own === undefined ? null : placeAt(tmp.ports, own, target.wp, rel);
+  }
+
+  function preferredTarget(assetId: string, uid: string | null): PortRef | null {
+    const free = targets();
+    const scored = free.map((t) => ({ t, r: relOf(t, assetId) })).filter((x) => x.r);
+    const rank = (x: { t: Target; r: SceneRelation | null }) => (uid && x.t.uid === uid ? 0 : 2) + (x.r!.preferred ? 0 : 1);
+    scored.sort((a, b) => rank(a) - rank(b));
+    const best = scored[0]?.t;
+    return best ? { uid: best.uid, port: best.port } : null;
   }
 
   function portTitle(t: PortRef): string {
@@ -789,6 +842,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setActivePlus(t) { activePlus = t; drawPlus(); },
     dragNew,
     attachPlace,
+    preferredTarget,
+    portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
     dispose() {
       if (drag) endDrag(true);

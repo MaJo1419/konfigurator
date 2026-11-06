@@ -1,5 +1,5 @@
 import type { Asset } from '@/domain/catalog';
-import { cleanPortDef, PORT_DIRS, type Port, type PortDef } from '@/domain/ports';
+import { cleanPortDef, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -12,8 +12,16 @@ export function portsTabHtml(a: Asset): string {
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
-      <span class="port-key auto">grau = automatisch</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
-    <label class="check"><input type="checkbox" name="ports-auto" ${a.noAutoPorts ? '' : 'checked'} /> Automatische Punkte in der Mitte jeder Seite (vorne, hinten, links, rechts, oben, unten)</label>
+      <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto">grau = automatisch</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
+    <h3>Einfügepunkt (YE)</h3>
+    <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.</p>
+    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> Automatisch: Mitte der Einlaufseite, unten</label>
+    <div class="port-row ins-row" data-ins-manual ${a.insert ? '' : 'hidden'}>
+      ${(['X', 'Y', 'Z'] as const).map((ax, k) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="ins-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${a.insert ? a.insert[k] : ''}" /></label>`).join('')}
+    </div>
+    <div data-ports-ins class="port-list"></div>
+    <h3>Anschlusspunkte</h3>
+    <label class="check"><input type="checkbox" name="ports-auto" ${a.noAutoPorts ? '' : 'checked'} /> Automatische Punkte in der Mitte jeder Seite (vorne, links, rechts, oben, unten – hinten ist der Einfügepunkt YE)</label>
     <div data-ports-auto class="port-list"></div>
     <h3>Aus Solid Edge</h3>
     <div data-ports-cad class="port-list"></div>
@@ -37,21 +45,26 @@ function handRowHtml(p: PortDef, i: number): string {
 }
 
 /** Von Hand gesetzte Punkte und Schalter aus dem Formular (undefined = Reiter nicht vorhanden) */
-export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean } | undefined {
+export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean; insert: V3 | undefined } | undefined {
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
   const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String);
   const ports = names.map((name, i) => cleanPortDef({ name, pos: [num(xs[i]), num(ys[i]), num(zs[i])], dir: dirs[i] }, i));
-  return { ports, noAutoPorts: d.get('ports-auto') === null };
+  const r1 = (v: FormDataEntryValue | null) => Math.round(num(v) * 10) / 10 + 0;
+  const insert = d.get('ins-auto') === null ? [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3 : undefined;
+  return { ports, noAutoPorts: d.get('ports-auto') === null, insert };
 }
 
 /**
  * Verhalten: Punkte hinzufügen/entfernen, Listen und Pfeile live aktualisieren.
  * compute liefert aus den aktuellen Formularwerten alle Punkte (mit Quelle).
  */
-export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean) => Port[]) {
+export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined) => Port[]) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
-  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {} };
+  let current: Port[] = [];
+  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, current: () => current };
+  const insEl = box.querySelector<HTMLElement>('[data-ports-ins]')!;
+  const insManual = box.querySelector<HTMLElement>('[data-ins-manual]')!;
   const handEl = box.querySelector<HTMLElement>('[data-ports-hand]')!;
   const autoEl = box.querySelector<HTMLElement>('[data-ports-auto]')!;
   const cadEl = box.querySelector<HTMLElement>('[data-ports-cad]')!;
@@ -62,7 +75,10 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   function refresh() {
     const r = readPorts(new FormData(form));
     if (!r) return;
-    const all = compute(r.ports, !r.noAutoPorts);
+    const all = compute(r.ports, !r.noAutoPorts, r.insert);
+    current = all;
+    insManual.hidden = !r.insert;
+    insEl.innerHTML = all.filter((p) => p.source === 'ins').map(line).join('');
     const auto = all.filter((p) => p.source === 'auto');
     const cad = all.filter((p) => p.source === 'cad');
     autoEl.innerHTML = auto.map(line).join('');
@@ -74,6 +90,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     const focused = rows.findIndex((row) => row.contains(document.activeElement));
     const offset = all.length - r.ports.length;
     viewer()?.showPorts(all, focused >= 0 ? offset + focused : -1);
+    form.dispatchEvent(new Event('ports-changed'));
   }
 
   function add(p: [number, number, number] = [0, 0, 0]) {
@@ -94,8 +111,17 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
       refresh();
     }
   });
+  // von automatisch auf Hand: Felder mit der bisherigen Lage füllen
+  box.querySelector<HTMLInputElement>('[name=ins-auto]')!.addEventListener('change', (e) => {
+    if ((e.target as HTMLInputElement).checked) return;
+    const ye = current.find((p) => p.source === 'ins');
+    (['x', 'y', 'z'] as const).forEach((ax, k) => {
+      const inp = insManual.querySelector<HTMLInputElement>(`[name=ins-${ax}]`)!;
+      if (inp.value === '') inp.value = String(ye?.pos[k] ?? 0);
+    });
+  });
   box.addEventListener('input', refresh);
   box.addEventListener('change', refresh);
   box.addEventListener('focusin', refresh);
-  return { refresh, add };
+  return { refresh, add, current: () => current };
 }

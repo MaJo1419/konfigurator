@@ -6,7 +6,8 @@
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
 
-import type { PortDef } from './ports';
+import type { PortDef, V3 } from './ports';
+import type { Rule } from './rules';
 
 export const GROUP_CATEGORY = 'MG';
 
@@ -143,6 +144,10 @@ export interface Asset {
   ports?: PortDef[];
   /** true = keine automatischen Anschlusspunkte (Mitte jeder Seite) */
   noAutoPorts?: boolean;
+  /** Einfügepunkt YE von Hand (mm, Asset-Koordinaten); fehlt = Mitte Einlaufseite unten */
+  insert?: V3;
+  /** Regelwerk: was darf in welcher Richtung an diese Maschine (Umkehrung gilt automatisch) */
+  rules?: Rule[];
   createdAt: number;
   updatedAt: number;
 }
