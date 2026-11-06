@@ -4,20 +4,17 @@ import { defaultChoice, defaultNgoValue, firstLine, ngoSurcharge, type Ngo } fro
 const motoren: Extract<Ngo, { kind: 'choice' }> = {
   id: 'ngo-mot', name: 'Motoren', kind: 'choice',
   choices: [
-    { id: 'a', label: 'Motor 4 kW\nIE3', surcharge: 0, isDefault: true },
+    { id: 'a', label: 'Motor 4 kW\nIE3', surcharge: 0 },
     { id: 'b', label: 'Motor 5,5 kW', surcharge: 100, info: 'Maschine A' },
     { id: 'c', label: 'Motor 5,5 kW', surcharge: 250, info: 'Maschine B, mit Anbauteilen' },
   ],
 };
 
 describe('NGO mit globaler Liste', () => {
-  it('Standard = Haken, wenn er der Maschine zugewiesen ist', () => {
-    expect(defaultChoice(motoren, { ngoChoices: { 'ngo-mot': ['a', 'b'] } })?.id).toBe('a');
-  });
-  it('Standard ohne Haken bei der Maschine = erster angebotener', () => {
+  it('Standard ohne Wahl bei der Maschine = erster angebotener', () => {
     expect(defaultChoice(motoren, { ngoChoices: { 'ngo-mot': ['c'] } })?.id).toBe('c');
   });
-  it('Standard bei der Maschine überschreibt den Haken', () => {
+  it('Standard wird bei der Maschine gewählt', () => {
     expect(defaultNgoValue(motoren, { ngoChoices: { 'ngo-mot': ['a', 'b'] }, ngoDefaults: { 'ngo-mot': 'b' } })).toBe('b');
   });
   it('gleiche Bezeichnung, eigener Preis je Eintrag', () => {

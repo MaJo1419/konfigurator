@@ -235,14 +235,12 @@ legend { font-weight: 600; padding: 0 6px; }
 .ngo-std input:disabled { opacity: .3; }
 /* NGO-Art: globale Liste der Einträge */
 .entry-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.entry-head, .entry-row { display: grid; grid-template-columns: 24px 76px minmax(180px, 1.4fr) minmax(140px, 1fr) 120px 92px 76px; gap: 8px; align-items: start; }
+.entry-head, .entry-row { display: grid; grid-template-columns: 24px minmax(180px, 1.4fr) minmax(140px, 1fr) 120px 92px 76px; gap: 8px; align-items: start; }
 .entry-head { font-size: .8rem; font-weight: 600; color: var(--muted); padding: 0 0 4px; border-bottom: 1px solid var(--border); }
 .entry-row { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .entry-row[hidden] { display: none; }
 .entry-row textarea { min-height: 44px; padding: 8px 10px; resize: vertical; overflow: hidden; line-height: 1.35; }
 .entry-row textarea[data-f="info"] { font-style: italic; background: var(--surface-2); }
-.entry-std { display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 400; margin: 10px 0 0; cursor: pointer; }
-.entry-std input { width: 20px; height: 20px; }
 .entry-price { display: flex; align-items: center; gap: 4px; margin: 0; font-weight: 400; }
 .entry-price input { text-align: right; }
 .entry-used { padding-top: 12px; }

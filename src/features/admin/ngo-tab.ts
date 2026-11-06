@@ -9,8 +9,7 @@ const KIND_LABEL = { choice: 'Liste (z. B. Motoren)', bool: 'Ja / Nein', number:
 
 function summary(n: Ngo): string {
   if (n.kind === 'choice') {
-    const std = n.choices.filter((ch) => ch.isDefault).length;
-    return `${n.choices.length} Einträge${std ? ` · ${std} Standard` : ''}`;
+    return `${n.choices.length} Einträge`;
   }
   if (n.kind === 'bool') return `Aufpreis ${formatEuro(n.surcharge)}`;
   return `${formatEuro(n.unitPrice)} je ${n.unit || 'Stück'}`;
@@ -52,7 +51,6 @@ function choiceRow(c: Catalog, ngoId: string | null, ch?: NgoChoice): string {
   return `<div class="entry-row sortable" data-entry>
     ${dragHandleHtml('Eintrag verschieben')}
     <input type="hidden" data-f="id" value="${esc(ch?.id ?? (ch && ngoId ? key : ''))}" />
-    <label class="entry-std" title="Standard: wird bei der Maschine vorausgewählt"><input type="checkbox" data-f="std" ${ch?.isDefault ? 'checked' : ''} /><span>Standard</span></label>
     <textarea data-f="label" rows="2" placeholder="Text fürs Angebot (Enter = neue Zeile)" aria-label="Bezeichnung (kommt ins Angebot)">${esc(ch?.label ?? '')}</textarea>
     <textarea data-f="info" rows="2" placeholder="Nur zur Info, kommt nicht ins Angebot" aria-label="Info (intern)">${esc(ch?.info ?? '')}</textarea>
     <label class="entry-price"><input data-f="price" type="number" inputmode="decimal" step="any" value="${ch?.surcharge ?? 0}" aria-label="Preis in €" /><span>€</span></label>
@@ -79,12 +77,13 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
       <fieldset data-kind="choice">
         <legend>Einträge (gilt für alle Maschinen)</legend>
         <p class="muted small"><strong>Bezeichnung</strong> kommt ins Angebot, Enter macht eine neue Zeile. <strong>Info</strong> ist nur für dich und kommt nie ins Angebot.
-          Gleiche Bezeichnung mit anderem Preis: Eintrag mit ⧉ kopieren und Preis ändern. <strong>Standard</strong> wird bei der Maschine vorausgewählt (meist 0,00 €).</p>
+          Gleiche Bezeichnung mit anderem Preis: Eintrag mit ⧉ kopieren und Preis ändern.
+          Welcher Eintrag <strong>Standard</strong> ist, legst du bei jeder Maschine selbst fest (Reiter „Optionen (NGO)“).</p>
         <div class="entry-tools">
           <input type="search" class="grow" placeholder="Einträge durchsuchen (Bezeichnung oder Info)" aria-label="Einträge durchsuchen" data-entry-search />
           <span class="muted small" data-entry-count></span>
         </div>
-        <div class="entry-head" aria-hidden="true"><span></span><span>Standard</span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Preis</span><span>Verwendet</span><span></span></div>
+        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Preis</span><span>Verwendet</span><span></span></div>
         <div class="choices">${(n?.kind === 'choice' && n.choices.length ? n.choices : [undefined]).map((ch) => choiceRow(c, n?.id ?? null, ch)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Eintrag</button>
       </fieldset>
@@ -125,7 +124,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
           const info = f('info').value.trim();
           return {
             id: f('id').value || newId('opt'), label, surcharge: num(f('price').value),
-            ...(info ? { info } : {}), ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
+            ...(info ? { info } : {}),
           };
         }).filter((x) => x.label.trim());
         if (!choices.length) fail('Bitte mindestens einen Eintrag mit Bezeichnung eintragen.');

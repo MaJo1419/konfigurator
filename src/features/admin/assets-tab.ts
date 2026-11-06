@@ -132,6 +132,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     ngo: `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
+        <p class="muted small">Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du im Reiter „NGO“.</p>
         ${c.ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
           <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
           : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
@@ -310,9 +311,9 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
     </div>`;
   }
   const allowed = a?.ngoChoices?.[n.id];
-  // Noch nicht zugewiesen: nur die Standard-Einträge vorschlagen
-  const isOn = (ch: NgoChoice) => (on ? !allowed || allowed.includes(choiceKey(ch)) : !!ch.isDefault);
-  const std = on && a ? defaultChoice(n, a) : n.choices.find((ch) => ch.isDefault && isOn(ch)) ?? n.choices.find(isOn);
+  // Noch nicht zugewiesen: nichts vorbelegt, Einträge wählst du selbst
+  const isOn = (ch: NgoChoice) => on && (!allowed || allowed.includes(choiceKey(ch)));
+  const std = on && a ? defaultChoice(n, a) : undefined;
   const stdKey = std ? choiceKey(std) : '';
   const maxPrice = Math.max(0, ...n.choices.map((ch) => ch.surcharge || 0));
   return `<div class="ngo-item" data-ngo-item data-name="${esc(n.name)}" data-price="${maxPrice}">
