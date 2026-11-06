@@ -66,6 +66,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <label class="pill raster" title="Raster beim freien Ziehen"><span class="muted hide-sm">Raster</span>
           <select data-grid aria-label="Raster beim Ziehen">${GRID_STEPS.map((s) => `<option value="${s}" ${s === grid ? 'selected' : ''}>${s.toLocaleString('de-DE')} mm</option>`).join('')}</select>
         </label>
+        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
@@ -441,7 +442,36 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
+    offer: (el) => void makeOffer(el as HTMLButtonElement),
   });
+
+  /** Angebot als PDF: Positionen 010, 020 …, Gesamtbild der Linie, Vorschaubilder der Maschinen */
+  async function makeOffer(btn: HTMLButtonElement) {
+    if (!project || !catalog) return;
+    if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
+    btn.disabled = true;
+    toast('Angebot wird erstellt …');
+    try {
+      const { buildOffer } = await import('@/domain/offer');
+      const offer = buildOffer(project.items, catalog);
+      const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
+      const overview = scene?.overview(1600, 900, tags) ?? null;
+      const images = new Map<string, string>();
+      await Promise.all(offer.positions.map(async (p) => {
+        const url = await previewOf(p.asset);
+        const data = url ? await imageData(url) : null;
+        if (data) images.set(p.uid, data);
+      }));
+      const { downloadOfferPdf } = await import('./offer-pdf');
+      const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
+      await downloadOfferPdf({ plantName: project.name, offer, overview, images }, `${name}.pdf`);
+      toast('Angebot heruntergeladen.', 'ok');
+    } catch (e) {
+      toast(`Angebot fehlgeschlagen: ${(e as Error).message}`, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input, select, textarea, dialog')) return;
@@ -487,4 +517,25 @@ function fmtValue(n: Ngo, v: unknown, a: Asset): string {
   if (n.kind === 'bool') return v ? 'ja' : 'nein';
   if (n.kind === 'number') return `${v}${n.unit ? ` ${n.unit}` : ''}`;
   return firstLine(selectedChoice(n, v, a)?.label ?? '');
+}
+
+/** Bild laden und als JPEG-Daten-URL mit weißem Hintergrund liefern (für das PDF) */
+function imageData(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 600;
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
 }
