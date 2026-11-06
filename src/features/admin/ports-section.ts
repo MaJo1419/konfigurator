@@ -1,5 +1,5 @@
 import type { Asset } from '@/domain/catalog';
-import { cleanPortDef, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { cleanPortDef, overlaps, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -82,13 +82,18 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   const autoEl = box.querySelector<HTMLElement>('[data-ports-auto]')!;
   const cadEl = box.querySelector<HTMLElement>('[data-ports-cad]')!;
   const fmt = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 });
-  const line = (p: Port) => `<div class="port-line"><span class="port-dot ${p.source}"></span><strong>${esc(p.name)}</strong>
-    <span class="muted small">X ${fmt(p.pos[0])} · Y ${fmt(p.pos[1])} · Z ${fmt(p.pos[2])}</span></div>`;
+  let all: Port[] = [];
+  const line = (p: Port) => {
+    const same = overlaps(p, all);
+    return `<div class="port-line"><span class="port-dot ${p.source}"></span><strong>${esc(p.name)}</strong>
+    <span class="muted small">X ${fmt(p.pos[0])} · Y ${fmt(p.pos[1])} · Z ${fmt(p.pos[2])}</span>
+    ${same.map((n) => `<span class="badge same" title="Liegt an derselben Stelle">= ${esc(n)}</span>`).join('')}</div>`;
+  };
 
   function refresh() {
     const r = readPorts(new FormData(form));
     if (!r) return;
-    const all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset);
+    all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset);
     current = all;
     insManual.hidden = !r.insert;
     insOffset.hidden = !!r.insert;
