@@ -149,8 +149,8 @@ export interface Asset {
 
 export type WwSeite = 'WWR' | 'WWL';
 export const WW_SEITEN: { id: WwSeite; label: string }[] = [
-  { id: 'WWR', label: 'WWR – Werkzeugwechsel rechts' },
-  { id: 'WWL', label: 'WWL – Werkzeugwechsel links' },
+  { id: 'WWR', label: 'WWR (rechts)' },
+  { id: 'WWL', label: 'WWL (links)' },
 ];
 export const asWwSeite = (v: unknown): WwSeite | undefined => (v === 'WWR' || v === 'WWL' ? v : undefined);
 

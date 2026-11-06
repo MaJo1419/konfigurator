@@ -107,7 +107,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     general: `
       <label>${group ? 'Name' : 'Maschinenname'} <input name="name" value="${esc(a?.name ?? '')}" required /></label>
       <div class="grid2">
-        <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : `ergibt ZD1, ZD2 … in der Anlage, steht auch in der ID`}</span>
+        <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : 'z. B. ZD'}</span>
           <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" autocapitalize="characters" ${group ? `placeholder="${esc(a?.type ?? '')}"` : 'required'} /></label>
         ${group ? '' : `<label>Werkzeugwechselseite
           <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
