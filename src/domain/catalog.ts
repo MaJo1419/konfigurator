@@ -115,6 +115,8 @@ export interface Asset {
   category: string;
   type: string;
   name: string;
+  /** Kurzzeichen für Anlage und Zeichnung, z. B. RT → RT1, RT2 (leer = Typ-Kürzel) */
+  kurz?: string;
   description: string;
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;
@@ -255,7 +257,12 @@ export interface ProjectItem {
   selections: Record<string, NgoValue>;
   /** Bei parametrischen Assets: im Konfigurator geänderte Werte */
   params?: ParamValues;
+  /** Lage in der Anlage (fehlt = wird beim ersten Anzeigen hinter das letzte Element gesetzt) */
+  place?: Placement;
 }
+
+/** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
+export interface Placement { x: number; y: number; z: number; rot: number }
 export interface Project {
   id: string;
   name: string;
