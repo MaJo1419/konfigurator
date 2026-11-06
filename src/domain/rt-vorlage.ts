@@ -4,7 +4,25 @@
  * programmierte Version – so können bestehende Assets ohne Änderung weiterlaufen.
  */
 import { TEMPLATES } from './parametric';
-import { newDock, newPart, type DockDef, type FormulaDef, type PartDef, type Vorlage } from './templates';
+import { newDock, newPart, newRule, type DockDef, type FormulaDef, type PartDef, type RuleDef, type Vorlage } from './templates';
+
+/** Beispielregeln des Rollentransporteurs: unnötige Werte ausblenden, Grenzen erklären */
+export const rtRules = (): RuleDef[] => {
+  const hide = (when: string, target: string): RuleDef => ({ ...newRule(), when, action: 'ausblenden', target });
+  return [
+    hide('NICHT(einfl)', 'einfLLaenge'),
+    hide('NICHT(einfr)', 'einfRLaenge'),
+    hide('NICHT(hue)', 'huePos'),
+    hide('NICHT(bleche)', 'blecheAnz'),
+    hide('NICHT(tisch)', 'tischLaenge'),
+    hide('NICHT(rv)', 'rvPos'),
+    hide('UND(NICHT(leitplanken); NICHT(leitkeile))', 'trichterLaenge'),
+    hide('UND(NICHT(leitplanken); NICHT(leitkeile))', 'trichterOeffnung'),
+    { ...newRule(), when: 'trichteroeffnung > breite', action: 'setzen', target: 'trichterOeffnung', value: 'breite' },
+    { ...newRule(), when: 'hoehe < durchmesser + 150', action: 'meldung', level: 'warnung', text: 'Die Höhe wird auf Rollendurchmesser + 150 mm angehoben (Platz für das Gestell).' },
+    { ...newRule(), when: 'UND(bleche; blecheanz > rollen - 1)', action: 'meldung', level: 'warnung', text: 'Es passt höchstens ein Anlaufblech zwischen zwei Rollen. Die Anzahl wird begrenzt.' },
+  ];
+};
 
 /** Andockpunkte des Rollentransporteurs: Einlauf vorne (mit Anlauftisch davor), Auslauf am Ende, auf Höhe Oberkante Rolle */
 export const rtDocks = (): DockDef[] => [
@@ -152,6 +170,7 @@ export function rtVorlage(): Omit<Vorlage, 'createdAt' | 'updatedAt'> {
     formulas,
     parts,
     docks: rtDocks(),
+    rules: rtRules(),
     priceExpr: 'preis_rolle * rollen + preis_antrieb * antriebe + WENN(hue; preis_hue; 0) + preis_bleche * bleche_n'
       + ' + WENN(anleinheit; preis_anleinheit; 0) + WENN(kettenanlauf; preis_kettenanlauf; 0) + WENN(tisch; preis_tisch; 0)'
       + ' + WENN(rv; preis_rv; 0) + WENN(leitplanken; preis_leitplanken; 0) + WENN(leitkeile; preis_leitkeile; 0)',
