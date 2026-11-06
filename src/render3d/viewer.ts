@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
-import type { Port } from '@/domain/ports';
+import { overlaps, type Port } from '@/domain/ports';
 import { PORT_COLORS } from './ports';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
 import { createAlignTool } from './align-tool';
@@ -245,7 +245,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       const arrow = new THREE.ArrowHelper(dir, origin, l, color, l * 0.35, l * 0.22);
       const dot = new THREE.Mesh(new THREE.SphereGeometry(l * 0.09, 16, 12), new THREE.MeshBasicMaterial({ color }));
       dot.position.copy(origin);
-      const label = textSprite(p.name, color, len * 0.32);
+      const same = overlaps(p, ports!);
+      const label = textSprite(same.length ? `${p.name} = ${same.join(' = ')}` : p.name, color, len * 0.32);
       label.position.copy(origin).addScaledVector(dir, l * 1.3);
       for (const o of [arrow, dot]) o.traverse((c) => { c.renderOrder = 11; const m = (c as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; });
       portGroup!.add(arrow, dot, label);

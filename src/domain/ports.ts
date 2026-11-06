@@ -77,6 +77,17 @@ export function cleanPortDef(p: { name: string; pos: number[]; dir: string }, i:
   return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir };
 }
 
+/** Liegen zwei Punkte an derselben Stelle (auf 1 mm genau)? */
+export const samePos = (a: V3, b: V3) => Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1 && Math.abs(a[2] - b[2]) < 1;
+
+/** Was sonst noch genau an diesem Punkt liegt: Nullpunkt und andere Punkte (für die Anzeige „= Nullpunkt“) */
+export function overlaps(p: Pick<Port, 'pos'>, all: Pick<Port, 'pos' | 'name'>[]): string[] {
+  const out: string[] = [];
+  if (samePos(p.pos, [0, 0, 0])) out.push('Nullpunkt');
+  for (const o of all) if (o !== p && samePos(o.pos, p.pos)) out.push(o.name);
+  return out;
+}
+
 /**
  * Einfügepunkt YE: genau einer je Maschine, auf der Einlaufseite, zeigt nach −Y.
  * Ohne Angabe: Mitte der Einlaufseite (hinten) auf dem Boden.
