@@ -2,7 +2,7 @@ import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
-import { allowedChoices, defaultNgoValue, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
+import { allowedChoices, defaultNgoValue, displayName, kennung, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { isDockFrame } from '@/domain/ports';
 import { esc, onAction, toast } from '@/ui/dom';
@@ -14,7 +14,8 @@ const GRID_KEY = 'konfigurator.raster';
 const POS_KEY = 'konfigurator.positionen-offen';
 
 /** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
-const CAT_COLORS: Record<string, string> = { MA: '#ef4444', FT: '#eab308' };
+const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+const CAT_COLORS: Record<string, string> = { HM: '#ef4444', ZV: '#22c55e', MA: '#ef4444', FT: '#eab308' };
 
 /** Was die Kartenleiste gerade zeigt */
 type Strip =
@@ -153,9 +154,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     let list = catalog.assets.slice();
     if (strip.kind === 'add' && strip.cat) list = list.filter((a) => a.category === (strip as { cat: string }).cat);
     if (strip.kind === 'plus') list = list.filter(hasPorts);
-    if (query) list = list.filter((a) => a.id.toLowerCase().includes(query) || a.name.toLowerCase().includes(query));
+    if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
-    list.sort((a, b) => (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || a.name.localeCompare(b.name, 'de'));
+    list.sort((a, b) => (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
     const title = strip.kind === 'plus' ? `Passt an ${strip.title}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
       : strip.cat ? catalog.categories.find((c) => c.code === (strip as { cat: string }).cat)?.name ?? strip.cat : 'Hinzufügen';
@@ -165,10 +166,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-strip-title]').textContent = title;
     $('[data-strip-hint]').textContent = hint;
     cardsEl.innerHTML = list.map((a) => `
-      <button type="button" class="pcard" data-card="${esc(a.id)}" title="${esc(a.name)} (${esc(a.id)})">
+      <button type="button" class="pcard" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
-        <strong class="one-line">${esc(a.name)}</strong>
-        <span class="muted small one-line">${esc(a.id)}${isGroup(a) ? ' · Gruppe' : ''}</span>
+        <strong class="one-line">${esc(displayName(a))}</strong>
+        <span class="muted small one-line">${esc(a.description || kennung(a))}${isGroup(a) ? ' · Gruppe' : ''}</span>
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
       </button>`).join('') || `<p class="muted strip-empty">${catalog.assets.length ? 'Nichts gefunden.' : 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'}</p>`;
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
@@ -224,7 +225,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const uid = strip.uid;
       openStrip(null);
       updateItem(uid, { assetId: a.id, selections: {} });
-      toast(`Getauscht gegen ${a.name}`);
+      toast(`Getauscht gegen ${displayName(a)}`);
       return;
     }
     let place: ProjectItem['place'];
@@ -261,7 +262,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="pos-row${it.uid === selected ? ' on' : ''}">
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
             <span class="kurz">${esc(labels.get(it.uid))}</span>
-            <span class="grow one-line">${esc(a.name)}</span>
+            <span class="grow one-line">${esc(displayName(a))}</span>
             <strong class="price">${formatEuro(price)}</strong>
           </button>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>

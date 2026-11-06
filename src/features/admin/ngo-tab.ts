@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgo, newId, saveNgo } from '@/data/catalog-repo';
-import { choiceKey, formatEuro, type Ngo, type NgoChoice } from '@/domain/catalog';
+import { choiceKey, formatEuro, kennung, type Ngo, type NgoChoice } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -83,7 +83,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
     danger: n ? {
       label: 'Löschen',
       onClick: async () => {
-        const used = c.assets.filter((a) => a.ngoIds.includes(n.id)).map((a) => a.id);
+        const used = c.assets.filter((a) => a.ngoIds.includes(n.id)).map((a) => kennung(a));
         if (used.length) fail(`NGO ist noch zugeordnet: ${used.join(', ')}`);
         await deleteNgo(n.id);
       },

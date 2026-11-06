@@ -1,4 +1,4 @@
-// Einmalig (0.031): Testanlagen + alte Kategorien/Typen löschen, Bastis Maschinenliste anlegen.
+// Einmalig (0.031): Assets/Zähler neu, Bastis Maschinenliste mit laufender Nummer 00001… anlegen.
 // Reihenfolge wie in der Liste: je Maschinenart erst alle WWR, dann alle WWL.
 import { readFileSync } from 'node:fs';
 
@@ -9,10 +9,9 @@ const assets = [];
 const types = [];
 const counters = new Map();
 const add = (category, type, name, kurz, wwSeite, description) => {
-  const key = `${category}-${kurz}`;
-  const n = (counters.get(key) ?? 0) + 1;
-  counters.set(key, n);
-  const id = `${category}-${kurz}-${String(n).padStart(4, '0')}`;
+  const n = (counters.get('global') ?? 0) + 1;
+  counters.set('global', n);
+  const id = String(n).padStart(5, '0');
   assets.push({ id, category, type, name, kurz, ...(wwSeite ? { wwSeite } : {}), description, price: 0, fields: {}, ngoIds: [], ngoChoices: {}, createdAt: now, updatedAt: now });
 };
 for (const line of readFileSync(new URL('./liste.txt', import.meta.url), 'utf8').trim().split('\n')) {
@@ -28,7 +27,7 @@ for (const line of readFileSync(new URL('./liste.txt', import.meta.url), 'utf8')
 }
 console.log('Maschinen:', assets.length, 'Maschinenarten:', types.length);
 for (const [k, n] of counters) console.log(' ', k, n);
-for (const a of assets) console.log(a.id.padEnd(14), a.name.padEnd(16), a.wwSeite ?? '   ', a.description);
+for (const a of assets) console.log([a.id, a.kurz, a.name, a.wwSeite].filter(Boolean).join('-').padEnd(32), a.description);
 
 if (process.env.NUR_LISTE) process.exit(0);
 const { initializeApp, applicationDefault } = await import('firebase-admin/app');
@@ -42,6 +41,8 @@ console.log('Anlagen:', (await db.collection('projects').get()).docs.map((d) => 
 if (dryRun) process.exit(0);
 
 await db.recursiveDelete(db.collection('projects'));
+await db.recursiveDelete(db.collection('assets'));
+await db.recursiveDelete(db.collection('counters'));
 const w = db.bulkWriter();
 for (const d of cats) if (d.id !== 'MG') w.delete(d.ref);
 for (const d of oldTypes) if (!d.id.startsWith('MG-')) w.delete(d.ref);

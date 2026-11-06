@@ -4,7 +4,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -22,7 +22,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
 
   panel.innerHTML = `
     <div class="toolbar">
-      <input type="search" class="grow" placeholder="Suchen nach ID oder Name" aria-label="Suchen" data-search />
+      <input type="search" class="grow" placeholder="Suchen nach ID, Name, WWR/WWL oder Info" aria-label="Suchen" data-search />
       ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
@@ -36,15 +36,14 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const f = filter?.value ?? '';
-    const rows = items.filter((a) => (!f || a.category === f) && (!q || a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)));
+    const rows = items.filter((a) => (!f || a.category === f) && (!q || [kennung(a), a.description].some((x) => x.toLowerCase().includes(q))));
     list.innerHTML = rows.map((a) => `
       <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
-        <span class="code">${esc(a.id)}</span>
-        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
+        <span class="grow"><strong>${esc(kennung(a))}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${a.description ? ` · ${esc(a.description)}` : ''}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
         <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
       </button>
-      <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(a.id)} in eigenem Fenster öffnen">↗</button>
+      <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>
       </div>`).join('')
       || `<p class="muted">${items.length ? 'Nichts gefunden.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</p>`;
   };
@@ -63,7 +62,7 @@ function componentRow(c: Catalog, selfId: string | null, comp?: Component): stri
   const byId = new Map(c.assets.map((a) => [a.id, a]));
   const options = c.assets
     .filter((a) => !selfId || !createsCycle(selfId, a.id, byId))
-    .map((a) => `<option value="${esc(a.id)}" ${comp?.assetId === a.id ? 'selected' : ''}>${esc(a.id)} – ${esc(a.name)}</option>`)
+    .map((a) => `<option value="${esc(a.id)}" ${comp?.assetId === a.id ? 'selected' : ''}>${esc(kennung(a))}</option>`)
     .join('');
   return `<div class="choice-row sortable">
     ${dragHandleHtml('Bestandteil verschieben')}
@@ -90,7 +89,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
   const startCat = a?.category ?? cats[0]?.code ?? '';
   const typeOptions = (cat: string) => c.types.filter((t) => t.category === cat)
     .map((t) => `<option value="${esc(t.code)}" ${a?.type === t.code ? 'selected' : ''}>${esc(t.code)} – ${esc(t.name)}</option>`).join('');
-  const usedIn = a ? c.assets.filter((x) => x.components?.some((k) => k.assetId === a.id)).map((x) => x.id) : [];
+  const usedIn = a ? c.assets.filter((x) => x.components?.some((k) => k.assetId === a.id)).map((x) => kennung(x)) : [];
   return {
     startCat, typeOptions, usedIn,
     ident: `
@@ -99,17 +98,21 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
         <label>Kategorie
           <select name="category" ${a ? 'disabled' : ''}>${cats.map((x) => `<option value="${esc(x.code)}" ${x.code === startCat ? 'selected' : ''}>${esc(x.code)} – ${esc(x.name)}</option>`).join('')}</select>
         </label>`}
-        <label>Typ
+        <label>Maschinenart
           <select name="type" ${a ? 'disabled' : ''}>${typeOptions(startCat)}</select>
         </label>
       </div>
       <p class="muted small" data-type-hint></p>
-      <p class="muted small">${a ? 'ID, Kategorie und Typ sind fest.' : 'Die ID wird beim Anlegen automatisch vergeben, z. B. KATEGORIE-TYP-0001.'}</p>`,
+      <p class="muted small">${a ? 'Nummer, Kategorie und Maschinenart sind fest.' : 'Die ID besteht aus einer fortlaufenden Nummer, Kurzzeichen, Maschinenname und Werkzeugwechselseite, z. B. 00001-ZD-VM10-WWR. Die Nummer wird beim Anlegen automatisch vergeben.'}</p>`,
     general: `
-      <label>Name <input name="name" value="${esc(a?.name ?? '')}" required /></label>
-      <label>Kurzzeichen in der Anlage <span class="muted small">z. B. RT ergibt RT1, RT2 … (leer = Typ-Kürzel)</span>
-        <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" autocapitalize="characters" placeholder="${esc(a?.type ?? '')}" /></label>
-      <label>Beschreibung <textarea name="description" rows="4">${esc(a?.description ?? '')}</textarea></label>
+      <label>${group ? 'Name' : 'Maschinenname'} <input name="name" value="${esc(a?.name ?? '')}" required /></label>
+      <div class="grid2">
+        <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : `ergibt ZD1, ZD2 … in der Anlage, steht auch in der ID`}</span>
+          <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" autocapitalize="characters" ${group ? `placeholder="${esc(a?.type ?? '')}"` : 'required'} /></label>
+        ${group ? '' : `<label>Werkzeugwechselseite
+          <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
+      </div>
+      <label>Info <textarea name="description" rows="3">${esc(a?.description ?? '')}</textarea></label>
       <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
       </label>`,
@@ -143,8 +146,10 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   const type = a?.type ?? String(d.get('type') ?? '');
   const name = String(d.get('name')).trim();
   if (!category) fail('Bitte zuerst eine Kategorie anlegen.');
-  if (!type) fail('Bitte einen Typ wählen. Typen legst du im Reiter „Kategorien & Typen“ an.');
+  if (!type) fail('Bitte eine Maschinenart wählen. Maschinenarten legst du im Reiter „Kategorien & Maschinenarten“ an.');
   if (!name) fail('Bitte einen Namen eingeben.');
+  const kurz = normalizeKurz(String(d.get('kurz') ?? '')) || undefined;
+  if (!group && !kurz) fail('Bitte ein Kurzzeichen eingeben (nur Buchstaben), z. B. ZD.');
   const fields: Record<string, string | number> = {};
   for (const f of c.fields) {
     const raw = String(d.get(`f-${f.key}`) ?? '').trim();
@@ -167,10 +172,13 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
     if (keys.length < n.choices.length) ngoChoices[id] = keys;
   }
+  const wwSeite = group ? undefined : asWwSeite(d.get('wwSeite'));
+  const description = String(d.get('description') ?? '').trim();
   return {
     category, type, name,
-    kurz: normalizeKurz(String(d.get('kurz') ?? '')) || undefined,
-    description: String(d.get('description') ?? '').trim(),
+    kurz,
+    wwSeite,
+    description,
     price: num(d.get('price')),
     fields,
     ngoIds,
@@ -200,7 +208,7 @@ export function bindAssetForm(scope: HTMLElement, form: HTMLFormElement, c: Cata
   const syncTypes = () => {
     const cat = catSel?.value ?? parts.startCat;
     if (!a) typeSel.innerHTML = parts.typeOptions(cat);
-    hint.textContent = typeSel.options.length ? '' : 'Für diese Kategorie gibt es noch keinen Typ. Lege ihn im Reiter „Kategorien & Typen“ an.';
+    hint.textContent = typeSel.options.length ? '' : 'Für diese Kategorie gibt es noch keine Maschinenart. Lege sie im Reiter „Kategorien & Maschinenarten“ an.';
   };
   catSel?.addEventListener('change', syncTypes);
   syncTypes();
@@ -248,7 +256,7 @@ export async function removeAsset(a: Asset, usedIn: string[]): Promise<void> {
 function newAssetDialog(c: Catalog, group: boolean): void {
   const parts = assetFormParts(c, null, group);
   const dlg = openDialog({
-    title: group ? 'Neue Maschinengruppe' : 'Neues Asset',
+    title: group ? 'Neue Maschinengruppe' : 'Neue Maschine',
     wide: true,
     submitLabel: 'Anlegen',
     body: `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,

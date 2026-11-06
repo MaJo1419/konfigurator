@@ -2,7 +2,7 @@ import {
   collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs,
 } from 'firebase/firestore';
 import {
-  DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetId,
+  DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetNr,
   type Asset, type AssetType, type Category, type FieldDef, type Ngo,
 } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
@@ -65,17 +65,18 @@ export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { .
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
 /**
- * Legt ein neues Asset mit der nächsten freien Nummer an (z. B. FT-RG-0003).
+ * Legt ein neues Asset mit der nächsten freien Nummer an (z. B. 00146).
+ * Es gibt einen einzigen Zähler für alle Maschinen und Gruppen.
  * Der Zähler wird in einer Transaktion hochgezählt, damit keine Nummer doppelt vergeben wird.
  */
 export async function createAsset(data: Omit<Asset, 'id' | 'createdAt' | 'updatedAt'>): Promise<Asset> {
   const { db } = getFirebase();
-  const counterRef = doc(db, COLLECTIONS.counters, `${data.category}-${data.type}`);
+  const counterRef = doc(db, COLLECTIONS.counters, 'global');
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(counterRef);
     const next = (snap.exists() ? (snap.data().last as number) : 0) + 1;
     const now = Date.now();
-    const asset: Asset = { ...data, id: formatAssetId(data.category, data.type, next), createdAt: now, updatedAt: now };
+    const asset: Asset = { ...data, id: formatAssetNr(next), createdAt: now, updatedAt: now };
     tx.set(counterRef, { last: next });
     tx.set(doc(db, COLLECTIONS.assets, asset.id), asset);
     return asset;

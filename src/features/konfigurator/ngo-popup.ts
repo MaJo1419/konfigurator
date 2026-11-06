@@ -1,4 +1,4 @@
-import { allowedChoices, choiceKey, defaultNgoValue, findChoice, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultNgoValue, kennung, findChoice, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 import { fileUrl } from '@/data/model-storage';
@@ -54,7 +54,7 @@ export function openNgoPopup(opts: {
   };
 
   const dlg = openDialog({
-    title: `${asset.id} · ${asset.name}`,
+    title: kennung(asset),
     submitLabel: 'Übernehmen',
     body: `
       ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
