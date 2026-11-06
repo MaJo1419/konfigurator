@@ -1,0 +1,818 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
+import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, type WBox, type WorldPort } from '@/domain/docking';
+import { snapTo, normRot } from '@/domain/placement';
+import type { Port, V3 } from '@/domain/ports';
+import { assetPorts } from './ports';
+import { createViewCube } from './view-cube';
+
+/**
+ * Anlage in 3D (0.030 „Neue Platzierung“).
+ * - Antippen wählt ein Element; an seinen freien Anschlusspunkten erscheinen ⊕ (alle 6 Richtungen).
+ * - Elemente (und neue aus der Kartenleiste) zieht man frei über den Boden im Raster;
+ *   nahe an einem freien Anschlusspunkt rastet die Maschine mit einem eigenen Punkt ein (Magnet),
+ *   beim Weiterziehen springt sie zum nächsten Punkt. Tab, Mausrad oder zweiter Finger wechselt den eigenen Punkt.
+ * Welt: mm, Z oben, Y = Förderrichtung. Jedes Element steht mit seinem Nullpunkt auf `place`.
+ */
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports'> & { model?: { frames?: ModelFrame[] } };
+
+export interface SceneItem {
+  uid: string;
+  /** Kurzzeichen, z. B. RT1 */
+  label: string;
+  /** ändert sich der Schlüssel, wird das 3D-Objekt neu aufgebaut */
+  key: string;
+  asset: PortAsset;
+  place?: Placement;
+  build(): Promise<THREE.Object3D>;
+}
+
+/** Neues Element, das aus der Kartenleiste in die Anlage gezogen wird */
+export interface NewSource { id: string; key: string; label: string; asset: PortAsset; build(): Promise<THREE.Object3D> }
+
+export interface PortRef { uid: string; port: number }
+
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'duplicate' | 'delete';
+
+export interface PlantSceneOptions {
+  onSelect(uid: string | null): void;
+  /** Element wurde verschoben, gedreht oder angedockt */
+  onMove(uid: string, place: Placement): void;
+  /** Element ohne Lage wurde automatisch hinten angehängt */
+  onAutoPlace(uid: string, place: Placement): void;
+  /** ⊕ an einem freien Anschlusspunkt angetippt */
+  onPlus(target: PortRef, title: string): void;
+  onTool(uid: string, action: ToolAction): void;
+  /** neues Element wurde in der Anlage losgelassen */
+  onDrop(src: NewSource, place: Placement): void;
+}
+
+export interface PlantScene {
+  sync(items: SceneItem[]): void;
+  select(uid: string | null): void;
+  setGrid(step: number): void;
+  setView(v: '3d' | 'plan'): void;
+  fitAll(): void;
+  /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
+  setActivePlus(t: PortRef | null): void;
+  /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
+  dragNew(src: NewSource, e: PointerEvent): void;
+  /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt */
+  attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
+  /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
+  portTitle(t: PortRef): string;
+  dispose(): void;
+}
+
+interface Node {
+  uid: string;
+  key: string;
+  label: string;
+  asset: PortAsset;
+  group: THREE.Group;
+  obj: THREE.Object3D | null;
+  local: THREE.Box3 | null;
+  ports: Port[];
+  place?: Placement;
+  tag: HTMLElement;
+  building: number;
+}
+
+interface Target { uid: string; port: number; wp: WorldPort; show: THREE.Vector3; title: string }
+
+const css = (name: string, fallback: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+const MAGNET_PX = 70;   // so nah muss man an einen Punkt, damit er einrastet
+const RELEASE_PX = 110; // so weit weg löst er sich wieder
+
+export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions): PlantScene {
+  container.classList.add('plant-scene');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  container.append(renderer.domElement);
+  const dom = renderer.domElement;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'ps-overlay';
+  container.append(overlay);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e7);
+  camera.up.set(0, 0, 1);
+  let viewSize = 10000;
+  const controls = new OrbitControls(camera, dom);
+  controls.enableDamping = true;
+  controls.zoomToCursor = true;
+  // ein Finger dreht, zwei Finger zoomen/schieben
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+  sun.position.set(1, -2, 3);
+  scene.add(sun);
+
+  const world = new THREE.Group();
+  scene.add(world);
+  let grid: THREE.GridHelper | null = null;
+
+  const nodes = new Map<string, Node>();
+  let order: string[] = [];
+  let selected: string | null = null;
+  let activePlus: PortRef | null = null;
+  let gridStep = 100;
+  let fitted = false;
+  let view: '3d' | 'plan' = '3d';
+
+  // ---------- Größe und Kamera ----------
+  const resize = () => {
+    const w = container.clientWidth || 300;
+    const h = container.clientHeight || 300;
+    renderer.setSize(w, h, false);
+    setFrustum(w / h);
+  };
+  function setFrustum(aspect: number) {
+    camera.top = viewSize / 2; camera.bottom = -viewSize / 2;
+    camera.left = (-viewSize / 2) * aspect; camera.right = (viewSize / 2) * aspect;
+    camera.updateProjectionMatrix();
+  }
+  const ro = new ResizeObserver(resize);
+  ro.observe(container);
+  resize();
+
+  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number } | null = null;
+  function turnTo(dir: THREE.Vector3) {
+    const to = dir.clone().normalize();
+    if (Math.abs(to.z) > 0.999) to.set(0, -1e-4, Math.sign(to.z)).normalize();
+    anim = { from: camera.position.clone().sub(controls.target).normalize(), to, t0: performance.now() };
+  }
+  function turnBy(dx: number, dy: number) {
+    const e = camera.matrixWorld.elements;
+    const v = new THREE.Vector3(e[0] * dx + e[4] * dy, e[1] * dx + e[5] * dy, e[2] * dx + e[6] * dy);
+    const a = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+    const i = a.indexOf(Math.max(...a));
+    const axis = new THREE.Vector3();
+    axis.setComponent(i, Math.sign(v.getComponent(i)));
+    turnTo(axis);
+  }
+  const cube = createViewCube(container, (d) => { if (view === 'plan') setView('3d', false); turnTo(d); }, () => { setView('3d', false); fitAll(); }, turnBy);
+
+  // ---------- Außenmaße in der Welt ----------
+  function wbox(n: Node, place = n.place): WBox | null {
+    if (!n.local || !place) return null;
+    const a = rotZ(n.local.min.toArray() as V3, place.rot);
+    const b = rotZ(n.local.max.toArray() as V3, place.rot);
+    return {
+      min: [Math.min(a[0], b[0]) + place.x, Math.min(a[1], b[1]) + place.y, n.local.min.z + place.z],
+      max: [Math.max(a[0], b[0]) + place.x, Math.max(a[1], b[1]) + place.y, n.local.max.z + place.z],
+    };
+  }
+  const box3 = (b: WBox) => new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
+
+  function sceneBox(): THREE.Box3 {
+    const b = new THREE.Box3();
+    for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
+    return b;
+  }
+
+  function fitAll() {
+    const box = sceneBox();
+    if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const r = Math.max(size.x, size.y, size.z, 6000);
+    camera.near = 1; camera.far = r * 200;
+    anim = null;
+    const dir = view === 'plan' ? new THREE.Vector3(0, -1e-4, 1) : new THREE.Vector3(1.4, -1.8, 1.1);
+    camera.position.copy(center).addScaledVector(dir.normalize(), r * 20);
+    controls.target.copy(center);
+    camera.zoom = 1;
+    // Platz für Kopfleiste und Dock lassen
+    viewSize = r * 1.05;
+    setFrustum((container.clientWidth || 300) / (container.clientHeight || 300));
+    // Anlage etwas über die Bildmitte schieben: unten liegen Dock und Kartenleiste
+    camera.lookAt(center);
+    camera.updateMatrixWorld(true);
+    const e = camera.matrixWorld.elements;
+    const shift = new THREE.Vector3(e[4], e[5], e[6]).multiplyScalar(-viewSize * 0.14);
+    camera.position.add(shift);
+    controls.target.add(shift);
+    controls.update();
+    updateGrid();
+  }
+
+  function setView(v: '3d' | 'plan', refit = true) {
+    view = v;
+    controls.enableRotate = v === '3d';
+    container.classList.toggle('plan', v === 'plan');
+    if (refit) {
+      turnTo(v === 'plan' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1.4, -1.8, 1.1));
+    }
+  }
+
+  function updateGrid() {
+    const box = sceneBox();
+    const size = box.isEmpty() ? 10000 : Math.max(box.max.x - box.min.x, box.max.y - box.min.y) + 12000;
+    const meters = Math.ceil(size / 2000) * 2;
+    const cx = box.isEmpty() ? 0 : Math.round((box.min.x + box.max.x) / 2000) * 1000;
+    const cy = box.isEmpty() ? 0 : Math.round((box.min.y + box.max.y) / 2000) * 1000;
+    if (grid && grid.userData.k === `${meters}/${cx}/${cy}`) return;
+    if (grid) { scene.remove(grid); grid.geometry.dispose(); (grid.material as THREE.Material).dispose(); }
+    grid = new THREE.GridHelper(meters * 1000, meters, css('--border', '#ccc'), css('--border', '#ccc'));
+    grid.rotation.x = Math.PI / 2;
+    grid.position.set(cx, cy, 0);
+    grid.userData.k = `${meters}/${cx}/${cy}`;
+    scene.add(grid);
+  }
+
+  // ---------- Elemente ----------
+  function applyPlace(n: Node, instant = false) {
+    const p = n.place ?? { x: 0, y: 0, z: 0, rot: 0 };
+    n.group.userData.to = new THREE.Vector3(p.x, p.y, p.z);
+    if (instant || !n.group.visible) n.group.position.set(p.x, p.y, p.z);
+    n.group.rotation.set(0, 0, (p.rot * Math.PI) / 180);
+    n.group.visible = !!n.place && !!n.obj;
+    n.group.updateMatrixWorld(true);
+  }
+
+  function newNode(uid: string, label: string, asset: PortAsset): Node {
+    const tag = document.createElement('div');
+    tag.className = 'ps-tag';
+    overlay.append(tag);
+    const n: Node = { uid, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], tag, building: 0 };
+    n.group.userData.uid = uid;
+    world.add(n.group);
+    return n;
+  }
+
+  async function buildInto(n: Node, build: () => Promise<THREE.Object3D>): Promise<boolean> {
+    const ticket = ++n.building;
+    let obj: THREE.Object3D;
+    try { obj = await build(); } catch { obj = new THREE.Group(); }
+    if (ticket !== n.building || n.group.parent !== world) { disposeTree(obj); return false; }
+    if (n.obj) { n.group.remove(n.obj); disposeTree(n.obj); }
+    n.obj = obj;
+    obj.traverse((c) => { c.userData.uid = n.uid; });
+    n.group.add(obj);
+    n.local = new THREE.Box3().setFromObject(obj, true);
+    if (n.local.isEmpty()) n.local.set(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(500, 500, 1000));
+    n.ports = assetPorts(n.asset, n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null);
+    applyPlace(n, true);
+    return true;
+  }
+
+  async function build(n: Node, item: SceneItem) {
+    if (!(await buildInto(n, item.build))) return;
+    autoPlace();
+    if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }
+    else if (fitted && !inView(n)) fitAll(); // neues Element außerhalb des Bildes: alles zeigen
+    else updateGrid();
+  }
+
+  /** Liegt das Element ganz im Bild (mit Rand für Kopfleiste und Dock)? */
+  function inView(n: Node): boolean {
+    const b = wbox(n);
+    if (!b) return true;
+    const w = container.clientWidth, h = container.clientHeight;
+    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
+      const q = toScreen(new THREE.Vector3(x, y, z));
+      if (q.x < 20 || q.x > w - 20 || q.y < 80 || q.y > h - 130) return false;
+    }
+    return true;
+  }
+
+  /** Freie Anschlusspunkte aller Elemente (ohne `exclude`) */
+  function targets(exclude?: string): Target[] {
+    const list = [...nodes.values()].filter((n) => n.uid !== exclude && n.obj && n.place);
+    const boxes = new Map(list.map((n) => [n.uid, wbox(n)!]));
+    const out: Target[] = [];
+    for (const n of list) {
+      const others = list.filter((o) => o.uid !== n.uid).map((o) => boxes.get(o.uid)!);
+      const b = boxes.get(n.uid)!;
+      n.ports.forEach((p, i) => {
+        const wp = toWorld(p, n.place!);
+        if (!isPortFree(wp, others)) return;
+        // ⊕ der seitlichen Punkte auf halber Höhe zeigen (der Punkt selbst liegt am Boden)
+        const show = new THREE.Vector3(...wp.pos);
+        if (Math.abs(wp.dir[2]) < 0.7 && p.source === 'auto') show.z = (b.min[2] + b.max[2]) / 2;
+        out.push({ uid: n.uid, port: i, wp, show, title: `${n.label} · ${p.name}` });
+      });
+    }
+    return out;
+  }
+
+  /** Elemente ohne Lage hinten an das vorherige hängen (an seinen freien Punkt in Förderrichtung) */
+  function autoPlace() {
+    for (const uid of order) {
+      const n = nodes.get(uid);
+      if (!n || n.place) continue;
+      if (!n.obj || !n.local) return; // erst warten, bis Vorgänger fertig sind
+      n.place = appendPlace(n);
+      applyPlace(n, true);
+      opts.onAutoPlace(uid, n.place);
+    }
+  }
+  function appendPlace(n: Node): Placement {
+    const prev = order.map((u) => nodes.get(u)).filter((x): x is Node => !!x && x !== n && !!x.place && !!x.obj).pop();
+    if (!prev) return { x: 0, y: 0, z: 0, rot: 0 };
+    const fwd = rotZ([0, 1, 0], prev.place!.rot);
+    const free = targets(n.uid).filter((t) => t.uid === prev.uid && Math.abs(t.wp.dir[2]) < 0.7)
+      .sort((a, b) => (b.wp.dir[0] * fwd[0] + b.wp.dir[1] * fwd[1]) - (a.wp.dir[0] * fwd[0] + a.wp.dir[1] * fwd[1]));
+    for (const t of free) {
+      const own = matchingPorts(n.ports, t.wp)[0];
+      if (own !== undefined) { const p = dockPlace(n.ports[own], t.wp); if (p) return p; }
+    }
+    const box = sceneBox();
+    return { x: 0, y: Math.round(box.max.y - n.local!.min.y), z: 0, rot: 0 };
+  }
+
+  function sync(items: SceneItem[]) {
+    order = items.map((i) => i.uid);
+    const keep = new Set(order);
+    for (const [uid, n] of nodes) {
+      if (keep.has(uid)) continue;
+      removeNode(n);
+      nodes.delete(uid);
+      if (selected === uid) setSelected(null, true);
+    }
+    for (const it of items) {
+      let n = nodes.get(it.uid);
+      if (!n) { n = newNode(it.uid, it.label, it.asset); nodes.set(it.uid, n); }
+      n.label = it.label;
+      n.asset = it.asset;
+      n.tag.textContent = it.label;
+      if (drag?.node !== n) { n.place = it.place ? { ...it.place } : undefined; applyPlace(n); }
+      if (n.key !== it.key) { n.key = it.key; void build(n, it); }
+    }
+    autoPlace();
+    drawPlus();
+  }
+  function removeNode(n: Node) {
+    world.remove(n.group);
+    if (n.obj) disposeTree(n.obj);
+    n.tag.remove();
+  }
+
+  // ---------- Auswahl: Rahmen, ⊕, Werkzeuge, Maße ----------
+  const selBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(css('--accent', '#2563eb')));
+  (selBox.material as THREE.LineBasicMaterial).depthTest = false;
+  selBox.renderOrder = 20;
+  selBox.visible = false;
+  scene.add(selBox);
+
+  const plusLayer = document.createElement('div');
+  overlay.append(plusLayer);
+  let plusList: Target[] = [];
+
+  const tools = document.createElement('div');
+  tools.className = 'ps-tools';
+  tools.hidden = true;
+  const TOOLS: { a: ToolAction; icon: string; text: string }[] = [
+    { a: 'swap', icon: '⇄', text: 'Tauschen' },
+    { a: 'rotate', icon: '⟲', text: 'Drehen' },
+    { a: 'options', icon: '⚙', text: 'Optionen' },
+    { a: 'duplicate', icon: '⧉', text: 'Kopie' },
+    { a: 'delete', icon: '🗑', text: 'Löschen' },
+  ];
+  tools.innerHTML = TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
+  overlay.append(tools);
+
+  const dims = document.createElement('form');
+  dims.className = 'ps-dims';
+  dims.hidden = true;
+  dims.innerHTML = `
+    <label class="ps-chip x" title="Lage quer (X)">X <input name="x" inputmode="decimal" /></label>
+    <label class="ps-chip y" title="Lage in Förderrichtung (Y)">Y <input name="y" inputmode="decimal" /></label>
+    <label class="ps-chip z" title="Höhe (Z)">Z <input name="z" inputmode="decimal" /></label>
+    <span class="ps-chip size" data-size></span>`;
+  overlay.append(dims);
+  for (const el of [tools, dims, plusLayer]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  tools.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]');
+    if (b && selected) opts.onTool(selected, b.dataset.tool as ToolAction);
+  });
+  plusLayer.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
+    if (!b) return;
+    const t = plusList[Number(b.dataset.plus)];
+    if (t) opts.onPlus({ uid: t.uid, port: t.port }, t.title);
+  });
+  const commitDims = () => {
+    const n = selected ? nodes.get(selected) : undefined;
+    if (!n?.place) return;
+    const v = (k: 'x' | 'y' | 'z') => {
+      const s = (dims.elements.namedItem(k) as HTMLInputElement).value.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '');
+      const num = Number(s);
+      return s !== '' && Number.isFinite(num) ? num : n.place![k];
+    };
+    const place = { ...n.place, x: v('x'), y: v('y'), z: v('z') };
+    if (place.x === n.place.x && place.y === n.place.y && place.z === n.place.z) return;
+    n.place = place;
+    applyPlace(n);
+    opts.onMove(n.uid, { ...place });
+    updateSelection();
+  };
+  dims.addEventListener('change', commitDims);
+  dims.addEventListener('submit', (e) => { e.preventDefault(); (document.activeElement as HTMLElement)?.blur(); commitDims(); });
+
+  function setSelected(uid: string | null, silent = false) {
+    if (uid === selected) return;
+    selected = uid;
+    updateSelection();
+    if (!silent) opts.onSelect(uid);
+  }
+  function updateSelection() {
+    const n = selected ? nodes.get(selected) : undefined;
+    for (const x of nodes.values()) x.tag.classList.toggle('on', x.uid === selected);
+    const b = n && n.obj ? wbox(n) : null;
+    if (!n || !b) { selBox.visible = false; tools.hidden = true; dims.hidden = true; drawPlus(); return; }
+    selBox.box.copy(box3(b));
+    selBox.visible = true;
+    tools.hidden = !!drag?.active;
+    dims.hidden = !!drag?.active;
+    const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
+    for (const k of ['x', 'y', 'z'] as const) {
+      const inp = dims.elements.namedItem(k) as HTMLInputElement;
+      if (document.activeElement !== inp) inp.value = fmt(n.place![k]);
+    }
+    const s = n.local!.getSize(new THREE.Vector3());
+    dims.querySelector('[data-size]')!.textContent = `L ${fmt(s.y)} · B ${fmt(s.x)} · H ${fmt(s.z)} mm`;
+    drawPlus();
+  }
+
+  /** ⊕ an den freien Punkten des gewählten Elements */
+  function drawPlus() {
+    plusList = selected && !drag?.active ? targets().filter((t) => t.uid === selected) : [];
+    plusLayer.innerHTML = plusList.map((t, i) => {
+      const p = nodes.get(t.uid)!.ports[t.port];
+      const on = activePlus && activePlus.uid === t.uid && activePlus.port === t.port;
+      return `<button type="button" class="ps-plus${p.source !== 'auto' ? ' real' : ''}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
+    }).join('');
+  }
+
+  // ---------- Bildschirm-Umrechnung ----------
+  const toScreen = (v: THREE.Vector3) => {
+    const p = v.clone().project(camera);
+    return { x: (p.x + 1) / 2 * container.clientWidth, y: (1 - p.y) / 2 * container.clientHeight };
+  };
+  const rayAt = (cx: number, cy: number) => {
+    const r = dom.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    return rc;
+  };
+  const floorAt = (cx: number, cy: number, z = 0) => {
+    const hit = new THREE.Vector3();
+    return rayAt(cx, cy).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), hit) ? hit : null;
+  };
+  const screenOf = (cx: number, cy: number) => {
+    const r = container.getBoundingClientRect();
+    return { x: cx - r.left, y: cy - r.top };
+  };
+
+  // ---------- Ziehen mit Magnet ----------
+  const ghostLayer = document.createElement('div');
+  overlay.append(ghostLayer);
+  const snapTag = document.createElement('div');
+  snapTag.className = 'ps-snap';
+  snapTag.hidden = true;
+  overlay.append(snapTag);
+
+  let drag: {
+    node: Node; isNew: boolean; src?: NewSource; pointer: number;
+    sx: number; sy: number; active: boolean;
+    off: { x: number; y: number }; z: number; rot: number; start?: Placement;
+    cands: Target[];
+    snap: { t: Target; own: number[]; i: number } | null;
+    cx: number; cy: number;
+  } | null = null;
+  let downEmpty: { x: number; y: number } | null = null;
+
+  function pick(cx: number, cy: number): string | undefined {
+    const rc = rayAt(cx, cy);
+    const hits = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true);
+    return hits.find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh)?.object.userData.uid;
+  }
+
+  function beginDrag() {
+    if (!drag) return;
+    drag.active = true;
+    drag.cands = targets(drag.isNew ? undefined : drag.node.uid);
+    controls.enabled = false;
+    dom.style.cursor = 'grabbing';
+    container.classList.add('dragging');
+    updateSelection();
+    drawGhostPorts();
+  }
+
+  function dragTo(cx: number, cy: number) {
+    const d = drag!;
+    d.cx = cx; d.cy = cy;
+    const n = d.node;
+    if (!n.obj || !n.local) return;
+    const s = screenOf(cx, cy);
+    // 1) Magnet: nächster freier Punkt in der Nähe des Zeigers
+    const dist = (t: Target) => { const q = toScreen(t.show); return Math.hypot(q.x - s.x, q.y - s.y); };
+    if (d.snap && dist(d.snap.t) > RELEASE_PX) d.snap = null;
+    let best: Target | null = null, bd = MAGNET_PX;
+    for (const t of d.cands) {
+      if (d.snap && t === d.snap.t) continue;
+      const k = dist(t);
+      if (k < bd && matchingPorts(n.ports, t.wp).length) { bd = k; best = t; }
+    }
+    // weiterziehen: ein anderer Punkt ist näher als der jetzige → dorthin springen
+    if (best && (!d.snap || bd < dist(d.snap.t) - 8)) d.snap = { t: best, own: matchingPorts(n.ports, best.wp), i: 0 };
+    let place: Placement | null = null;
+    if (d.snap) place = dockPlace(n.ports[d.snap.own[d.snap.i]], d.snap.t.wp, d.rot);
+    // 2) frei im Raster
+    if (!place) {
+      d.snap = null;
+      const f = floorAt(cx, cy, d.z);
+      if (!f) return;
+      place = { x: snapTo(f.x - d.off.x, gridStep), y: snapTo(f.y - d.off.y, gridStep), z: d.z, rot: d.rot };
+    }
+    n.place = place;
+    applyPlace(n);
+    updateSelection();
+    drawGhostPorts();
+  }
+
+  function cycleOwn() {
+    if (!drag?.snap || drag.snap.own.length < 2) return;
+    drag.snap.i = (drag.snap.i + 1) % drag.snap.own.length;
+    dragTo(drag.cx, drag.cy);
+  }
+
+  /** Beim Ziehen: alle freien Punkte gestrichelt, der eingerastete grün mit Namen */
+  function drawGhostPorts() {
+    const d = drag;
+    if (!d?.active) { ghostLayer.innerHTML = ''; snapTag.hidden = true; return; }
+    ghostLayer.innerHTML = d.cands.map((t, i) => `<span class="ps-dot${d.snap?.t === t ? ' on' : ''}" data-dot="${i}"></span>`).join('');
+    if (d.snap) {
+      const own = d.node.ports[d.snap.own[d.snap.i]];
+      const more = d.snap.own.length > 1 ? `<small>mit ${esc(own.name)} · Tab/Mausrad wechselt</small>` : `<small>mit ${esc(own.name)}</small>`;
+      snapTag.innerHTML = `🧲 rastet ein: ${esc(d.snap.t.title)}${more}`;
+      snapTag.hidden = false;
+    } else snapTag.hidden = true;
+  }
+
+  function endDrag(cancel = false) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    controls.enabled = true;
+    dom.style.cursor = '';
+    container.classList.remove('dragging');
+    document.removeEventListener('pointermove', onDocMove);
+    document.removeEventListener('pointerup', onDocUp);
+    document.removeEventListener('pointercancel', onDocCancel);
+    drawGhostPorts();
+    if (d.isNew) {
+      const r = container.getBoundingClientRect();
+      const inside = d.cx >= r.left && d.cx <= r.right && d.cy >= r.top && d.cy <= r.bottom;
+      const place = d.node.place;
+      removeNode(d.node);
+      if (!cancel && d.active && inside && place && d.node.obj && d.src) opts.onDrop(d.src, { ...place });
+    } else if (d.active) {
+      const n = d.node;
+      if (cancel && d.start) { n.place = d.start; applyPlace(n); }
+      else if (n.place && d.start && JSON.stringify(n.place) !== JSON.stringify(d.start)) opts.onMove(n.uid, { ...n.place });
+    }
+    updateSelection();
+    updateGrid();
+  }
+
+  const onDocMove = (e: PointerEvent) => {
+    if (!drag) {
+      return;
+    }
+    if (e.pointerId !== drag.pointer) return;
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+      beginDrag();
+    }
+    e.preventDefault();
+    dragTo(e.clientX, e.clientY);
+  };
+  const onDocUp = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    endDrag();
+  };
+  const onDocCancel = (e: PointerEvent) => { if (drag && e.pointerId === drag.pointer) endDrag(true); };
+  const listenDoc = () => {
+    document.addEventListener('pointermove', onDocMove);
+    document.addEventListener('pointerup', onDocUp);
+    document.addEventListener('pointercancel', onDocCancel);
+  };
+
+  const onDown = (e: PointerEvent) => {
+    if (drag) {
+      // zweiter Finger während des Ziehens: eigenen Punkt wechseln
+      if (e.pointerId !== drag.pointer) { e.stopImmediatePropagation(); cycleOwn(); }
+      return;
+    }
+    if (e.button !== 0) return;
+    const uid = pick(e.clientX, e.clientY);
+    if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
+    const n = nodes.get(uid);
+    if (!n?.place) return;
+    e.stopImmediatePropagation(); // Kamera nicht drehen
+    setSelected(uid);
+    const f = floorAt(e.clientX, e.clientY, n.place.z) ?? new THREE.Vector3(n.place.x, n.place.y, 0);
+    drag = { node: n, isNew: false, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
+      off: { x: f.x - n.place.x, y: f.y - n.place.y }, z: n.place.z, rot: n.place.rot, start: { ...n.place },
+      cands: [], snap: null, cx: e.clientX, cy: e.clientY };
+    listenDoc();
+  };
+  const onCanvasUp = (e: PointerEvent) => {
+    if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) setSelected(null);
+    downEmpty = null;
+  };
+  const onHover = (e: PointerEvent) => {
+    if (!drag && e.pointerType === 'mouse') dom.style.cursor = pick(e.clientX, e.clientY) ? 'grab' : '';
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (!drag?.active) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    cycleOwn();
+  };
+  dom.addEventListener('pointerdown', onDown, { capture: true });
+  dom.addEventListener('pointerup', onCanvasUp);
+  dom.addEventListener('pointermove', onHover);
+  dom.addEventListener('wheel', onWheel, { capture: true, passive: false });
+
+  function dragNew(src: NewSource, e: PointerEvent) {
+    if (drag) endDrag(true);
+    const n = newNode('__new', src.label, src.asset);
+    n.tag.textContent = src.label;
+    n.tag.classList.add('new');
+    drag = { node: n, isNew: true, src, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
+      off: { x: 0, y: 0 }, z: 0, rot: 0, cands: [], snap: null, cx: e.clientX, cy: e.clientY };
+    listenDoc();
+    beginDrag();
+    void buildInto(n, src.build).then((ok) => {
+      if (!ok || drag?.node !== n) return;
+      // Nullpunkt mittig unter den Zeiger
+      const c = n.local!.getCenter(new THREE.Vector3());
+      drag.off = { x: c.x, y: c.y };
+      dragTo(drag.cx, drag.cy);
+    });
+  }
+
+  async function attachPlace(t: PortRef, src: NewSource): Promise<Placement | null> {
+    const target = targets().find((x) => x.uid === t.uid && x.port === t.port)
+      ?? (() => { const n = nodes.get(t.uid); return n?.place && n.ports[t.port] ? { wp: toWorld(n.ports[t.port], n.place) } as Target : null; })();
+    if (!target) return null;
+    const tmp = newNode('__tmp', '', src.asset);
+    tmp.tag.remove();
+    const ok = await buildInto(tmp, src.build);
+    world.remove(tmp.group);
+    if (tmp.obj) disposeTree(tmp.obj);
+    if (!ok) return null;
+    const own = matchingPorts(tmp.ports, target.wp)[0];
+    return own === undefined ? null : dockPlace(tmp.ports[own], target.wp);
+  }
+
+  function portTitle(t: PortRef): string {
+    const n = nodes.get(t.uid);
+    const p = n?.ports[t.port];
+    return n && p ? `${n.label} · ${p.name}` : '';
+  }
+
+  // ---------- Tastatur ----------
+  const onKey = (e: KeyboardEvent) => {
+    if (drag?.active) {
+      if (e.key === 'Tab') { e.preventDefault(); cycleOwn(); }
+      else if (e.key === 'Escape') endDrag(true);
+      else if (e.key === 'r' || e.key === 'R') { drag.rot = normRot(drag.rot + 90); dragTo(drag.cx, drag.cy); }
+      return;
+    }
+    const t = e.target as HTMLElement;
+    if (!selected || t.closest('input, select, textarea, [contenteditable], dialog')) return;
+    const n = nodes.get(selected);
+    if (!n?.place) return;
+    const move = (a: 'x' | 'y' | 'z', s: number) => {
+      e.preventDefault();
+      n.place = { ...n.place!, [a]: snapTo(n.place![a] + s * gridStep, gridStep) };
+      applyPlace(n); updateSelection(); opts.onMove(n.uid, { ...n.place });
+    };
+    if (e.key === 'ArrowUp') move(e.shiftKey ? 'z' : 'y', 1);
+    else if (e.key === 'ArrowDown') move(e.shiftKey ? 'z' : 'y', -1);
+    else if (e.key === 'ArrowRight') move('x', 1);
+    else if (e.key === 'ArrowLeft') move('x', -1);
+    else if (e.key === 'r' || e.key === 'R') opts.onTool(n.uid, 'rotate');
+    else if (e.key === 'Delete') opts.onTool(n.uid, 'delete');
+    else if (e.key === 'Escape') setSelected(null);
+  };
+  document.addEventListener('keydown', onKey);
+
+  // ---------- Bildschleife ----------
+  const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; };
+  let raf = 0;
+  const loop = () => {
+    if (anim) {
+      const t = Math.min(1, (performance.now() - anim.t0) / 350);
+      const k = t * t * (3 - 2 * t);
+      const dist = camera.position.distanceTo(controls.target);
+      const dir = anim.from.clone().lerp(anim.to, k);
+      if (dir.lengthSq() < 1e-6) dir.copy(anim.to);
+      camera.position.copy(controls.target).addScaledVector(dir.normalize(), dist);
+      if (t >= 1) anim = null;
+    }
+    controls.update();
+    cube.update(camera);
+    const w = container.clientWidth, h = container.clientHeight;
+    const all = [...nodes.values()];
+    if (drag?.isNew) all.push(drag.node);
+    for (const n of all) {
+      // weich zum Ziel gleiten (Einrasten sieht man so)
+      const to = n.group.userData.to as THREE.Vector3 | undefined;
+      if (to && n.group.position.distanceToSquared(to) > 0.25) {
+        n.group.position.lerp(to, 0.35);
+        n.group.updateMatrixWorld(true);
+      } else if (to) n.group.position.copy(to);
+      const b = wbox(n);
+      if (!n.obj || !b) { n.tag.hidden = true; continue; }
+      const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
+      n.tag.hidden = s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
+      place(n.tag, s.x, s.y);
+    }
+    // ⊕ und Werkzeuge am gewählten Element
+    plusLayer.querySelectorAll<HTMLElement>('[data-plus]').forEach((el) => {
+      const t = plusList[Number(el.dataset.plus)];
+      if (!t) return;
+      // etwas nach außen versetzt, damit sich die ⊕ eines kleinen Elements nicht überdecken
+      const q = toScreen(t.show);
+      const q2 = toScreen(t.show.clone().add(new THREE.Vector3(...t.wp.dir).multiplyScalar(100)));
+      let dx = q2.x - q.x, dy = q2.y - q.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.5) { dx = 0; dy = -1; } else { dx /= len; dy /= len; }
+      place(el, q.x + dx * 38, q.y + dy * 38);
+    });
+    const n = selected ? nodes.get(selected) : undefined;
+    const b = n ? wbox(n) : null;
+    if (b && (!tools.hidden || !dims.hidden)) {
+      const corners: { x: number; y: number }[] = [];
+      for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) corners.push(toScreen(new THREE.Vector3(x, y, z)));
+      const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
+      const cx = corners.reduce((s, c) => s + c.x, 0) / corners.length;
+      const tw = tools.offsetWidth, dw = dims.offsetWidth;
+      const clampX = (x: number, wd: number) => Math.min(Math.max(x, wd / 2 + 8), w - wd / 2 - 8);
+      place(tools, clampX(cx, tw) - tw / 2, Math.max(70, minY - tools.offsetHeight - 26));
+      place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22));
+    }
+    if (drag?.active) {
+      ghostLayer.querySelectorAll<HTMLElement>('[data-dot]').forEach((el) => {
+        const t = drag!.cands[Number(el.dataset.dot)];
+        if (t) { const q = toScreen(t.show); place(el, q.x, q.y); }
+      });
+      if (drag.snap && !snapTag.hidden) {
+        const q = toScreen(drag.snap.t.show);
+        place(snapTag, q.x, q.y);
+      }
+    }
+    renderer.render(scene, camera);
+    raf = requestAnimationFrame(loop);
+  };
+  loop();
+  updateGrid();
+
+  return {
+    sync,
+    select(uid) { setSelected(uid, true); },
+    setGrid(step) { gridStep = step; },
+    setView(v) { setView(v); },
+    fitAll,
+    setActivePlus(t) { activePlus = t; drawPlus(); },
+    dragNew,
+    attachPlace,
+    portTitle,
+    dispose() {
+      if (drag) endDrag(true);
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      controls.dispose();
+      cube.dispose();
+      document.removeEventListener('keydown', onKey);
+      for (const n of nodes.values()) if (n.obj) disposeTree(n.obj);
+      renderer.dispose();
+      dom.remove();
+      overlay.remove();
+    },
+  };
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+function disposeTree(o: THREE.Object3D) {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    if (m.userData.shared) return;
+    m.geometry?.dispose();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
+  });
+}

@@ -13,6 +13,7 @@ export async function buildAssetObject(asset: Asset): Promise<THREE.Object3D> {
   if (asset.model) {
     try { content = await modelClone(asset.model.glbPath); } catch { content = null; }
   }
+  const fromModel = !!content;
   if (!content) content = box(asset);
   // wie in der Asset-Ansicht: erst ausrichten, dann Nullpunkt
   const def = asset.origin ?? defaultOrigin(asset.model?.frames);
@@ -26,6 +27,8 @@ export async function buildAssetObject(asset: Asset): Promise<THREE.Object3D> {
   holder.updateMatrixWorld(true);
   const outer = new THREE.Group();
   outer.add(holder);
+  // für Anschlusspunkte aus Solid Edge: Umrechnung Modell → Asset-Koordinaten
+  outer.userData.toAsset = fromModel ? holder.matrix.clone() : null;
   return outer;
 }
 
