@@ -4,7 +4,7 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
 import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
-import { carry, chainParents, followers, shiftPlace, withParents } from '@/domain/chain';
+import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { isDockFrame, type Port } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
@@ -451,19 +451,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     } else if (action === 'delete') {
       if (selected === uid) selected = null;
       if (strip && strip.kind !== 'add') openStrip(null);
-      // Nachfolger hängen sich an den Vorgänger des gelöschten Elements und rücken auf (gleicher Abstand wie vorher)
+      // Nachfolger bleiben stehen (es entsteht eine Lücke) und hängen sich an den Vorgänger des gelöschten Elements;
+      // ihr Maß gilt dann bis zu dessen Anschlusspunkt (Basti 0.042)
       const parents = chainParents(project.items);
       const up = parents.get(uid) ?? null;
       const by = new Map<string, Partial<ProjectItem>>();
-      for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) {
-        by.set(c.uid, { ...by.get(c.uid), parent: up, parentPort: it.parentPort });
-        const d = up ? scene?.closeGapShift(uid, c.uid) : null;
-        if (!d) continue;
-        for (const u of [c.uid, ...followers(c.uid, parents)]) {
-          const f = project.items.find((x) => x.uid === u);
-          if (f?.place) by.set(u, { ...by.get(u), place: shiftPlace(f.place, d) });
-        }
-      }
+      for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
     } else if (action === 'options') openOptions(uid);

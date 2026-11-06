@@ -77,8 +77,6 @@ export interface PlantScene {
   setActivePlus(t: PortRef | null): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
   dragNew(src: NewSource, e: PointerEvent): void;
-  /** Verschiebung, mit der die Nachfolger von `child` an den Platz rücken, an dem `uid` hing (Lücke schließen) */
-  closeGapShift(uid: string, child: string): V3 | null;
   /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk) */
   attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
@@ -1022,15 +1020,6 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     preferredTarget,
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
-    closeGapShift(uid, child) {
-      // Nachfolger rückt dorthin, wo das gelöschte Element hing: gleiche Maße, jetzt zum neuen Vorgänger
-      const n = nodes.get(uid), c = nodes.get(child);
-      const p = n?.parent ? nodes.get(n.parent) : undefined;
-      if (!n?.place || !c?.place || !p?.place || !n.obj || !c.obj || !p.obj) return null;
-      const mn = measure(n), mc = measure(c);
-      if (!mn || !mc) return null;
-      return [mn.anchor[0] - mc.anchor[0], mn.anchor[1] - mc.anchor[1], mn.anchor[2] - mc.anchor[2]];
-    },
     portTitle,
     overview,
     dispose() {
