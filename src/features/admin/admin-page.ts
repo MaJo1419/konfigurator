@@ -6,13 +6,11 @@ import { renderAssetsTab } from './assets-tab';
 import { renderCategoriesTab } from './categories-tab';
 import { renderFieldsTab } from './fields-tab';
 import { renderNgoTab } from './ngo-tab';
-import { renderTemplatesTab } from './templates-tab';
 
-type TabId = 'assets' | 'groups' | 'templates' | 'ngo' | 'fields' | 'categories';
+type TabId = 'assets' | 'groups' | 'ngo' | 'fields' | 'categories';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'groups', label: 'Maschinengruppen' },
-  { id: 'templates', label: 'Vorlagen' },
   { id: 'ngo', label: 'NGO' },
   { id: 'fields', label: 'Infofelder' },
   { id: 'categories', label: 'Kategorien & Typen' },
@@ -46,7 +44,6 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     panel.replaceChildren(host);
     if (tab === 'assets') renderAssetsTab(host, c, false);
     if (tab === 'groups') renderAssetsTab(host, c, true);
-    if (tab === 'templates') renderTemplatesTab(host, c);
     if (tab === 'ngo') renderNgoTab(host, c);
     if (tab === 'fields') renderFieldsTab(host, c);
     if (tab === 'categories') renderCategoriesTab(host, c);

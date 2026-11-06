@@ -5,7 +5,6 @@ import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetId,
   type Asset, type AssetType, type Category, type FieldDef, type Ngo,
 } from '@/domain/catalog';
-import { registerVorlagen, type Vorlage } from '@/domain/templates';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -16,7 +15,6 @@ export interface Catalog {
   fields: FieldDef[];
   ngos: Ngo[];
   assets: Asset[];
-  templates: Vorlage[];
 }
 
 type Key = keyof Catalog;
@@ -26,19 +24,17 @@ const SOURCES: [Key, string, string][] = [
   ['fields', COLLECTIONS.fieldDefs, 'key'],
   ['ngos', COLLECTIONS.ngos, 'id'],
   ['assets', COLLECTIONS.assets, 'id'],
-  ['templates', COLLECTIONS.templates, 'id'],
 ];
 
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], ngos: [], assets: [], templates: [] };
+  const state: Catalog = { categories: [], types: [], fields: [], ngos: [], assets: [] };
   const loaded = new Set<Key>();
   const unsubs = SOURCES.map(([key, name]) =>
     onSnapshot(collection(db, name), (snap) => {
       (state[key] as unknown[]) = snap.docs.map((d) => d.data());
       loaded.add(key);
-      if (key === 'templates') registerVorlagen(state.templates);
       if (loaded.size === SOURCES.length) cb(sorted(state));
     }, (e) => onError?.(e)),
   );
@@ -52,7 +48,6 @@ function sorted(c: Catalog): Catalog {
     fields: [...c.fields].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)),
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
-    templates: [...c.templates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
   };
 }
 
@@ -67,8 +62,6 @@ export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs,
 export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
 export const deleteNgo = (id: string) => deleteDoc(ref(COLLECTIONS.ngos, id));
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
-export const saveTemplate = (v: Vorlage) => setDoc(ref(COLLECTIONS.templates, v.id), { ...v, updatedAt: Date.now() });
-export const deleteTemplate = (id: string) => deleteDoc(ref(COLLECTIONS.templates, id));
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
 /**

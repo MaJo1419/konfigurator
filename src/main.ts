@@ -8,7 +8,6 @@ import { renderLoginPage } from '@/features/anmeldung/login-page';
 import { renderHomePage } from '@/features/start/home-page';
 import { renderAdminPage } from '@/features/admin/admin-page';
 import { renderAssetPage } from '@/features/admin/asset-page';
-import { renderTemplatePage } from '@/features/admin/template-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
 import { renderProjectPage } from '@/features/konfigurator/project-page';
 
@@ -24,7 +23,6 @@ const routes = [
   { path: '/anlage', render: renderProjectPage },
   { path: '/admin', render: renderAdminPage },
   { path: '/admin/asset', render: renderAssetPage },
-  { path: '/admin/vorlage', render: renderTemplatePage },
 ];
 
 if (!isConfigured && !useEmulators) {
