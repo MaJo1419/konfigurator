@@ -1,200 +1,283 @@
 import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
-import { allowedChoices, defaultNgoValue, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Placement, type Project, type ProjectItem } from '@/domain/catalog';
+import { allowedChoices, defaultNgoValue, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
+import { isDockFrame } from '@/domain/ports';
 import { esc, onAction, toast } from '@/ui/dom';
-import { renderLayout } from '@/ui/layout';
+import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
-import type { RingAction, Stage, StageItem } from '@/render3d/stage';
+import type { NewSource, PlantScene, PortRef, SceneItem, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
+const POS_KEY = 'konfigurator.positionen-offen';
+
+/** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
+const CAT_COLORS: Record<string, string> = { MA: '#ef4444', FT: '#eab308' };
+
+/** Was die Kartenleiste gerade zeigt */
+type Strip =
+  | { kind: 'add'; cat: string | null }
+  | { kind: 'plus'; target: PortRef; title: string }
+  | { kind: 'swap'; uid: string; label: string };
 
 /**
- * Eine Anlage bearbeiten (0.027 „Bühne“):
- * links Katalog, Mitte 3D-Bühne zum Platzieren, rechts Eigenschaften des gewählten Elements und alle Positionen.
+ * Eine Anlage bearbeiten (0.030 „Neue Platzierung“): Vollbild-3D, Kopfleiste oben, Dock unten.
+ * ⊕ an freien Anschlusspunkten öffnet die Kartenleiste mit passenden Maschinen;
+ * Karten antippen (setzt an) oder in die Anlage ziehen (rastet am nächsten Punkt ein).
  */
 export function renderProjectPage(root: HTMLElement): () => void {
   const id = routeParam('id');
-  const main = renderLayout(root, { title: 'Anlage', back: true });
   if (!id) { navigate('/konfigurator'); return () => {}; }
 
   let catalog: Catalog | null = null;
   let project: Project | null = null;
-  let query = '';
   let selected: string | null = null;
-  let stage: Stage | null = null;
+  let scene: PlantScene | null = null;
+  let strip: Strip | null = null;
+  let query = '';
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
+  let posOpen = true;
+  try { posOpen = localStorage.getItem(POS_KEY) !== '0'; } catch { /* egal */ }
 
-  main.classList.add('full');
-  main.innerHTML = `
-    <div class="toolbar stage-toolbar">
-      <a class="btn ghost" href="#/konfigurator">← Alle Anlagen</a>
-      <h1 class="grow" data-name>…</h1>
-      <div class="seg" role="group" aria-label="Raster beim Ziehen">
-        <span class="seg-label">Raster</span>
-        ${GRID_STEPS.map((s) => `<button type="button" class="seg-btn" data-grid="${s}" aria-pressed="${s === grid}">${s.toLocaleString('de-DE')}</button>`).join('')}
-        <span class="seg-label">mm</span>
+  root.innerHTML = `
+    <div class="plant">
+      <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
+      <header class="plant-top">
+        <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
+        <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
+        <span class="spacer"></span>
+        <div class="pill-group">
+          <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button>
+          <button type="button" class="pill-btn round" data-action="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>↷</button>
+        </div>
+        <div class="pill seg2" role="group" aria-label="Ansicht">
+          <button type="button" data-view="3d" aria-pressed="true">3D</button>
+          <button type="button" data-view="plan" aria-pressed="false">Grundriss</button>
+        </div>
+        <label class="pill raster" title="Raster beim freien Ziehen"><span class="muted hide-sm">Raster</span>
+          <select data-grid aria-label="Raster beim Ziehen">${GRID_STEPS.map((s) => `<option value="${s}" ${s === grid ? 'selected' : ''}>${s.toLocaleString('de-DE')} mm</option>`).join('')}</select>
+        </label>
+        <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
+        <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
+        <span class="pill-btn round theme">${themeButtonHtml()}</span>
+      </header>
+
+      <div class="plant-empty" data-empty hidden>
+        <p><strong>Die Anlage ist noch leer.</strong><br />Tippe unten auf <b>＋ Hinzufügen</b> und wähle die erste Maschine – oder ziehe sie direkt hierher.</p>
       </div>
-      <span class="total-pill">Summe <strong data-sum>–</strong></span>
-    </div>
-    <div class="stage-layout">
-      <section class="card pane">
-        <h2>Katalog</h2>
-        <input type="search" placeholder="Suchen nach ID oder Name" aria-label="Katalog durchsuchen" data-search />
-        <div data-catalog class="pane-scroll"><p class="muted">Wird geladen …</p></div>
-      </section>
-      <section class="stage-wrap">
-        <div class="stage-host" data-stage><span class="muted small">3D-Bühne wird geladen …</span></div>
-        <p class="stage-help muted small">Element anklicken und ziehen: bewegt sich entlang der Achse, in die du ziehst. Farbige Pfeile: genau X, Y oder Z.
-          Pfeiltasten verschieben um ein Raster (mit Umschalt: Höhe), R dreht, Entf löscht.</p>
-      </section>
-      <section class="card pane side-pane">
-        <div data-props></div>
-        <h2>Positionen</h2>
-        <div data-items class="pane-scroll"></div>
-      </section>
-    </div>`;
 
-  const catEl = main.querySelector<HTMLElement>('[data-catalog]')!;
-  const itemsEl = main.querySelector<HTMLElement>('[data-items]')!;
-  const propsEl = main.querySelector<HTMLElement>('[data-props]')!;
-  main.querySelector<HTMLInputElement>('[data-search]')!.addEventListener('input', (e) => {
-    query = (e.target as HTMLInputElement).value.trim().toLowerCase();
-    drawCatalog();
-  });
-  main.querySelectorAll<HTMLButtonElement>('[data-grid]').forEach((b) => b.addEventListener('click', () => {
-    grid = Number(b.dataset.grid);
+      <section class="plant-strip" data-strip hidden aria-label="Maschinen">
+        <div class="strip-head">
+          <strong data-strip-title></strong>
+          <span class="muted small hide-sm" data-strip-hint></span>
+          <span class="spacer"></span>
+          <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
+          <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
+        </div>
+        <div class="strip-cards" data-cards></div>
+      </section>
+
+      <nav class="plant-dock" data-dock aria-label="Hinzufügen"></nav>
+
+      <section class="plant-pos${posOpen ? ' open' : ''}" data-pos>
+        <button type="button" class="pos-head" data-action="toggle-pos"><strong>Positionen (<span data-count>0</span>)</strong><span aria-hidden="true" class="caret">▴</span></button>
+        <div class="pos-list" data-items></div>
+      </section>
+      <span class="plant-ver">Version ${__APP_VERSION__}</span>
+    </div>`;
+  bindThemeButton(root);
+  const plant = root.querySelector<HTMLElement>('.plant')!;
+  const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+  const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]'), dockEl = $('[data-dock]');
+  const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
+
+  $<HTMLSelectElement>('[data-grid]').addEventListener('change', (e) => {
+    grid = Number((e.target as HTMLSelectElement).value);
     try { localStorage.setItem(GRID_KEY, String(grid)); } catch { /* egal */ }
-    main.querySelectorAll<HTMLButtonElement>('[data-grid]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    stage?.setGrid(grid);
+    scene?.setGrid(grid);
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    scene?.setView(b.dataset.view as '3d' | 'plan');
   }));
+  $<HTMLInputElement>('[data-search]').addEventListener('input', (e) => {
+    query = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    drawCards();
+  });
 
   const maps = () => ({
     byId: new Map((catalog?.assets ?? []).map((a) => [a.id, a])),
     ngos: new Map((catalog?.ngos ?? []).map((n) => [n.id, n] as [string, Ngo])),
   });
 
-  function drawCatalog() {
+  // ---------- Dock unten ----------
+  function drawDock() {
     if (!catalog) return;
-    const { byId, ngos } = maps();
-    const html = catalog.categories.map((cat) => {
-      const assets = catalog!.assets.filter((a) => a.category === cat.code
-        && (!query || a.id.toLowerCase().includes(query) || a.name.toLowerCase().includes(query)));
-      if (!assets.length) return '';
-      return `<h3 class="cat-head">${esc(cat.name)}</h3>${assets.map((a) => `
-        <button type="button" class="list-row" data-action="add" data-id="${esc(a.id)}" aria-label="${esc(a.name)} hinzufügen">
-          <span class="grow"><strong class="one-line">${esc(a.name)}</strong><span class="muted small one-line">${esc(a.id)} · ${formatEuro(itemPrice(a, {}, byId, ngos))}</span></span>
-          <span class="add-icon" aria-hidden="true">+</span>
-        </button>`).join('')}`;
-    }).join('');
-    catEl.innerHTML = html || `<p class="muted">${catalog.assets.length ? 'Nichts gefunden.' : 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'}</p>`;
+    const cats = catalog.categories.filter((c) => catalog!.assets.some((a) => a.category === c.code));
+    const on = (cat: string | null) => strip?.kind === 'add' && strip.cat === cat;
+    dockEl.innerHTML = `
+      <button type="button" class="dock-btn main${on(null) ? ' on' : ''}" data-action="dock" data-cat=""><span class="dock-icon">＋</span><em>Hinzufügen</em></button>
+      ${cats.map((c) => `<button type="button" class="dock-btn${on(c.code) ? ' on' : ''}" data-action="dock" data-cat="${esc(c.code)}">
+        <span class="dock-icon" style="--c:${CAT_COLORS[c.code] ?? '#94a3b8'}">${esc(c.code)}</span><em>${esc(c.name)}</em></button>`).join('')}`;
   }
 
+  // ---------- Kartenleiste ----------
+  function openStrip(s: Strip | null) {
+    strip = s;
+    query = '';
+    $<HTMLInputElement>('[data-search]').value = '';
+    scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
+    drawDock();
+    drawCards();
+  }
+
+  /** Kann das Asset überhaupt irgendwo andocken? (automatische, eigene oder Solid-Edge-Punkte) */
+  const hasPorts = (a: Asset) => !a.noAutoPorts || !!a.ports?.length || !!a.model?.frames?.some((f) => isDockFrame(f.name));
+
+  const previews = new Map<string, Promise<string>>();
+  function previewOf(a: Asset): Promise<string> | null {
+    const p = a.model?.previewPath;
+    if (!p) return null;
+    if (!previews.has(p)) previews.set(p, fileUrl(p).catch(() => ''));
+    return previews.get(p)!;
+  }
+
+  function drawCards() {
+    stripEl.hidden = !strip;
+    if (!strip || !catalog) return;
+    const { byId, ngos } = maps();
+    let list = catalog.assets.slice();
+    if (strip.kind === 'add' && strip.cat) list = list.filter((a) => a.category === (strip as { cat: string }).cat);
+    if (strip.kind === 'plus') list = list.filter(hasPorts);
+    if (query) list = list.filter((a) => a.id.toLowerCase().includes(query) || a.name.toLowerCase().includes(query));
+    const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
+    list.sort((a, b) => (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || a.name.localeCompare(b.name, 'de'));
+    const title = strip.kind === 'plus' ? `Passt an ${strip.title}`
+      : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
+      : strip.cat ? catalog.categories.find((c) => c.code === (strip as { cat: string }).cat)?.name ?? strip.cat : 'Hinzufügen';
+    const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
+      : strip.kind === 'swap' ? 'Antippen tauscht, die Lage bleibt'
+      : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
+    $('[data-strip-title]').textContent = title;
+    $('[data-strip-hint]').textContent = hint;
+    cardsEl.innerHTML = list.map((a) => `
+      <button type="button" class="pcard" data-card="${esc(a.id)}" title="${esc(a.name)} (${esc(a.id)})">
+        <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <strong class="one-line">${esc(a.name)}</strong>
+        <span class="muted small one-line">${esc(a.id)}${isGroup(a) ? ' · Gruppe' : ''}</span>
+        <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
+      </button>`).join('') || `<p class="muted strip-empty">${catalog.assets.length ? 'Nichts gefunden.' : 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'}</p>`;
+    cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
+      const a = byId.get(el.dataset.card!);
+      const p = a && previewOf(a);
+      if (p) void p.then((url) => { if (url) el.querySelector('.pcard-thumb')!.innerHTML = `<img src="${esc(url)}" alt="" draggable="false" />`; });
+    });
+  }
+
+  const sourceOf = (a: Asset): NewSource => ({
+    id: a.id,
+    key: `${a.id}|${a.updatedAt}`,
+    label: a.kurz?.trim() || a.type || a.id,
+    asset: a,
+    build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
+  });
+
+  // Karten: antippen = ansetzen, ziehen = in die Anlage ziehen
+  let press: { id: string; x: number; y: number; pointer: number; type: string; dragged: boolean } | null = null;
+  cardsEl.addEventListener('pointerdown', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-card]');
+    if (!el || e.button !== 0) return;
+    press = { id: el.dataset.card!, x: e.clientX, y: e.clientY, pointer: e.pointerId, type: e.pointerType, dragged: false };
+  });
+  cardsEl.addEventListener('pointermove', (e) => {
+    if (!press || press.dragged || e.pointerId !== press.pointer || strip?.kind === 'swap') return;
+    const dx = e.clientX - press.x, dy = e.clientY - press.y;
+    if (Math.hypot(dx, dy) < 10) return;
+    // mit dem Finger: waagerecht blättert die Leiste, nach oben ziehen holt die Maschine heraus
+    if (press.type !== 'mouse' && Math.abs(dx) > Math.abs(dy)) { press = null; return; }
+    const a = maps().byId.get(press.id);
+    if (!a || !scene) return;
+    press.dragged = true;
+    plant.classList.add('dragging');
+    try { (e.target as HTMLElement).releasePointerCapture?.(e.pointerId); } catch { /* egal */ }
+    scene.dragNew(sourceOf(a), e);
+    const done = () => { plant.classList.remove('dragging'); document.removeEventListener('pointerup', done); document.removeEventListener('pointercancel', done); };
+    document.addEventListener('pointerup', done);
+    document.addEventListener('pointercancel', done);
+  });
+  cardsEl.addEventListener('click', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-card]');
+    const wasDrag = press?.dragged;
+    press = null;
+    if (!el || wasDrag) return;
+    const a = maps().byId.get(el.dataset.card!);
+    if (a) void pickCard(a);
+  });
+
+  async function pickCard(a: Asset) {
+    if (!project || !strip) return;
+    if (strip.kind === 'swap') {
+      const uid = strip.uid;
+      openStrip(null);
+      updateItem(uid, { assetId: a.id, selections: {} });
+      toast(`Getauscht gegen ${a.name}`);
+      return;
+    }
+    let place: ProjectItem['place'];
+    const wasPlus = strip.kind === 'plus';
+    if (strip.kind === 'plus' && scene) place = (await scene.attachPlace(strip.target, sourceOf(a))) ?? undefined;
+    addItem(a, place);
+    if (wasPlus) openStrip(null);
+  }
+
+  function addItem(a: Asset, place?: ProjectItem['place']) {
+    if (!project) return;
+    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}) };
+    selected = item.uid;
+    persist({ ...project, items: [...project.items, item] });
+    scene?.select(item.uid);
+  }
+
+  // ---------- Positionen ----------
   function drawProject() {
     if (!project || !catalog) return;
     const { byId, ngos } = maps();
     const labels = itemLabels(project.items, byId);
-    main.querySelector('[data-name]')!.textContent = project.name;
+    $('[data-name]').textContent = project.name;
     let sum = 0;
     itemsEl.innerHTML = project.items.map((it) => {
       const a = byId.get(it.assetId);
-      if (!a) return `<div class="list-row"><span class="grow err">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
+      if (!a) return `<div class="pos-row"><span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
       const price = itemPrice(a, it.selections, byId, ngos);
       sum += price;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
-      const comps = isGroup(a) ? (a.components ?? []).map((c) => `${c.qty}× ${c.assetId}`).join(', ') : '';
-      const info = [comps && `enthält ${comps}`, opts].filter(Boolean).join(' · ');
       return `
         <div class="pos-row${it.uid === selected ? ' on' : ''}">
-          <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}">
+          <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
             <span class="kurz">${esc(labels.get(it.uid))}</span>
-            <span class="grow"><strong class="one-line" title="${esc(a.id)}">${esc(a.name)}</strong>
-              ${info ? `<span class="pos-info muted small" title="${esc(info)}">${esc(info)}</span>` : ''}</span>
+            <span class="grow one-line">${esc(a.name)}</span>
             <strong class="price">${formatEuro(price)}</strong>
           </button>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
         </div>`;
-    }).join('') || '<p class="muted">Noch keine Positionen. Tippe links auf ein Asset, um es hinzuzufügen.</p>';
-    main.querySelector('[data-sum]')!.textContent = formatEuro(sum);
-    drawProps();
-    syncStage();
+    }).join('') || '<p class="muted small">Noch keine Positionen.</p>';
+    $('[data-count]').textContent = String(project.items.length);
+    $('[data-sum]').textContent = formatEuro(sum);
+    emptyEl.hidden = project.items.length > 0 || !!strip;
+    syncScene();
   }
 
-  /** Eigenschaften des gewählten Elements: Lage, Drehung, Optionen */
-  let propsFor = '';
-  function drawProps() {
-    const it = project?.items.find((x) => x.uid === selected);
-    const { byId, ngos } = maps();
-    const a = it && byId.get(it.assetId);
-    if (!it || !a || !project) {
-      propsFor = '';
-      propsEl.innerHTML = '<p class="muted small props-empty">Element in der 3D-Ansicht oder in der Liste anklicken, um Lage und Maße zu ändern.</p>';
-      return;
-    }
-    const label = itemLabels(project.items, byId).get(it.uid) ?? '';
-    const p = it.place;
-    const key = `${it.uid}|${JSON.stringify(p)}|${JSON.stringify(it.selections)}|${label}|${a.updatedAt}`;
-    // Formular nicht neu zeichnen, solange darin getippt wird und sich nichts geändert hat
-    if (key === propsFor) return;
-    if (propsEl.contains(document.activeElement) && propsFor.startsWith(`${it.uid}|`) && document.activeElement?.matches('input:not([type=checkbox]), select')) {
-      propsFor = key;
-      return;
-    }
-    propsFor = key;
-    const num = (k: keyof Placement, txt: string) => `<label class="xyz ${k}">${txt}
-      <input name="p-${k}" type="number" inputmode="decimal" step="any" value="${p ? Math.round(p[k] * 10) / 10 : ''}" ${p ? '' : 'disabled'} /></label>`;
-    const price = itemPrice(a, it.selections, byId, ngos);
-    propsEl.innerHTML = `
-      <form class="props" novalidate>
-        <div class="props-head"><span class="kurz big">${esc(label)}</span>
-          <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(a.id)}</span></span>
-          <strong>${formatEuro(price)}</strong></div>
-        <fieldset><legend>Lage in mm (Nullpunkt des Elements)</legend>
-          <div class="xyz-row">${num('x', 'X')}${num('y', 'Y')}${num('z', 'Z')}</div>
-          <label>Drehung um Z
-            <select name="p-rot" ${p ? '' : 'disabled'}>${[0, 90, 180, 270].map((r) => `<option value="${r}" ${normRot(p?.rot ?? 0) === r ? 'selected' : ''}>${r}°</option>`).join('')}</select>
-          </label>
-        </fieldset>
-        <div class="props-actions">
-          ${a.ngoIds.length ? '<button type="button" class="btn" data-action="options">⚙ Optionen</button>' : ''}
-          <button type="button" class="btn" data-action="rotate">⟲ 90°</button>
-          <button type="button" class="btn" data-action="duplicate">⧉ Duplizieren</button>
-          <button type="button" class="btn danger" data-action="delete">Löschen</button>
-        </div>
-      </form>`;
-    const form = propsEl.querySelector<HTMLFormElement>('form')!;
-    const commitPlace = () => {
-      const cur = project?.items.find((x) => x.uid === it.uid);
-      if (!cur?.place) return;
-      const val = (k: string, old: number) => {
-        const n = Number(String((form.elements.namedItem(k) as HTMLInputElement).value).replace(',', '.'));
-        return Number.isFinite(n) ? n : old;
-      };
-      const place: Placement = {
-        x: val('p-x', cur.place.x), y: val('p-y', cur.place.y), z: val('p-z', cur.place.z),
-        rot: normRot(Number((form.elements.namedItem('p-rot') as HTMLSelectElement).value)),
-      };
-      updateItem(it.uid, { place });
-    };
-    form.addEventListener('change', (e) => {
-      const n = (e.target as HTMLElement).getAttribute('name') ?? '';
-      if (n.startsWith('p-')) commitPlace();
-    });
-    form.addEventListener('submit', (e) => { e.preventDefault(); commitPlace(); });
-    form.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur(); } });
-  }
-
-  // ---------- 3D-Bühne ----------
-  function syncStage() {
-    if (!stage || !project || !catalog) return;
+  function syncScene() {
+    if (!scene || !project || !catalog) return;
     const { byId } = maps();
     const labels = itemLabels(project.items, byId);
-    const items: StageItem[] = [];
+    const items: SceneItem[] = [];
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
@@ -202,58 +285,75 @@ export function renderProjectPage(root: HTMLElement): () => void {
         uid: it.uid,
         label: labels.get(it.uid) ?? '',
         key: `${a.id}|${a.updatedAt}`,
+        asset: a,
         place: it.place,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
     }
-    stage.sync(items);
+    scene.sync(items);
   }
 
-  function select(uid: string | null) {
-    if (selected === uid) return;
-    selected = uid;
-    stage?.select(uid);
-    drawProject();
-  }
-
-  const stageHost = main.querySelector<HTMLElement>('[data-stage]')!;
+  // ---------- 3D ----------
   let disposed = false;
-  void import('@/render3d/stage').then(({ createStage }) => {
+  void import('@/render3d/plant-scene').then(({ createPlantScene }) => {
     if (disposed) return;
-    stageHost.innerHTML = '';
-    stage = createStage(stageHost, {
-      onSelect: (uid) => { selected = uid; drawProject(); },
+    host.innerHTML = '';
+    scene = createPlantScene(host, {
+      onSelect: (uid) => { selected = uid; if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
       onMove: (uid, place) => updateItem(uid, { place }),
-      onAutoPlace: (uid, place) => updateItem(uid, { place }, true),
-      onAction: (uid, action) => ringAction(uid, action),
+      onAutoPlace: (uid, place) => updateItem(uid, { place }, { quiet: true, history: false }),
+      onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
+      onTool: (uid, action) => tool(uid, action),
+      onDrop: (src, place) => { const a = maps().byId.get(src.id); if (a) addItem(a, place); },
     });
-    stage.setGrid(grid);
-    if (selected) stage.select(selected);
-    syncStage();
+    scene.setGrid(grid);
+    if (selected) scene.select(selected);
+    syncScene();
   });
 
-  // ---------- Ändern und Speichern ----------
+  // ---------- Ändern, Rückgängig, Speichern ----------
+  const undoStack: ProjectItem[][] = [];
+  const redoStack: ProjectItem[][] = [];
+  const drawUndo = () => {
+    $<HTMLButtonElement>('[data-action=undo]').disabled = !undoStack.length;
+    $<HTMLButtonElement>('[data-action=redo]').disabled = !redoStack.length;
+  };
   let saveTimer = 0;
   let pending: Project | null = null;
-  const persist = (p: Project, quiet = false) => {
+  const persist = (p: Project, o: { quiet?: boolean; history?: boolean } = {}) => {
+    if (project && o.history !== false) {
+      undoStack.push(project.items);
+      if (undoStack.length > 100) undoStack.shift();
+      redoStack.length = 0;
+    }
+    drawUndo();
     project = p;
+    if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     pending = p;
-    // Mehrere Änderungen kurz hintereinander (z. B. automatisches Setzen) zusammen speichern
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(async () => {
       const q = pending;
       pending = null;
       if (!q) return;
-      try { await saveProject(q); } catch (e) { if (!quiet) toast(`Speichern fehlgeschlagen: ${(e as Error).message}`, 'err'); }
-    }, quiet ? 400 : 60);
+      try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${(e as Error).message}`, 'err'); }
+    }, o.quiet ? 400 : 60);
   };
-  function updateItem(uid: string, patch: Partial<ProjectItem>, quiet = false) {
+  function updateItem(uid: string, patch: Partial<ProjectItem>, o?: { quiet?: boolean; history?: boolean }) {
     if (!project) return;
-    persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, ...patch } : x)) }, quiet);
+    persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, ...patch } : x)) }, o);
+  }
+  function undo(redo = false) {
+    if (!project) return;
+    const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
+    const items = from.pop();
+    if (!items) return;
+    to.push(project.items);
+    persist({ ...project, items }, { history: false });
+    scene?.select(selected);
   }
 
-  function ringAction(uid: string, action: RingAction) {
+  function tool(uid: string, action: ToolAction) {
     if (!project) return;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
@@ -264,31 +364,47 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
-      stage?.select(copy.uid);
+      scene?.select(copy.uid);
     } else if (action === 'delete') {
       if (selected === uid) selected = null;
+      if (strip && strip.kind !== 'add') openStrip(null);
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid) });
+      scene?.select(selected);
     } else if (action === 'options') openOptions(uid);
+    else if (action === 'swap') {
+      const labels = itemLabels(project.items, maps().byId);
+      openStrip({ kind: 'swap', uid, label: labels.get(uid) ?? '' });
+    }
   }
 
-  onAction(main, {
-    add: (el) => {
-      if (!project) return;
-      const asset = maps().byId.get(el.dataset.id!);
-      if (!asset) return;
-      const item: ProjectItem = { uid: newId('pos'), assetId: asset.id, selections: {} };
-      selected = item.uid;
-      persist({ ...project, items: [...project.items, item] });
-      stage?.select(item.uid);
-      toast(`${asset.id} hinzugefügt`);
+  onAction(root, {
+    dock: (el) => {
+      const cat = el.dataset.cat || null;
+      openStrip(strip?.kind === 'add' && strip.cat === cat ? null : { kind: 'add', cat });
+      drawProject();
     },
-    remove: (el) => ringAction(el.dataset.uid!, 'delete'),
-    select: (el) => select(el.dataset.uid!),
-    options: () => selected && openOptions(selected),
-    rotate: () => selected && ringAction(selected, 'rotate'),
-    duplicate: () => selected && ringAction(selected, 'duplicate'),
-    delete: () => selected && ringAction(selected, 'delete'),
+    'close-strip': () => { openStrip(null); drawProject(); },
+    remove: (el) => tool(el.dataset.uid!, 'delete'),
+    select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
+    'toggle-pos': () => {
+      posOpen = !posOpen;
+      $('[data-pos]').classList.toggle('open', posOpen);
+      try { localStorage.setItem(POS_KEY, posOpen ? '1' : '0'); } catch { /* egal */ }
+    },
+    undo: () => undo(),
+    redo: () => undo(true),
+    fit: () => scene?.fitAll(),
+    window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
   });
+
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest('input, select, textarea, dialog')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(e.shiftKey); }
+    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); undo(true); }
+    else if (e.key === 'Escape' && strip) { openStrip(null); drawProject(); }
+  };
+  document.addEventListener('keydown', onKey);
 
   function openOptions(uid: string) {
     if (!project) return;
@@ -296,15 +412,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const { byId, ngos } = maps();
     const asset: Asset | undefined = it && byId.get(it.assetId);
     if (!it || !asset) return;
+    if (!asset.ngoIds.length) { toast('Für diese Maschine gibt es keine Optionen.'); return; }
     openNgoPopup({
       asset, selections: it.selections, byId, ngos,
       onSave: async (selections) => updateItem(uid, { selections }),
     });
   }
 
-  const stopCatalog = watchCatalog((c) => { catalog = c; drawCatalog(); drawProject(); });
+  const stopCatalog = watchCatalog((c) => { catalog = c; drawDock(); drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
-    if (!p) { main.querySelector('[data-name]')!.textContent = 'Anlage nicht gefunden'; return; }
+    if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
     if (pending) return; // eigene Änderung ist noch nicht gespeichert
     project = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
@@ -314,8 +431,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     disposed = true;
     if (pending) void saveProject(pending);
     clearTimeout(saveTimer);
+    document.removeEventListener('keydown', onKey);
     stopCatalog(); stopProject();
-    stage?.dispose();
+    scene?.dispose();
   };
 }
 
