@@ -97,3 +97,13 @@ export async function seedDefaultsIfEmpty(): Promise<boolean> {
 export function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
+
+/**
+ * Reste des entfernten Baukastens (0.018–0.027): parametrische Assets und Vorlagen.
+ * Nur noch zum einmaligen Aufräumen im Admin.
+ */
+export async function legacyBaukasten(assets: Asset[]): Promise<{ assets: Asset[]; templateIds: string[] }> {
+  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.legacyTemplates));
+  return { assets: assets.filter((a) => 'parametric' in a), templateIds: snap.docs.map((d) => d.id) };
+}
+export const deleteLegacyTemplate = (id: string) => deleteDoc(ref(COLLECTIONS.legacyTemplates, id));

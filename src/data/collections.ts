@@ -11,6 +11,8 @@ export const COLLECTIONS = {
   ngos: 'ngos',
   assets: 'assets',
   counters: 'counters',
+  /** Vorlagen des entfernten Baukastens (0.021–0.027), nur noch zum Aufräumen */
+  legacyTemplates: 'templates',
   /** 3D-Modelle als komprimierte Datei-Stücke (Unter-Collection chunks) */
   modelFiles: 'modelFiles',
   /** Anlagen aus dem Konfigurator */

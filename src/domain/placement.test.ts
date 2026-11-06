@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { itemLabels, kurzPrefix, normalizeKurz, normRot, snapTo } from './placement';
+import type { Asset, ProjectItem } from './catalog';
+
+const asset = (id: string, type: string, kurz?: string) => ({ id, type, kurz } as Asset);
+const item = (uid: string, assetId: string): ProjectItem => ({ uid, assetId, selections: {} });
+
+describe('Kurzzeichen', () => {
+  const byId = new Map([
+    ['FT-RG-0001', asset('FT-RG-0001', 'RG', 'RT')],
+    ['FT-RG-0002', asset('FT-RG-0002', 'RG', 'rt')],
+    ['MA-ZD-0001', asset('MA-ZD-0001', 'ZD')],
+  ]);
+  it('zählt je Vorsilbe in Reihenfolge', () => {
+    const l = itemLabels([item('a', 'FT-RG-0001'), item('b', 'MA-ZD-0001'), item('c', 'FT-RG-0002')], byId);
+    expect([...l.values()]).toEqual(['RT1', 'ZD1', 'RT2']);
+  });
+  it('nummeriert nach dem Löschen neu', () => {
+    const l = itemLabels([item('a', 'FT-RG-0001'), item('c', 'FT-RG-0001')], byId);
+    expect(l.get('c')).toBe('RT2');
+    const l2 = itemLabels([item('c', 'FT-RG-0001')], byId);
+    expect(l2.get('c')).toBe('RT1');
+  });
+  it('nimmt das Typ-Kürzel, wenn kein Kurzzeichen gesetzt ist', () => {
+    expect(kurzPrefix(asset('X', 'QF'))).toBe('QF');
+    expect(kurzPrefix(undefined)).toBe('E');
+  });
+  it('bereinigt die Eingabe', () => {
+    expect(normalizeKurz(' rt-1 ')).toBe('RT');
+  });
+});
+
+describe('Raster', () => {
+  it('rundet auf das Raster', () => {
+    expect(snapTo(1260, 100)).toBe(1300);
+    expect(snapTo(-74, 50)).toBe(-50);
+    expect(snapTo(12.4, 0)).toBe(12);
+  });
+  it('Drehung bleibt zwischen 0 und 359', () => {
+    expect(normRot(450)).toBe(90);
+    expect(normRot(-90)).toBe(270);
+  });
+});
