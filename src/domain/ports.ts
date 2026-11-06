@@ -1,0 +1,77 @@
+/**
+ * Anschlusspunkte eines Assets: hier docken andere Elemente an.
+ * Drei Quellen, alle gleichzeitig:
+ *  - auto: Mitte jeder Seite der Außenmaße (vorne, hinten, links, rechts, oben, unten)
+ *  - cad:  Koordinatensysteme aus Solid Edge, deren Name mit DOCK beginnt (Z-Achse zeigt nach außen)
+ *  - hand: im Admin gesetzt (Lage in mm, Richtung)
+ * Koordinaten wie überall: Asset-Koordinaten (Nullpunkt = Ursprung), mm, Y = Förderrichtung, Z oben.
+ */
+export type V3 = [number, number, number];
+export type PortDir = 'vorne' | 'hinten' | 'links' | 'rechts' | 'oben' | 'unten';
+
+export const PORT_DIRS: { id: PortDir; label: string; v: V3 }[] = [
+  { id: 'vorne', label: 'Vorne (+Y, in Förderrichtung)', v: [0, 1, 0] },
+  { id: 'hinten', label: 'Hinten (−Y)', v: [0, -1, 0] },
+  { id: 'rechts', label: 'Rechts (+X)', v: [1, 0, 0] },
+  { id: 'links', label: 'Links (−X)', v: [-1, 0, 0] },
+  { id: 'oben', label: 'Oben (+Z)', v: [0, 0, 1] },
+  { id: 'unten', label: 'Unten (−Z)', v: [0, 0, -1] },
+];
+const NAMES: Record<PortDir, string> = { vorne: 'Vorne', hinten: 'Hinten', rechts: 'Rechts', links: 'Links', oben: 'Oben', unten: 'Unten' };
+
+/** Im Admin gesetzter Anschlusspunkt (gespeichert am Asset) */
+export interface PortDef { name: string; pos: V3; dir: PortDir }
+
+/** Anschlusspunkt, wie er gilt (aus einer der drei Quellen) */
+export interface Port {
+  name: string;
+  source: 'auto' | 'cad' | 'hand';
+  pos: V3;
+  /** Richtung nach außen (Länge 1) */
+  dir: V3;
+}
+
+export const dirVector = (d: PortDir): V3 => PORT_DIRS.find((x) => x.id === d)?.v ?? [0, 1, 0];
+
+/** Nächste der 6 Richtungen zu einem Vektor */
+export function nearestDir(v: V3): PortDir {
+  let best: PortDir = 'vorne', score = -Infinity;
+  for (const d of PORT_DIRS) {
+    const s = d.v[0] * v[0] + d.v[1] * v[1] + d.v[2] * v[2];
+    if (s > score) { score = s; best = d.id; }
+  }
+  return best;
+}
+
+/**
+ * Automatische Punkte: Mitte jeder Seite der Außenmaße.
+ * Seitliche Punkte liegen auf dem Boden (Unterkante), damit angedockte Maschinen auf dem Boden stehen.
+ */
+export function autoPorts(min: V3, max: V3): Port[] {
+  const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
+  const z0 = min[2];
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  const at = (d: PortDir, p: V3): Port => ({ name: NAMES[d], source: 'auto', pos: p.map(r) as V3, dir: dirVector(d) });
+  return [
+    at('vorne', [c[0], max[1], z0]),
+    at('hinten', [c[0], min[1], z0]),
+    at('rechts', [max[0], c[1], z0]),
+    at('links', [min[0], c[1], z0]),
+    at('oben', [c[0], c[1], max[2]]),
+    at('unten', [c[0], c[1], z0]),
+  ];
+}
+
+/** Koordinatensystem aus Solid Edge, das ein Anschlusspunkt ist (Name beginnt mit DOCK, Groß-/Kleinschreibung egal) */
+export const isDockFrame = (name: string) => /^\s*dock/i.test(name);
+
+export function handPorts(defs: PortDef[] | undefined): Port[] {
+  return (defs ?? []).map((d) => ({ name: d.name, source: 'hand', pos: [...d.pos] as V3, dir: dirVector(d.dir) }));
+}
+
+/** Eingabe bereinigen: Name ohne Leerzeichen am Rand, Zahlen auf 0,1 mm */
+export function cleanPortDef(p: { name: string; pos: number[]; dir: string }, i: number): PortDef {
+  const dir = PORT_DIRS.some((d) => d.id === p.dir) ? (p.dir as PortDir) : 'vorne';
+  const pos = [0, 1, 2].map((k) => { const n = Number(p.pos[k]); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
+  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir };
+}

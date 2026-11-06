@@ -5,6 +5,8 @@
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
 
+import type { PortDef } from './ports';
+
 export const GROUP_CATEGORY = 'MG';
 
 /** Kategorie, z. B. FT = Fördertechnik. Im Admin erweiterbar. */
@@ -134,6 +136,10 @@ export interface Asset {
   modelHistory?: ModelRef[];
   /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
   components?: Component[];
+  /** Im Admin gesetzte Anschlusspunkte (dazu kommen automatische und die aus Solid Edge) */
+  ports?: PortDef[];
+  /** true = keine automatischen Anschlusspunkte (Mitte jeder Seite) */
+  noAutoPorts?: boolean;
   createdAt: number;
   updatedAt: number;
 }

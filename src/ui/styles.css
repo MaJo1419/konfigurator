@@ -416,3 +416,21 @@ button.measure-val:hover { border-color: currentColor; }
 .stage-layout [data-catalog] .list-row .grow { flex: 1; min-width: 0; }
 .pos-main .price { font-size: 0.9rem; }
 .legacy-note { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 0; color: #b45309; }
+
+/* ---------- Anschlusspunkte (0.029) ---------- */
+.ports { display: grid; gap: 10px; }
+.ports h3 { margin: 8px 0 0; }
+.port-list { display: grid; gap: 6px; }
+.port-list[hidden] { display: none; }
+.port-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.port-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+.port-dot.auto, .port-key.auto { background: #94a3b8; }
+.port-dot.cad, .port-key.cad { background: #8b5cf6; }
+.port-dot.hand, .port-key.hand { background: #16a34a; }
+.port-key { color: #fff; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
+.port-row { display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) var(--touch); gap: 6px 8px; align-items: end;
+  padding: 8px 10px; border: 1px solid var(--border); border-left: 4px solid #16a34a; border-radius: 10px; background: var(--surface); }
+.port-row .port-dir { grid-column: 1 / -2; }
+.port-row .xyz input { padding: 0 8px; }
+.port-row .icon-btn { grid-row: 1; grid-column: 5; }
+@media (max-width: 520px) { .port-row { grid-template-columns: repeat(3, minmax(0, 1fr)) var(--touch); } .port-row .port-name { grid-column: 1 / -2; } .port-row .icon-btn { grid-column: 4; } }
