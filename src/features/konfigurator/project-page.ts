@@ -4,7 +4,8 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
 import { allowedChoices, defaultNgoValue, displayName, kennung, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
-import { isDockFrame } from '@/domain/ports';
+import { isDockFrame, type Port } from '@/domain/ports';
+import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
@@ -12,6 +13,7 @@ import type { NewSource, PlantScene, PortRef, SceneItem, ToolAction } from '@/re
 
 const GRID_KEY = 'konfigurator.raster';
 const POS_KEY = 'konfigurator.positionen-offen';
+const ONLY_KEY = 'konfigurator.nur-erlaubte';
 
 /** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
@@ -41,6 +43,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
+  let onlyAllowed = false;
+  try { onlyAllowed = localStorage.getItem(ONLY_KEY) === '1'; } catch { /* egal */ }
   let posOpen = true;
   try { posOpen = localStorage.getItem(POS_KEY) !== '0'; } catch { /* egal */ }
 
@@ -76,6 +80,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <strong data-strip-title></strong>
           <span class="muted small hide-sm" data-strip-hint></span>
           <span class="spacer"></span>
+          <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk hier erlaubt sind">
+            <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur erlaubte</span></label>
           <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
         </div>
@@ -105,6 +111,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     scene?.setView(b.dataset.view as '3d' | 'plan');
   }));
+  $<HTMLInputElement>('[data-only-input]').addEventListener('change', (e) => {
+    onlyAllowed = (e.target as HTMLInputElement).checked;
+    try { localStorage.setItem(ONLY_KEY, onlyAllowed ? '1' : '0'); } catch { /* egal */ }
+    drawCards();
+  });
   $<HTMLInputElement>('[data-search]').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value.trim().toLowerCase();
     drawCards();
@@ -147,6 +158,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return previews.get(p)!;
   }
 
+  /** Regelwerk: Maschine des Elements `uid` */
+  const assetOfItem = (uid: string) => {
+    const it = project?.items.find((x) => x.uid === uid);
+    return it ? maps().byId.get(it.assetId) : undefined;
+  };
+  const relate = (uid: string, port: Port, assetId: string) => {
+    const a = assetOfItem(uid), b = maps().byId.get(assetId);
+    return a && b ? relationAt(a, port, b) : null;
+  };
+
   function drawCards() {
     stripEl.hidden = !strip;
     if (!strip || !catalog) return;
@@ -155,8 +176,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'add' && strip.cat) list = list.filter((a) => a.category === (strip as { cat: string }).cat);
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
+    // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
+    const rel = new Map<string, ReturnType<typeof relate>>();
+    const plusPort = strip.kind === 'plus' ? scene?.portOf(strip.target) ?? null : null;
+    if (strip.kind === 'plus' && plusPort) for (const a of list) rel.set(a.id, relate(strip.target.uid, plusPort, a.id));
+    const allowedCount = [...rel.values()].filter(Boolean).length;
+    const onlyEl = $('[data-only]');
+    onlyEl.hidden = strip.kind !== 'plus';
+    onlyEl.querySelector('span')!.textContent = `nur erlaubte (${allowedCount})`;
+    if (strip.kind === 'plus' && onlyAllowed) list = list.filter((a) => rel.get(a.id));
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
-    list.sort((a, b) => (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
+    list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
+    const dim = strip.kind === 'plus' && allowedCount > 0;
     const title = strip.kind === 'plus' ? `Passt an ${strip.title}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
       : strip.cat ? catalog.categories.find((c) => c.code === (strip as { cat: string }).cat)?.name ?? strip.cat : 'Hinzufügen';
@@ -165,13 +196,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
     $('[data-strip-title]').textContent = title;
     $('[data-strip-hint]').textContent = hint;
-    cardsEl.innerHTML = list.map((a) => `
-      <button type="button" class="pcard" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
+    cardsEl.innerHTML = list.map((a) => {
+      const r = rel.get(a.id);
+      const cls = r ? ' ok' : dim ? ' dim' : '';
+      const info = r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
+      return `
+      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
+        ${r ? '<span class="pcard-tag">erlaubt</span>' : ''}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
-        <span class="muted small one-line">${esc(a.description || kennung(a))}${isGroup(a) ? ' · Gruppe' : ''}</span>
+        <span class="muted small one-line">${esc(info)}</span>
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
-      </button>`).join('') || `<p class="muted strip-empty">${catalog.assets.length ? 'Nichts gefunden.' : 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'}</p>`;
+      </button>`;
+    }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
+      : strip.kind === 'plus' && onlyAllowed && !query ? 'Hier ist laut Regelwerk nichts erlaubt. Schalter „nur erlaubte“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
       const a = byId.get(el.dataset.card!);
       const p = a && previewOf(a);
@@ -231,6 +269,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     let place: ProjectItem['place'];
     const wasPlus = strip.kind === 'plus';
     if (strip.kind === 'plus' && scene) place = (await scene.attachPlace(strip.target, sourceOf(a))) ?? undefined;
+    else if (scene) {
+      // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
+      const t = scene.preferredTarget(a.id, selected);
+      if (t) place = (await scene.attachPlace(t, sourceOf(a))) ?? undefined;
+    }
     addItem(a, place);
     if (wasPlus) openStrip(null);
   }
@@ -284,6 +327,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (!a) continue;
       items.push({
         uid: it.uid,
+        assetId: a.id,
         label: labels.get(it.uid) ?? '',
         key: `${a.id}|${a.updatedAt}`,
         asset: a,
@@ -306,6 +350,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
       onTool: (uid, action) => tool(uid, action),
       onDrop: (src, place) => { const a = maps().byId.get(src.id); if (a) addItem(a, place); },
+      relate,
     });
     scene.setGrid(grid);
     if (selected) scene.select(selected);

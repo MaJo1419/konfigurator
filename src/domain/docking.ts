@@ -33,6 +33,12 @@ export function toWorld(p: Pick<Port, 'pos' | 'dir'>, place: Placement): WorldPo
 
 const isVertical = (d: V3) => Math.abs(d[2]) > 0.7;
 
+/** Zielpunkt um `gap` mm nach außen verschoben (Abstand aus dem Regelwerk) */
+export function withGap(t: WorldPort, gap: number): WorldPort {
+  if (!gap) return t;
+  return { pos: [r1(t.pos[0] + t.dir[0] * gap), r1(t.pos[1] + t.dir[1] * gap), r1(t.pos[2] + t.dir[2] * gap)], dir: t.dir };
+}
+
 /**
  * Drehung, damit der eigene Punkt genau gegen den Zielpunkt zeigt.
  * Waagerecht: aus den vier 90°-Lagen die passende. Senkrecht (oben/unten): eigene Drehung bleibt.

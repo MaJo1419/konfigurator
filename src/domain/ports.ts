@@ -25,7 +25,8 @@ export interface PortDef { name: string; pos: V3; dir: PortDir }
 /** Anschlusspunkt, wie er gilt (aus einer der drei Quellen) */
 export interface Port {
   name: string;
-  source: 'auto' | 'cad' | 'hand';
+  /** ins = Einfügepunkt YE (orange) */
+  source: 'auto' | 'cad' | 'hand' | 'ins';
   pos: V3;
   /** Richtung nach außen (Länge 1) */
   dir: V3;
@@ -74,4 +75,14 @@ export function cleanPortDef(p: { name: string; pos: number[]; dir: string }, i:
   const dir = PORT_DIRS.some((d) => d.id === p.dir) ? (p.dir as PortDir) : 'vorne';
   const pos = [0, 1, 2].map((k) => { const n = Number(p.pos[k]); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
   return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir };
+}
+
+/**
+ * Einfügepunkt YE: genau einer je Maschine, auf der Einlaufseite, zeigt nach −Y.
+ * Ohne Angabe: Mitte der Einlaufseite (hinten) auf dem Boden.
+ */
+export function insertPort(min: V3, max: V3, pos?: V3): Port {
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  const p: V3 = pos ? [...pos] as V3 : [(min[0] + max[0]) / 2, min[1], min[2]];
+  return { name: 'YE', source: 'ins', pos: p.map(r) as V3, dir: [0, -1, 0] };
 }

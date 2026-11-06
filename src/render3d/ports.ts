@@ -1,19 +1,25 @@
 import * as THREE from 'three';
 import type { Asset, ModelFrame } from '@/domain/catalog';
-import { autoPorts, handPorts, isDockFrame, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { autoPorts, handPorts, insertPort, isDockFrame, type Port, type PortDef, type V3 } from '@/domain/ports';
 
 /**
  * Alle Anschlusspunkte eines Assets in Asset-Koordinaten.
  * box = Außenmaße in Asset-Koordinaten, toAsset = Umrechnung Modell → Asset (Ausrichtung + Nullpunkt).
  */
 export function assetPorts(
-  a: Pick<Asset, 'noAutoPorts' | 'ports'> & { model?: { frames?: ModelFrame[] } },
+  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert'> & { model?: { frames?: ModelFrame[] } },
   box: THREE.Box3 | null,
   toAsset: THREE.Matrix4 | null,
   hand?: PortDef[],
+  insert: V3 | undefined | null = a.insert,
 ): Port[] {
   const out: Port[] = [];
-  if (!a.noAutoPorts && box && !box.isEmpty()) out.push(...autoPorts(box.min.toArray() as V3, box.max.toArray() as V3));
+  if (box && !box.isEmpty()) {
+    const min = box.min.toArray() as V3, max = box.max.toArray() as V3;
+    // Einfügepunkt YE ersetzt den automatischen Punkt „Hinten“ (gleiche Seite)
+    out.push(insertPort(min, max, insert ?? undefined));
+    if (!a.noAutoPorts) out.push(...autoPorts(min, max).filter((p) => p.name !== 'Hinten'));
+  }
   if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset));
   out.push(...handPorts(hand ?? a.ports));
   return out;
@@ -29,4 +35,4 @@ export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix
   });
 }
 
-export const PORT_COLORS: Record<Port['source'], number> = { auto: 0x94a3b8, cad: 0x8b5cf6, hand: 0x16a34a };
+export const PORT_COLORS: Record<Port['source'], number> = { auto: 0x94a3b8, cad: 0x8b5cf6, hand: 0x16a34a, ins: 0xf97316 };
