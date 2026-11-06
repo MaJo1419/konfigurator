@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanRule, family, relationAt, relations, reverseRules, type Rule } from './rules';
+import { cleanRule, family, relationAt, relations, reverseRules, ruleMatches, type Rule } from './rules';
 import { insertPort } from './ports';
 
 const vzo = { id: '00145', name: 'VZO 760-760-5', rules: [{ dir: 'vorne', target: '00100', prefix: 'CSMK', port: 'DOCK_YA', gap: 250 }] as Rule[] };
@@ -54,5 +54,25 @@ describe('reverseRules / cleanRule', () => {
     expect(cleanRule({ dir: 'vorne', target: '00100', prefix: ' ', port: ' YA ', gap: '12,5' })).toEqual({ dir: 'vorne', target: '00100', port: 'YA', gap: 12.5 });
     expect(cleanRule({ dir: 'oben', target: '00100', gap: 0 })).toBeNull();
     expect(cleanRule({ dir: 'vorne', target: '', gap: 0 })).toBeNull();
+  });
+});
+
+describe('Gilt für: Kurzzeichen und Auswahl-Liste (0.037)', () => {
+  const se1 = { id: '00010', name: 'CSMK 285', kurz: 'Se' };
+  const se2 = { id: '00011', name: 'NEI 300', kurz: ' Se ' };
+  const zv = { id: '00012', name: 'CSMK 400', kurz: 'Zv' };
+  it('Kurzzeichen passt genau (Groß/Klein zählt)', () => {
+    const r: Rule = { dir: 'vorne', target: '00010', kurz: 'Se', port: '', gap: 0 };
+    expect([se1, se2, zv].map((b) => ruleMatches(r, b))).toEqual([true, true, false]);
+    expect(ruleMatches(r, { ...se1, kurz: 'SE' })).toBe(false);
+  });
+  it('Auswahl-Liste geht vor', () => {
+    const r: Rule = { dir: 'vorne', target: '00010', prefix: 'CSMK', targets: ['00012'], port: '', gap: 0 };
+    expect([se1, se2, zv].map((b) => ruleMatches(r, b))).toEqual([false, false, true]);
+  });
+  it('cleanRule speichert nur eine Art', () => {
+    expect(cleanRule({ dir: 'vorne', target: '1', prefix: 'CSMK', kurz: 'Se', gap: 0 })).toEqual({ dir: 'vorne', target: '1', prefix: 'CSMK', port: '', gap: 0 });
+    expect(cleanRule({ dir: 'vorne', target: '1', kurz: 'Se', gap: 0 })).toEqual({ dir: 'vorne', target: '1', kurz: 'Se', port: '', gap: 0 });
+    expect(cleanRule({ dir: 'vorne', target: '1', prefix: 'CSMK', targets: ['2', '2', ' '], gap: 0 })).toEqual({ dir: 'vorne', target: '1', targets: ['2'], port: '', gap: 0 });
   });
 });

@@ -530,3 +530,26 @@ button.measure-val:hover { border-color: currentColor; }
 .measure-actions .btn.ins { border-color: #f97316; color: #c2410c; }
 .family-copy { margin-top: 10px; }
 .badge.same { background: color-mix(in srgb, #f59e0b 20%, transparent); color: #b45309; font-size: .75rem; padding: 0 6px; border-radius: 6px; }
+
+/* 0.037 Auswahl „Für welche Maschinen?“ */
+.pick-scopes { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.pick-scope { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; background: var(--surface); }
+.pick-scope:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.pick-scope.off { opacity: .5; cursor: not-allowed; }
+.pick-scope input { margin-top: 3px; accent-color: var(--accent); }
+.pick-scope span { display: grid; gap: 2px; }
+.pick-scope small { color: var(--muted); }
+.pick-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pick-tools[hidden] { display: none; }
+.pick-filter { flex: 1 1 140px; min-width: 0; }
+.pick-count { margin-left: auto; }
+.pick-list { display: grid; gap: 2px; max-height: min(46vh, 420px); overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; background: var(--surface-2); }
+.pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; min-height: 40px; }
+.pick-row[hidden] { display: none; }
+.pick-row:hover { background: var(--surface); }
+.pick-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+.pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pick-hint:empty { display: none; }
+.scope-btn { width: 100%; justify-content: space-between; text-align: left; font-weight: 400; }
+.scope-btn [data-scope-text] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.family-copy { align-items: center; gap: 10px; }

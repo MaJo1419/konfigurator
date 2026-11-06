@@ -28,6 +28,10 @@ export interface Rule {
   target: string;
   /** gesetzt = gilt für alle Maschinen mit diesem Namensanfang (z. B. CSMK) */
   prefix?: string;
+  /** gesetzt = gilt für alle Maschinen mit diesem Kurzzeichen (z. B. Se) – 0.037 */
+  kurz?: string;
+  /** gesetzt = gilt genau für diese ausgewählten Maschinen (Nummern) – 0.037 */
+  targets?: string[];
   /** Anschlusspunkt dieser Maschine, an den die andere ansetzt (Name; leer = der angeklickte) */
   port: string;
   /** Abstand in mm zwischen Anschlusspunkt und Einfügepunkt */
@@ -42,10 +46,18 @@ export function family(name: string): string {
   return name.trim().split(/\s+/)[0] ?? '';
 }
 
-type Named = Pick<Asset, 'id' | 'name'> & { rules?: Rule[] };
+/** Kurzzeichen, wie eingegeben (nur Leerzeichen am Rand entfernt) */
+export const kurzOf = (b: Pick<Asset, 'kurz'>) => (b.kurz ?? '').trim();
 
-export function ruleMatches(r: Rule, b: Pick<Asset, 'id' | 'name'>): boolean {
-  return r.prefix ? family(b.name) === r.prefix : r.target === b.id;
+type Ident = Pick<Asset, 'id' | 'name'> & Partial<Pick<Asset, 'kurz'>>;
+type Named = Ident & { rules?: Rule[] };
+
+/** Auswahl-Liste vor Namensanfang vor Kurzzeichen vor einzelner Maschine */
+export function ruleMatches(r: Rule, b: Ident): boolean {
+  if (r.targets?.length) return r.targets.includes(b.id);
+  if (r.prefix) return family(b.name) === r.prefix;
+  if (r.kurz) return kurzOf(b) === r.kurz;
+  return r.target === b.id;
 }
 
 /** Richtung eines Anschlusspunkts (in Maschinen-Koordinaten); oben/unten = keine Regel-Richtung */
@@ -94,20 +106,23 @@ export function relationAt(a: Named, port: Pick<Port, 'name' | 'dir'>, b: Named)
 }
 
 /** Umkehrungen für die Anzeige im Admin: Regeln anderer Maschinen, die diese Maschine betreffen */
-export function reverseRules(self: Pick<Asset, 'id' | 'name'>, all: Named[]): { from: Named; rule: Rule }[] {
+export function reverseRules(self: Ident, all: Named[]): { from: Named; rule: Rule }[] {
   const out: { from: Named; rule: Rule }[] = [];
   for (const o of all) for (const r of o.rules ?? []) if (ruleMatches(r, self)) out.push({ from: o, rule: r });
   return out;
 }
 
 /** Eingabe bereinigen */
-export function cleanRule(r: { dir: string; target: string; prefix?: string; port?: string; gap: unknown }): Rule | null {
+export function cleanRule(r: { dir: string; target: string; prefix?: string; kurz?: string; targets?: string[]; port?: string; gap: unknown }): Rule | null {
   if (!RULE_DIRS.some((d) => d.id === r.dir) || !r.target) return null;
   const gap = Number(String(r.gap ?? '').replace(',', '.'));
+  const targets = [...new Set((r.targets ?? []).map((t) => t.trim()).filter(Boolean))];
+  const prefix = r.prefix?.trim(), kurz = r.kurz?.trim();
   return {
     dir: r.dir as RuleDir,
     target: r.target,
-    ...(r.prefix?.trim() ? { prefix: r.prefix.trim() } : {}),
+    // nur eine Art der Auswahl speichern
+    ...(targets.length ? { targets } : prefix ? { prefix } : kurz ? { kurz } : {}),
     port: (r.port ?? '').trim(),
     gap: Number.isFinite(gap) ? Math.round(gap * 10) / 10 + 0 : 0,
   };
