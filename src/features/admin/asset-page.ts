@@ -1,7 +1,7 @@
 import { isAdmin } from '@/data/auth';
 import { saveAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { navigate, routeParam } from '@/core/router';
-import { isGroup, type Asset } from '@/domain/catalog';
+import { asWwSeite, isGroup, kennung, type Asset } from '@/domain/catalog';
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAdminLogin } from './admin-page';
@@ -56,8 +56,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     <form class="asset-page${group ? ' no-view' : ''}" novalidate>
       <header class="ap-head">
         ${ownWindow ? '' : '<a class="btn ghost" href="#/admin" data-close-link>← Assets</a>'}
-        <span class="code">${esc(asset.id)}</span>
-        <strong class="ap-title" data-title>${esc(asset.name)}</strong>
+        <strong class="ap-title" data-title>${esc(kennung(asset))}</strong>
         <span class="badge warn" data-dirty hidden>Nicht gespeichert</span>
         <span class="spacer"></span>
         ${ownWindow ? '' : `<button type="button" class="btn ghost hide-sm" data-new-window title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)">↗ Neues Fenster</button>`}
@@ -110,16 +109,24 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   }
 
   // Ungespeicherte Änderungen
+  const updateTitle = () => {
+    const d = new FormData(form);
+    title.textContent = kennung({
+      id: asset.id, kurz: String(d.get('kurz') ?? ''), type: asset.type, name: String(d.get('name') ?? ''),
+      wwSeite: asWwSeite(d.get('wwSeite')),
+    }) || asset.id;
+  };
   let dirty = false;
   const setDirty = (on: boolean) => { dirty = on; dirtyBadge.hidden = !on; };
   form.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step]')) return; // Messen/Hochladen ändern das Formular nicht
-    if (t.getAttribute('name') === 'name') title.textContent = (t as HTMLInputElement).value || asset.id;
+    if (['name', 'kurz'].includes(t.getAttribute('name') ?? '')) updateTitle();
     setDirty(true);
   });
   form.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
+    if (t.getAttribute('name') === 'wwSeite') updateTitle();
     if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step]')) return;
     setDirty(true);
   });
@@ -167,7 +174,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     navigate('/admin');
   });
   form.querySelector<HTMLButtonElement>('[data-delete]')!.addEventListener('click', async (e) => {
-    if (!confirm(`Asset ${asset.id} wirklich löschen?`)) return;
+    if (!confirm(`${kennung(asset)} wirklich löschen?`)) return;
     const b = e.currentTarget as HTMLButtonElement;
     b.disabled = true;
     msg.textContent = '';

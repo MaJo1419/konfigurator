@@ -1,7 +1,8 @@
 /**
  * Fachliches Modell des Katalogs. Reine Daten und Funktionen, kein Firebase.
  *
- * Sprechende Asset-ID: KATEGORIE-TYP-NUMMER, z. B. FT-RG-0001.
+ * ID: NUMMER-KURZZEICHEN-NAME-WERKZEUGWECHSELSEITE, z. B. 00001-ZD-VM10-WWR (siehe kennung).
+ * Gespeichert wird jedes Asset unter seiner Nummer (00001).
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
 
@@ -16,7 +17,7 @@ export interface Category {
   sort: number;
 }
 
-/** Typ innerhalb einer Kategorie, z. B. FT/RG = Rollengang. */
+/** Maschinenart innerhalb einer Kategorie, z. B. HM/PS = Profilspaner (im Code „Typ“). */
 export interface AssetType {
   id: string;          // `${category}-${code}`
   category: string;
@@ -111,12 +112,14 @@ export interface ModelRef {
 }
 
 export interface Asset {
-  id: string;                         // FT-RG-0001
+  id: string;                         // laufende Nummer, z. B. 00001
   category: string;
   type: string;
   name: string;
-  /** Kurzzeichen für Anlage und Zeichnung, z. B. RT → RT1, RT2 (leer = Typ-Kürzel) */
+  /** Kurzzeichen für Anlage, Zeichnung und ID, z. B. ZD → ZD1, ZD2 und HM-ZD-0001 (leer = Typ-Kürzel) */
   kurz?: string;
+  /** Werkzeugwechselseite: rechts oder links (fehlt = keine) */
+  wwSeite?: WwSeite;
   description: string;
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;
@@ -144,6 +147,27 @@ export interface Asset {
   updatedAt: number;
 }
 
+export type WwSeite = 'WWR' | 'WWL';
+export const WW_SEITEN: { id: WwSeite; label: string }[] = [
+  { id: 'WWR', label: 'WWR (rechts)' },
+  { id: 'WWL', label: 'WWL (links)' },
+];
+export const asWwSeite = (v: unknown): WwSeite | undefined => (v === 'WWR' || v === 'WWL' ? v : undefined);
+
+/** Anzeigename mit Werkzeugwechselseite, z. B. „VM10 · WWR“ */
+export const displayName = (a: Pick<Asset, 'name' | 'wwSeite'>): string => (a.wwSeite ? `${a.name} · ${a.wwSeite}` : a.name);
+
+/** Laufende Nummer: global über alle Maschinen und Gruppen, 5-stellig, ab 00001. Zugleich der Speicher-Schlüssel. */
+export const formatAssetNr = (n: number): string => String(n).padStart(5, '0');
+
+/**
+ * Angezeigte ID: Nummer-Kurzzeichen-Maschinenname-Werkzeugwechselseite, leere Teile entfallen,
+ * z. B. 00001-ZD-VM10-WWR. Eindeutig ist sie durch die Nummer.
+ */
+export function kennung(a: Pick<Asset, 'id' | 'kurz' | 'type' | 'name' | 'wwSeite'>): string {
+  return [a.id, (a.kurz ?? '').trim().toUpperCase() || a.type, a.name.trim(), a.wwSeite].filter(Boolean).join('-');
+}
+
 export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
 
 export const CODE_PATTERN = /^[A-Z0-9]{2,6}$/;
@@ -152,9 +176,6 @@ export function normalizeCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export function formatAssetId(category: string, type: string, number: number): string {
-  return `${category}-${type}-${String(number).padStart(4, '0')}`;
-}
 
 /** Grundpreis inkl. aller enthaltenen Komponenten (rekursiv). */
 export function basePrice(asset: Asset, byId: Map<string, Asset>, seen = new Set<string>()): number {
@@ -232,12 +253,8 @@ export function formatEuro(n: number): string {
 
 /** Startwerte, die beim ersten Öffnen des Admin-Bereichs angelegt werden. */
 export const DEFAULT_CATEGORIES: Category[] = [
-  { code: 'MA', name: 'Maschinen', sort: 10 },
-  { code: 'FT', name: 'Fördertechnik', sort: 20 },
-  { code: 'IN', name: 'Infrastruktur', sort: 30 },
-  { code: 'GE', name: 'Gebäude / Fläche', sort: 40 },
-  { code: 'MT', name: 'Messtechnik', sort: 50 },
-  { code: 'ZU', name: 'Zubehör', sort: 60 },
+  { code: 'HM', name: 'Hauptmaschinen', sort: 10 },
+  { code: 'ZV', name: 'Zuführvorrichtung', sort: 20 },
   { code: GROUP_CATEGORY, name: 'Maschinengruppen', sort: 100 },
 ];
 

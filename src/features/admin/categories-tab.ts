@@ -9,7 +9,7 @@ import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted grow">Die Asset-ID setzt sich zusammen aus <strong>Kategorie-Typ-Nummer</strong>, z. B. FT-RG-0001. Die Nummer wird automatisch vergeben.</p>
+      <p class="muted grow">Die ID einer Maschine setzt sich zusammen aus <strong>Nummer-Kurzzeichen-Maschinenname-Werkzeugwechselseite</strong>, z. B. 00001-ZD-VM10-WWR. Die Nummer läuft über alle Maschinen fort und wird automatisch vergeben.</p>
       <button type="button" class="btn accent" data-action="new-cat">+ Kategorie</button>
     </div>
     <div class="cat-list" data-sort-list>
@@ -25,7 +25,7 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
           </div>
           <div class="chips">
             ${types.map((t) => `<button type="button" class="chip" data-action="edit-type" data-id="${esc(t.id)}"><span class="code">${esc(t.code)}</span> ${esc(t.name)}</button>`).join('')}
-            <button type="button" class="chip add" data-action="new-type" data-id="${esc(cat.code)}">+ Typ</button>
+            <button type="button" class="chip add" data-action="new-type" data-id="${esc(cat.code)}">+ Maschinenart</button>
           </div>
         </div>`;
       }).join('') || '<p class="muted">Noch keine Kategorien.</p>'}
@@ -71,7 +71,7 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
     danger: cat && !isMg ? {
       label: 'Löschen',
       onClick: async () => {
-        if (c.types.some((t) => t.category === cat.code)) fail('Bitte zuerst alle Typen dieser Kategorie löschen.');
+        if (c.types.some((t) => t.category === cat.code)) fail('Bitte zuerst alle Maschinenarten dieser Kategorie löschen.');
         await deleteCategory(cat.code);
       },
     } : undefined,
@@ -90,17 +90,17 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
 function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
   const used = t ? c.assets.filter((a) => a.category === t.category && a.type === t.code).length : 0;
   openDialog({
-    title: t ? `Typ ${t.id}` : `Neuer Typ in ${category}`,
+    title: t ? `Maschinenart ${t.id}` : `Neue Maschinenart in ${category}`,
     body: `
-      <label>Kürzel (2–6 Zeichen, Teil der ID)
-        <input name="code" value="${esc(t?.code ?? '')}" ${t ? 'readonly' : ''} maxlength="6" placeholder="z. B. RG" required />
+      <label>Kürzel (2–6 Zeichen)
+        <input name="code" value="${esc(t?.code ?? '')}" ${t ? 'readonly' : ''} maxlength="6" placeholder="z. B. PS" required />
       </label>
-      <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Rollengang" required /></label>
-      ${t ? `<p class="muted small">${used} Asset(s) nutzen diesen Typ.</p>` : ''}`,
+      <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Profilspaner" required /></label>
+      ${t ? `<p class="muted small">${used} Maschine(n) gehören zu dieser Maschinenart.</p>` : ''}`,
     danger: t ? {
       label: 'Löschen',
       onClick: async () => {
-        if (used) fail('Typ wird noch von Assets verwendet.');
+        if (used) fail('Zu dieser Maschinenart gibt es noch Maschinen.');
         await deleteType(t.id);
       },
     } : undefined,
@@ -111,7 +111,7 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 2–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       const id = `${category}-${code}`;
-      if (!t && c.types.some((x) => x.id === id)) fail(`Typ ${id} gibt es schon.`);
+      if (!t && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
       await saveType({ id, category, code, name });
     },
   });
