@@ -1,0 +1,19 @@
+name: Einmalig Katalog leeren
+on:
+  push:
+    branches: [claude/project-thread-rwhgag]
+    paths: [scripts/einmalig/**, .github/workflows/katalog-leeren.yml]
+jobs:
+  leeren:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-save --legacy-peer-deps firebase-admin@13
+      - run: printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+        env: { SA: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}" }
+      - run: node scripts/einmalig/katalog-leeren.mjs
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+          DRY_RUN: "1"
