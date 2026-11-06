@@ -102,6 +102,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const model = group ? null : attachModelSection(form, asset, {
     onFit: () => ports?.refresh(),
     onAddPort: (p) => { showTab('ports'); ports?.add(p); },
+    onSetInsert: (p) => { showTab('ports'); ports?.setInsert(p); },
   });
   if (model) {
     let calc: typeof import('@/render3d/ports') | null = null;

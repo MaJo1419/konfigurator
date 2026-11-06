@@ -11,6 +11,8 @@ export interface MeasureOptions {
   onSetOrigin?: (p: [number, number, number]) => void;
   /** gemessenen Punkt als Anschlusspunkt übernehmen (Asset-Koordinaten, mm) */
   onAddPort?: (p: [number, number, number]) => void;
+  /** gemessenen Punkt als Einfügepunkt YE übernehmen (Asset-Koordinaten, mm) */
+  onSetInsert?: (p: [number, number, number]) => void;
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10 + 0;
@@ -221,11 +223,19 @@ export function createMeasureTool(ctx: {
     if (opts.onAddPort) {
       html += `<div class="measure-actions">${points.map((_, i) => `<button type="button" class="btn small" data-add-port="${i}">＋ Punkt ${i + 1} als Anschlusspunkt</button>`).join('')}</div>`;
     }
+    if (opts.onSetInsert) {
+      html += `<div class="measure-actions">${points.map((_, i) => `<button type="button" class="btn small ins" data-set-insert="${i}">◆ Punkt ${i + 1} als Einfügepunkt YE</button>`).join('')}</div>`;
+    }
     panel.innerHTML = html;
     panel.querySelectorAll<HTMLButtonElement>('[data-add-port]').forEach((el) => el.addEventListener('click', (e) => {
       e.stopPropagation();
       const p = points[Number(el.dataset.addPort)]?.p;
       if (p) opts.onAddPort?.([round1(p.x), round1(p.y), round1(p.z)]);
+    }));
+    panel.querySelectorAll<HTMLButtonElement>('[data-set-insert]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = points[Number(el.dataset.setInsert)]?.p;
+      if (p) opts.onSetInsert?.([round1(p.x), round1(p.y), round1(p.z)]);
     }));
     panel.querySelectorAll<HTMLButtonElement>('[data-axis]').forEach((el) => el.addEventListener('click', (e) => {
       e.stopPropagation();
