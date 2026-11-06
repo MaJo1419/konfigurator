@@ -9,12 +9,15 @@ export const GRID_STEPS = [10, 25, 50, 100, 250, 500, 1000] as const;
 
 /** Kurzzeichen-Vorsilbe eines Assets: eigenes Kurzzeichen, sonst das Typ-Kürzel */
 export function kurzPrefix(a: Pick<Asset, 'kurz' | 'type'> | undefined): string {
-  return (a?.kurz?.trim() || a?.type || 'E').toUpperCase();
+  return a?.kurz?.trim() || a?.type || 'E';
 }
 
-/** Erlaubte Schreibweise für Kurzzeichen: 1–6 Großbuchstaben (ohne Ziffern am Ende, die Nummer kommt automatisch) */
+/**
+ * Erlaubte Schreibweise für Kurzzeichen: 1–6 Buchstaben, Groß-/Kleinschreibung bleibt genau wie eingegeben
+ * (genormte Kurzzeichen wie Se, Zv). Keine Ziffern, die Nummer in der Anlage kommt automatisch.
+ */
 export function normalizeKurz(raw: string): string {
-  return raw.toUpperCase().replace(/[^A-ZÄÖÜ]/g, '').slice(0, 6);
+  return raw.replace(/[^A-Za-zÄÖÜäöüß]/g, '').slice(0, 6);
 }
 
 /**

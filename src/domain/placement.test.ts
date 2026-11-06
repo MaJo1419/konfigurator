@@ -8,12 +8,17 @@ const item = (uid: string, assetId: string): ProjectItem => ({ uid, assetId, sel
 describe('Kurzzeichen', () => {
   const byId = new Map([
     ['FT-RG-0001', asset('FT-RG-0001', 'RG', 'RT')],
-    ['FT-RG-0002', asset('FT-RG-0002', 'RG', 'rt')],
+    ['FT-RG-0002', asset('FT-RG-0002', 'RG', 'RT')],
+    ['ZV-0001', asset('ZV-0001', 'EZ', 'Zv')],
     ['MA-ZD-0001', asset('MA-ZD-0001', 'ZD')],
   ]);
   it('zählt je Vorsilbe in Reihenfolge', () => {
     const l = itemLabels([item('a', 'FT-RG-0001'), item('b', 'MA-ZD-0001'), item('c', 'FT-RG-0002')], byId);
     expect([...l.values()]).toEqual(['RT1', 'ZD1', 'RT2']);
+  });
+  it('behält die Schreibweise genormter Kurzzeichen', () => {
+    const l = itemLabels([item('a', 'ZV-0001'), item('b', 'ZV-0001')], byId);
+    expect([...l.values()]).toEqual(['Zv1', 'Zv2']);
   });
   it('nummeriert nach dem Löschen neu', () => {
     const l = itemLabels([item('a', 'FT-RG-0001'), item('c', 'FT-RG-0001')], byId);
@@ -26,7 +31,8 @@ describe('Kurzzeichen', () => {
     expect(kurzPrefix(undefined)).toBe('E');
   });
   it('bereinigt die Eingabe', () => {
-    expect(normalizeKurz(' rt-1 ')).toBe('RT');
+    expect(normalizeKurz(' rt-1 ')).toBe('rt');
+    expect(normalizeKurz('Zv')).toBe('Zv');
   });
 });
 
