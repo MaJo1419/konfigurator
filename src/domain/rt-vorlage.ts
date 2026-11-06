@@ -4,7 +4,13 @@
  * programmierte Version – so können bestehende Assets ohne Änderung weiterlaufen.
  */
 import { TEMPLATES } from './parametric';
-import { newPart, type FormulaDef, type PartDef, type Vorlage } from './templates';
+import { newDock, newPart, type DockDef, type FormulaDef, type PartDef, type Vorlage } from './templates';
+
+/** Andockpunkte des Rollentransporteurs: Einlauf vorne (mit Anlauftisch davor), Auslauf am Ende, auf Höhe Oberkante Rolle */
+export const rtDocks = (): DockDef[] => [
+  { ...newDock('Einlauf'), dir: 'y-', x: '0', y: 'vorne', z: 'hoehe_ok' },
+  { ...newDock('Auslauf'), dir: 'y+', x: '0', y: 'y_ende', z: 'hoehe_ok' },
+];
 
 /** ID der Vorlage = ID der fest programmierten Version (ersetzt sie, Assets bleiben gleich) */
 export const RT_ID = 'rollentransporteur';
@@ -145,6 +151,7 @@ export function rtVorlage(): Omit<Vorlage, 'createdAt' | 'updatedAt'> {
     prices: structuredClone(rt.prices),
     formulas,
     parts,
+    docks: rtDocks(),
     priceExpr: 'preis_rolle * rollen + preis_antrieb * antriebe + WENN(hue; preis_hue; 0) + preis_bleche * bleche_n'
       + ' + WENN(anleinheit; preis_anleinheit; 0) + WENN(kettenanlauf; preis_kettenanlauf; 0) + WENN(tisch; preis_tisch; 0)'
       + ' + WENN(rv; preis_rv; 0) + WENN(leitplanken; preis_leitplanken; 0) + WENN(leitkeile; preis_leitkeile; 0)',

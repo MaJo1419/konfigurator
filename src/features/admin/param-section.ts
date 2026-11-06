@@ -1,7 +1,7 @@
 import type { Asset, Dims } from '@/domain/catalog';
 import { formatEuro } from '@/domain/catalog';
 import {
-  cleanValue, getTemplate, paramPrice, paramValues, templateList,
+  cleanValue, getTemplate, paramDocks, paramPrice, paramValues, templateList,
   type ParametricDef, type ParamSpec, type ParamTemplate, type ParamValues,
 } from '@/domain/parametric';
 import { fail } from '@/ui/dialog';
@@ -138,6 +138,7 @@ export function attachParamSection(form: HTMLFormElement, asset: Asset): { dims:
     const def = readLoose(form, t, asset.parametric!);
     const values = paramValues(def);
     viewer.showObject(pm.buildParametric(def), built);
+    viewer.showDocks(paramDocks(def));
     built = true;
     status.textContent = t.summary(values);
     status.className = 'small muted';
@@ -147,6 +148,10 @@ export function attachParamSection(form: HTMLFormElement, asset: Asset): { dims:
       derivedEl.innerHTML = [
         ...t.derived(values),
         ...(dm ? [{ label: 'Außenmaße L × B × H', value: `${dm.laenge.toLocaleString('de-DE')} × ${dm.breite.toLocaleString('de-DE')} × ${dm.hoehe.toLocaleString('de-DE')} mm` }] : []),
+        ...paramDocks(def).map((d) => ({
+          label: `${d.kind === 'anbau' ? 'Anbaupunkt' : 'Andockpunkt'} ${d.name}`,
+          value: `X ${Math.round(d.pos[0]).toLocaleString('de-DE')} · Y ${Math.round(d.pos[1]).toLocaleString('de-DE')} · Z ${Math.round(d.pos[2]).toLocaleString('de-DE')} mm`,
+        })),
         { label: 'Preis', value: formatEuro(price) },
       ].map((x) => `<span>${esc(x.label)}</span><strong>${esc(x.value)}</strong>`).join('');
     }

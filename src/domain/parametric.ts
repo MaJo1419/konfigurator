@@ -25,6 +25,20 @@ export interface ParamSpec {
   group?: string;
 }
 
+/**
+ * Andockpunkt eines Assets (in Asset-Koordinaten, mm).
+ * andock = hier schließt ein anderes Asset in Förderrichtung an (z. B. Einlauf/Auslauf),
+ * anbau = hier wird ein Zubehör angebaut. dir = Richtung, in die das andere Asset zeigt (Länge 1).
+ */
+export interface DockPoint {
+  name: string;
+  kind: 'andock' | 'anbau';
+  /** frei wählbarer Typ, z. B. „Förderer“; nur gleiche Typen passen zusammen (später bei der Platzierung) */
+  typ: string;
+  pos: [number, number, number];
+  dir: [number, number, number];
+}
+
 /** Mengenpreis einer Vorlage, z. B. „je Rolle“ */
 export interface PriceSpec { key: string; label: string }
 
@@ -48,6 +62,8 @@ export interface ParamTemplate {
   price?(v: ParamValues, prices: Record<string, number>): number;
   /** Beschreibung des Nullpunkts */
   originText?: string;
+  /** Andockpunkte mit diesen Werten */
+  docks?(v: ParamValues): DockPoint[];
   /** true = aus dem Baukasten (Datenbank) */
   fromDb?: boolean;
 }
@@ -172,6 +188,14 @@ const rollentransporteur: ParamTemplate = {
     const extra = rtExtras(v);
     return `${v.rollen} Rollen · Teilung ${fmt(Number(v.teilung))} · Ø ${fmt(Number(v.durchmesser))} · L ${fmt(rtLength(v))} × B ${fmt(Number(v.breite))} · H ${fmt(Number(v.hoehe))} mm · ${ant} · WW ${v.ww === 'rechts' ? 'rechts' : 'links'}${extra.length ? ` · ${extra.join(', ')}` : ''}`;
   },
+  docks(v) {
+    const front = -(Number(v.rollen) - 1) * Number(v.teilung) - Number(v.anfang) - (v.tisch === true ? Number(v.tischLaenge) : 0);
+    const h = Number(v.hoehe);
+    return [
+      { name: 'Einlauf', kind: 'andock', typ: 'Förderer', pos: [0, front, h], dir: [0, -1, 0] },
+      { name: 'Auslauf', kind: 'andock', typ: 'Förderer', pos: [0, Number(v.ende), h], dir: [0, 1, 0] },
+    ];
+  },
   derived(v) {
     const n = rtDriveRolls(Number(v.rollen), String(v.antrieb)).length;
     const extra = rtExtras(v);
@@ -250,6 +274,11 @@ export function paramValues(def: ParametricDef, overrides?: ParamValues): ParamV
   }
   t.fix?.(out);
   return out;
+}
+
+/** Andockpunkte eines Assets mit den gültigen Werten (leer = keine) */
+export function paramDocks(def: ParametricDef, overrides?: ParamValues): DockPoint[] {
+  return getTemplate(def.template)?.docks?.(paramValues(def, overrides)) ?? [];
 }
 
 /** Aufpreis aus den Mengenpreisen (z. B. 6 Rollen × Preis je Rolle) */

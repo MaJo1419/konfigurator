@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildParts, buildRollentransporteur } from '@/render3d/parametric';
-import { defaultParametric, paramPrice, paramValues, type ParamValues } from './parametric';
+import { defaultParametric, paramPrice, paramValues, TEMPLATES, type ParamValues } from './parametric';
 import { rtVorlage } from './rt-vorlage';
-import { checkVorlage, evaluateParts, evaluateVorlage, vorlageToTemplate } from './templates';
+import { checkVorlage, evaluateDocks, evaluateParts, evaluateVorlage, vorlageToTemplate } from './templates';
 
 /** Je Bauteilname die Außenmaße aller Stücke (gerundet, sortiert) */
 function boxes(g: THREE.Group): Record<string, string[]> {
@@ -55,6 +55,15 @@ describe('Rollentransporteur als Vorlage', () => {
     const r = evaluateParts(v, def.values);
     expect(r.errors).toEqual({});
     expect(boxes(buildParts(r.instances))).toEqual(coded);
+  });
+
+  it.each(CASES)('gleiche Andockpunkte (%o)', (vals) => {
+    const def = defaultParametric('rollentransporteur');
+    def.values = { ...def.values, ...vals, tisch: true };
+    const coded = TEMPLATES.rollentransporteur.docks!(paramValues(def));
+    const r = evaluateDocks(v, def.values);
+    expect(r.errors).toEqual({});
+    expect(r.docks).toEqual(coded);
   });
 
   it.each(CASES)('gleicher Preis (%o)', (vals) => {
