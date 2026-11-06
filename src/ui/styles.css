@@ -527,3 +527,4 @@ button.measure-val:hover { border-color: currentColor; }
 .port-row .xyz input { padding: 0 8px; }
 .port-row .icon-btn { grid-row: 1; grid-column: 5; }
 @media (max-width: 520px) { .port-row { grid-template-columns: repeat(3, minmax(0, 1fr)) var(--touch); } .port-row .port-name { grid-column: 1 / -2; } .port-row .icon-btn { grid-column: 4; } }
+.measure-actions .btn.ins { border-color: #f97316; color: #c2410c; }

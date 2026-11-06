@@ -14,7 +14,8 @@ export function portsTabHtml(a: Asset): string {
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
       <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto">grau = automatisch</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
-    <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.</p>
+    <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
+      Verschieben: Häkchen „Automatisch“ entfernen und X/Y/Z ändern – oder in der 3D-Ansicht „Messen“, Punkt anklicken (rastet ein) und „als Einfügepunkt YE“. Werte in mm vom Nullpunkt der Maschine.</p>
     <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> Automatisch: Mitte der Einlaufseite, unten</label>
     <div class="port-row ins-row" data-ins-manual ${a.insert ? '' : 'hidden'}>
       ${(['X', 'Y', 'Z'] as const).map((ax, k) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="ins-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${a.insert ? a.insert[k] : ''}" /></label>`).join('')}
@@ -62,7 +63,7 @@ export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean
 export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined) => Port[]) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
   let current: Port[] = [];
-  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, current: () => current };
+  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, current: () => current };
   const insEl = box.querySelector<HTMLElement>('[data-ports-ins]')!;
   const insManual = box.querySelector<HTMLElement>('[data-ins-manual]')!;
   const handEl = box.querySelector<HTMLElement>('[data-ports-hand]')!;
@@ -123,5 +124,13 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   box.addEventListener('input', refresh);
   box.addEventListener('change', refresh);
   box.addEventListener('focusin', refresh);
-  return { refresh, add, current: () => current };
+  /** Einfügepunkt auf eine Lage setzen (z. B. aus dem Messen) */
+  function setInsert(p: [number, number, number]) {
+    box!.querySelector<HTMLInputElement>('[name=ins-auto]')!.checked = false;
+    (['x', 'y', 'z'] as const).forEach((ax, k) => { insManual.querySelector<HTMLInputElement>(`[name=ins-${ax}]`)!.value = String(p[k]); });
+    form.dispatchEvent(new Event('input', { bubbles: true }));
+    refresh();
+  }
+
+  return { refresh, add, setInsert, current: () => current };
 }

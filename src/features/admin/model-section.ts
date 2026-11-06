@@ -108,6 +108,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   onFit?: () => void;
   /** gemessenen Punkt als Anschlusspunkt übernehmen */
   onAddPort?: (p: [number, number, number]) => void;
+  /** gemessenen Punkt als Einfügepunkt YE übernehmen */
+  onSetInsert?: (p: [number, number, number]) => void;
 } = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; dispose: () => void } {
   let current = asset;
   const box = dlg;
@@ -127,7 +129,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort }, align: { onChange: setAlign }, onFit: extra.onFit });
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort, onSetInsert: extra.onSetInsert }, align: { onChange: setAlign }, onFit: extra.onFit });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
