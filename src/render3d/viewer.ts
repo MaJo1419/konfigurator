@@ -3,7 +3,6 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
-import type { DockPoint } from '@/domain/parametric';
 import { createViewCube } from './view-cube';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
 import { createAlignTool } from './align-tool';
@@ -14,10 +13,8 @@ import type { Drawing } from './drawing';
  * Welt der App: mm, Z oben. GLB-Dateien (glTF-Norm: Meter, Y oben) werden beim Laden umgerechnet.
  */
 export interface Viewer {
-  /** Quader in diesen Maßen; keepView = Kamera bleibt stehen */
-  showBox(d: Dims, keepView?: boolean): void;
-  /** Objekt zeigen; keepView = Kamera bleibt stehen (z. B. bei Änderung eines Parameters) */
-  showObject(obj: THREE.Object3D, keepView?: boolean): void;
+  showBox(d: Dims): void;
+  showObject(obj: THREE.Object3D): void;
   /**
    * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
    * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
@@ -26,8 +23,6 @@ export interface Viewer {
   /** Außenmaße so, wie das Modell gerade gezeigt wird (mit Ausrichtung und Nullpunkt-Drehung) */
   dims(): Dims | null;
   loadGlb(url: string): Promise<void>;
-  /** Andockpunkte als Pfeile mit Namen zeigen (Asset-Koordinaten); null = keine */
-  showDocks(docks: DockPoint[] | null): void;
   /** Bild der aktuellen Ansicht (Standard PNG) */
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
   dispose(): void;
@@ -77,8 +72,6 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   let grid: THREE.GridHelper | null = null;
   let content: THREE.Object3D | null = null;
   let axes: THREE.AxesHelper | null = null;
-  let docks: DockPoint[] | null = null;
-  let dockGroup: THREE.Group | null = null;
   let originFn: ((box: THREE.Box3) => THREE.Matrix4) | null = null;
   let pre = new THREE.Matrix4(); // Ausrichtung des Modells (vor dem Nullpunkt)
   const holder = new THREE.Group(); // trägt die Nullpunkt-Umrechnung
@@ -213,42 +206,14 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   };
   loop();
 
-  function setContent(obj: THREE.Object3D, keepView = false) {
+  function setContent(obj: THREE.Object3D) {
     drawing?.dispose();
     drawing = null;
-    if (keepView && content) {
-      // Größe deutlich anders (z. B. viel mehr Rollen): doch neu einpassen
-      const a = new THREE.Box3().setFromObject(content).getSize(new THREE.Vector3());
-      const b = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
-      const ra = Math.max(a.x, a.y, a.z, 1);
-      if (Math.abs(Math.max(b.x, b.y, b.z) - ra) / ra > 0.25) keepView = false;
-    }
     if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
     holder.add(obj);
-    fit(!keepView);
+    fit();
     if (drawingOn) void applyDrawing();
-  }
-
-  function drawDocks(r: number) {
-    if (dockGroup) { scene.remove(dockGroup); disposeTree(dockGroup); dockGroup = null; }
-    if (!docks?.length) return;
-    dockGroup = new THREE.Group();
-    const len = Math.max(r * 0.18, 200);
-    for (const d of docks) {
-      const color = d.kind === 'anbau' ? 0xd97706 : 0x16a34a;
-      const origin = new THREE.Vector3(...d.pos);
-      const arrow = new THREE.ArrowHelper(new THREE.Vector3(...d.dir).normalize(), origin, len, color, len * 0.35, len * 0.2);
-      arrow.traverse((o) => { o.renderOrder = 11; const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; });
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(len * 0.08, 16, 12), new THREE.MeshBasicMaterial({ color, depthTest: false }));
-      dot.position.copy(origin);
-      dot.renderOrder = 11;
-      const label = textSprite(d.name, color, len * 0.4);
-      label.position.copy(origin).addScaledVector(new THREE.Vector3(...d.dir).normalize(), len * 1.25);
-      label.position.z += len * 0.15;
-      dockGroup.add(arrow, dot, label);
-    }
-    scene.add(dockGroup);
   }
 
   function fit(moveCamera = true) {
@@ -279,7 +244,6 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       (axes.material as THREE.Material).depthTest = false;
       scene.add(axes);
     }
-    drawDocks(r);
     tool?.reset();
     aligner?.reset();
     // Kamera weit genug weg, dass nichts abgeschnitten wird (Zoom ändert bei Parallelprojektion nur den Maßstab)
@@ -301,24 +265,18 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   }
 
   return {
-    showBox(d, keepView = false) {
+    showBox(d) {
       const geo = new THREE.BoxGeometry(d.breite || 1000, d.laenge || 1000, d.hoehe || 1000);
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: css('--accent', '#2563eb'), transparent: true, opacity: 0.35 }));
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: css('--accent', '#2563eb') }));
       const g = new THREE.Group();
       g.add(mesh, edges);
       g.position.z = (d.hoehe || 1000) / 2; // Einfügepunkt: Unterkante
-      setContent(g, keepView);
+      setContent(g);
     },
     showObject: setContent,
     setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },
     dims() { return content ? measure(holder) : null; },
-    showDocks(list) {
-      docks = list;
-      const box = content ? new THREE.Box3().setFromObject(holder, true) : null;
-      const size = box && !box.isEmpty() ? box.getSize(new THREE.Vector3()) : new THREE.Vector3(1000, 1000, 1000);
-      drawDocks(Math.max(size.x, size.y, size.z, 100));
-    },
     async loadGlb(url) {
       const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));
@@ -356,35 +314,12 @@ function niceStep(r: number): number {
   return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? raw;
 }
 
-/** Schrift als Bild, das immer zur Kamera zeigt */
-function textSprite(text: string, color: number, height: number): THREE.Sprite {
-  const c = document.createElement('canvas');
-  const ctx = c.getContext('2d')!;
-  const font = 'bold 48px system-ui, sans-serif';
-  ctx.font = font;
-  const w = Math.ceil(ctx.measureText(text).width) + 24;
-  c.width = w; c.height = 64;
-  ctx.font = font;
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.fillRect(0, 0, w, 64);
-  ctx.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 12, 34);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
-  sprite.scale.set((height * w) / 64, height, 1);
-  sprite.renderOrder = 12;
-  return sprite;
-}
-
 function disposeTree(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
-    if (m.userData.shared) return; // zwischengespeicherte Geometrie (GLB-Bauteile) behalten
     m.geometry?.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-    (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => { (x as THREE.SpriteMaterial).map?.dispose(); x.dispose(); });
+    (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
   });
 }
 

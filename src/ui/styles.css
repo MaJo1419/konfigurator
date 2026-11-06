@@ -344,43 +344,6 @@ button.measure-val:hover { border-color: currentColor; }
 .align-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .align-panel .btn.small { min-height: 32px; padding: 0 10px; }
 
-/* ---------- Parametrische Assets ---------- */
-.param-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 0.8fr) 36px; gap: 6px 8px; align-items: center; }
-.param-grid input:not([type=checkbox]), .param-grid select { margin: 0; padding: 0 8px; min-width: 0; }
-.param-grid .check { min-height: var(--touch); }
-.param-head { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
-.param-group { grid-column: 1 / -1; font-weight: 600; margin-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
-.param-name { font-size: 0.9rem; line-height: 1.25; }
-
-/* ---------- Vorlagen (Baukasten) ---------- */
-.tpl-list { display: grid; gap: 8px; }
-.tpl-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) var(--touch); gap: 8px; align-items: start; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-.tpl-row .drag-handle { margin-top: 26px; }
-.tpl-row [data-remove] { margin-top: 22px; }
-.tpl-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
-.tpl-fields label { font-size: 0.8rem; }
-.tpl-fields input, .tpl-fields select { margin-top: 2px; padding: 0 8px; min-width: 0; }
-.tpl-fields .wide { grid-column: 1 / -1; }
-.tpl-fields.formula { grid-template-columns: minmax(90px, 1fr) minmax(70px, 0.6fr); }
-.tpl-fields.formula .wide { grid-row: 2; }
-.tpl-result { grid-column: 1 / -1; margin: 0; color: var(--muted); font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
-.tpl-result.err, .tpl-results .err { color: var(--err); }
-.tpl-page .ap-view .viewer.tools { height: calc(60dvh - 120px); min-height: 300px; }
-.tpl-results { margin-top: 12px; max-height: 30dvh; overflow: auto; }
-.tpl-fields label[hidden] { display: none; }
-.tpl-fields input[type=color] { padding: 2px; height: var(--touch); }
-.card.note { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 12px; }
-.card.note p { margin: 0; flex: 1 1 320px; }
-.tpl-files { display: grid; gap: 6px; margin-bottom: 10px; }
-.tpl-file { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.tpl-file .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rule-hidden { display: none !important; }
-.rule-msgs:empty { display: none; }
-.rule-msgs p { margin: 4px 0; }
-.rule-warn { color: #b45309; }
-.tpl-result.ok { color: var(--ok, #15803d); }
-.rule-note { display: block; color: #b45309; }
-
 /* ---------- Anlage: 3D-Bühne zum Platzieren (0.027) ---------- */
 .stage-toolbar { margin: 12px 0; }
 .stage-toolbar h1 { font-size: 1.3rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -446,13 +409,10 @@ button.measure-val:hover { border-color: currentColor; }
 }
 .stage-ring { z-index: 2; }
 .pos-info { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.props-params { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
-.props-params > summary { cursor: pointer; font-weight: 600; display: grid; gap: 2px; padding: 4px 0; }
-.props-params fieldset { border: 0; padding: 0; margin: 8px 0 0; }
-.props-params fieldset > legend { display: none; }
 .stage-layout .pane-scroll > * { min-width: 0; }
 .pos-main, .pos-main .grow { overflow: hidden; }
 .one-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-layout [data-catalog] .list-row { min-height: 52px; padding: 8px 10px; }
 .stage-layout [data-catalog] .list-row .grow { flex: 1; min-width: 0; }
 .pos-main .price { font-size: 0.9rem; }
+.legacy-note { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 0; color: #b45309; }

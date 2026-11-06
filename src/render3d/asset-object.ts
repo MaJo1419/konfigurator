@@ -1,22 +1,14 @@
 import * as THREE from 'three';
 import type { Asset } from '@/domain/catalog';
-import type { ParamValues } from '@/domain/parametric';
-import { vorlageFileIds } from '@/domain/templates';
 import { fileUrl } from '@/data/model-storage';
-import { buildParametric } from './parametric';
-import { loadGlbParts } from './glb-parts';
 import { alignMatrix, defaultOrigin, originMatrix } from './origin';
 import { gltfLoader, gltfToApp } from './viewer';
 
 /**
  * 3D-Objekt eines Assets in Asset-Koordinaten (Nullpunkt = Ursprung, mm, Z oben, Y = Förderrichtung).
- * Reihenfolge: parametrisch → 3D-Modell → Quader in den Außenmaßen.
+ * Reihenfolge: 3D-Modell → Quader in den Außenmaßen.
  */
-export async function buildAssetObject(asset: Asset, params?: ParamValues): Promise<THREE.Object3D> {
-  if (asset.parametric) {
-    await loadGlbParts(vorlageFileIds(asset.parametric.template), fileUrl);
-    return buildParametric(asset.parametric, params);
-  }
+export async function buildAssetObject(asset: Asset): Promise<THREE.Object3D> {
   let content: THREE.Object3D | null = null;
   if (asset.model) {
     try { content = await modelClone(asset.model.glbPath); } catch { content = null; }

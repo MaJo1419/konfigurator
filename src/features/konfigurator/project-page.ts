@@ -6,8 +6,6 @@ import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
-import { getTemplate, paramValues } from '@/domain/parametric';
-import { paramFieldsHtml, readParamFields, showParamRules } from './param-fields';
 import type { RingAction, Stage, StageItem } from '@/render3d/stage';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -105,13 +103,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const a = byId.get(it.assetId);
       if (!a) return `<div class="list-row"><span class="grow err">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
-      const price = itemPrice(a, it.selections, byId, ngos, it.params);
+      const price = itemPrice(a, it.selections, byId, ngos);
       sum += price;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
-      const pinfo = a.parametric ? getTemplate(a.parametric.template)?.summary(paramValues(a.parametric, it.params)) ?? '' : '';
       const comps = isGroup(a) ? (a.components ?? []).map((c) => `${c.qty}× ${c.assetId}`).join(', ') : '';
-      const info = [comps && `enthält ${comps}`, pinfo, opts].filter(Boolean).join(' · ');
+      const info = [comps && `enthält ${comps}`, opts].filter(Boolean).join(' · ');
       return `
         <div class="pos-row${it.uid === selected ? ' on' : ''}">
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}">
@@ -128,9 +125,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     syncStage();
   }
 
-  /** Eigenschaften des gewählten Elements: Lage, Drehung, Maße (parametrisch), Optionen */
+  /** Eigenschaften des gewählten Elements: Lage, Drehung, Optionen */
   let propsFor = '';
-  let paramsOpen = false;
   function drawProps() {
     const it = project?.items.find((x) => x.uid === selected);
     const { byId, ngos } = maps();
@@ -142,7 +138,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     const label = itemLabels(project.items, byId).get(it.uid) ?? '';
     const p = it.place;
-    const key = `${it.uid}|${JSON.stringify(p)}|${JSON.stringify(it.params)}|${JSON.stringify(it.selections)}|${label}|${a.updatedAt}`;
+    const key = `${it.uid}|${JSON.stringify(p)}|${JSON.stringify(it.selections)}|${label}|${a.updatedAt}`;
     // Formular nicht neu zeichnen, solange darin getippt wird und sich nichts geändert hat
     if (key === propsFor) return;
     if (propsEl.contains(document.activeElement) && propsFor.startsWith(`${it.uid}|`) && document.activeElement?.matches('input:not([type=checkbox]), select')) {
@@ -152,8 +148,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     propsFor = key;
     const num = (k: keyof Placement, txt: string) => `<label class="xyz ${k}">${txt}
       <input name="p-${k}" type="number" inputmode="decimal" step="any" value="${p ? Math.round(p[k] * 10) / 10 : ''}" ${p ? '' : 'disabled'} /></label>`;
-    const pdef = a.parametric;
-    const price = itemPrice(a, it.selections, byId, ngos, it.params);
+    const price = itemPrice(a, it.selections, byId, ngos);
     propsEl.innerHTML = `
       <form class="props" novalidate>
         <div class="props-head"><span class="kurz big">${esc(label)}</span>
@@ -165,9 +160,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <select name="p-rot" ${p ? '' : 'disabled'}>${[0, 90, 180, 270].map((r) => `<option value="${r}" ${normRot(p?.rot ?? 0) === r ? 'selected' : ''}>${r}°</option>`).join('')}</select>
           </label>
         </fieldset>
-        ${pdef ? `<details class="props-params" ${paramsOpen ? 'open' : ''}><summary>Maße und Ausführung
-          <span class="muted small">${esc(getTemplate(pdef.template)?.summary(paramValues(pdef, it.params)) ?? '')}</span></summary>
-          ${paramFieldsHtml(pdef, paramValues(pdef, it.params))}</details>` : ''}
         <div class="props-actions">
           ${a.ngoIds.length ? '<button type="button" class="btn" data-action="options">⚙ Optionen</button>' : ''}
           <button type="button" class="btn" data-action="rotate">⟲ 90°</button>
@@ -176,8 +168,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
       </form>`;
     const form = propsEl.querySelector<HTMLFormElement>('form')!;
-    form.querySelector('details')?.addEventListener('toggle', (e) => { paramsOpen = (e.target as HTMLDetailsElement).open; });
-    if (pdef) showParamRules(form, pdef, readParamFields(form, pdef));
     const commitPlace = () => {
       const cur = project?.items.find((x) => x.uid === it.uid);
       if (!cur?.place) return;
@@ -191,21 +181,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       };
       updateItem(it.uid, { place });
     };
-    let timer = 0;
-    const commitParams = () => {
-      if (!pdef) return;
-      const params = readParamFields(form, pdef);
-      if (showParamRules(form, pdef, params)) return; // Fehler laut Regel: nicht übernehmen
-      clearTimeout(timer);
-      timer = window.setTimeout(() => updateItem(it.uid, { params }), 250);
-    };
     form.addEventListener('change', (e) => {
       const n = (e.target as HTMLElement).getAttribute('name') ?? '';
-      if (n.startsWith('p-')) commitPlace(); else commitParams();
-    });
-    form.addEventListener('input', (e) => {
-      const n = (e.target as HTMLElement).getAttribute('name') ?? '';
-      if (n.startsWith('pv-') && pdef) showParamRules(form, pdef, readParamFields(form, pdef));
+      if (n.startsWith('p-')) commitPlace();
     });
     form.addEventListener('submit', (e) => { e.preventDefault(); commitPlace(); });
     form.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLElement).blur(); } });
@@ -223,9 +201,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       items.push({
         uid: it.uid,
         label: labels.get(it.uid) ?? '',
-        key: `${a.id}|${a.updatedAt}|${a.parametric ? JSON.stringify(paramValues(a.parametric, it.params)) : ''}`,
+        key: `${a.id}|${a.updatedAt}`,
         place: it.place,
-        build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a, it.params),
+        build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
     }
     stage.sync(items);
@@ -319,8 +297,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const asset: Asset | undefined = it && byId.get(it.assetId);
     if (!it || !asset) return;
     openNgoPopup({
-      asset, selections: it.selections, params: it.params, byId, ngos,
-      onSave: async (selections, params) => updateItem(uid, { selections, ...(params ? { params } : {}) }),
+      asset, selections: it.selections, byId, ngos,
+      onSave: async (selections) => updateItem(uid, { selections }),
     });
   }
 

@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
-import { createAsset, deleteAsset } from '@/data/catalog-repo';
+import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
   GROUP_CATEGORY, basePrice, choiceKey, createsCycle, formatEuro, isGroup, type Asset, type Component, type Ngo,
@@ -10,8 +10,6 @@ import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-
 import { navigate } from '@/core/router';
 import { esc, num, onAction } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
-import { defaultParametric, getTemplate } from '@/domain/parametric';
-import { sourceSelectHtml } from './param-section';
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
 export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
@@ -42,7 +40,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
         <span class="code">${esc(a.id)}</span>
-        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.parametric ? ` · parametrisch (${esc(getTemplate(a.parametric.template)?.name ?? a.parametric.template)})` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
+        <span class="grow"><strong>${esc(a.name)}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
         <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
       </button>
       <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(a.id)} in eigenem Fenster öffnen">↗</button>
@@ -111,7 +109,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
       <label>Kurzzeichen in der Anlage <span class="muted small">z. B. RT ergibt RT1, RT2 … (leer = Typ-Kürzel)</span>
         <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" autocapitalize="characters" placeholder="${esc(a?.type ?? '')}" /></label>
       <label>Beschreibung <textarea name="description" rows="4">${esc(a?.description ?? '')}</textarea></label>
-      <label data-price-label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : a?.parametric ? 'Grundpreis in € (dazu kommen die Preise je Menge im Reiter „Parameter“)' : 'Preis in €'}
+      <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
         <input name="price" type="number" inputmode="decimal" step="any" value="${a?.price ?? 0}" />
       </label>`,
     comps: group ? `
@@ -178,8 +176,6 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     ngoChoices,
     dims: readDims(d),
     origin: readOrigin(d),
-    // Quelle wird nur beim Anlegen gewählt
-    ...(!a && getTemplate(String(d.get('source') ?? '')) ? { parametric: defaultParametric(getTemplate(String(d.get('source')))!.id), dims: undefined } : {}),
     ...(group ? { components } : {}),
   };
 }
@@ -253,22 +249,13 @@ function newAssetDialog(c: Catalog, group: boolean): void {
     title: group ? 'Neue Maschinengruppe' : 'Neues Asset',
     wide: true,
     submitLabel: 'Anlegen',
-    body: `${parts.ident}${group ? '' : sourceSelectHtml()}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
+    body: `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
     onSubmit: async (form) => {
       const created = await createAsset(readAssetForm(c, null, group, form));
       navigate(assetHref(created.id).slice(1));
     },
   });
   bindAssetForm(dlg, dlg.querySelector('form')!, c, null, parts);
-  // Parametrisch: keine Maße und kein Modell-Hinweis (wird berechnet)
-  const src = dlg.querySelector<HTMLSelectElement>('select[name=source]');
-  src?.addEventListener('change', () => {
-    const param = !!src.value;
-    dlg.querySelector<HTMLElement>('[data-source-hint]')!.hidden = !param;
-    dlg.querySelectorAll<HTMLElement>('input[name^="dim-"]').forEach((el) => { el.closest('fieldset')!.hidden = param; });
-    const modelHint = [...dlg.querySelectorAll<HTMLElement>('fieldset')].find((f) => f.querySelector('legend')?.textContent === '3D-Modell');
-    if (modelHint) modelHint.hidden = param;
-  });
 }
 
 /** Suche, Filter und Sortierung über der NGO-Liste */
@@ -457,15 +444,29 @@ const mbStr = (b: number) => (b < 1e6
 /** Anzeige: belegter Speicher der 3D-Modelle, nicht mehr verwendete Dateien aufräumen */
 async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
   try {
-    const u = await modelStorageUsage(c.assets, c.templates.flatMap((t) => (t.files ?? []).map((f) => f.fileId)));
+    const legacy = await legacyBaukasten(c.assets).catch(() => ({ assets: [] as Asset[], templateIds: [] as string[] }));
+    const u = await modelStorageUsage(c.assets);
     const pct = (u.used / FREE_BYTES) * 100;
     el.innerHTML = `3D-Modelle belegen <strong>${mbStr(u.used)}</strong> von 1 GB kostenlosem Speicher (${pct.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %).
-      ${u.unused.length ? ` <button type="button" class="btn small" data-cleanup>Nicht verwendete Dateien löschen (${mbStr(u.unusedBytes)})</button>` : ''}`;
+      ${u.unused.length ? ` <button type="button" class="btn small" data-cleanup>Nicht verwendete Dateien löschen (${mbStr(u.unusedBytes)})</button>` : ''}
+      ${legacy.assets.length || legacy.templateIds.length ? `<p class="legacy-note">Aus dem entfernten Baukasten sind noch ${legacy.assets.length} parametrische Assets und ${legacy.templateIds.length} Vorlagen gespeichert.
+        <button type="button" class="btn small danger" data-legacy>Alte Baukasten-Daten löschen</button></p>` : ''}`;
     el.querySelector<HTMLButtonElement>('[data-cleanup]')?.addEventListener('click', async (e) => {
-      if (!confirm(`${u.unused.length} Dateien gehören zu keinem Asset und keiner Vorlage mehr (z. B. von gelöschten Assets). Endgültig löschen?`)) return;
+      if (!confirm(`${u.unused.length} Dateien gehören zu keinem Asset mehr (z. B. von gelöschten Assets). Endgültig löschen?`)) return;
       (e.currentTarget as HTMLButtonElement).disabled = true;
       for (const id of u.unused) await deleteFile(id);
       void drawStorage(el, c);
+    });
+    el.querySelector<HTMLButtonElement>('[data-legacy]')?.addEventListener('click', async (e) => {
+      const names = legacy.assets.map((a) => a.id).join(', ');
+      if (!confirm(`Endgültig löschen?\n\n${legacy.assets.length} parametrische Assets${names ? ` (${names})` : ''}, ${legacy.templateIds.length} Vorlagen und deren 3D-Dateien.`)) return;
+      (e.currentTarget as HTMLButtonElement).disabled = true;
+      for (const id of legacy.templateIds) await deleteLegacyTemplate(id);
+      // Assets zuletzt: deren Löschen zeichnet die Liste neu
+      for (const a of legacy.assets) { await deleteAllModelFiles(a); await deleteAsset(a.id); }
+      const rest = c.assets.filter((a) => !legacy.assets.includes(a));
+      for (const id of (await modelStorageUsage(rest)).unused) await deleteFile(id);
+      void drawStorage(el, { ...c, assets: rest });
     });
   } catch (e) {
     el.textContent = `Speicherbelegung konnte nicht ermittelt werden: ${(e as Error).message}`;

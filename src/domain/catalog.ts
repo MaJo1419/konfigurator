@@ -5,8 +5,6 @@
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
 
-import { paramPrice, paramValues, type ParametricDef, type ParamValues } from './parametric';
-
 export const GROUP_CATEGORY = 'MG';
 
 /** Kategorie, z. B. FT = Fördertechnik. Im Admin erweiterbar. */
@@ -134,8 +132,6 @@ export interface Asset {
   model?: ModelRef;
   /** Frühere Modelle (neueste zuerst) */
   modelHistory?: ModelRef[];
-  /** Parametrisches Asset: 3D-Modell wird aus diesen Werten berechnet (statt Modell/Quader) */
-  parametric?: ParametricDef;
   /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
   components?: Component[];
   createdAt: number;
@@ -154,15 +150,11 @@ export function formatAssetId(category: string, type: string, number: number): s
   return `${category}-${type}-${String(number).padStart(4, '0')}`;
 }
 
-/**
- * Grundpreis inkl. aller enthaltenen Komponenten (rekursiv).
- * Parametrische Assets: Grundpreis + Mengenpreise (mit `params` bzw. den Standardwerten).
- */
-export function basePrice(asset: Asset, byId: Map<string, Asset>, seen = new Set<string>(), params?: ParamValues): number {
+/** Grundpreis inkl. aller enthaltenen Komponenten (rekursiv). */
+export function basePrice(asset: Asset, byId: Map<string, Asset>, seen = new Set<string>()): number {
   if (seen.has(asset.id)) return 0; // Schutz gegen Kreise
   seen.add(asset.id);
   let sum = asset.price || 0;
-  if (asset.parametric) sum += paramPrice(asset.parametric, paramValues(asset.parametric, params));
   for (const c of asset.components ?? []) {
     const child = byId.get(c.assetId);
     if (child) sum += c.qty * basePrice(child, byId, new Set(seen));
@@ -219,8 +211,8 @@ export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: Pick
 }
 
 /** Preis einer Position im Konfigurator: Grundpreis + gewählte NGO-Aufpreise. */
-export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, ngos: Map<string, Ngo>, params?: ParamValues): number {
-  let sum = basePrice(asset, byId, new Set(), params);
+export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, ngos: Map<string, Ngo>): number {
+  let sum = basePrice(asset, byId);
   for (const id of asset.ngoIds) {
     const ngo = ngos.get(id);
     if (ngo) sum += ngoSurcharge(ngo, selections[id], asset);
@@ -255,8 +247,6 @@ export interface ProjectItem {
   uid: string;
   assetId: string;
   selections: Record<string, NgoValue>;
-  /** Bei parametrischen Assets: im Konfigurator geänderte Werte */
-  params?: ParamValues;
   /** Lage in der Anlage (fehlt = wird beim ersten Anzeigen hinter das letzte Element gesetzt) */
   place?: Placement;
 }
