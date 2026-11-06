@@ -2,7 +2,7 @@ import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
-import { allowedChoices, defaultNgoValue, displayName, kennung, findChoice, formatEuro, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
+import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { isDockFrame, type Port } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
@@ -486,7 +486,5 @@ export function renderProjectPage(root: HTMLElement): () => void {
 function fmtValue(n: Ngo, v: unknown, a: Asset): string {
   if (n.kind === 'bool') return v ? 'ja' : 'nein';
   if (n.kind === 'number') return `${v}${n.unit ? ` ${n.unit}` : ''}`;
-  const allowed = allowedChoices(n, a);
-  const c = findChoice(n, v);
-  return (c && allowed.includes(c) ? c : allowed[0])?.label ?? '';
+  return firstLine(selectedChoice(n, v, a)?.label ?? '');
 }

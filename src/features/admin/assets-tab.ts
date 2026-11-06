@@ -5,7 +5,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, type NgoChoice, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -166,12 +166,16 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   const ngoIds = d.getAll('ngo').map(String);
   // Je Auswahllisten-NGO: welche Einträge dieses Asset anbietet (alle angehakt = keine Einschränkung)
   const ngoChoices: Record<string, string[]> = {};
+  const ngoDefaults: Record<string, string> = {};
   for (const id of ngoIds) {
     const n = c.ngos.find((x) => x.id === id);
     if (n?.kind !== 'choice') continue;
     const keys = d.getAll(`ngoch-${id}`).map(String);
     if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
-    if (keys.length < n.choices.length) ngoChoices[id] = keys;
+    // Immer ausdrücklich speichern: neue Einträge der globalen Liste kommen nicht automatisch dazu
+    ngoChoices[id] = keys;
+    const def = String(d.get(`ngodef-${id}`) ?? '');
+    if (def && keys.includes(def)) ngoDefaults[id] = def;
   }
   const wwSeite = group ? undefined : asWwSeite(d.get('wwSeite'));
   const description = String(d.get('description') ?? '').trim();
@@ -184,6 +188,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     fields,
     ngoIds,
     ngoChoices,
+    ngoDefaults,
     dims: readDims(d),
     origin: readOrigin(d),
     ...readPorts(d),
@@ -305,7 +310,10 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
     </div>`;
   }
   const allowed = a?.ngoChoices?.[n.id];
-  const isOn = (key: string) => !allowed || allowed.includes(key);
+  // Noch nicht zugewiesen: nur die Standard-Einträge vorschlagen
+  const isOn = (ch: NgoChoice) => (on ? !allowed || allowed.includes(choiceKey(ch)) : !!ch.isDefault);
+  const std = on && a ? defaultChoice(n, a) : n.choices.find((ch) => ch.isDefault && isOn(ch)) ?? n.choices.find(isOn);
+  const stdKey = std ? choiceKey(std) : '';
   const maxPrice = Math.max(0, ...n.choices.map((ch) => ch.surcharge || 0));
   return `<div class="ngo-item" data-ngo-item data-name="${esc(n.name)}" data-price="${maxPrice}">
     <div class="ngo-head">
@@ -318,13 +326,18 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
       <div class="ngo-table-head">
         <button type="button" class="btn ghost small" data-all="${esc(n.id)}">alle / keine</button>
         <button type="button" class="ngo-col" data-col-sort="name">Eintrag <span data-arrow></span></button>
-        <button type="button" class="ngo-col right" data-col-sort="price">Aufpreis <span data-arrow></span></button>
+        <button type="button" class="ngo-col right" data-col-sort="price">Preis <span data-arrow></span></button>
+        <span class="ngo-col right">Standard</span>
       </div>
       <div class="ngo-rows" data-ngo-rows>
-        ${n.choices.map((ch, i) => `<label class="ngo-row" data-choice data-name="${esc(ch.label)}" data-price="${ch.surcharge || 0}" data-idx="${i}">
-          <input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(choiceKey(ch)) ? 'checked' : ''} />
-          <span class="grow">${esc(ch.label)}</span>
-          <span class="muted small right">${ch.surcharge ? `+ ${formatEuro(ch.surcharge)}` : '–'}</span></label>`).join('')}
+        ${n.choices.map((ch, i) => `<div class="ngo-row" data-choice data-name="${esc(firstLine(ch.label))}" data-search="${esc(`${ch.label} ${ch.info ?? ''}`)}" data-price="${ch.surcharge || 0}" data-idx="${i}">
+          <label class="ngo-row-main">
+            <input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(ch) ? 'checked' : ''} aria-label="bei dieser Maschine anbieten" />
+            <span class="grow"><span class="ngo-label">${esc(ch.label)}</span>${ch.info ? `<span class="ngo-info muted small">${esc(ch.info)}</span>` : ''}</span>
+          </label>
+          <span class="muted small right">${formatEuro(ch.surcharge || 0)}</span>
+          <label class="ngo-std" title="Standard bei dieser Maschine"><input type="radio" name="ngodef-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${choiceKey(ch) === stdKey ? 'checked' : ''} ${isOn(ch) ? '' : 'disabled'} aria-label="Standard bei dieser Maschine" /></label>
+        </div>`).join('')}
       </div>
     </div>
   </div>`;
@@ -353,11 +366,27 @@ function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
     t.textContent = open ? '▾' : '▸';
     t.setAttribute('aria-expanded', String(open));
   };
+  /** Standard nur unter den angebotenen Einträgen; fällt er weg, wird der erste angebotene Standard */
+  const syncStd = (item: HTMLElement) => {
+    const rows = [...item.querySelectorAll<HTMLElement>('[data-choice]')];
+    let checked: HTMLInputElement | undefined;
+    let first: HTMLInputElement | undefined;
+    for (const r of rows) {
+      const box = r.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+      const radio = r.querySelector<HTMLInputElement>('input[type=radio]');
+      if (!radio) continue;
+      radio.disabled = !box.checked;
+      if (!box.checked) radio.checked = false;
+      if (box.checked && !first) first = radio;
+      if (radio.checked) checked = radio;
+    }
+    if (!checked && first) first.checked = true;
+  };
   const isOpen = (item: HTMLElement) => !item.querySelector<HTMLElement>('[data-ngo-choices]')?.hidden;
   const count = (item: HTMLElement) => {
     const el = item.querySelector<HTMLElement>('[data-ngo-count]');
     if (!el) return;
-    const boxes = [...item.querySelectorAll<HTMLInputElement>('[data-choice] input')];
+    const boxes = [...item.querySelectorAll<HTMLInputElement>('[data-choice] input[type=checkbox]')];
     const n = boxes.filter((b) => b.checked).length;
     el.textContent = n === boxes.length ? `alle ${boxes.length} Einträge` : `${n} von ${boxes.length} Einträgen`;
   };
@@ -402,7 +431,7 @@ function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
       const rows = [...item.querySelectorAll<HTMLElement>('[data-choice]')];
       let rowHits = 0;
       for (const r of rows) {
-        const hit = nameHit || r.dataset.name!.toLowerCase().includes(q);
+        const hit = nameHit || (r.dataset.search ?? r.dataset.name!).toLowerCase().includes(q);
         r.hidden = !hit;
         if (hit) rowHits++;
       }
@@ -430,13 +459,14 @@ function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
     const item = t.closest<HTMLElement>('[data-ngo-item]');
     if (!item) return;
     count(item);
+    syncStd(item);
     // Option neu zugeordnet → Einträge zeigen
     if (t.name === 'ngo' && t.checked) setOpen(item, true);
     if (filter.value) apply();
   });
   form.addEventListener('input', (e) => {
     if ((e.target as HTMLElement).closest?.('[data-ngo-list]')) return;
-    items.forEach(count); // „alle / keine“ meldet sich über ein input-Ereignis am Formular
+    items.forEach((el) => { count(el); syncStd(el); }); // „alle / keine“ meldet sich über ein input-Ereignis am Formular
   });
   scope.querySelectorAll<HTMLButtonElement>('[data-ngo-expand]').forEach((b) => b.addEventListener('click', () => {
     items.forEach((el) => setOpen(el, b.dataset.ngoExpand === '1'));

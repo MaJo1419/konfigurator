@@ -36,8 +36,9 @@ export interface FieldDef {
 }
 
 /**
- * NGO = nicht grafische Option, z. B. Motorisierung.
- * Wird im Admin angelegt, Assets zugeordnet und im Konfigurator gewählt.
+ * NGO = nicht grafische Option. Eine NGO-Art (z. B. „Motoren“) hat EINE globale Liste von Einträgen.
+ * Beim Asset wird festgelegt, welche Einträge dort angeboten werden und welcher Standard ist;
+ * im Konfigurator wird daraus gewählt.
  */
 export type Ngo =
   | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
@@ -46,8 +47,23 @@ export type Ngo =
 
 export type NgoValue = string | boolean | number;
 
-/** Ein Eintrag einer Auswahlliste. `id` bleibt stabil, auch wenn die Bezeichnung geändert wird. */
-export interface NgoChoice { id?: string; label: string; surcharge: number }
+/**
+ * Ein Eintrag einer Auswahlliste. `id` bleibt stabil, auch wenn die Bezeichnung geändert wird.
+ * Gleiche Bezeichnung darf mehrfach vorkommen (z. B. gleicher Motor mit anderem Preis je Maschine).
+ */
+export interface NgoChoice {
+  id?: string;
+  /** Bezeichnung, kommt ins Angebot; darf Zeilenumbrüche enthalten */
+  label: string;
+  surcharge: number;
+  /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
+  info?: string;
+  /** Standard: wird bei Maschinen, denen der Eintrag zugewiesen ist, vorausgewählt */
+  isDefault?: boolean;
+}
+
+/** Erste Zeile einer mehrzeiligen Bezeichnung (für kurze Anzeigen) */
+export const firstLine = (s: string): string => s.split(/\r?\n/).find((l) => l.trim())?.trim() ?? '';
 
 /** Stabiler Schlüssel eines Eintrags (ältere Einträge ohne id nutzen die Bezeichnung). */
 export const choiceKey = (c: NgoChoice): string => c.id ?? c.label;
@@ -132,6 +148,8 @@ export interface Asset {
    * Fehlt der Eintrag, sind alle Einträge der NGO erlaubt.
    */
   ngoChoices?: Record<string, string[]>;
+  /** Je Auswahllisten-NGO der Standard-Eintrag bei diesem Asset (fehlt = Eintrag mit Haken „Standard“, sonst der erste) */
+  ngoDefaults?: Record<string, string>;
   /** Außenmaße; ohne Modell wird das Asset als Quader in dieser Größe gezeigt */
   dims?: Dims;
   /** Nullpunkt; fehlt = automatisch (Koordinatensystem „Basis“, sonst unten Mitte) */
@@ -218,30 +236,40 @@ export function allowedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Pi
   const allowed = asset?.ngoChoices?.[ngo.id];
   if (!allowed) return ngo.choices;
   const set = new Set(allowed);
-  const list = ngo.choices.filter((c) => set.has(choiceKey(c)));
-  // Wurden alle erlaubten Einträge in der NGO gelöscht, lieber alle anbieten als keinen
-  return list.length ? list : ngo.choices;
+  // Globale Liste: neue Einträge erscheinen nicht automatisch bei jeder Maschine
+  return ngo.choices.filter((c) => set.has(choiceKey(c)));
 }
 
 export function findChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown): NgoChoice | undefined {
   return ngo.choices.find((c) => choiceKey(c) === value) ?? ngo.choices.find((c) => c.label === value);
 }
 
-export function defaultNgoValue(ngo: Ngo, asset?: Pick<Asset, 'ngoChoices'>): NgoValue {
-  if (ngo.kind === 'choice') { const c = allowedChoices(ngo, asset)[0]; return c ? choiceKey(c) : ''; }
+type NgoAsset = Pick<Asset, 'ngoChoices' | 'ngoDefaults'>;
+
+/** Standard-Eintrag bei diesem Asset: beim Asset gewählt, sonst Haken „Standard“, sonst der erste angebotene. */
+export function defaultChoice(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: NgoAsset): NgoChoice | undefined {
+  const allowed = allowedChoices(ngo, asset);
+  const own = asset?.ngoDefaults?.[ngo.id];
+  return (own !== undefined ? allowed.find((c) => choiceKey(c) === own) : undefined)
+    ?? allowed.find((c) => c.isDefault) ?? allowed[0];
+}
+
+export function defaultNgoValue(ngo: Ngo, asset?: NgoAsset): NgoValue {
+  if (ngo.kind === 'choice') { const c = defaultChoice(ngo, asset); return c ? choiceKey(c) : ''; }
   if (ngo.kind === 'bool') return false;
   return ngo.default ?? ngo.min ?? 0;
 }
 
+/** Gewählter Eintrag; nicht (mehr) angebotene Auswahl zählt wie der Standard. */
+export function selectedChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown, asset?: NgoAsset): NgoChoice | undefined {
+  const c = value === undefined ? undefined : findChoice(ngo, value);
+  return c && allowedChoices(ngo, asset).includes(c) ? c : defaultChoice(ngo, asset);
+}
+
 /** Aufpreis einer gewählten Option. */
-export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: Pick<Asset, 'ngoChoices'>): number {
+export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: NgoAsset): number {
   const v = value ?? defaultNgoValue(ngo, asset);
-  if (ngo.kind === 'choice') {
-    const allowed = allowedChoices(ngo, asset);
-    const c = findChoice(ngo, v);
-    // Nicht (mehr) erlaubte Auswahl zählt wie die Standardauswahl
-    return (c && allowed.includes(c) ? c : allowed[0])?.surcharge ?? 0;
-  }
+  if (ngo.kind === 'choice') return selectedChoice(ngo, v, asset)?.surcharge ?? 0;
   if (ngo.kind === 'bool') return v === true ? ngo.surcharge : 0;
   return (Number(v) || 0) * ngo.unitPrice;
 }

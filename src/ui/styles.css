@@ -220,12 +220,45 @@ legend { font-weight: 600; padding: 0 6px; }
 .ngo-name { border: 0; background: transparent; padding: 6px 0; min-height: 0; text-align: left; justify-content: flex-start; font-weight: 600; color: var(--fg); }
 .ngo-choices { padding: 0 0 10px 40px; display: grid; gap: 2px; }
 .ngo-choices[hidden] { display: none; }
-.ngo-table-head { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+.ngo-table-head { display: grid; grid-template-columns: auto 1fr auto 64px; gap: 8px; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
 .ngo-col { border: 0; background: transparent; min-height: 32px; padding: 0 4px; font-size: 0.8rem; font-weight: 600; color: var(--muted); justify-content: flex-start; }
 .ngo-col.right { justify-content: flex-end; }
 .ngo-col.on { color: var(--accent); }
 .ngo-rows { display: grid; }
-.ngo-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; min-height: 40px; padding: 0 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); cursor: pointer; font-weight: 400; }
+.ngo-row { display: grid; grid-template-columns: 1fr auto 64px; gap: 10px; align-items: center; min-height: 40px; padding: 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); font-weight: 400; }
+.ngo-row-main { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-weight: 400; margin: 0; }
+.ngo-row-main input { width: 22px; height: 22px; flex-shrink: 0; margin-top: 1px; }
+.ngo-label { white-space: pre-line; display: block; }
+.ngo-info { white-space: pre-line; display: block; font-style: italic; }
+.ngo-std { display: flex; justify-content: center; margin: 0; }
+.ngo-std input { width: 20px; height: 20px; }
+.ngo-std input:disabled { opacity: .3; }
+/* NGO-Art: globale Liste der Einträge */
+.entry-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.entry-head, .entry-row { display: grid; grid-template-columns: 24px 76px minmax(180px, 1.4fr) minmax(140px, 1fr) 120px 92px 76px; gap: 8px; align-items: start; }
+.entry-head { font-size: .8rem; font-weight: 600; color: var(--muted); padding: 0 0 4px; border-bottom: 1px solid var(--border); }
+.entry-row { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.entry-row[hidden] { display: none; }
+.entry-row textarea { min-height: 44px; padding: 8px 10px; resize: vertical; overflow: hidden; line-height: 1.35; }
+.entry-row textarea[data-f="info"] { font-style: italic; background: var(--surface-2); }
+.entry-std { display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 400; margin: 10px 0 0; cursor: pointer; }
+.entry-std input { width: 20px; height: 20px; }
+.entry-price { display: flex; align-items: center; gap: 4px; margin: 0; font-weight: 400; }
+.entry-price input { text-align: right; }
+.entry-used { padding-top: 12px; }
+.entry-btns { display: flex; gap: 2px; padding-top: 2px; }
+.entry-row .drag-handle { margin-top: 10px; }
+@media (max-width: 900px) {
+  .entry-head { display: none; }
+  .entry-row { grid-template-columns: 24px 1fr 1fr; }
+  .entry-row textarea { grid-column: 2 / -1; }
+}
+/* Konfigurator: Auswahl mit mehrzeiliger Bezeichnung */
+.ngo-pick { display: grid; gap: 4px; }
+.ngo-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; font-weight: 400; cursor: pointer; margin: 0; }
+.ngo-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.ngo-opt input { width: 20px; height: 20px; flex-shrink: 0; margin-top: 1px; }
+.ngo-opt .badge { font-size: .7rem; padding: 1px 8px; margin-left: 6px; vertical-align: 1px; }
 .ngo-row:hover { background: var(--surface-2); }
 .ngo-row[hidden] { display: none; }
 .ngo-row .right, .right { text-align: right; white-space: nowrap; }
@@ -553,3 +586,4 @@ button.measure-val:hover { border-color: currentColor; }
 .scope-btn { width: 100%; justify-content: space-between; text-align: left; font-weight: 400; }
 .scope-btn [data-scope-text] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .family-copy { align-items: center; gap: 10px; }
+.dlg.wide:has(.entry-row) { width: min(1180px, calc(100vw - 24px)); }
