@@ -1,0 +1,173 @@
+/**
+ * Angebot als PDF (0.040). Wird erst beim Klick nachgeladen und komplett im Browser erzeugt (kostenlos, kein Server).
+ * Aufbau: Titel, Gesamtbild der Linie, Zusammenfassung, danach je Maschine ein Kasten, am Ende die Summe.
+ */
+import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
+import { formatEuro, kennung } from '@/domain/catalog';
+import type { Offer, OfferPosition } from '@/domain/offer';
+
+const ACCENT = '#2563eb';
+const MUTED = '#57606a';
+const LINE = '#d0d7de';
+
+export interface OfferPdfInput {
+  plantName: string;
+  offer: Offer;
+  /** Gesamtbild der Linie (JPEG/PNG-Daten-URL) */
+  overview: string | null;
+  /** Vorschaubild je Position (uid → Daten-URL) */
+  images: Map<string, string>;
+}
+
+export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
+  const pdfMake = (await import('pdfmake/build/pdfmake')).default;
+  const vfs = (await import('pdfmake/build/vfs_fonts')).default;
+  pdfMake.addVirtualFileSystem(vfs);
+  await pdfMake.createPdf(offerDocument(input)).download(fileName);
+}
+
+const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+export function offerDocument({ plantName, offer, overview, images }: OfferPdfInput): TDocumentDefinitions {
+  const thin = { hLineWidth: () => 0.5, vLineWidth: () => 0, hLineColor: () => LINE, paddingTop: () => 4, paddingBottom: () => 4 };
+
+  const summaryRows = offer.positions.map((p) => [
+    p.pos, p.label, kennung(p.asset),
+    { text: formatEuro(p.machinePrice), alignment: 'right' },
+    { text: formatEuro(p.accessoryPrice), alignment: 'right' },
+    { text: formatEuro(p.total), alignment: 'right' },
+  ]);
+  const head = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
+
+  const content: Content[] = [
+    { text: 'Angebot', style: 'h1' },
+    { text: plantName, style: 'plant', margin: [0, 0, 0, 10] },
+  ];
+  if (overview) {
+    content.push({ image: overview, width: 475, margin: [0, 0, 0, 4] });
+    content.push({ text: 'Gesamtansicht der Linie mit Positionsnummern', style: 'caption', margin: [0, 0, 0, 14] });
+  }
+  content.push({ text: 'ZUSAMMENFASSUNG', style: 'h2' });
+  content.push({
+    table: {
+      headerRows: 1,
+      widths: [30, 34, '*', 70, 64, 72],
+      body: [
+        [head('Pos.'), head('Kurzz.'), head('Maschine'), head('Maschine', true), head('Zubehör', true), head('Gesamt', true)],
+        ...summaryRows,
+      ],
+    },
+    layout: { ...thin, fillColor: (row: number) => (row === 0 ? '#f1f3f5' : null) },
+    fontSize: 9,
+  } as Content);
+  content.push(sumLine(offer));
+  if (offer.missing) content.push({ text: `${offer.missing} Position(en) ohne Maschine im Katalog wurden weggelassen.`, style: 'caption', margin: [0, 6, 0, 0] });
+
+  content.push({ text: 'POSITIONEN', style: 'h2', pageBreak: 'before' });
+  for (const p of offer.positions) content.push(positionBox(p, images.get(p.uid)));
+  content.push(sumLine(offer));
+
+  return {
+    pageSize: 'A4',
+    pageMargins: [50, 50, 50, 55],
+    info: { title: `Angebot ${plantName}` },
+    defaultStyle: { font: 'Roboto', fontSize: 10, color: '#1f2328', lineHeight: 1.15 },
+    styles: {
+      h1: { fontSize: 22, bold: true },
+      plant: { fontSize: 13, color: MUTED },
+      h2: { fontSize: 11, bold: true, color: ACCENT, characterSpacing: 1, margin: [0, 6, 0, 6] },
+      th: { bold: true, color: MUTED, fontSize: 8.5 },
+      caption: { fontSize: 8, color: MUTED },
+      muted: { color: MUTED },
+    },
+    footer: (page: number, pages: number) => ({
+      margin: [50, 20, 50, 0],
+      columns: [
+        { text: `Angebot · ${plantName}`, style: 'caption' },
+        { text: `${date()} · Konfigurator ${__APP_VERSION__}`, style: 'caption', alignment: 'center' },
+        { text: `Seite ${page} von ${pages}`, style: 'caption', alignment: 'right' },
+      ],
+    }),
+    content,
+  };
+}
+
+function sumLine(offer: Offer): Content {
+  return {
+    margin: [0, 8, 0, 0],
+    table: {
+      widths: ['*', 'auto'],
+      body: [[
+        { text: `Summe Linie (netto, ${offer.positions.length} Position${offer.positions.length === 1 ? '' : 'en'})`, bold: true, fontSize: 12 },
+        { text: formatEuro(offer.total), bold: true, fontSize: 12, alignment: 'right' },
+      ]],
+    },
+    layout: { hLineWidth: (i: number) => (i === 0 ? 1.5 : 0), vLineWidth: () => 0, paddingTop: () => 6 },
+  } as Content;
+}
+
+function positionBox(p: OfferPosition, image: string | undefined): Content {
+  const acc: Content = p.accessories.length
+    ? {
+      table: {
+        widths: [70, '*'],
+        body: p.accessories.map((a) => [{ text: a.art, style: 'muted' }, { text: a.text }]),
+      },
+      layout: { hLineWidth: (i: number, node: { table: { body: unknown[] } }) => (i === 0 || i === node.table.body.length ? 0 : 0.5), vLineWidth: () => 0, hLineColor: () => '#eaeef2', paddingLeft: () => 0, paddingTop: () => 2, paddingBottom: () => 2 },
+      fontSize: 9,
+    } as Content
+    : { text: 'kein Zubehör gewählt', style: 'muted', fontSize: 9 };
+
+  const prices: Content = {
+    margin: [0, 8, 0, 0],
+    table: {
+      widths: ['*', 'auto'],
+      body: [
+        ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right' }],
+        ['Zubehör', { text: formatEuro(p.accessoryPrice), alignment: 'right' }],
+        [{ text: `Gesamtpreis Pos. ${p.pos}`, bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right' }],
+      ],
+    },
+    layout: { hLineWidth: (i: number) => (i === 2 ? 0.8 : 0), vLineWidth: () => 0, paddingLeft: () => 0, paddingTop: () => 2, paddingBottom: () => 2 },
+  } as Content;
+
+  const picture: Content = image
+    ? { image, fit: [130, 110] }
+    : { text: '', margin: [0, 0, 0, 0] };
+
+  return {
+    unbreakable: true,
+    margin: [0, 0, 0, 12],
+    table: {
+      widths: ['*'],
+      body: [
+        [{
+          fillColor: '#f6f8fa',
+          columns: [
+            { width: 'auto', table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT }]] }, layout: 'noBorders' },
+            { width: 'auto', text: p.label, bold: true, margin: [4, 2, 0, 0] },
+            { width: '*', text: kennung(p.asset), margin: [4, 2, 0, 0] },
+          ],
+          columnGap: 6,
+        }],
+        [{
+          columns: [
+            ...(image ? [{ width: 135, stack: [picture] }] : []),
+            {
+              width: '*',
+              stack: [
+                ...(p.subtitle ? [{ text: p.subtitle, style: 'muted', fontSize: 9, margin: [0, 0, 0, 5] }] : []),
+                { text: 'Zubehör / Optionen', bold: true, fontSize: 9.5, margin: [0, 0, 0, 2] },
+                acc,
+                prices,
+              ],
+            },
+          ],
+          columnGap: 12,
+          margin: [2, 4, 2, 4],
+        }],
+      ],
+    },
+    layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 5, paddingBottom: () => 5 },
+  } as Content;
+}

@@ -73,6 +73,8 @@ export interface PlantScene {
   portOf(t: PortRef): Port | null;
   /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
   portTitle(t: PortRef): string;
+  /** Gesamtbild der Anlage (schräg von oben, weißer Hintergrund) mit Beschriftung je Element, als JPEG-Daten-URL */
+  overview(width: number, height: number, tags: Map<string, string>): string | null;
   dispose(): void;
 }
 
@@ -212,6 +214,74 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     controls.target.add(shift);
     controls.update();
     updateGrid();
+  }
+
+  /** Gesamtbild für das Angebot: eigene Kamera, ohne Raster und Auswahlrahmen */
+  function overview(width: number, height: number, tags: Map<string, string>): string | null {
+    const list = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && n.uid !== '__new');
+    if (!list.length) return null;
+    const box = sceneBox();
+    const center = box.getCenter(new THREE.Vector3());
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e7);
+    cam.up.set(0, 0, 1);
+    const r = box.getSize(new THREE.Vector3()).length() || 6000;
+    cam.position.copy(center).addScaledVector(new THREE.Vector3(1.4, -1.8, 1.1).normalize(), r * 20);
+    cam.far = r * 200;
+    cam.lookAt(center);
+    cam.updateMatrixWorld(true);
+    // Ausdehnung in Kamera-Koordinaten bestimmen, damit die Anlage das Bild füllt
+    const inv = cam.matrixWorldInverse;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const q = new THREE.Vector3(x, y, z).applyMatrix4(inv);
+      x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    const aspect = width / height;
+    let w = (x1 - x0) * 1.08, h = (y1 - y0) * 1.2;
+    if (w / h > aspect) h = w / aspect; else w = h * aspect;
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    cam.left = mx - w / 2; cam.right = mx + w / 2; cam.top = my + h / 2; cam.bottom = my - h / 2;
+    cam.updateProjectionMatrix();
+
+    const old = renderer.getSize(new THREE.Vector2());
+    const oldRatio = renderer.getPixelRatio();
+    const hidden = [grid, selBox].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    hidden.forEach((o) => { o.visible = false; });
+    for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    renderer.render(scene, cam);
+    const out = document.createElement('canvas');
+    out.width = width; out.height = height;
+    const g = out.getContext('2d')!;
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, width, height);
+    g.drawImage(renderer.domElement, 0, 0, width, height);
+    hidden.forEach((o) => { o.visible = true; });
+    renderer.setPixelRatio(oldRatio);
+    renderer.setSize(old.x, old.y, false);
+    resize();
+
+    // Beschriftung über jedem Element
+    const fs = Math.round(height / 26);
+    g.font = `bold ${fs}px Helvetica, Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (const n of list) {
+      const text = tags.get(n.uid);
+      const b = wbox(n);
+      if (!text || !b) continue;
+      const q = new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]).project(cam);
+      const px = (q.x + 1) / 2 * width, py = (1 - q.y) / 2 * height - fs * 1.2;
+      const tw = g.measureText(text).width + fs * 0.8, th = fs * 1.4;
+      g.strokeStyle = '#6b7280'; g.lineWidth = Math.max(1, fs / 12);
+      g.beginPath(); g.moveTo(px, py + th / 2); g.lineTo(px, py + fs * 1.2); g.stroke();
+      g.fillStyle = '#2563eb';
+      g.beginPath(); g.roundRect(px - tw / 2, py - th / 2, tw, th, th / 4); g.fill();
+      g.fillStyle = '#ffffff';
+      g.fillText(text, px, py + 1);
+    }
+    return out.toDataURL('image/jpeg', 0.9);
   }
 
   function setView(v: '3d' | 'plan', refit = true) {
@@ -845,6 +915,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     preferredTarget,
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
+    overview,
     dispose() {
       if (drag) endDrag(true);
       cancelAnimationFrame(raf);
