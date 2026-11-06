@@ -16,4 +16,4 @@ jobs:
       - run: node scripts/einmalig/katalog-leeren.mjs
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
-          DRY_RUN: "1"
+          DRY_RUN: "0"
