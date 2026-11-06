@@ -498,6 +498,7 @@ button.measure-val:hover { border-color: currentColor; }
   font-variant-numeric: tabular-nums; }
 .ps-chip input:focus { outline: none; background: var(--surface-2); border-radius: 6px; }
 .ps-chip.size { color: var(--muted); border-width: 1px; border-color: var(--border); font-weight: 600; }
+.ps-chip.from { color: var(--fg); border-width: 1px; border-color: var(--border); font-weight: 600; }
 .ps-dot { position: absolute; left: 0; top: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 2px dashed var(--accent); opacity: .8; }
 .ps-dot.on { border: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; background: #16a34a; box-shadow: 0 0 0 10px rgba(22,163,74,.3); opacity: 1; }
 .ps-snap { position: absolute; left: 0; top: 0; z-index: 5; margin: -78px 0 0 0; transform-origin: left; padding: 6px 12px; border-radius: 10px; background: #16a34a; color: #fff;

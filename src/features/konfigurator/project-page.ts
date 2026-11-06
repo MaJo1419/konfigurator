@@ -4,12 +4,13 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
 import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
+import { carry, chainParents, followers, shiftPlace, withParents } from '@/domain/chain';
 import { isDockFrame, type Port } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
-import type { NewSource, PlantScene, PortRef, SceneItem, ToolAction } from '@/render3d/plant-scene';
+import type { NewSource, PlantScene, PortRef, SceneItem, SceneLink, SceneMove, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
 const POS_KEY = 'konfigurator.positionen-offen';
@@ -268,20 +269,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return;
     }
     let place: ProjectItem['place'];
+    let link: SceneLink | undefined;
     const wasPlus = strip.kind === 'plus';
-    if (strip.kind === 'plus' && scene) place = (await scene.attachPlace(strip.target, sourceOf(a))) ?? undefined;
+    const at = async (t: PortRef) => {
+      place = (await scene!.attachPlace(t, sourceOf(a))) ?? undefined;
+      const p = scene!.portOf(t);
+      if (place && p) link = { parent: t.uid, parentPort: p.name };
+    };
+    if (strip.kind === 'plus' && scene) await at(strip.target);
     else if (scene) {
       // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
       const t = scene.preferredTarget(a.id, selected);
-      if (t) place = (await scene.attachPlace(t, sourceOf(a))) ?? undefined;
+      if (t) await at(t);
     }
-    addItem(a, place);
+    addItem(a, place, link);
     if (wasPlus) openStrip(null);
   }
 
-  function addItem(a: Asset, place?: ProjectItem['place']) {
+  /** Neue Position; Vorgänger = das Element, an dem sie eingerastet ist, sonst die letzte Position */
+  function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink) {
     if (!project) return;
-    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}) };
+    const last = project.items[project.items.length - 1]?.uid ?? null;
+    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}),
+      parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}) };
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
@@ -322,6 +332,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!scene || !project || !catalog) return;
     const { byId } = maps();
     const labels = itemLabels(project.items, byId);
+    const parents = chainParents(project.items);
     const items: SceneItem[] = [];
     for (const it of project.items) {
       const a = byId.get(it.assetId);
@@ -333,6 +344,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         key: `${a.id}|${a.updatedAt}`,
         asset: a,
         place: it.place,
+        parent: parents.get(it.uid) ?? null,
+        parentPort: it.parentPort,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
     }
@@ -346,11 +359,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     host.innerHTML = '';
     scene = createPlantScene(host, {
       onSelect: (uid) => { selected = uid; if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
-      onMove: (uid, place) => updateItem(uid, { place }),
-      onAutoPlace: (uid, place) => updateItem(uid, { place }, { quiet: true, history: false }),
+      onMove: (moves, link) => applyMoves(moves, link),
+      onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
       onTool: (uid, action) => tool(uid, action),
-      onDrop: (src, place) => { const a = maps().byId.get(src.id); if (a) addItem(a, place); },
+      onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
       relate,
     });
     scene.setGrid(grid);
@@ -374,6 +387,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       redoStack.length = 0;
     }
     drawUndo();
+    // Kette fest speichern: jede Position kennt ihren Vorgänger (ältere Anlagen bekommen ihn hier)
+    p = { ...p, items: withParents(p.items) };
     project = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
@@ -390,6 +405,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project) return;
     persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, ...patch } : x)) }, o);
   }
+  /** Mehrere Positionen auf einmal verschieben (ein Schritt für Rückgängig); mit `link` hängt die erste an einen neuen Vorgänger */
+  function applyMoves(moves: SceneMove[], link?: SceneLink) {
+    if (!project || !moves.length) return;
+    const by = new Map(moves.map((m) => [m.uid, m.place]));
+    const head = moves[0].uid;
+    persist({ ...project, items: project.items.map((x) => {
+      const place = by.get(x.uid);
+      if (!place) return x;
+      return x.uid === head && link ? { ...x, place, parent: link.parent, parentPort: link.parentPort } : { ...x, place };
+    }) });
+  }
   function undo(redo = false) {
     if (!project) return;
     const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
@@ -405,9 +431,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
     if (action === 'rotate') {
-      if (it.place) updateItem(uid, { place: { ...it.place, rot: normRot(it.place.rot + 90) } });
+      // die Nachfolger schwenken mit (um den Nullpunkt des gedrehten Elements)
+      if (!it.place) return;
+      const to = { ...it.place, rot: normRot(it.place.rot + 90) };
+      const parents = chainParents(project.items);
+      const moves: SceneMove[] = [{ uid, place: to }];
+      for (const u of followers(uid, parents)) {
+        const f = project.items.find((x) => x.uid === u);
+        if (f?.place) moves.push({ uid: u, place: carry(it.place, to, f.place) });
+      }
+      applyMoves(moves);
     } else if (action === 'duplicate') {
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined };
+      // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -415,7 +451,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
     } else if (action === 'delete') {
       if (selected === uid) selected = null;
       if (strip && strip.kind !== 'add') openStrip(null);
-      persist({ ...project, items: project.items.filter((x) => x.uid !== uid) });
+      // Nachfolger hängen sich an den Vorgänger des gelöschten Elements und rücken auf (gleicher Abstand wie vorher)
+      const parents = chainParents(project.items);
+      const up = parents.get(uid) ?? null;
+      const by = new Map<string, Partial<ProjectItem>>();
+      for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) {
+        by.set(c.uid, { ...by.get(c.uid), parent: up, parentPort: it.parentPort });
+        const d = up ? scene?.closeGapShift(uid, c.uid) : null;
+        if (!d) continue;
+        for (const u of [c.uid, ...followers(c.uid, parents)]) {
+          const f = project.items.find((x) => x.uid === u);
+          if (f?.place) by.set(u, { ...by.get(u), place: shiftPlace(f.place, d) });
+        }
+      }
+      persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
     } else if (action === 'options') openOptions(uid);
     else if (action === 'swap') {

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
+import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
 import type { Port, V3 } from '@/domain/ports';
 import { assetPorts } from './ports';
 import { createViewCube } from './view-cube';
@@ -14,6 +15,8 @@ import { createViewCube } from './view-cube';
  *   nahe an einem freien Anschlusspunkt rastet die Maschine mit einem eigenen Punkt ein (Magnet),
  *   beim Weiterziehen springt sie zum nächsten Punkt. Tab, Mausrad oder zweiter Finger wechselt den eigenen Punkt.
  * Welt: mm, Z oben, Y = Förderrichtung. Jedes Element steht mit seinem Nullpunkt auf `place`.
+ * Kette (0.041): jedes Element hängt an einem Vorgänger; die Maße X/Y/Z sind der Abstand
+ * vom Anschlusspunkt des Vorgängers zum eigenen Einfügepunkt YE. Bewegt man ein Element, wandern alle Nachfolger mit.
  */
 export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } };
 
@@ -30,8 +33,17 @@ export interface SceneItem {
   key: string;
   asset: PortAsset;
   place?: Placement;
+  /** Vorgänger in der Kette (null = erstes Element) */
+  parent: string | null;
+  /** Anschlusspunkt des Vorgängers, an dem es hängt */
+  parentPort?: string;
   build(): Promise<THREE.Object3D>;
 }
+
+/** Neue Lage eines Elements */
+export interface SceneMove { uid: string; place: Placement }
+/** Neuer Vorgänger (beim Einrasten an einem Anschlusspunkt) */
+export interface SceneLink { parent: string; parentPort: string }
 
 /** Neues Element, das aus der Kartenleiste in die Anlage gezogen wird */
 export interface NewSource { id: string; key: string; label: string; asset: PortAsset; build(): Promise<THREE.Object3D> }
@@ -42,15 +54,15 @@ export type ToolAction = 'swap' | 'rotate' | 'options' | 'duplicate' | 'delete';
 
 export interface PlantSceneOptions {
   onSelect(uid: string | null): void;
-  /** Element wurde verschoben, gedreht oder angedockt */
-  onMove(uid: string, place: Placement): void;
+  /** Element wurde verschoben, gedreht oder angedockt; `moves` enthält auch die mitgewanderten Nachfolger (zuerst das Element selbst) */
+  onMove(moves: SceneMove[], link?: SceneLink): void;
   /** Element ohne Lage wurde automatisch hinten angehängt */
-  onAutoPlace(uid: string, place: Placement): void;
+  onAutoPlace(uid: string, place: Placement, link?: SceneLink): void;
   /** ⊕ an einem freien Anschlusspunkt angetippt */
   onPlus(target: PortRef, title: string): void;
   onTool(uid: string, action: ToolAction): void;
   /** neues Element wurde in der Anlage losgelassen */
-  onDrop(src: NewSource, place: Placement): void;
+  onDrop(src: NewSource, place: Placement, link?: SceneLink): void;
   /** Regelwerk: darf die Maschine `assetId` am Punkt `port` von Element `uid` ansetzen? */
   relate?(uid: string, port: Port, assetId: string): SceneRelation | null;
 }
@@ -65,6 +77,8 @@ export interface PlantScene {
   setActivePlus(t: PortRef | null): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
   dragNew(src: NewSource, e: PointerEvent): void;
+  /** Verschiebung, mit der die Nachfolger von `child` an den Platz rücken, an dem `uid` hing (Lücke schließen) */
+  closeGapShift(uid: string, child: string): V3 | null;
   /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk) */
   attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
@@ -89,6 +103,8 @@ interface Node {
   local: THREE.Box3 | null;
   ports: Port[];
   place?: Placement;
+  parent: string | null;
+  parentPort?: string;
   tag: HTMLElement;
   building: number;
 }
@@ -203,13 +219,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     controls.target.copy(center);
     camera.zoom = 1;
     // Platz für Kopfleiste und Dock lassen
-    viewSize = r * 1.05;
+    viewSize = r * (view === 'plan' ? 1.45 : 1.05);
     setFrustum((container.clientWidth || 300) / (container.clientHeight || 300));
     // Anlage etwas über die Bildmitte schieben: unten liegen Dock und Kartenleiste
     camera.lookAt(center);
     camera.updateMatrixWorld(true);
     const e = camera.matrixWorld.elements;
-    const shift = new THREE.Vector3(e[4], e[5], e[6]).multiplyScalar(-viewSize * 0.14);
+    const shift = new THREE.Vector3(e[4], e[5], e[6]).multiplyScalar(-viewSize * (view === 'plan' ? 0.04 : 0.14));
     camera.position.add(shift);
     controls.target.add(shift);
     controls.update();
@@ -322,7 +338,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const tag = document.createElement('div');
     tag.className = 'ps-tag';
     overlay.append(tag);
-    const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], tag, building: 0 };
+    const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], parent: null, tag, building: 0 };
     n.group.userData.uid = uid;
     world.add(n.group);
     return n;
@@ -365,8 +381,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
 
   /** Freie Anschlusspunkte aller Elemente (ohne `exclude`) */
-  function targets(exclude?: string): Target[] {
-    const list = [...nodes.values()].filter((n) => n.uid !== exclude && n.obj && n.place);
+  function targets(exclude?: string | Set<string>): Target[] {
+    const skip = typeof exclude === 'string' ? new Set([exclude]) : exclude ?? new Set<string>();
+    const list = [...nodes.values()].filter((n) => !skip.has(n.uid) && n.obj && n.place);
     const boxes = new Map(list.map((n) => [n.uid, wbox(n)!]));
     const out: Target[] = [];
     for (const n of list) {
@@ -390,23 +407,30 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const n = nodes.get(uid);
       if (!n || n.place) continue;
       if (!n.obj || !n.local) return; // erst warten, bis Vorgänger fertig sind
-      n.place = appendPlace(n);
+      const r = appendPlace(n);
+      n.place = r.place;
       applyPlace(n, true);
-      opts.onAutoPlace(uid, n.place);
+      opts.onAutoPlace(uid, n.place, r.link);
     }
   }
-  function appendPlace(n: Node): Placement {
-    const prev = order.map((u) => nodes.get(u)).filter((x): x is Node => !!x && x !== n && !!x.place && !!x.obj).pop();
-    if (!prev) return { x: 0, y: 0, z: 0, rot: 0 };
+  /** an den Vorgänger hängen (an seinen freien Punkt in dessen Förderrichtung) */
+  function appendPlace(n: Node): { place: Placement; link?: SceneLink } {
+    const own = n.parent ? nodes.get(n.parent) : undefined;
+    const prev = own?.place && own.obj ? own
+      : order.slice(0, Math.max(0, order.indexOf(n.uid))).map((u) => nodes.get(u)).filter((x): x is Node => !!x && x !== n && !!x.place && !!x.obj).pop();
+    if (!prev) return { place: { x: 0, y: 0, z: 0, rot: 0 } };
     const fwd = rotZ([0, 1, 0], prev.place!.rot);
     const free = targets(n.uid).filter((t) => t.uid === prev.uid && Math.abs(t.wp.dir[2]) < 0.7)
       .sort((a, b) => (b.wp.dir[0] * fwd[0] + b.wp.dir[1] * fwd[1]) - (a.wp.dir[0] * fwd[0] + a.wp.dir[1] * fwd[1]));
     for (const t of free) {
       const own = matchingPorts(n.ports, t.wp)[0];
-      if (own !== undefined) { const p = dockPlace(n.ports[own], t.wp); if (p) return p; }
+      if (own !== undefined) {
+        const p = dockPlace(n.ports[own], t.wp);
+        if (p) return { place: p, link: { parent: prev.uid, parentPort: prev.ports[t.port].name } };
+      }
     }
     const box = sceneBox();
-    return { x: 0, y: Math.round(box.max.y - n.local!.min.y), z: 0, rot: 0 };
+    return { place: { x: 0, y: Math.round(box.max.y - n.local!.min.y), z: 0, rot: 0 } };
   }
 
   function sync(items: SceneItem[]) {
@@ -424,6 +448,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.assetId = it.assetId;
       n.label = it.label;
       n.asset = it.asset;
+      n.parent = it.parent;
+      n.parentPort = it.parentPort;
       n.tag.textContent = it.label;
       if (drag?.node !== n) { n.place = it.place ? { ...it.place } : undefined; applyPlace(n); }
       if (n.key !== it.key) { n.key = it.key; void build(n, it); }
@@ -465,9 +491,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dims.className = 'ps-dims';
   dims.hidden = true;
   dims.innerHTML = `
-    <label class="ps-chip x" title="Lage quer (X)">X <input name="x" inputmode="decimal" /></label>
-    <label class="ps-chip y" title="Lage in Förderrichtung (Y)">Y <input name="y" inputmode="decimal" /></label>
-    <label class="ps-chip z" title="Höhe (Z)">Z <input name="z" inputmode="decimal" /></label>
+    <span class="ps-chip from" data-from></span>
+    <label class="ps-chip x" data-tip="x">X <input name="x" inputmode="decimal" /></label>
+    <label class="ps-chip y" data-tip="y">Y <input name="y" inputmode="decimal" /></label>
+    <label class="ps-chip z" data-tip="z">Z <input name="z" inputmode="decimal" /></label>
     <span class="ps-chip size" data-size></span>`;
   overlay.append(dims);
   for (const el of [tools, dims, plusLayer]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -484,18 +511,75 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const commitDims = () => {
     const n = selected ? nodes.get(selected) : undefined;
     if (!n?.place) return;
-    const v = (k: 'x' | 'y' | 'z') => {
+    // gezeigt werden die Maße zum Vorgänger (beim ersten Element die Lage in der Anlage)
+    const cur = measure(n)?.dims ?? [n.place.x, n.place.y, n.place.z] as V3;
+    const v = (k: 'x' | 'y' | 'z', i: number) => {
       const s = (dims.elements.namedItem(k) as HTMLInputElement).value.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '');
       const num = Number(s);
-      return s !== '' && Number.isFinite(num) ? num : n.place![k];
+      return s !== '' && Number.isFinite(num) ? Math.round(num * 10) / 10 - cur[i] : 0;
     };
-    const place = { ...n.place, x: v('x'), y: v('y'), z: v('z') };
-    if (place.x === n.place.x && place.y === n.place.y && place.z === n.place.z) return;
-    n.place = place;
-    applyPlace(n);
-    opts.onMove(n.uid, { ...place });
+    const d: V3 = [v('x', 0), v('y', 1), v('z', 2)];
+    if (Math.abs(d[0]) < 0.05 && Math.abs(d[1]) < 0.05 && Math.abs(d[2]) < 0.05) { updateSelection(); return; }
+    moveTree(n, shiftPlace(n.place, d));
     updateSelection();
   };
+
+  /** Element auf eine neue Lage bringen; alle Nachfolger wandern starr mit */
+  function moveTree(n: Node, to: Placement, link?: SceneLink) {
+    const from = n.place!;
+    const moves: SceneMove[] = [{ uid: n.uid, place: { ...to } }];
+    n.place = to;
+    applyPlace(n);
+    for (const u of followers(n.uid, parentMap())) {
+      const f = nodes.get(u);
+      if (!f?.place) continue;
+      f.place = carry(from, to, f.place);
+      applyPlace(f);
+      moves.push({ uid: u, place: { ...f.place } });
+    }
+    opts.onMove(moves, link);
+  }
+  const parentMap = () => new Map(order.map((u) => [u, nodes.get(u)?.parent ?? null] as [string, string | null]));
+
+  /** Maße eines Elements zu seinem Vorgänger: Anschlusspunkt des Vorgängers → eigener Einfügepunkt YE */
+  function measure(n: Node): { from: Node; port: Port; anchor: V3; ref: V3; dims: V3 } | null {
+    const p = n.parent ? nodes.get(n.parent) : undefined;
+    if (!p?.place || !p.obj || !n.place || !n.obj) return null;
+    const ref = refPoint(n.ports, n.place);
+    const a = anchorPoint(p.ports, p.place, n.parentPort, ref);
+    if (!a) return null;
+    return { from: p, port: a.port, anchor: a.wp.pos, ref, dims: chainDims(a.wp.pos, ref) };
+  }
+
+  // Maßkette im Bild: vom Anschlusspunkt des Vorgängers in X, dann Y, dann Z zum YE (Farben wie die Felder)
+  const dimLine = new THREE.Group();
+  dimLine.renderOrder = 21;
+  scene.add(dimLine);
+  const DIM_COLORS = [0xe5484d, 0x30a46c, 0x3e63dd];
+  function drawDimLine(m: ReturnType<typeof measure>) {
+    for (const c of [...dimLine.children]) { dimLine.remove(c); disposeTree(c); }
+    if (!m) return;
+    let at = new THREE.Vector3(...m.anchor);
+    const mark = (v: THREE.Vector3, color: number) => {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(45, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+      s.position.copy(v);
+      s.userData.dot = true;
+      s.renderOrder = 22;
+      dimLine.add(s);
+    };
+    mark(at, 0x64748b);
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(m.dims[i]) < 0.5) continue;
+      const next = at.clone();
+      next.setComponent(i, next.getComponent(i) + m.dims[i]);
+      const g = new THREE.BufferGeometry().setFromPoints([at, next]);
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: DIM_COLORS[i], depthTest: false, linewidth: 2 }));
+      line.renderOrder = 21;
+      dimLine.add(line);
+      at = next;
+    }
+    mark(new THREE.Vector3(...m.ref), 0xf97316);
+  }
   dims.addEventListener('change', commitDims);
   dims.addEventListener('submit', (e) => { e.preventDefault(); (document.activeElement as HTMLElement)?.blur(); commitDims(); });
 
@@ -509,16 +593,24 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const n = selected ? nodes.get(selected) : undefined;
     for (const x of nodes.values()) x.tag.classList.toggle('on', x.uid === selected);
     const b = n && n.obj ? wbox(n) : null;
-    if (!n || !b) { selBox.visible = false; tools.hidden = true; dims.hidden = true; drawPlus(); return; }
+    if (!n || !b) { selBox.visible = false; tools.hidden = true; dims.hidden = true; drawDimLine(null); drawPlus(); return; }
     selBox.box.copy(box3(b));
     selBox.visible = true;
     tools.hidden = !!drag?.active;
     dims.hidden = !!drag?.active;
-    const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
-    for (const k of ['x', 'y', 'z'] as const) {
+    const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
+    const m = measure(n);
+    const vals = m?.dims ?? [n.place!.x, n.place!.y, n.place!.z];
+    (['x', 'y', 'z'] as const).forEach((k, i) => {
       const inp = dims.elements.namedItem(k) as HTMLInputElement;
-      if (document.activeElement !== inp) inp.value = fmt(n.place![k]);
-    }
+      if (document.activeElement !== inp) inp.value = fmt(vals[i]);
+      const what = k === 'x' ? 'quer (X)' : k === 'y' ? 'in Förderrichtung (Y)' : 'in der Höhe (Z)';
+      inp.closest('label')!.title = m ? `Abstand ${what} von ${m.from.label} · ${m.port.name} bis Einfügepunkt YE` : `Lage ${what} in der Anlage`;
+    });
+    const from = dims.querySelector<HTMLElement>('[data-from]')!;
+    from.textContent = m ? `ab ${m.from.label} · ${m.port.name}` : 'Lage in der Anlage';
+    from.title = m ? 'Die Maße gelten vom Anschlusspunkt des Vorgängers bis zum Einfügepunkt YE. Ändern verschiebt alle Nachfolger mit.' : 'Erstes Element: Lage seines Nullpunkts in der Anlage. Ändern verschiebt die ganze Anlage.';
+    drawDimLine(drag?.active ? null : m);
     const s = n.local!.getSize(new THREE.Vector3());
     dims.querySelector('[data-size]')!.textContent = `L ${fmt(s.y)} · B ${fmt(s.x)} · H ${fmt(s.z)} mm`;
     drawPlus();
@@ -589,6 +681,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     rels: (SceneRelation | null)[];
     snap: { t: Target; own: number[]; i: number; rel: SceneRelation | null } | null;
     cx: number; cy: number;
+    /** Nachfolger, die beim Ziehen mitwandern, mit ihrer Lage vorher */
+    follow: { n: Node; start: Placement }[];
   } | null = null;
   let downEmpty: { x: number; y: number } | null = null;
 
@@ -601,7 +695,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function beginDrag() {
     if (!drag) return;
     drag.active = true;
-    drag.cands = targets(drag.isNew ? undefined : drag.node.uid);
+    drag.follow = drag.isNew ? [] : followers(drag.node.uid, parentMap())
+      .map((u) => nodes.get(u)).filter((f): f is Node => !!f?.place).map((f) => ({ n: f, start: { ...f.place! } }));
+    // an sich selbst und die eigenen Nachfolger kann man nicht andocken (die wandern ja mit)
+    drag.cands = targets(drag.isNew ? undefined : new Set([drag.node.uid, ...drag.follow.map((f) => f.n.uid)]));
     const id = drag.node.assetId;
     drag.rels = drag.cands.map((t) => relOf(t, id));
     controls.enabled = false;
@@ -643,6 +740,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     n.place = place;
     applyPlace(n);
+    if (d.start) for (const f of d.follow) { f.n.place = carry(d.start, place, f.start); applyPlace(f.n); }
     updateSelection();
     drawGhostPorts();
   }
@@ -687,14 +785,24 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const inside = d.cx >= r.left && d.cx <= r.right && d.cy >= r.top && d.cy <= r.bottom;
       const place = d.node.place;
       removeNode(d.node);
-      if (!cancel && d.active && inside && place && d.node.obj && d.src) opts.onDrop(d.src, { ...place });
+      if (!cancel && d.active && inside && place && d.node.obj && d.src) opts.onDrop(d.src, { ...place }, linkOf(d.snap));
     } else if (d.active) {
       const n = d.node;
-      if (cancel && d.start) { n.place = d.start; applyPlace(n); }
-      else if (n.place && d.start && JSON.stringify(n.place) !== JSON.stringify(d.start)) opts.onMove(n.uid, { ...n.place });
+      if (cancel && d.start) {
+        n.place = d.start; applyPlace(n);
+        for (const f of d.follow) { f.n.place = f.start; applyPlace(f.n); }
+      } else if (n.place && d.start && JSON.stringify(n.place) !== JSON.stringify(d.start)) {
+        opts.onMove([{ uid: n.uid, place: { ...n.place } }, ...d.follow.map((f) => ({ uid: f.n.uid, place: { ...f.n.place! } }))], linkOf(d.snap));
+      }
     }
     updateSelection();
     updateGrid();
+  }
+
+  /** eingerastet → neuer Vorgänger ist das Element, an dessen Punkt es sitzt */
+  function linkOf(snap: { t: Target } | null): SceneLink | undefined {
+    const p = snap ? nodes.get(snap.t.uid)?.ports[snap.t.port] : undefined;
+    return snap && p ? { parent: snap.t.uid, parentPort: p.name } : undefined;
   }
 
   const onDocMove = (e: PointerEvent) => {
@@ -736,7 +844,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const f = floorAt(e.clientX, e.clientY, n.place.z) ?? new THREE.Vector3(n.place.x, n.place.y, 0);
     drag = { node: n, isNew: false, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
       off: { x: f.x - n.place.x, y: f.y - n.place.y }, z: n.place.z, rot: n.place.rot, start: { ...n.place },
-      cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY };
+      cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY, follow: [] };
     listenDoc();
   };
   const onCanvasUp = (e: PointerEvent) => {
@@ -763,7 +871,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.tag.textContent = src.label;
     n.tag.classList.add('new');
     drag = { node: n, isNew: true, src, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, active: false,
-      off: { x: 0, y: 0 }, z: 0, rot: 0, cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY };
+      off: { x: 0, y: 0 }, z: 0, rot: 0, cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY, follow: [] };
     listenDoc();
     beginDrag();
     void buildInto(n, src.build).then((ok) => {
@@ -819,8 +927,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!n?.place) return;
     const move = (a: 'x' | 'y' | 'z', s: number) => {
       e.preventDefault();
-      n.place = { ...n.place!, [a]: snapTo(n.place![a] + s * gridStep, gridStep) };
-      applyPlace(n); updateSelection(); opts.onMove(n.uid, { ...n.place });
+      moveTree(n, { ...n.place!, [a]: snapTo(n.place![a] + s * gridStep, gridStep) });
+      updateSelection();
     };
     if (e.key === 'ArrowUp') move(e.shiftKey ? 'z' : 'y', 1);
     else if (e.key === 'ArrowDown') move(e.shiftKey ? 'z' : 'y', -1);
@@ -914,6 +1022,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     preferredTarget,
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
+    closeGapShift(uid, child) {
+      // Nachfolger rückt dorthin, wo das gelöschte Element hing: gleiche Maße, jetzt zum neuen Vorgänger
+      const n = nodes.get(uid), c = nodes.get(child);
+      const p = n?.parent ? nodes.get(n.parent) : undefined;
+      if (!n?.place || !c?.place || !p?.place || !n.obj || !c.obj || !p.obj) return null;
+      const mn = measure(n), mc = measure(c);
+      if (!mn || !mc) return null;
+      return [mn.anchor[0] - mc.anchor[0], mn.anchor[1] - mc.anchor[1], mn.anchor[2] - mc.anchor[2]];
+    },
     portTitle,
     overview,
     dispose() {
