@@ -81,8 +81,9 @@ export function cleanPortDef(p: { name: string; pos: number[]; dir: string }, i:
  * Einfügepunkt YE: genau einer je Maschine, auf der Einlaufseite, zeigt nach −Y.
  * Ohne Angabe: Mitte der Einlaufseite (hinten) auf dem Boden.
  */
-export function insertPort(min: V3, max: V3, pos?: V3): Port {
+export function insertPort(min: V3, max: V3, pos?: V3, offset?: V3): Port {
   const r = (v: number) => Math.round(v * 10) / 10 + 0;
-  const p: V3 = pos ? [...pos] as V3 : [(min[0] + max[0]) / 2, min[1], min[2]];
+  const o = offset ?? [0, 0, 0];
+  const p: V3 = pos ? [...pos] as V3 : [(min[0] + max[0]) / 2 + o[0], min[1] + o[1], min[2] + o[2]];
   return { name: 'YE', source: 'ins', pos: p.map(r) as V3, dir: [0, -1, 0] };
 }

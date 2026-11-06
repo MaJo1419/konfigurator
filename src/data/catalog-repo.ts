@@ -1,5 +1,5 @@
 import {
-  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs,
+  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs, getDoc,
 } from 'firebase/firestore';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetNr,
@@ -63,6 +63,13 @@ export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
 export const deleteNgo = (id: string) => deleteDoc(ref(COLLECTIONS.ngos, id));
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
+
+/** Asset frisch lesen, ändern und speichern (damit nichts aus einem älteren Stand überschrieben wird) */
+export async function patchAsset(id: string, patch: (a: Asset) => Asset): Promise<void> {
+  const snap = await getDoc(ref(COLLECTIONS.assets, id));
+  if (!snap.exists()) return;
+  await saveAsset(patch(snap.data() as Asset));
+}
 
 /**
  * Legt ein neues Asset mit der nächsten freien Nummer an (z. B. 00146).

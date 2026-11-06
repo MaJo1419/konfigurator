@@ -66,7 +66,7 @@ export interface Dims { laenge: number; breite: number; hoehe: number }
  *  - cad:         Ursprung aus Solid Edge
  * Danach Verschiebung (mm, in den Achsen des Assets) und Drehung um die Hochachse.
  */
-export type OriginPreset = 'ins' | 'unten-mitte' | 'unten-ecke' | 'cad';
+export type OriginPreset = 'ins' | 'unten-mitte' | 'ya-mitte' | 'ye-mitte' | 'unten-ecke' | 'cad';
 export interface OriginDef {
   preset: OriginPreset;
   offset: [number, number, number];
@@ -77,6 +77,8 @@ export interface OriginDef {
 export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
   { id: 'ins', label: 'Koordinatensystem „Basis“ aus Solid Edge' },
   { id: 'unten-mitte', label: 'Unten Mitte' },
+  { id: 'ya-mitte', label: 'Auslaufkante (YA) unten Mitte' },
+  { id: 'ye-mitte', label: 'Einlaufkante (YE) unten Mitte' },
   { id: 'unten-ecke', label: 'Unten Ecke (kleinstes X und Y)' },
   { id: 'cad', label: 'Ursprung aus Solid Edge' },
 ];
@@ -146,6 +148,8 @@ export interface Asset {
   noAutoPorts?: boolean;
   /** Einfügepunkt YE von Hand (mm, Asset-Koordinaten); fehlt = Mitte Einlaufseite unten */
   insert?: V3;
+  /** Verschiebung des automatischen Einfügepunkts (mm), gilt nur ohne `insert` – passt bei jeder Baulänge */
+  insertOffset?: V3;
   /** Regelwerk: was darf in welcher Richtung an diese Maschine (Umkehrung gilt automatisch) */
   rules?: Rule[];
   createdAt: number;
