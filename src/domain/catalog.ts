@@ -165,7 +165,7 @@ export const formatAssetNr = (n: number): string => String(n).padStart(5, '0');
  * z. B. 00001-ZD-VM10-WWR. Eindeutig ist sie durch die Nummer.
  */
 export function kennung(a: Pick<Asset, 'id' | 'kurz' | 'type' | 'name' | 'wwSeite'>): string {
-  return [a.id, (a.kurz ?? '').trim().toUpperCase() || a.type, a.name.trim(), a.wwSeite].filter(Boolean).join('-');
+  return [a.id, (a.kurz ?? '').trim() || a.type, a.name.trim(), a.wwSeite].filter(Boolean).join('-');
 }
 
 export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
