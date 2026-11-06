@@ -4,15 +4,16 @@ import { navigate, routeParam } from '@/core/router';
 import { formatEuro } from '@/domain/catalog';
 import { formatValue } from '@/domain/formula';
 import { isBuiltinTemplate, type ParamSpec, type ParamValues, type PriceSpec } from '@/domain/parametric';
-import { RT_ID, rtDocks } from '@/domain/rt-vorlage';
-import { checkVorlage, DOCK_DIRS, evaluateDocks, newDock, type DockDef, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type TemplateFile, type Vorlage } from '@/domain/templates';
+import { RT_ID, rtDocks, rtRules } from '@/domain/rt-vorlage';
+import { ruleNote } from '@/features/konfigurator/param-fields';
+import { applyRules, checkVorlage, DOCK_DIRS, evaluateDocks, newDock, newRule, type DockDef, type RuleDef, evaluateParts, evaluateVorlage, newPart, priceVar, vorlageToTemplate, vorlageValues, type FormulaDef, type PartDef, type TemplateFile, type Vorlage } from '@/domain/templates';
 import { deleteFile, fileUrl, putFile } from '@/data/model-storage';
 import { esc, num, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { renderAdminLogin } from './admin-page';
 
-type TabId = 'allgemein' | 'param' | 'formeln' | 'teile' | 'docks' | 'test';
+type TabId = 'allgemein' | 'param' | 'formeln' | 'teile' | 'docks' | 'regeln' | 'test';
 const TAB_KEY = 'konfigurator.templateTab';
 
 const KINDS: { id: ParamSpec['kind']; label: string }[] = [
@@ -212,6 +213,49 @@ function readDockRow(row: HTMLElement): DockDef {
   return out;
 }
 
+const RULE_ACTIONS: [RuleDef['action'], string][] = [['meldung', 'Meldung zeigen'], ['setzen', 'Wert setzen'], ['ausblenden', 'Wert ausblenden'], ['sperren', 'Wert sperren']];
+
+const targetOptions = (params: ParamSpec[], cur: string) =>
+  `<option value="">– Wert wählen –</option>${params.filter((p) => p.key).map((p) => `<option value="${esc(p.key)}" ${p.key.toLowerCase() === cur.toLowerCase() ? 'selected' : ''}>${esc(p.label)} (${esc(p.key)})</option>`).join('')}${
+    cur && !params.some((p) => p.key.toLowerCase() === cur.toLowerCase()) ? `<option value="${esc(cur)}" selected>${esc(cur)} (fehlt)</option>` : ''}`;
+
+function ruleRowHtml(r: RuleDef, params: ParamSpec[]): string {
+  const only = (actions: string, html: string) => html.replace('<label', `<label data-only="${actions}" ${actions.split(' ').includes(r.action) ? '' : 'hidden'}`);
+  return `<div class="tpl-row sortable" data-rule>
+    ${dragHandleHtml('Regel verschieben')}
+    <div class="tpl-fields part">
+      <label class="wide">Wenn <span class="muted small">(Formel; leer = immer)</span><input data-f="when" class="mono" value="${esc(r.when)}" autocapitalize="off" spellcheck="false" /></label>
+      <label>Dann<select data-f="action">${RULE_ACTIONS.map(([id, l]) => `<option value="${id}" ${id === r.action ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${only('meldung', `<label>Art<select data-f="level"><option value="warnung" ${r.level === 'warnung' ? 'selected' : ''}>Hinweis</option><option value="fehler" ${r.level === 'fehler' ? 'selected' : ''}>Fehler (sperrt Übernehmen)</option></select></label>`)}
+      ${only('meldung', `<label class="wide">Text der Meldung<input data-f="text" value="${esc(r.text)}" /></label>`)}
+      ${only('setzen ausblenden sperren', `<label>Wert<select data-f="target">${targetOptions(params, r.target)}</select></label>`)}
+      ${only('setzen', `<label class="wide">Neuer Wert (Formel)<input data-f="value" class="mono" value="${esc(r.value)}" autocapitalize="off" spellcheck="false" /></label>`)}
+      <p class="tpl-result small" data-result></p>
+    </div>
+    <button type="button" class="icon-btn" data-remove aria-label="Regel entfernen">✕</button>
+  </div>`;
+}
+
+function readRuleRow(row: HTMLElement): RuleDef {
+  const out = newRule();
+  for (const k of Object.keys(out) as (keyof RuleDef)[]) {
+    const el = row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-f="${k}"]`);
+    if (el) (out as unknown as Record<string, string>)[k] = el.value.trim();
+  }
+  return out;
+}
+
+const RULE_HELP = `<details class="small"><summary>Hilfe zu Regeln</summary>
+  <p>Jede Regel prüft eine Bedingung („Wenn“, eine Formel wie bei den Bauteilen). Trifft sie zu, passiert das, was bei „Dann“ steht:</p>
+  <ul>
+    <li><strong>Meldung zeigen</strong>: Hinweis im Konfigurator. Ein <strong>Fehler</strong> verhindert das Übernehmen, bis die Auswahl passt.</li>
+    <li><strong>Wert setzen</strong>: Der gewählte Wert bekommt das Ergebnis der Formel. Im Konfigurator steht am Feld „durch Regel: …“.</li>
+    <li><strong>Wert ausblenden</strong> / <strong>Wert sperren</strong>: Der Wert ist im Konfigurator nicht zu sehen bzw. nicht änderbar.</li>
+  </ul>
+  <p>Die Regeln gelten von oben nach unten; jede sieht die Werte nach den Regeln darüber. Beispiele (nur zur Info): Wenn <span class="mono">NICHT(tisch)</span> → „Länge Anlauftisch“ ausblenden. Wenn <span class="mono">UND(leitkeile; NICHT(leitplanken))</span> → Meldung.</p>
+  <p>Testen im Reiter „Ausprobieren“: Die Meldungen stehen links, unter jeder Regel steht, ob sie gerade zutrifft.</p>
+</details>`;
+
 const DOCK_HELP = `<details class="small"><summary>Hilfe zu Andockpunkten</summary>
   <p>Ein Andockpunkt ist eine Stelle, an der später ein anderes Asset anschließt (<strong>Andocken</strong>, z. B. Einlauf und Auslauf eines Förderers) oder ein Zubehör angebaut wird (<strong>Anbau</strong>). Die <strong>Richtung</strong> zeigt vom Asset weg zum Nachbarn. Nur Punkte mit gleichem <strong>Typ</strong> passen zusammen.</p>
   <p>Lage, Anzahl, Abstand und „nur wenn“ sind Formeln wie bei den Bauteilen (mm, mit <span class="mono">nr</span>). Links sind die Punkte als Pfeile zu sehen: grün = Andocken, orange = Anbau.</p>
@@ -248,6 +292,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     { id: 'formeln', label: 'Formeln & Preis' },
     { id: 'teile', label: 'Bauteile' },
     { id: 'docks', label: 'Andockpunkte' },
+    { id: 'regeln', label: 'Regeln' },
     { id: 'test', label: 'Ausprobieren' },
   ];
   let tab: TabId = 'param';
@@ -331,6 +376,14 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
               ${v.id === RT_ID ? '<button type="button" class="btn" data-rt-docks>Einlauf und Auslauf einfügen</button>' : ''}
             </fieldset>
           </div>
+          <div class="ap-panel" data-panel="regeln">
+            <fieldset><legend>Wenn-dann-Regeln</legend>
+              ${RULE_HELP}
+              <div class="tpl-list" data-rules>${(v.rules ?? []).map((r) => ruleRowHtml(r, v.params)).join('')}</div>
+              <button type="button" class="btn" data-add-rule>+ Regel</button>
+              ${v.id === RT_ID ? '<button type="button" class="btn" data-rt-rules>Beispielregeln einfügen</button>' : ''}
+            </fieldset>
+          </div>
           <div class="ap-panel" data-panel="test">
             <fieldset><legend>Ausprobieren</legend>
               <p class="muted small">Werte zum Testen ändern. Sie werden nicht gespeichert. Ergebnisse stehen links.</p>
@@ -350,6 +403,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const pricesEl = form.querySelector<HTMLElement>('[data-prices]')!;
   const filesEl = form.querySelector<HTMLElement>('[data-files]')!;
   const docksEl = form.querySelector<HTMLElement>('[data-docks]')!;
+  const rulesEl = form.querySelector<HTMLElement>('[data-rules]')!;
   const uploadStatus = form.querySelector<HTMLElement>('[data-upload-status]')!;
   let files: TemplateFile[] = [...(v.files ?? [])];
   const testEl = form.querySelector<HTMLElement>('[data-test]')!;
@@ -381,6 +435,7 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       parts: [...partsEl.querySelectorAll<HTMLElement>('[data-part]')].map(readPartRow),
       files,
       docks: [...docksEl.querySelectorAll<HTMLElement>('[data-dock]')].map(readDockRow),
+      rules: [...rulesEl.querySelectorAll<HTMLElement>('[data-rule]')].map(readRuleRow),
     };
   };
 
@@ -422,14 +477,31 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
   const update = async () => {
     const cur = read();
     drawTest(cur);
-    const r = evaluateVorlage(cur, test, Object.fromEntries((cur.prices ?? []).map((p) => [p.key, 100])));
+    // Regeln zuerst: alle Ergebnisse rechnen mit den Werten nach den Regeln
+    const raw = vorlageValues(cur, test);
+    const rs = applyRules(cur, raw);
+    const eff = rs.values;
+    rulesEl.querySelectorAll<HTMLElement>('[data-rule]').forEach((row, i) => {
+      const out = row.querySelector<HTMLElement>('[data-result]')!;
+      const err = rs.errors[i];
+      out.className = `tpl-result small ${err ? 'err' : rs.hits[i] ? 'ok' : ''}`;
+      out.textContent = err ? `Fehler: ${err}` : rs.hits[i] ? 'trifft gerade zu' : 'trifft gerade nicht zu';
+    });
+    testEl.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-t]').forEach((el) => {
+      const k = el.dataset.t!;
+      const label = el.closest('label');
+      if (label) label.classList.toggle('rule-hidden', rs.hidden.includes(k));
+      el.disabled = rs.locked.includes(k);
+      ruleNote(el, eff[k] !== raw[k] ? eff[k] : undefined);
+    });
+    const r = evaluateVorlage(cur, eff, Object.fromEntries((cur.prices ?? []).map((p) => [p.key, 100])));
     pricesEl.querySelectorAll<HTMLElement>('[data-price]').forEach((row, i) => {
       const k = cur.prices?.[i]?.key;
       row.querySelector<HTMLElement>('[data-result]')!.textContent = k ? priceVar(k) : '';
     });
     const sr = form.querySelector<HTMLElement>('[data-summary-result]')!;
     if (cur.summaryExpr) {
-      sr.textContent = vorlageToTemplate(cur).summary(vorlageValues(cur, test));
+      sr.textContent = vorlageToTemplate(cur).summary(eff);
     } else sr.textContent = '';
     // Ergebnis je Formel
     formulasEl.querySelectorAll<HTMLElement>('[data-formula]').forEach((row, i) => {
@@ -444,13 +516,14 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     pr.className = `tpl-result small ${r.priceError ? 'err' : ''}`;
     pr.textContent = r.priceError ? `Fehler: ${r.priceError}` : `= ${formatEuro(r.price ?? 0)}`;
     resultsEl.innerHTML = [
+      ...rs.messages.map((m) => `<span class="${m.level === 'fehler' ? 'err' : 'rule-warn'}">${m.level === 'fehler' ? 'Fehler' : 'Hinweis'}</span><strong class="${m.level === 'fehler' ? 'err' : ''}">${esc(m.text)}</strong>`),
       ...cur.formulas.filter((f) => f.key && !f.hidden).map((f) => {
         const err = r.errors[f.key];
         return `<span class="mono">${esc(f.key)}</span><strong class="${err ? 'err' : ''}">${err ? 'Fehler' : `${esc(formatValue(r.vars[f.key.toLowerCase()]))}${f.unit ? ` ${esc(f.unit)}` : ''}`}</strong>`;
       }),
       `<span>Preis (zusätzlich zum Grundpreis)</span><strong class="${r.priceError ? 'err' : ''}">${r.priceError ? 'Fehler' : formatEuro(r.price ?? 0)}</strong>`,
     ].join('');
-    const parts = evaluateParts(cur, test, r);
+    const parts = evaluateParts(cur, eff, r);
     const gp = await import('@/render3d/glb-parts');
     await gp.loadGlbParts(files.map((f) => f.fileId), fileUrl);
     partsEl.querySelectorAll<HTMLElement>('[data-part]').forEach((row, i) => {
@@ -464,11 +537,11 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       out.className = `tpl-result small ${err ? 'err' : ''}`;
       out.textContent = err ? `Fehler: ${err}` : `${n === 1 ? '1 Stück' : `${n} Stück`}${info}`;
     });
-    const dk = evaluateDocks(cur, test, r);
+    const dk = evaluateDocks(cur, eff, r);
     docksEl.querySelectorAll<HTMLElement>('[data-dock]').forEach((row, i) => {
       const out = row.querySelector<HTMLElement>('[data-result]')!;
       const err = dk.errors[i];
-      const mine = err || !cur.docks?.[i] ? [] : evaluateDocks({ ...cur, docks: [cur.docks[i]] }, test, r).docks;
+      const mine = err || !cur.docks?.[i] ? [] : evaluateDocks({ ...cur, docks: [cur.docks[i]] }, eff, r).docks;
       const fmt = (x: number) => Math.round(x).toLocaleString('de-DE');
       out.className = `tpl-result small ${err ? 'err' : ''}`;
       out.textContent = err ? `Fehler: ${err}`
@@ -520,6 +593,12 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
       drawFiles();
     }
     if (prow && t.dataset.f === 'file') drawFiles();
+    const rrow = t.closest<HTMLElement>('[data-rule]');
+    if (rrow && t.dataset.f === 'action') rrow.outerHTML = ruleRowHtml(readRuleRow(rrow), read().params);
+    if (t.closest('[data-param]')) {
+      const params = read().params;
+      rulesEl.querySelectorAll<HTMLSelectElement>('select[data-f="target"]').forEach((sel) => { sel.innerHTML = targetOptions(params, sel.value); });
+    }
     setDirty(true);
     schedule();
   });
@@ -548,7 +627,17 @@ export function renderEditor(main: HTMLElement, c: Catalog, v: Vorlage): () => v
     setDirty(true);
     schedule();
   });
-  for (const list of [paramsEl, formulasEl, pricesEl, partsEl, docksEl]) {
+  form.querySelector('[data-add-rule]')!.addEventListener('click', () => {
+    rulesEl.insertAdjacentHTML('beforeend', ruleRowHtml(newRule(), read().params));
+    setDirty(true);
+    schedule();
+  });
+  form.querySelector('[data-rt-rules]')?.addEventListener('click', () => {
+    rulesEl.insertAdjacentHTML('beforeend', rtRules().map((r) => ruleRowHtml(r, read().params)).join(''));
+    setDirty(true);
+    schedule();
+  });
+  for (const list of [paramsEl, formulasEl, pricesEl, partsEl, docksEl, rulesEl]) {
     list.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-remove]');
       if (!b) return;

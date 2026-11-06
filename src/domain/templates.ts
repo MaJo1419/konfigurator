@@ -3,7 +3,7 @@
  * Werden im Admin-Reiter „Vorlagen“ gepflegt und in der Datenbank gespeichert.
  */
 import { evalFormula, FormulaError, FUNCTION_NAMES, parseFormula, type FValue } from './formula';
-import { cleanValue, registerTemplates, type DockPoint, type ParamSpec, type ParamTemplate, type ParamValues, type PriceSpec } from './parametric';
+import { cleanValue, registerTemplates, type DockPoint, type ParamSpec, type ParamTemplate, type ParamValues, type PriceSpec, type RuleOutcome } from './parametric';
 import { formatValue } from './formula';
 
 export interface FormulaDef {
@@ -78,6 +78,23 @@ export interface DockDef {
   when: string;
 }
 
+/**
+ * Wenn-dann-Regel: Wenn die Bedingung (Formel, leer = immer) zutrifft, dann …
+ * meldung = Hinweis (warnung) oder Fehler (fehler = im Konfigurator nicht übernehmbar),
+ * setzen = Wert `target` auf das Ergebnis der Formel `value` setzen,
+ * ausblenden / sperren = Wert `target` im Konfigurator ausblenden bzw. nicht änderbar machen.
+ */
+export interface RuleDef {
+  when: string;
+  action: 'meldung' | 'setzen' | 'ausblenden' | 'sperren';
+  level: 'warnung' | 'fehler';
+  text: string;
+  target: string;
+  value: string;
+}
+
+export const newRule = (): RuleDef => ({ when: '', action: 'meldung', level: 'warnung', text: '', target: '', value: '' });
+
 export const newDock = (name = ''): DockDef => ({
   name, kind: 'andock', typ: 'Förderer', dir: 'y+', x: '0', y: '0', z: '0', rot: '', count: '1', dx: '', dy: '', dz: '', when: '',
 });
@@ -111,6 +128,8 @@ export interface Vorlage {
   files?: TemplateFile[];
   /** Andockpunkte (fehlt bei älteren Vorlagen) */
   docks?: DockDef[];
+  /** Wenn-dann-Regeln, von oben nach unten angewendet (fehlt bei älteren Vorlagen) */
+  rules?: RuleDef[];
   /** Preis zusätzlich zum Grundpreis des Assets, z. B. rollen * 450 */
   priceExpr: string;
   /** Preise, die je Asset eingetragen werden; in Formeln als preis_<name> */
@@ -276,6 +295,47 @@ export function evaluateParts(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExp
   return { instances, errors };
 }
 
+/** Ergebnis der Regeln: Werte nach dem Anwenden, dazu Meldungen, Zustand je Regel und Fehler */
+export interface RuleState extends RuleOutcome {
+  values: ParamValues;
+  /** je Regel: true = trifft zu */
+  hits: boolean[];
+  errors: Record<number, string>;
+}
+
+/** Wenn-dann-Regeln der Reihe nach anwenden (jede Regel sieht die Werte nach den vorigen Regeln) */
+export function applyRules(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'prices' | 'rules'>, values: ParamValues): RuleState {
+  const vals = { ...values };
+  const st: RuleState = { values: vals, messages: [], hidden: [], locked: [], hits: [], errors: {} };
+  const byKey = new Map(v.params.map((p) => [p.key.toLowerCase(), p]));
+  (v.rules ?? []).forEach((rule, i) => {
+    st.hits[i] = false;
+    try {
+      let r: VorlageResult | null = null;
+      const look = (name: string): FValue => {
+        r ??= evaluateVorlage(v, vals);
+        if (name in r.vars) return r.vars[name];
+        throw new FormulaError(r.errors[name] !== undefined || v.formulas.some((f) => f.key.toLowerCase() === name) ? `Formel „${name}“ hat einen Fehler` : `„${name}“ gibt es nicht`);
+      };
+      const hit = !rule.when.trim() || toBool(evalFormula(parseFormula(rule.when), look));
+      const p = rule.action === 'meldung' ? undefined : byKey.get(rule.target.toLowerCase());
+      if (rule.action !== 'meldung' && !p) throw new FormulaError(rule.target ? `Wert „${rule.target}“ gibt es nicht` : 'Bitte einen Wert wählen');
+      if (!hit) return;
+      st.hits[i] = true;
+      if (rule.action === 'meldung') st.messages.push({ level: rule.level, text: rule.text || 'Regel trifft zu' });
+      else if (rule.action === 'ausblenden') st.hidden.push(p!.key);
+      else if (rule.action === 'sperren') st.locked.push(p!.key);
+      else {
+        const res = evalFormula(parseFormula(rule.value), look);
+        vals[p!.key] = cleanValue(p!, p!.kind === 'bool' ? toBool(res) : res);
+      }
+    } catch (e) { st.errors[i] = errText(e); }
+  });
+  return st;
+}
+
+const toBool = (x: FValue): boolean => (typeof x === 'boolean' ? x : typeof x === 'number' ? x !== 0 : x.toUpperCase() === 'WAHR');
+
 /** Andockpunkte berechnen. Fehler je Andockpunkt (Index) in `errors`. */
 export function evaluateDocks(v: Pick<Vorlage, 'params' | 'formulas' | 'priceExpr' | 'prices' | 'docks'>, overrides?: ParamValues, base?: VorlageResult):
   { docks: DockPoint[]; errors: Record<number, string> } {
@@ -338,6 +398,13 @@ export function vorlageToTemplate(v: Vorlage): ParamTemplate {
     quantities: () => ({}),
     price: (vals, pr) => evaluateVorlage(v, vals, pr).price ?? 0,
     docks: (vals) => evaluateDocks(v, vals).docks,
+    ...(v.rules?.length ? {
+      fix: (vals: ParamValues) => { Object.assign(vals, applyRules(v, vals).values); },
+      rules: (vals: ParamValues) => {
+        const st = applyRules(v, vals);
+        return { messages: st.messages, hidden: st.hidden, locked: st.locked };
+      },
+    } : {}),
     summary: (vals) => {
       if (v.summaryExpr?.trim()) {
         try {
@@ -374,7 +441,7 @@ export function registerVorlagen(list: Vorlage[]): void {
 }
 
 /** Prüft Namen und Formeln. Liefert verständliche Fehler (leer = alles in Ordnung). */
-export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'summaryExpr' | 'docks'>): string[] {
+export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | 'priceExpr' | 'parts' | 'prices' | 'summaryExpr' | 'docks' | 'rules'>): string[] {
   const out: string[] = [];
   if (!v.name.trim()) out.push('Bitte einen Namen für die Vorlage eingeben.');
   const seen = new Set<string>();
@@ -414,6 +481,16 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
       try { parseFormula(String(expr)); } catch (e) { out.push(`${name}: ${errText(e)}`); break; }
     }
   });
+  (v.rules ?? []).forEach((rule, i) => {
+    const what = `Regel ${i + 1}`;
+    for (const expr of [rule.when, rule.action === 'setzen' ? rule.value : '']) {
+      if (!expr.trim()) continue;
+      try { parseFormula(expr); } catch (e) { out.push(`${what}: ${errText(e)}`); }
+    }
+    if (rule.action === 'meldung' && !rule.text.trim()) out.push(`${what}: Bitte einen Text für die Meldung eingeben.`);
+    if (rule.action === 'setzen' && !rule.value.trim()) out.push(`${what}: Bitte eine Formel für den neuen Wert eingeben.`);
+    if (rule.action !== 'meldung' && !v.params.some((p) => p.key.toLowerCase() === rule.target.toLowerCase())) out.push(`${what}: Bitte einen Wert wählen.`);
+  });
   (v.docks ?? []).forEach((d, i) => {
     if (!d.name.trim()) out.push(`Andockpunkt ${i + 1}: Bitte einen Namen eingeben.`);
     for (const k of ['x', 'y', 'z', 'rot', 'count', 'dx', 'dy', 'dz', 'when'] as const) {
@@ -427,6 +504,7 @@ export function checkVorlage(v: Pick<Vorlage, 'name' | 'params' | 'formulas' | '
     if (r.priceError) out.push(`Preisformel: ${r.priceError}`);
     for (const [i, msg] of Object.entries(evaluateParts(v, undefined, r).errors)) out.push(`${v.parts![Number(i)].name || `Bauteil ${Number(i) + 1}`}: ${msg}`);
     for (const [i, msg] of Object.entries(evaluateDocks(v, undefined, r).errors)) out.push(`Andockpunkt ${v.docks![Number(i)].name || Number(i) + 1}: ${msg}`);
+    for (const [i, msg] of Object.entries(applyRules(v, vorlageValues(v)).errors)) out.push(`Regel ${Number(i) + 1}: ${msg}`);
   }
   return out;
 }

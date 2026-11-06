@@ -374,3 +374,9 @@ button.measure-val:hover { border-color: currentColor; }
 .tpl-files { display: grid; gap: 6px; margin-bottom: 10px; }
 .tpl-file { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .tpl-file .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-hidden { display: none !important; }
+.rule-msgs:empty { display: none; }
+.rule-msgs p { margin: 4px 0; }
+.rule-warn { color: #b45309; }
+.tpl-result.ok { color: var(--ok, #15803d); }
+.rule-note { display: block; color: #b45309; }

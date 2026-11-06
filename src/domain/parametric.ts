@@ -39,6 +39,15 @@ export interface DockPoint {
   dir: [number, number, number];
 }
 
+/** Ergebnis der Wenn-dann-Regeln einer Vorlage */
+export interface RuleOutcome {
+  messages: { level: 'warnung' | 'fehler'; text: string }[];
+  /** Schlüssel der Werte, die im Konfigurator ausgeblendet werden */
+  hidden: string[];
+  /** Schlüssel der Werte, die im Konfigurator gesperrt sind */
+  locked: string[];
+}
+
 /** Mengenpreis einer Vorlage, z. B. „je Rolle“ */
 export interface PriceSpec { key: string; label: string }
 
@@ -64,6 +73,8 @@ export interface ParamTemplate {
   originText?: string;
   /** Andockpunkte mit diesen Werten */
   docks?(v: ParamValues): DockPoint[];
+  /** Wenn-dann-Regeln mit diesen Werten (vor dem Anwenden): Meldungen, ausgeblendete und gesperrte Werte */
+  rules?(v: ParamValues): RuleOutcome;
   /** true = aus dem Baukasten (Datenbank) */
   fromDb?: boolean;
 }
@@ -263,6 +274,13 @@ export function cleanValue(p: ParamSpec, raw: unknown, range?: { min: number; ma
  * (nur freigegebene Werte, innerhalb der erlaubten Bereiche).
  */
 export function paramValues(def: ParametricDef, overrides?: ParamValues): ParamValues {
+  const out = rawValues(def, overrides);
+  getTemplate(def.template)?.fix?.(out);
+  return out;
+}
+
+/** Werte vor den Regeln (fix) der Vorlage */
+function rawValues(def: ParametricDef, overrides?: ParamValues): ParamValues {
   const t = getTemplate(def.template);
   if (!t) return {};
   const out: ParamValues = {};
@@ -272,8 +290,12 @@ export function paramValues(def: ParametricDef, overrides?: ParamValues): ParamV
     const o = overrides?.[p.key];
     out[p.key] = o !== undefined && free.has(p.key) ? cleanValue(p, o, def.ranges[p.key]) : base;
   }
-  t.fix?.(out);
   return out;
+}
+
+/** Meldungen und ausgeblendete/gesperrte Werte aus den Wenn-dann-Regeln (leer = keine Regeln) */
+export function paramRules(def: ParametricDef, overrides?: ParamValues): RuleOutcome {
+  return getTemplate(def.template)?.rules?.(rawValues(def, overrides)) ?? { messages: [], hidden: [], locked: [] };
 }
 
 /** Andockpunkte eines Assets mit den gültigen Werten (leer = keine) */

@@ -1,9 +1,9 @@
 import { allowedChoices, choiceKey, defaultNgoValue, findChoice, formatEuro, itemPrice, ngoSurcharge, type Asset, type Ngo, type NgoValue } from '@/domain/catalog';
-import { openDialog } from '@/ui/dialog';
+import { fail, openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 import { fileUrl } from '@/data/model-storage';
 import { getTemplate, paramValues, type ParamValues } from '@/domain/parametric';
-import { paramFieldsHtml, readParamFields } from './param-fields';
+import { paramFieldsHtml, readParamFields, showParamRules } from './param-fields';
 
 /**
  * Popup mit den NGO eines Assets, bei parametrischen Assets zusätzlich die änderbaren Werte.
@@ -74,7 +74,12 @@ export function openNgoPopup(opts: {
         <span>Optionen</span><span data-opt></span>
         <strong>Gesamt</strong><strong data-total></strong>
       </div>`,
-    onSubmit: list.length || paramHtml ? (form) => opts.onSave(read(form), pdef ? readParamFields(form, pdef) : undefined) : undefined,
+    onSubmit: list.length || paramHtml ? (form) => {
+      const params = pdef ? readParamFields(form, pdef) : undefined;
+      const err = pdef && params ? showParamRules(form, pdef, params) : null;
+      if (err) fail(err);
+      return opts.onSave(read(form), params);
+    } : undefined,
   });
 
   const form = dlg.querySelector('form')!;
@@ -82,6 +87,7 @@ export function openNgoPopup(opts: {
   const update = () => {
     const sel = read(form);
     const params = pdef ? readParamFields(form, pdef) : undefined;
+    if (pdef && params) showParamRules(form, pdef, params);
     if (pdef && summary) summary.textContent = getTemplate(pdef.template)?.summary(paramValues(pdef, params)) ?? '';
     const total = itemPrice(asset, sel, byId, ngos, params);
     const optSum = list.reduce((s, n) => s + ngoSurcharge(n, sel[n.id], asset), 0);
