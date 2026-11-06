@@ -1,28 +1,53 @@
 import { patchAsset, type Catalog } from '@/data/catalog-repo';
-import { isGroup, type Asset } from '@/domain/catalog';
-import { family } from '@/domain/rules';
+import { kennung, type Asset } from '@/domain/catalog';
+import { family, kurzOf } from '@/domain/rules';
 import { esc, toast } from '@/ui/dom';
 import { readOrigin } from './model-section';
+import { pickMachines, scopeMembers } from './pick-dialog';
 import { readPorts } from './ports-section';
 
 /**
- * „Auf alle Maschinen ‚CSMK…‘ übertragen“ für Nullpunkt und Einfügepunkt (0.035).
- * Gleiche Art = gleicher Namensanfang (erstes Wort des Namens). Maße und Modelle der anderen bleiben, wie sie sind.
+ * Nullpunkt und Einfügepunkt auf andere Maschinen übertragen (0.035, Auswahl seit 0.037):
+ * gleicher Namensanfang oder gleiches Kurzzeichen, in der Liste einzeln an-/abhakbar.
+ * Maße und Modelle der anderen bleiben, wie sie sind.
  */
 type Kind = 'origin' | 'insert';
 const LABEL: Record<Kind, string> = { origin: 'Nullpunkt', insert: 'Einfügepunkt' };
 
-export const sameFamily = (a: Asset, c: Catalog) => {
-  const fam = family(a.name);
-  return fam ? c.assets.filter((o) => o.id !== a.id && !isGroup(o) && family(o.name) === fam) : [];
-};
+/** Andere Maschinen, die für das Übertragen in Frage kommen (gleicher Namensanfang oder gleiches Kurzzeichen) */
+export const copyCandidates = (a: Asset, c: Catalog) =>
+  (['name', 'kurz'] as const).reduce((n, s) => n + scopeMembers(c, a, s, a.id).length, 0);
+
+export function copyButtonHtml(attr: string, label: string, a: Asset, c: Catalog): string {
+  const fam = family(a.name), kurz = kurzOf(a);
+  const what = [fam && `„${esc(fam)}…“`, kurz && `Kurzzeichen „${esc(kurz)}“`].filter(Boolean).join(' oder ');
+  return `<button type="button" class="btn" ${attr} ${copyCandidates(a, c) ? '' : 'disabled'}>⧉ ${esc(label)} auf andere Maschinen übertragen…</button>
+    ${what ? `<span class="muted small">Auswahl: ${what}</span>` : ''}`;
+}
 
 export function familyCopyHtml(kind: Kind, a: Asset, c: Catalog): string {
-  const fam = family(a.name);
-  const n = sameFamily(a, c).length;
-  return `<div class="row wrap family-copy">
-    <button type="button" class="btn" data-family-copy="${kind}" ${n ? '' : 'disabled'}>⧉ ${LABEL[kind]} auf alle Maschinen „${esc(fam)}…“ übertragen (${n} weitere)</button>
-  </div>`;
+  return `<div class="row wrap family-copy">${copyButtonHtml(`data-family-copy="${kind}"`, LABEL[kind], a, c)}</div>`;
+}
+
+/**
+ * Auswahl zeigen und `patch` auf die angehakten Maschinen anwenden; danach diese Maschine mitspeichern.
+ */
+export async function copyToPicked(form: HTMLFormElement, c: Catalog, a: Asset, label: string, patch: (o: Asset) => Asset, intro = '') {
+  const pick = await pickMachines({
+    title: `${label} übertragen`,
+    intro: `Auf welche Maschinen soll ${esc(label === 'Regeln' ? 'das Regelwerk' : `der ${label}`)} von <strong>${esc(kennung(a))}</strong> übertragen werden? ${intro}`,
+    c, base: a, exclude: a.id,
+    scopes: ['name', 'kurz'],
+    submit: (n) => `Auf ${n} Maschine${n === 1 ? '' : 'n'} übertragen`,
+  });
+  if (!pick?.ids.length) return;
+  try {
+    await Promise.all(pick.ids.map((id) => patchAsset(id, patch)));
+    toast(`${label} auf ${pick.ids.length} Maschine${pick.ids.length === 1 ? '' : 'n'} übertragen`);
+    form.requestSubmit(); // diese Maschine mitspeichern
+  } catch (err) {
+    toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
+  }
 }
 
 /** Was übertragen wird – aus dem aktuellen Formular */
@@ -44,21 +69,11 @@ export function bindFamilyCopy(form: HTMLFormElement, c: Catalog, a: Asset) {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-family-copy]');
     if (!btn) return;
     const kind = btn.dataset.familyCopy as Kind;
-    const others = sameFamily(a, c);
     const patch = patchOf(kind, form);
     if (typeof patch === 'string') { toast(patch, 'err'); return; }
     const hint = kind === 'insert' && new FormData(form).get('ins-auto') === null
-      ? '\nAchtung: Der Einfügepunkt ist von Hand gesetzt (feste Zahlen). Bei anderer Baulänge liegt er dann evtl. nicht an der Kante – besser „Automatisch“ mit Verschiebung.' : '';
-    if (!confirm(`${LABEL[kind]} dieser Maschine auf ${others.length} weitere Maschinen „${family(a.name)}…“ übertragen?${hint}`)) return;
+      ? '<br><strong>Achtung:</strong> Der Einfügepunkt ist von Hand gesetzt (feste Zahlen). Bei anderer Baulänge liegt er dann evtl. nicht an der Kante – besser „Automatisch“ mit Verschiebung.' : '';
     btn.disabled = true;
-    try {
-      await Promise.all(others.map((o) => patchAsset(o.id, patch as (o: Asset) => Asset)));
-      toast(`${LABEL[kind]} auf ${others.length} Maschinen übertragen`);
-      form.requestSubmit(); // diese Maschine mitspeichern
-    } catch (err) {
-      toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
-    } finally {
-      btn.disabled = false;
-    }
+    try { await copyToPicked(form, c, a, LABEL[kind], patch, hint); } finally { btn.disabled = false; }
   });
 }
