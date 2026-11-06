@@ -1,5 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
+import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
@@ -176,6 +177,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     ngoChoices,
     dims: readDims(d),
     origin: readOrigin(d),
+    ...readPorts(d),
     ...(group ? { components } : {}),
   };
 }

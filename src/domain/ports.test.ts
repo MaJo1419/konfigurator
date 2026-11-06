@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { autoPorts, cleanPortDef, handPorts, isDockFrame, nearestDir } from './ports';
+
+describe('Anschlusspunkte', () => {
+  it('automatisch: Mitte jeder Seite, seitlich auf dem Boden', () => {
+    const p = autoPorts([-500, -3000, 0], [500, 0, 1000]);
+    const by = Object.fromEntries(p.map((x) => [x.name, x]));
+    expect(by.Vorne.pos).toEqual([0, 0, 0]);
+    expect(by.Vorne.dir).toEqual([0, 1, 0]);
+    expect(by.Hinten.pos).toEqual([0, -3000, 0]);
+    expect(by.Rechts.pos).toEqual([500, -1500, 0]);
+    expect(by.Links.dir).toEqual([-1, 0, 0]);
+    expect(by.Oben.pos).toEqual([0, -1500, 1000]);
+    expect(p).toHaveLength(6);
+  });
+  it('erkennt DOCK-Koordinatensysteme', () => {
+    expect(isDockFrame('DOCK_VORNE_1')).toBe(true);
+    expect(isDockFrame('dock_links')).toBe(true);
+    expect(isDockFrame('Basis')).toBe(false);
+  });
+  it('nächste Richtung', () => {
+    expect(nearestDir([0.1, -0.9, 0.2])).toBe('hinten');
+    expect(nearestDir([0, 0, 1])).toBe('oben');
+  });
+  it('von Hand gesetzte Punkte', () => {
+    const d = cleanPortDef({ name: ' ', pos: [1.26, Number.NaN, 3], dir: 'quatsch' }, 1);
+    expect(d).toEqual({ name: 'Punkt 2', pos: [1.3, 0, 3], dir: 'vorne' });
+    expect(handPorts([{ name: 'A', pos: [1, 2, 3], dir: 'links' }])[0].dir).toEqual([-1, 0, 0]);
+  });
+});

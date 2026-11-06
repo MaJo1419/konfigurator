@@ -9,6 +9,8 @@ import type { Snapper, SnapKind } from './snap';
 export interface MeasureOptions {
   /** Nullpunkt um diese Werte verschieben (mm je Achse, 0 = Achse bleibt) */
   onSetOrigin?: (p: [number, number, number]) => void;
+  /** gemessenen Punkt als Anschlusspunkt übernehmen (Asset-Koordinaten, mm) */
+  onAddPort?: (p: [number, number, number]) => void;
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10 + 0;
@@ -216,7 +218,15 @@ export function createMeasureTool(ctx: {
         ? `${chosen}<button type="button" class="btn small accent" data-apply>Nullpunkt verschieben</button>`
         : `<span class="muted">Werte anklicken, die übernommen werden sollen.</span>`}</div>`;
     }
+    if (opts.onAddPort) {
+      html += `<div class="measure-actions">${points.map((_, i) => `<button type="button" class="btn small" data-add-port="${i}">＋ Punkt ${i + 1} als Anschlusspunkt</button>`).join('')}</div>`;
+    }
     panel.innerHTML = html;
+    panel.querySelectorAll<HTMLButtonElement>('[data-add-port]').forEach((el) => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = points[Number(el.dataset.addPort)]?.p;
+      if (p) opts.onAddPort?.([round1(p.x), round1(p.y), round1(p.z)]);
+    }));
     panel.querySelectorAll<HTMLButtonElement>('[data-axis]').forEach((el) => el.addEventListener('click', (e) => {
       e.stopPropagation();
       const ri = Number(el.dataset.row);

@@ -103,7 +103,12 @@ export function readOrigin(d: FormData): OriginDef | undefined {
  * Bindet Ansicht, Hochladen und Versionen an den Dialog.
  * Gibt eine Funktion zurück, die den aktuellen Stand des Assets liefert (inkl. neuem Modell).
  */
-export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: () => Asset; dispose: () => void } {
+export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
+  /** nach jedem Einpassen (neues Modell, anderer Nullpunkt) */
+  onFit?: () => void;
+  /** gemessenen Punkt als Anschlusspunkt übernehmen */
+  onAddPort?: (p: [number, number, number]) => void;
+} = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; dispose: () => void } {
   let current = asset;
   const box = dlg;
   const formEl = dlg instanceof HTMLFormElement ? dlg : dlg.querySelector('form')!;
@@ -122,7 +127,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: ()
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt }, align: { onChange: setAlign } });
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort }, align: { onChange: setAlign }, onFit: extra.onFit });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
@@ -293,6 +298,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset): { latest: ()
   let disposed = false;
   return {
     latest: () => current,
+    viewer: () => viewer,
     dispose: () => { disposed = true; viewer?.dispose(); void viewerReady.then((v) => { if (disposed) v.dispose(); }); },
   };
 }

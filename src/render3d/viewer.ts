@@ -4,6 +4,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
+import type { Port } from '@/domain/ports';
+import { PORT_COLORS } from './ports';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
 import { createAlignTool } from './align-tool';
 import type { Drawing } from './drawing';
@@ -23,6 +25,12 @@ export interface Viewer {
   /** Außenmaße so, wie das Modell gerade gezeigt wird (mit Ausrichtung und Nullpunkt-Drehung) */
   dims(): Dims | null;
   loadGlb(url: string): Promise<void>;
+  /** Außenmaße in Asset-Koordinaten (null = noch nichts geladen) */
+  assetBox(): THREE.Box3 | null;
+  /** Umrechnung Modell → Asset-Koordinaten (Ausrichtung + Nullpunkt) */
+  toAsset(): THREE.Matrix4;
+  /** Anschlusspunkte als Pfeile mit Namen zeigen (Asset-Koordinaten); null = keine */
+  showPorts(ports: Port[] | null, highlight?: number): void;
   /** Bild der aktuellen Ansicht (Standard PNG) */
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
   dispose(): void;
@@ -48,6 +56,8 @@ export interface ViewerOptions {
   measure?: MeasureOptions;
   /** Modell ausrichten anbieten (Admin): neue Ausrichtung in Modell-Achsen, null = zurücksetzen */
   align?: { onChange: (align: THREE.Matrix4 | null) => void };
+  /** nach jedem Einpassen (neues Modell, anderer Nullpunkt) */
+  onFit?: () => void;
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -216,6 +226,33 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     if (drawingOn) void applyDrawing();
   }
 
+  // Anschlusspunkte
+  let ports: Port[] | null = null;
+  let portHi = -1;
+  let portSize = 200;
+  let portGroup: THREE.Group | null = null;
+  function drawPorts() {
+    if (portGroup) { scene.remove(portGroup); disposeTree(portGroup); portGroup = null; }
+    if (!ports?.length) return;
+    portGroup = new THREE.Group();
+    const len = portSize;
+    ports.forEach((p, i) => {
+      const hi = i === portHi;
+      const color = hi ? 0xf59e0b : PORT_COLORS[p.source];
+      const origin = new THREE.Vector3(...p.pos);
+      const dir = new THREE.Vector3(...p.dir).normalize();
+      const l = hi ? len * 1.3 : len;
+      const arrow = new THREE.ArrowHelper(dir, origin, l, color, l * 0.35, l * 0.22);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(l * 0.09, 16, 12), new THREE.MeshBasicMaterial({ color }));
+      dot.position.copy(origin);
+      const label = textSprite(p.name, color, len * 0.32);
+      label.position.copy(origin).addScaledVector(dir, l * 1.3);
+      for (const o of [arrow, dot]) o.traverse((c) => { c.renderOrder = 11; const m = (c as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; });
+      portGroup!.add(arrow, dot, label);
+    });
+    scene.add(portGroup);
+  }
+
   function fit(moveCamera = true) {
     if (!content) return;
     // bisherige Lage merken: bei geändertem Nullpunkt bleibt das Modell auf dem Bildschirm stehen
@@ -246,6 +283,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     }
     tool?.reset();
     aligner?.reset();
+    portSize = Math.max(r * 0.16, 120);
+    drawPorts();
+    queueMicrotask(() => options.onFit?.());
     // Kamera weit genug weg, dass nichts abgeschnitten wird (Zoom ändert bei Parallelprojektion nur den Maßstab)
     camera.near = r / 100; camera.far = r * 100;
     if (!moveCamera) {
@@ -277,6 +317,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     showObject: setContent,
     setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },
     dims() { return content ? measure(holder) : null; },
+    assetBox() { return content ? new THREE.Box3().setFromObject(holder, true) : null; },
+    toAsset() { return holder.matrix.clone(); },
+    showPorts(list, highlight = -1) { ports = list; portHi = highlight; drawPorts(); },
     async loadGlb(url) {
       const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));
@@ -314,12 +357,34 @@ function niceStep(r: number): number {
   return [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? raw;
 }
 
+/** Schrift als Bild, das immer zur Kamera zeigt */
+function textSprite(text: string, color: number, height: number): THREE.Sprite {
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d')!;
+  const font = 'bold 44px system-ui, sans-serif';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(text).width) + 24;
+  c.width = w; c.height = 60;
+  ctx.font = font;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.fillRect(0, 0, w, 60);
+  ctx.fillStyle = `#${color.toString(16).padStart(6, '0')}`;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 12, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sprite.scale.set((height * w) / 60, height, 1);
+  sprite.renderOrder = 12;
+  return sprite;
+}
+
 function disposeTree(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
     m.geometry?.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-    (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose());
+    (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => { (x as THREE.SpriteMaterial).map?.dispose(); x.dispose(); });
   });
 }
 
