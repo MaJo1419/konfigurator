@@ -307,6 +307,13 @@ export interface ProjectItem {
   selections: Record<string, NgoValue>;
   /** Lage in der Anlage (fehlt = wird beim ersten Anzeigen hinter das letzte Element gesetzt) */
   place?: Placement;
+  /**
+   * Vorgänger in der Kette (0.041): uid des Elements, an dem dieses hängt; null = erstes Element.
+   * Fehlt = das Element davor in der Positionsliste (ältere Anlagen).
+   */
+  parent?: string | null;
+  /** Anschlusspunkt des Vorgängers, an dem es hängt (Name, z. B. „Vorne“); fehlt = der nächstgelegene */
+  parentPort?: string;
 }
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
