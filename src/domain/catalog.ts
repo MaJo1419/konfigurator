@@ -330,6 +330,20 @@ export interface ProjectItem {
   off?: boolean;
 }
 
+/** Linien-Infos einer Anlage (0.072) – alles frei, nichts Pflicht außer dem Namen der Anlage */
+export interface LineInfo {
+  /** Werkzeugwechselseite der Linie */
+  ww?: 'WWR' | 'WWL';
+  layout?: string;
+  customer?: string;
+  /** Geschwindigkeit in m/min */
+  speed?: number;
+  /** Linienart, frei als Text */
+  kind?: string;
+  /** Höhe des ersten Elements (Z in mm ab Nullpunkt der Anlage) */
+  z?: number;
+}
+
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
 export interface Placement { x: number; y: number; z: number; rot: number }
 export interface Project {
@@ -338,6 +352,8 @@ export interface Project {
   items: ProjectItem[];
   /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
   areas?: Area[];
+  /** Linien-Infos (0.072); fehlt = noch nicht ausgefüllt */
+  line?: LineInfo;
   createdAt: number;
   updatedAt: number;
 }
