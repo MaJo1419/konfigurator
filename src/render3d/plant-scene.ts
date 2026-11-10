@@ -21,7 +21,7 @@ import { createViewCube } from './view-cube';
 export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } };
 
 /** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
-export interface SceneRelation { own: string; gap: number; preferred: boolean }
+export interface SceneRelation { own: string; gap: number; preferred: boolean; /** passt automatisch über den Punkt-Namen, z. B. „VZO“ */ byName?: string }
 
 export interface SceneItem {
   uid: string;
@@ -761,7 +761,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const own = d.node.ports[d.snap.own[d.snap.i]];
       const more = d.snap.own.length > 1 ? `<small>mit ${esc(own.name)} · Tab/Mausrad wechselt</small>` : `<small>mit ${esc(own.name)}</small>`;
       const rel = d.snap.rel;
-      const rule = rel ? `<small class="ok">✓ erlaubt${rel.gap && own.name === rel.own ? ` · Abstand ${rel.gap.toLocaleString('de-DE')} mm` : ''}</small>` : '';
+      const rule = rel ? `<small class="ok">✓ ${rel.byName ? `passt (${esc(rel.byName)})` : 'erlaubt'}${rel.gap && own.name === rel.own ? ` · Abstand ${rel.gap.toLocaleString('de-DE')} mm` : ''}</small>` : '';
       snapTag.innerHTML = `🧲 rastet ein: ${esc(d.snap.t.title)}${more}${rule}`;
       snapTag.hidden = false;
     } else snapTag.hidden = true;
@@ -900,7 +900,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const free = targets();
     const scored = free.map((t) => ({ t, r: relOf(t, assetId) })).filter((x) => x.r);
     const rank = (x: { t: Target; r: SceneRelation | null }) => (uid && x.t.uid === uid ? 0 : 2) + (x.r!.preferred ? 0 : 1);
-    scored.sort((a, b) => rank(a) - rank(b));
+    // gleich gut: das zuletzt eingefügte Element zuerst (dort baut man meist gerade weiter)
+    const fine = (x: { r: SceneRelation | null }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
+    // genauerer Namens-Treffer zuerst („VZO 460-460“ vor „VZO“)
+    scored.sort((a, b) => rank(a) - rank(b) || fine(b) - fine(a) || order.indexOf(b.t.uid) - order.indexOf(a.t.uid));
     const best = scored[0]?.t;
     return best ? { uid: best.uid, port: best.port } : null;
   }

@@ -1,4 +1,5 @@
-import type { Asset } from '@/domain/catalog';
+import { displayName, type Asset } from '@/domain/catalog';
+import { nameMatches } from '@/domain/rules';
 import { cleanPortDef, overlaps, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
@@ -71,7 +72,7 @@ export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean
  * Verhalten: Punkte hinzufügen/entfernen, Listen und Pfeile live aktualisieren.
  * compute liefert aus den aktuellen Formularwerten alle Punkte (mit Quelle).
  */
-export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined) => Port[]) {
+export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined) => Port[], catalog: Asset[] = []) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
   let current: Port[] = [];
   if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, current: () => current };
@@ -83,11 +84,19 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   const cadEl = box.querySelector<HTMLElement>('[data-ports-cad]')!;
   const fmt = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 });
   let all: Port[] = [];
-  const line = (p: Port) => {
+  const line = (p: Port): string => {
     const same = overlaps(p, all);
     return `<div class="port-line"><span class="port-dot ${p.source}"></span><strong>${esc(p.name)}</strong>
     <span class="muted small">X ${fmt(p.pos[0])} · Y ${fmt(p.pos[1])} · Z ${fmt(p.pos[2])}</span>
-    ${same.map((n) => `<span class="badge same" title="Liegt an derselben Stelle">= ${esc(n)}</span>`).join('')}</div>`;
+    ${same.map((n) => `<span class="badge same" title="Liegt an derselben Stelle">= ${esc(n)}</span>`).join('')}${nameBadge(p)}</div>`;
+  };
+  /** grüne/lila Punkte: welche Maschinen passen automatisch über den Namen (0.043) */
+  const nameBadge = (p: Port) => {
+    if (p.source === 'auto' || p.source === 'ins') return '';
+    const m = nameMatches(p.name, catalog, all.filter((o) => o !== p && (o.source === 'hand' || o.source === 'cad')).map((o) => o.name));
+    if (!m.length) return '';
+    const list = m.slice(0, 30).map((a) => displayName(a)).join('\n') + (m.length > 30 ? `\n… und ${m.length - 30} weitere` : '');
+    return `<span class="badge ok" title="Passt automatisch (ohne Regel):\n${esc(list)}">passt automatisch: ${m.length} Maschine${m.length === 1 ? '' : 'n'}</span>`;
   };
 
   function refresh() {
@@ -106,6 +115,12 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
       : '<p class="muted small">Keine. In Solid Edge Koordinatensysteme anlegen, deren Name mit DOCK beginnt (z. B. DOCK_VORNE_1). Die Z-Achse zeigt nach außen. Sie werden beim Hochladen von STEP (oder GLB + STEP) übernommen.</p>';
     // hervorheben: Zeile mit Fokus
     const rows = [...handEl.querySelectorAll('[data-port-row]')];
+    const hand = all.filter((p) => p.source === 'hand');
+    rows.forEach((row, i) => {
+      let hit = row.querySelector<HTMLElement>('[data-name-hit]');
+      if (!hit) { row.insertAdjacentHTML('beforeend', '<span data-name-hit class="name-hit"></span>'); hit = row.querySelector<HTMLElement>('[data-name-hit]')!; }
+      hit.innerHTML = hand[i] ? nameBadge(hand[i]) : '';
+    });
     const focused = rows.findIndex((row) => row.contains(document.activeElement));
     const offset = all.length - r.ports.length;
     viewer()?.showPorts(all, focused >= 0 ? offset + focused : -1);

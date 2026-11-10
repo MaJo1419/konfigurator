@@ -23,7 +23,7 @@ const CAT_COLORS: Record<string, string> = { HM: '#ef4444', ZV: '#22c55e', MA: '
 /** Was die Kartenleiste gerade zeigt */
 type Strip =
   | { kind: 'add'; cat: string | null }
-  | { kind: 'plus'; target: PortRef; title: string }
+  | { kind: 'plus'; target: PortRef; title: string; /** Schalter „nur passende“ für diese Leiste von Hand gesetzt */ only?: boolean }
   | { kind: 'swap'; uid: string; label: string };
 
 /**
@@ -82,8 +82,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <strong data-strip-title></strong>
           <span class="muted small hide-sm" data-strip-hint></span>
           <span class="spacer"></span>
-          <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk hier erlaubt sind">
-            <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur erlaubte</span></label>
+          <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
+            <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
           <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
         </div>
@@ -114,7 +114,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setView(b.dataset.view as '3d' | 'plan');
   }));
   $<HTMLInputElement>('[data-only-input]').addEventListener('change', (e) => {
-    onlyAllowed = (e.target as HTMLInputElement).checked;
+    const on = (e.target as HTMLInputElement).checked;
+    // gilt für diese Leiste; ohne Namens-Treffer wird es auch als Grundeinstellung gemerkt
+    if (strip?.kind === 'plus') strip.only = on;
+    onlyAllowed = on;
     try { localStorage.setItem(ONLY_KEY, onlyAllowed ? '1' : '0'); } catch { /* egal */ }
     drawCards();
   });
@@ -183,14 +186,27 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const plusPort = strip.kind === 'plus' ? scene?.portOf(strip.target) ?? null : null;
     if (strip.kind === 'plus' && plusPort) for (const a of list) rel.set(a.id, relate(strip.target.uid, plusPort, a.id));
     const allowedCount = [...rel.values()].filter(Boolean).length;
+    const nameCount = [...rel.values()].filter((r) => r?.byName).length;
+    // Punkt mit passendem Namen (z. B. „VZO“): sofort nur die passenden zeigen – Schalter hebt das auf
+    const only = strip.kind === 'plus' ? strip.only ?? (nameCount > 0 || onlyAllowed) : false;
     const onlyEl = $('[data-only]');
     onlyEl.hidden = strip.kind !== 'plus';
-    onlyEl.querySelector('span')!.textContent = `nur erlaubte (${allowedCount})`;
-    if (strip.kind === 'plus' && onlyAllowed) list = list.filter((a) => rel.get(a.id));
+    onlyEl.querySelector('span')!.textContent = `nur passende (${allowedCount})`;
+    $<HTMLInputElement>('[data-only-input]').checked = only;
+    if (only) list = list.filter((a) => rel.get(a.id));
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
-    list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
+    list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || Number(!rel.get(a.id)?.byName) - Number(!rel.get(b.id)?.byName) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
     const dim = strip.kind === 'plus' && allowedCount > 0;
-    const title = strip.kind === 'plus' ? `Passt an ${strip.title}`
+    // Hinzufügen: Maschinen, die per Name an einen freien Punkt der Anlage passen, zeigen wohin (antippen setzt dort an)
+    const goes = new Map<string, string>();
+    if (strip.kind === 'add' && scene && project?.items.length) for (const a of list) {
+      const t = scene.preferredTarget(a.id, selected);
+      const p = t && scene.portOf(t);
+      if (t && p && relate(t.uid, p, a.id)?.byName) goes.set(a.id, scene.portTitle(t));
+    }
+    if (goes.size) list.sort((a, b) => Number(!goes.has(a.id)) - Number(!goes.has(b.id)));
+    const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
+    const title = strip.kind === 'plus' ? `Passt an ${strip.title}${key && only ? ` · nur „${key}“` : ''}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
       : strip.cat ? catalog.categories.find((c) => c.code === (strip as { cat: string }).cat)?.name ?? strip.cat : 'Hinzufügen';
     const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
@@ -200,18 +216,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-strip-hint]').textContent = hint;
     cardsEl.innerHTML = list.map((a) => {
       const r = rel.get(a.id);
-      const cls = r ? ' ok' : dim ? ' dim' : '';
-      const info = r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
+      const cls = r || goes.has(a.id) ? ' ok' : dim ? ' dim' : '';
+      const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
+        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
       return `
       <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
-        ${r ? '<span class="pcard-tag">erlaubt</span>' : ''}
+        ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goes.has(a.id) ? `<span class="pcard-tag" title="Antippen setzt hier an">→ ${esc(goes.get(a.id)!)}</span>` : ''}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
         <span class="muted small one-line">${esc(info)}</span>
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
-      : strip.kind === 'plus' && onlyAllowed && !query ? 'Hier ist laut Regelwerk nichts erlaubt. Schalter „nur erlaubte“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
+      : strip.kind === 'plus' && only && !query ? 'Hier passt laut Regelwerk und Punkt-Namen nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
       const a = byId.get(el.dataset.card!);
       const p = a && previewOf(a);
@@ -279,8 +296,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'plus' && scene) await at(strip.target);
     else if (scene) {
       // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
+      // auch automatisch per Name: Maschine „VZO …“ kommt an den freien Punkt „VZO“
       const t = scene.preferredTarget(a.id, selected);
-      if (t) await at(t);
+      if (t) {
+        await at(t);
+        if (place) toast(`Angesetzt an ${scene.portTitle(t)}`);
+      }
     }
     addItem(a, place, link);
     if (wasPlus) openStrip(null);
