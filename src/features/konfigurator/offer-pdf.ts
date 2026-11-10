@@ -17,6 +17,8 @@ export interface OfferPdfInput {
   overview: string | null;
   /** Vorschaubild je Position (uid → Daten-URL) */
   images: Map<string, string>;
+  /** Positionen (uid), bei denen ein Bild stehen soll (0.052); ohne geladenes Bild kommt ein Platzhalter */
+  pictures?: Set<string>;
   /** Bereiche mit Zwischensumme (0.046, beim Angebot eingeschaltet); fehlt = eine Liste wie bisher */
   sections?: OfferSection[];
 }
@@ -30,7 +32,8 @@ export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): 
 
 const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
-export function offerDocument({ plantName, offer, overview, images, sections }: OfferPdfInput): TDocumentDefinitions {
+export function offerDocument({ plantName, offer, overview, images, pictures, sections }: OfferPdfInput): TDocumentDefinitions {
+  const box = (p: OfferPosition) => positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid));
   const thin = { hLineWidth: () => 0.5, vLineWidth: () => 0, hLineColor: () => LINE, paddingTop: () => 4, paddingBottom: () => 4 };
 
   const row = (p: OfferPosition) => [
@@ -82,10 +85,10 @@ export function offerDocument({ plantName, offer, overview, images, sections }: 
   if (grouped) {
     for (const sec of grouped) {
       content.push(areaHead(sec));
-      for (const p of sec.positions) content.push(positionBox(p, images.get(p.uid)));
+      for (const p of sec.positions) content.push(box(p));
       content.push(subLine(sec));
     }
-  } else for (const p of offer.positions) content.push(positionBox(p, images.get(p.uid)));
+  } else for (const p of offer.positions) content.push(box(p));
   content.push(sumLine(offer));
 
   return {
@@ -143,7 +146,8 @@ function sumLine(offer: Offer): Content {
   } as Content;
 }
 
-function positionBox(p: OfferPosition, image: string | undefined): Content {
+/** `withPicture`: Bildspalte zeigen – mit Bild oder, wenn keins da ist, mit Platzhalter */
+function positionBox(p: OfferPosition, image: string | undefined, withPicture: boolean): Content {
   const acc: Content = p.accessories.length
     ? {
       table: {
@@ -170,7 +174,10 @@ function positionBox(p: OfferPosition, image: string | undefined): Content {
 
   const picture: Content = image
     ? { image, fit: [130, 110] }
-    : { text: '', margin: [0, 0, 0, 0] };
+    : {
+      table: { widths: [126], heights: [96], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 36, 0, 0] }]] },
+      layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => '#f6f8fa', hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
+    } as Content;
 
   return {
     unbreakable: true,
@@ -189,7 +196,7 @@ function positionBox(p: OfferPosition, image: string | undefined): Content {
         }],
         [{
           columns: [
-            ...(image ? [{ width: 135, stack: [picture] }] : []),
+            ...(withPicture ? [{ width: 135, stack: [picture] }] : []),
             {
               width: '*',
               stack: [
