@@ -321,6 +321,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!scene) return [];
     return scene.candidateTargets(assetId, selected).filter((t) => { const p = scene!.portOf(t); return !!p && !!relate(t.uid, p, assetId)?.byName; });
   }
+  /**
+   * 0.053: Punkte zur Auswahl beim Hinzufügen: zuerst die passenden (Regel/Name), dann alle übrigen
+   * freien Punkte dieses Elements (sonst des gewählten bzw. letzten) – egal wie sie heißen.
+   */
+  function addTargets(assetId: string): { head: PortRef[]; all: PortRef[] } {
+    if (!scene || !project?.items.length) return { head: [], all: [] };
+    const c = goCandidates(assetId);
+    const pref = c.length ? null : scene.preferredTarget(assetId, selected);
+    const head: PortRef[] = c.length ? c : pref ? [pref] : [];
+    const host = head[0]?.uid ?? selected ?? project.items[project.items.length - 1]?.uid ?? null;
+    const rest = (host ? scene.freePoints(host) : []).filter((x) => !head.some((h) => h.uid === x.uid && h.port === x.port));
+    return { head, all: [...head, ...rest] };
+  }
   function goTag(g: { title: string; count: number; assetId: string } | undefined): string {
     if (!g) return '';
     if (g.count < 2) return `<span class="pcard-tag" title="Antippen setzt hier an">→ ${esc(g.title)}</span>`;
@@ -331,7 +344,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const DIR_WORD: Record<PortDir, string> = { vorne: 'nach vorne (+Y)', hinten: 'nach hinten (−Y)', rechts: 'nach rechts (+X)', links: 'nach links (−X)', oben: 'nach oben', unten: 'nach unten' };
   const dirWord = (p: Port) => DIR_WORD[nearestDir(p.dir)];
 
-  interface Choice { cls: string; name: string; info?: string; sub: string; hl?: PortRef }
+  interface Choice { cls: string; name: string; info?: string; sub: string; hl?: PortRef; /** Nummer wie im Bild (sonst laufend) */ num?: string }
   /**
    * Liste zum Auswählen (0.050): klappt am Symbol auf (nach unten, wenn Platz ist, sonst nach oben).
    * Ergebnis = Nummer des Eintrags, null = daneben getippt / Esc.
@@ -351,7 +364,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     closePortMenu();
     menuEl.innerHTML = `<div class="port-menu-head">${esc(head)}</div>
       ${list.map((c, i) => `<button type="button" class="port-menu-item" data-port-pick="${i}" role="menuitem">
-          <span class="num ${c.cls}">${i + 1}</span>
+          <span class="num ${c.cls}">${esc(c.num ?? String(i + 1))}</span>
           <span class="txt"><strong>${esc(c.name)}</strong>${c.info ? `<span class="info">${esc(c.info)}</span>` : ''}<span class="muted small">${esc(c.sub)}</span></span>
         </button>`).join('')}`;
     menuEl.hidden = false;
@@ -456,7 +469,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const goes = new Map<string, { title: string; count: number; assetId: string }>();
     if (strip.kind === 'add' && scene && project?.items.length) for (const a of list) {
       const c = goCandidates(a.id);
-      if (c.length) goes.set(a.id, { title: scene.portTitle(c[0]), count: c.length, assetId: a.id });
+      if (c.length) goes.set(a.id, { title: scene.portTitle(c[0]), count: addTargets(a.id).all.length, assetId: a.id });
     }
     if (goes.size) list.sort((a, b) => Number(!goes.has(a.id)) - Number(!goes.has(b.id)));
     const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
@@ -555,7 +568,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       let own: number | undefined;
       if (opts.length > 1) {
         const i = await chooseFrom(anchor, `Mit welchem Punkt von ${displayName(a)}?`,
-          opts.map((o) => ({ cls: o.port.source, name: o.port.name, info: o.port.info, sub: `eigener Punkt · baut ${dirWord(o.port)}` })));
+          opts.map((o, k) => ({ cls: o.port.source, name: o.port.name, info: o.port.info, sub: `eigener Punkt · baut ${dirWord(o.port)}${k === 0 ? ' · Vorschlag' : ''}` })));
         if (i === null) return false;
         own = opts[i].own;
       }
@@ -569,12 +582,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     } else if (scene) {
       // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
       // auch automatisch per Name: Maschine „VZO …“ kommt an den freien Punkt „VZO“
-      const c = goCandidates(a.id);
-      let t = c.length ? c[0] : scene.preferredTarget(a.id, selected);
-      if (c.length > 1) {
-        const i = await chooseFrom(anchor, `${displayName(a)} ansetzen an …`, targetChoices(c), c);
+      const { head, all } = addTargets(a.id);
+      let t: PortRef | null = head[0] ?? null;
+      // 0.053: Liste, sobald es mehr als einen freien Punkt gibt – egal wie sie heißen
+      if (all.length > 1) {
+        // ohne passenden Punkt bleibt „hinten anhängen“ wie bisher als erster Eintrag
+        const auto = !t;
+        const choices = targetChoices(all).map((ch, k) => ({ ...ch, num: String(k + 1), sub: k < head.length ? `${ch.sub} · passt` : ch.sub }));
+        const i = await chooseFrom(anchor, `${displayName(a)} ansetzen an …`,
+          auto ? [{ cls: 'auto', num: '↓', name: 'Hinten anhängen', sub: 'automatisch in Förderrichtung (wie bisher)' }, ...choices] : choices, all);
         if (i === null) return;
-        t = c[i];
+        t = auto ? (i === 0 ? null : all[i - 1]) : all[i];
       }
       if (t) {
         if (!(await at(t))) return;
@@ -841,14 +859,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onMove: (moves, link) => applyMoves(moves, link),
       onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
-      // 0.050: mehrere gleichnamige ⊕ – Liste aufklappen, der gewählte bleibt stehen und öffnet die passenden Maschinen
+      // 0.053: Element mit mehreren freien Punkten (egal wie sie heißen) – Liste aufklappen, der gewählte öffnet die passenden Maschinen
       onPlusGroup: (members, anchor) => {
         if (!scene) return;
-        const p0 = scene.portOf(members[0]);
-        void chooseFrom(anchor, `${members.length} Punkte „${p0?.name ?? ''}“ – welcher?`, targetChoices(members), members).then((i) => {
+        const at = scene.portTitle(members[0]).split(' · ')[0];
+        void chooseFrom(anchor, `${members.length} freie Punkte an ${at} – welcher?`, targetChoices(members), members).then((i) => {
           if (i === null || !scene) return;
           const t = members[i];
-          scene.pickPlus(t);
           openStrip({ kind: 'plus', target: t, title: scene.portTitle(t) });
           drawProject();
         });
