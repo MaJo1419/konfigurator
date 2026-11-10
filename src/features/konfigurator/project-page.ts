@@ -29,6 +29,8 @@ const PANELS_KEY = 'konfigurator.aufgeklappt';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
+/** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
+const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
   { k: 'auto', color: '#64748b', text: 'grau · automatisch (Flächenmitten)' },
   { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
@@ -1002,19 +1004,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
-    offer: (el) => {
-      // mit Bereichen: erst fragen, ob Überschriften + Zwischensummen ins Angebot sollen (Standard aus)
-      if (groups().length) openPop(`
-        <div class="offer-pop">
-          <label><input type="checkbox" data-offer-areas /> <span><b>Bereiche anzeigen</b><br /><span class="muted small">Überschrift je Bereich und Zwischensumme. Aus = Angebot wie bisher.</span></span></label>
-          <button type="button" class="btn accent" data-action="offer-go">PDF erzeugen</button>
-        </div>`, el.getBoundingClientRect());
-      else void makeOffer(el as HTMLButtonElement, false);
+    offer: (el) => { void offerMenu(el); },
+    'offer-pics-all': (el) => {
+      const on = el.dataset.on === '1';
+      popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { c.checked = on; });
     },
     'offer-go': () => {
       const withAreas = !!popEl.querySelector<HTMLInputElement>('[data-offer-areas]')?.checked;
+      const withPics = !!popEl.querySelector<HTMLInputElement>('[data-offer-pics]')?.checked;
+      const pics = new Set<string>();
+      if (withPics) popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { if (c.checked) pics.add(c.dataset.offerPic!); });
+      try { localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0'); } catch { /* egal */ }
       closePop();
-      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), withAreas);
+      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), withAreas, pics);
     },
     'area-toggle': (el) => {
       const id = el.dataset.area!;
@@ -1031,8 +1033,47 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
-  /** Angebot als PDF: Positionen 010, 020 …, Gesamtbild der Linie, Vorschaubilder der Maschinen */
-  async function makeOffer(btn: HTMLButtonElement, withAreas: boolean) {
+  /**
+   * Vor dem Angebot fragen (0.052): Bereiche anzeigen (nur wenn es Bereiche gibt) und Vorschaubilder.
+   * Vorschaubilder: ein Haken für alle (Standard aus, der Browser merkt sich die letzte Wahl),
+   * darunter je Maschine einzeln abwählbar.
+   */
+  async function offerMenu(el: HTMLElement) {
+    if (!project || !catalog) return;
+    if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
+    const { buildOffer } = await import('@/domain/offer');
+    const offer = buildOffer(project.items, catalog);
+    let picsOn = false;
+    try { picsOn = localStorage.getItem(OFFER_PICS_KEY) === '1'; } catch { /* egal */ }
+    const rows = offer.positions.map((p) => {
+      const has = !!p.asset.model?.previewPath;
+      return `<label class="offer-pic"><input type="checkbox" data-offer-pic="${esc(p.uid)}" checked />
+        <span><b>${esc(p.pos)}</b> ${esc(p.label)} <span class="muted small">${esc(displayName(p.asset))}</span>${has ? '' : '<br /><span class="muted small">kein 3D-Modell · Platzhalter</span>'}</span></label>`;
+    }).join('');
+    openPop(`
+      <div class="offer-pop">
+        ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Bereiche anzeigen</b><br /><span class="muted small">Überschrift je Bereich und Zwischensumme. Aus = Angebot wie bisher.</span></span></label>` : ''}
+        <label><input type="checkbox" data-offer-pics${picsOn ? ' checked' : ''} /> <span><b>Vorschaubilder anzeigen</b><br /><span class="muted small">Bild der Maschine bei jeder Position. Aus = ohne Bilder.</span></span></label>
+        <div class="offer-piclist" data-offer-piclist${picsOn ? '' : ' hidden'}>
+          <div class="offer-piclist-head"><span class="muted small">Bild bei</span>
+            <button type="button" class="link small" data-action="offer-pics-all" data-on="1">alle</button>
+            <button type="button" class="link small" data-action="offer-pics-all" data-on="0">keine</button></div>
+          <div class="offer-piclist-rows">${rows}</div>
+        </div>
+        <button type="button" class="btn accent" data-action="offer-go">PDF erzeugen</button>
+      </div>`, el.getBoundingClientRect());
+  }
+
+  // Haken „Vorschaubilder anzeigen“ blendet die Liste je Maschine ein/aus
+  popEl.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (!t.matches('[data-offer-pics]')) return;
+    const list = popEl.querySelector<HTMLElement>('[data-offer-piclist]');
+    if (list) list.hidden = !t.checked;
+  });
+
+  /** Angebot als PDF: Positionen 010, 020 …, Gesamtbild der Linie, Vorschaubilder der gewählten Maschinen (`pics` = uids) */
+  async function makeOffer(btn: HTMLButtonElement, withAreas: boolean, pics: Set<string>) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
@@ -1045,14 +1086,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const { offerSections } = await import('@/domain/offer');
       const sections = withAreas ? offerSections(offer, project.items, project.areas ?? []) : undefined;
       const images = new Map<string, string>();
-      await Promise.all(offer.positions.map(async (p) => {
+      await Promise.all(offer.positions.filter((p) => pics.has(p.uid)).map(async (p) => {
         const url = await previewOf(p.asset);
         const data = url ? await imageData(url) : null;
         if (data) images.set(p.uid, data);
       }));
       const { downloadOfferPdf } = await import('./offer-pdf');
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
-      await downloadOfferPdf({ plantName: project.name, offer, overview, images, sections }, `${name}.pdf`);
+      await downloadOfferPdf({ plantName: project.name, offer, overview, images, pictures: pics, sections }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${(e as Error).message}`, 'err');
