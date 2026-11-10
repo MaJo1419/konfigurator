@@ -30,7 +30,7 @@ const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
-const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true };
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
@@ -135,6 +135,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Koordinatensystem</h4>
             <label><input type="checkbox" data-show="axes" ${display.axes ? 'checked' : ''} />Achsen X/Y/Z am Nullpunkt der Anlage</label>
             <label><input type="checkbox" data-show="coords" ${display.coords ? 'checked' : ''} />Werte: Lage des ersten Elements ab Nullpunkt</label>
+            <h4>Raster</h4>
+            <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -257,7 +259,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const el = e.target as HTMLInputElement;
     const k = el.dataset.show;
     if (!k) return;
-    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
     saveJson(DISPLAY_KEY, display);
     scene?.setDisplay(display);
   });
