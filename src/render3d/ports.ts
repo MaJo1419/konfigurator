@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Asset, ModelFrame } from '@/domain/catalog';
-import { autoPorts, handPorts, insertPort, isDockFrame, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { autoPorts, handPorts, insertPort, isDockFrame, portAxis, portClass, type Port, type PortAxis, type PortDef, type V3 } from '@/domain/ports';
 
 /**
  * Alle Anschlusspunkte eines Assets in Asset-Koordinaten.
@@ -38,3 +38,12 @@ export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix
 }
 
 export const PORT_COLORS: Record<Port['source'], number> = { auto: 0x94a3b8, cad: 0x8b5cf6, hand: 0x16a34a, ins: 0xf97316 };
+
+/**
+ * 0.075 (Basti): automatische Punkte je Richtung eigene Farbe –
+ * rechts/links (X) rot, vorne/hinten (Y) türkis, oben/unten (Z) pink. lila/grün/orange bleiben für Solid Edge/Hand/YE.
+ */
+export const AXIS_COLORS: Record<PortAxis, number> = { x: 0xdc2626, y: 0x0891b2, z: 0xdb2777 };
+/** Farbe eines Punkts (automatische nach Richtung) */
+export const portColor = (p: Pick<Port, 'dir' | 'source'>) => (p.source === 'auto' ? AXIS_COLORS[portAxis(p)] : PORT_COLORS[p.source]);
+export { portClass };

@@ -5,7 +5,7 @@ import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox
 import { snapTo, normRot } from '@/domain/placement';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
 import { portLabel, type Port, type V3 } from '@/domain/ports';
-import { assetPorts } from './ports';
+import { assetPorts, portClass } from './ports';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 
@@ -1051,11 +1051,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (group) {
         const picked = group.some((g) => g.port === plusPick.get(t.uid));
         const tip = picked ? `Hier anbauen: ${t.title} · ▾ zeigt alle ${group.length} Punkte` : `${group.length} freie Punkte – antippen zum Auswählen`;
-        return `<button type="button" class="ps-plus ${picked ? p.source : 'multi'} group${picked ? ' picked' : ''}${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
+        return `<button type="button" class="ps-plus ${picked ? portClass(p) : 'multi'} group${picked ? ' picked' : ''}${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
           + `${picked ? '+' : `<span class="ps-group-name">${group.length} Punkte</span>`}<b class="ps-more" data-more aria-hidden="true">▾</b></button>`;
       }
       const txt = hi >= 0 && hint!.length > 1 ? String(hi + 1) : '+';
-      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
+      return `<button type="button" class="ps-plus ${portClass(p)}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
     }).join('');
   }
 

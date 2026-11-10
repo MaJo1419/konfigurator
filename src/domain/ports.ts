@@ -111,3 +111,12 @@ export function insertPort(min: V3, max: V3, pos?: V3, offset?: V3): Port {
   const p: V3 = pos ? [...pos] as V3 : [(min[0] + max[0]) / 2 + o[0], min[1] + o[1], min[2] + o[2]];
   return { name: 'YE', source: 'ins', pos: p.map(r) as V3, dir: [0, -1, 0] };
 }
+
+/** 0.075: Richtung eines Punkts als Achse (größter Anteil): rechts/links = x, vorne/hinten = y, oben/unten = z */
+export type PortAxis = 'x' | 'y' | 'z';
+export function portAxis(p: Pick<Port, 'dir'>): PortAxis {
+  const [x, y, z] = p.dir.map(Math.abs);
+  return z >= x && z >= y ? 'z' : x >= y ? 'x' : 'y';
+}
+/** CSS-Klassen eines Punkts, z. B. „auto ax-x“ (automatische Punkte je Richtung eigene Farbe) */
+export const portClass = (p: Pick<Port, 'dir' | 'source'>) => (p.source === 'auto' ? `auto ax-${portAxis(p)}` : p.source);

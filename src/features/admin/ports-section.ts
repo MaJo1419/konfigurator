@@ -1,6 +1,6 @@
 import { displayName, type Asset } from '@/domain/catalog';
 import { nameMatches } from '@/domain/rules';
-import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, portClass, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -13,7 +13,7 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
-      <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto">grau = automatisch</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
+      <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto ax-x">rot = automatisch rechts/links</span> <span class="port-key auto ax-y">türkis = vorne/hinten</span> <span class="port-key auto ax-z">pink = oben/unten</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
     <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
       Automatisch sitzt er in der Mitte der Einlaufkante unten; eine Verschiebung ab dort passt bei jeder Baulänge.
@@ -99,7 +99,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   let all: Port[] = [];
   const line = (p: Port): string => {
     const same = overlaps(p, all);
-    return `<div class="port-line"><span class="port-dot ${p.source}"></span><strong>${esc(p.name)}</strong>
+    return `<div class="port-line"><span class="port-dot ${portClass(p)}"></span><strong>${esc(p.name)}</strong>
     <span class="muted small">X ${fmt(p.pos[0])} · Y ${fmt(p.pos[1])} · Z ${fmt(p.pos[2])}</span>
     ${same.map((n) => `<span class="badge same" title="Liegt an derselben Stelle">= ${esc(n)}</span>`).join('')}${nameBadge(p)}</div>`;
   };
