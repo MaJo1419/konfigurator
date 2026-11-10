@@ -49,3 +49,19 @@ describe('Angebot', () => {
     expect(buildOffer(items, cat).positions.map((p) => p.pos)).toEqual(['100', '110']);
   });
 });
+
+describe('Angebot nach Bereichen', () => {
+  it('Überschrift, Spanne und Zwischensumme je Bereich', async () => {
+    const { offerSections } = await import('./offer');
+    const items: ProjectItem[] = [
+      { uid: 'p1', assetId: '00002', selections: {}, area: 'a' },
+      { uid: 'p2', assetId: '00002', selections: {}, area: 'b' },
+      { uid: 'p3', assetId: '00002', selections: {}, area: 'a' },
+    ];
+    const areas = [{ id: 'a', name: 'Zuführung', color: '#0891b2' }, { id: 'b', color: '#7c3aed' }];
+    const offer = buildOffer(items, cat);
+    const s = offerSections(offer, items, areas);
+    expect(s.map((x) => [x.title, x.range, x.positions.length])).toEqual([['Bereich 1 · Zuführung', '010, 030', 2], ['Bereich 2', '020', 1]]);
+    expect(s[0].total + s[1].total).toBe(offer.total);
+  });
+});

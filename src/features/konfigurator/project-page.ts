@@ -6,12 +6,13 @@ import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedC
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
+import { AREA_COLORS, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, type Port } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
-import type { NewSource, PlantScene, PortRef, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
+import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
 const POS_KEY = 'konfigurator.positionen-offen';
@@ -19,7 +20,9 @@ const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
-const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true };
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true };
+/** zugeklappte Bereiche in der Positionsliste (je Browser) */
+const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
   { k: 'auto', color: '#64748b', text: 'grau · automatisch (Flächenmitten)' },
   { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
@@ -101,6 +104,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="ins" ${display.ports.ins ? 'checked' : ''} /><span class="dot" style="background:#f97316"></span>orange · Einfügepunkt YE</label>
             <h4>Beschriftung</h4>
             <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
+            <h4>Bereiche</h4>
+            <label><input type="checkbox" data-show="areas" ${display.areas ? 'checked' : ''} />Bereiche farbig unter den Maschinen</label>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -135,6 +140,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="pos-list" data-items></div>
       </section>
       <span class="plant-ver">Version ${__APP_VERSION__}</span>
+      <div class="area-pop" data-area-pop hidden role="dialog"></div>
     </div>`;
   bindThemeButton(root);
   const plant = root.querySelector<HTMLElement>('.plant')!;
@@ -144,17 +150,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- Anzeige-Einstellungen ----------
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
+  const popEl = $('[data-area-pop]');
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
   viewPop.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
     const k = el.dataset.show;
     if (!k) return;
-    display = k === 'labels' ? { ...display, labels: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    display = k === 'labels' || k === 'areas' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
     saveJson(DISPLAY_KEY, display);
     scene?.setDisplay(display);
   });
   const onDocDown = (e: PointerEvent) => {
     if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
+    if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
   document.addEventListener('pointerdown', onDocDown, true);
 
@@ -482,33 +490,43 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink) {
     if (!project) return;
     const last = project.items[project.items.length - 1]?.uid ?? null;
+    // Bereich: wie die Maschine, an der sie hängt (sonst wie die letzte)
+    const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}),
-      parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}) };
+      parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
   }
 
   // ---------- Positionen ----------
+  let areasClosed = new Set<string>();
+  try { areasClosed = new Set(JSON.parse(localStorage.getItem(AREAS_CLOSED_KEY) ?? '[]') as string[]); } catch { /* egal */ }
+  const areaState = (): AreaState => ({ items: project?.items ?? [], areas: project?.areas ?? [] });
+  const setAreas = (st: AreaState) => { if (project) persist({ ...project, items: st.items, areas: st.areas }); };
+  const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
+
   function drawProject() {
     if (!project || !catalog) return;
     const { byId, ngos } = maps();
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     $('[data-name]').textContent = project.name;
+    const prices = new Map<string, number>();
     let sum = 0;
-    itemsEl.innerHTML = project.items.map((it) => {
+    const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);
-      if (!a) return `<div class="pos-row"><span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
+      const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in einen anderen Bereich · Antippen: Menü (Bereich)" aria-label="Bereich wählen">⠿</span>`;
+      if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
-      const price = itemPrice(a, it.selections, byId, ngos);
-      sum += price;
+      const price = prices.get(it.uid) ?? 0;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
       const nr = nums.get(it.uid)!;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
-        <div class="pos-row${it.uid === selected ? ' on' : ''}">
+        <div class="pos-row${it.uid === selected ? ' on' : ''}" data-row="${esc(it.uid)}">
+          ${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
@@ -518,12 +536,174 @@ export function renderProjectPage(root: HTMLElement): () => void {
           </button>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
         </div>`;
-    }).join('') || '<p class="muted small">Noch keine Positionen.</p>';
+    };
+    for (const it of project.items) {
+      const a = byId.get(it.assetId);
+      if (!a) continue;
+      const price = itemPrice(a, it.selections, byId, ngos);
+      prices.set(it.uid, price);
+      sum += price;
+    }
+    const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
+    const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
+    const gs = groups();
+    const byUid = new Map(project.items.map((x) => [x.uid, x]));
+    if (!project.items.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items);
+    else itemsEl.innerHTML = gs.map((g) => {
+      const closed = areasClosed.has(g.area.id);
+      const total = g.uids.reduce((t, u) => t + (prices.get(u) ?? 0), 0);
+      const range = rangeText(g, (u) => nums.get(u)?.pos);
+      const id = esc(g.area.id);
+      return `
+        <div class="area-head${closed ? ' closed' : ''}" data-area-head="${id}" style="--c:${esc(g.area.color)}">
+          <button type="button" class="caret-btn" data-action="area-toggle" data-area="${id}" aria-expanded="${!closed}" title="${closed ? 'Aufklappen' : 'Zuklappen'}">▾</button>
+          <button type="button" class="area-dot" data-action="area-color" data-area="${id}" title="Farbe wählen" aria-label="Farbe von ${esc(g.title)} wählen"></button>
+          <span class="area-name" data-area-name="${id}" title="Doppelklick: umbenennen">${esc(g.title)}</span>
+          <span class="area-range" title="Positionen ${esc(range)}">Pos ${esc(range)}${closed ? ` · ${g.uids.length} Masch.` : ''}</span>
+          <span class="area-sum">${formatEuro(total)}</span>
+          <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, auflösen" aria-label="Bereich-Menü">⋯</button>
+        </div>
+        <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
+    }).join('');
     $('[data-count]').textContent = String(project.items.length);
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0 || !!strip;
     syncScene();
   }
+
+  // ---------- Bereiche: Menü, Farbe, Umbenennen, Ziehen ----------
+  function openPop(html: string, anchor: DOMRect) {
+    popEl.innerHTML = html;
+    popEl.hidden = false;
+    const w = popEl.offsetWidth, h = popEl.offsetHeight;
+    const x = Math.min(Math.max(8, anchor.left), innerWidth - w - 8);
+    const y = anchor.bottom + 6 + h > innerHeight - 8 ? Math.max(8, anchor.top - h - 6) : anchor.bottom + 6;
+    popEl.style.left = `${x}px`;
+    popEl.style.top = `${y}px`;
+  }
+  const closePop = () => { popEl.hidden = true; popEl.innerHTML = ''; };
+
+  /** Menü an einer Maschine: in welchen Bereich, neuer Bereich, neuer Bereich ab hier */
+  function rowMenu(uid: string, anchor: DOMRect) {
+    if (!project) return;
+    const labels = itemLabels(project.items, maps().byId);
+    const cur = areaOf(project.items, project.areas ?? []).get(uid);
+    const gs = groups();
+    const first = project.items[0]?.uid === uid;
+    openPop(`
+      <div class="pop-title">${esc(labels.get(uid) || 'Maschine')} in Bereich …</div>
+      ${gs.map((g) => `<button type="button" class="pop-item${g.area.id === cur ? ' on' : ''}" data-action="area-move" data-uid="${esc(uid)}" data-area="${esc(g.area.id)}" style="--c:${esc(g.area.color)}"><span class="dot"></span>${esc(g.title)}${g.area.id === cur ? ' ✓' : ''}</button>`).join('')}
+      ${gs.length ? '<hr />' : ''}
+      <button type="button" class="pop-item" data-action="area-move" data-uid="${esc(uid)}" data-area="">＋ Neuer Bereich (nur diese Maschine)</button>
+      ${first && !gs.length ? '' : `<button type="button" class="pop-item" data-action="area-split" data-uid="${esc(uid)}">✂ Neuer Bereich ab hier</button>`}`, anchor);
+  }
+
+  function colorMenu(id: string, anchor: DOMRect) {
+    const a = project?.areas?.find((x) => x.id === id);
+    if (!a) return;
+    openPop(`
+      <div class="pop-title">Farbe für ${esc(groups().find((g) => g.area.id === id)?.title ?? 'Bereich')}</div>
+      <div class="swatches">${AREA_COLORS.map((c) => `<button type="button" class="${c === a.color.toLowerCase() ? 'on' : ''}" data-action="area-set-color" data-area="${esc(id)}" data-color="${c}" style="--c:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
+      <label class="own"><input type="color" data-own-color="${esc(id)}" value="${esc(a.color)}" /> Eigene Farbe …</label>
+      <p class="muted small" style="margin:2px 10px 6px">Mehrere Bereiche dürfen dieselbe Farbe haben.</p>`, anchor);
+  }
+
+  function areaMenu(id: string, anchor: DOMRect) {
+    openPop(`
+      <button type="button" class="pop-item" data-action="area-rename" data-area="${esc(id)}">✎ Umbenennen</button>
+      <button type="button" class="pop-item" data-action="area-color" data-area="${esc(id)}">● Farbe ändern</button>
+      <hr />
+      <button type="button" class="pop-item" data-action="area-dissolve" data-area="${esc(id)}" title="Die Maschinen kommen in den Bereich davor">✕ Bereich auflösen</button>`, anchor);
+  }
+
+  function startRename(id: string) {
+    const el = itemsEl.querySelector<HTMLElement>(`[data-area-name="${CSS.escape(id)}"]`);
+    const a = project?.areas?.find((x) => x.id === id);
+    if (!el || !a) return;
+    const inp = document.createElement('input');
+    inp.className = 'area-name-input';
+    inp.value = a.name ?? '';
+    inp.placeholder = el.textContent ?? '';
+    inp.maxLength = 60;
+    inp.setAttribute('aria-label', 'Name des Bereichs');
+    el.replaceWith(inp);
+    inp.focus();
+    let done = false;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      if (save && (inp.value.trim() || undefined) !== a.name) setAreas(editArea(areaState(), id, { name: inp.value }));
+      else drawProject();
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    inp.addEventListener('blur', () => finish(true));
+  }
+  itemsEl.addEventListener('dblclick', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-area-name]');
+    if (el) startRename(el.dataset.areaName!);
+  });
+  // Rechtsklick (oder lange drücken) auf eine Maschine: Bereich wählen
+  itemsEl.addEventListener('contextmenu', (e) => {
+    const r = (e.target as HTMLElement).closest<HTMLElement>('[data-row]');
+    if (!r || (e.target as HTMLElement).closest('input')) return;
+    e.preventDefault();
+    rowMenu(r.dataset.row!, new DOMRect(e.clientX, e.clientY, 0, 0));
+  });
+  popEl.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    const id = el.dataset.ownColor;
+    if (id && isColor(el.value)) setAreas(editArea(areaState(), id, { color: el.value.toLowerCase() }));
+  });
+
+  // Griff ⠿: ziehen = in einen anderen Bereich hängen (Lage in der Anlage bleibt), antippen = Menü
+  let grip: { uid: string; x: number; y: number; pid: number; moved: boolean; over: string | null } | null = null;
+  const areaUnder = (x: number, y: number): string | null => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const head = el?.closest<HTMLElement>('[data-area-head]');
+    if (head) return head.dataset.areaHead!;
+    const r = el?.closest<HTMLElement>('[data-row]');
+    return r && project ? areaOf(project.items, project.areas ?? []).get(r.dataset.row!) ?? null : null;
+  };
+  const markDrop = (id: string | null) => itemsEl.querySelectorAll<HTMLElement>('[data-area-head]').forEach((h) => h.classList.toggle('drop', h.dataset.areaHead === id));
+  itemsEl.addEventListener('pointerdown', (e) => {
+    const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
+    if (!g || e.button > 0) return;
+    e.preventDefault();
+    grip = { uid: g.dataset.grip!, x: e.clientX, y: e.clientY, pid: e.pointerId, moved: false, over: null };
+    try { g.setPointerCapture(e.pointerId); } catch { /* egal */ }
+  });
+  itemsEl.addEventListener('pointermove', (e) => {
+    if (!grip || e.pointerId !== grip.pid) return;
+    if (!grip.moved && Math.hypot(e.clientX - grip.x, e.clientY - grip.y) < 6) return;
+    if (!grip.moved) { grip.moved = true; itemsEl.querySelector(`[data-row="${CSS.escape(grip.uid)}"]`)?.classList.add('dragging'); }
+    grip.over = groups().length ? areaUnder(e.clientX, e.clientY) : null;
+    markDrop(grip.over);
+  });
+  const gripEnd = (e: PointerEvent) => {
+    if (!grip || e.pointerId !== grip.pid) return;
+    const g = grip;
+    grip = null;
+    markDrop(null);
+    itemsEl.querySelector(`[data-row="${CSS.escape(g.uid)}"]`)?.classList.remove('dragging');
+    if (e.type === 'pointercancel') return;
+    if (!g.moved) {
+      const el = itemsEl.querySelector<HTMLElement>(`[data-grip="${CSS.escape(g.uid)}"]`);
+      if (el) rowMenu(g.uid, el.getBoundingClientRect());
+      return;
+    }
+    const cur = project && areaOf(project.items, project.areas ?? []).get(g.uid);
+    if (g.over && g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber')));
+  };
+  itemsEl.addEventListener('pointerup', gripEnd);
+  itemsEl.addEventListener('pointercancel', gripEnd);
+  itemsEl.addEventListener('keydown', (e) => {
+    const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
+    if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
+  });
 
   function syncScene() {
     if (!scene || !project || !catalog) return;
@@ -547,6 +727,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       });
     }
     scene.sync(items);
+    // Bereiche: je zusammenhängendem Stück eine farbige Fläche
+    const bands: SceneArea[] = [];
+    for (const g of groups()) g.runs.forEach((r, k) => bands.push({
+      key: `${g.area.id}#${k}`, color: g.area.color, uids: r,
+      title: g.area.name?.trim() ? `Bereich ${g.index} · ${g.title}` : g.title,
+    }));
+    scene.setAreas(bands);
   }
 
   // ---------- 3D ----------
@@ -572,8 +759,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
 
   // ---------- Ändern, Rückgängig, Speichern ----------
-  const undoStack: ProjectItem[][] = [];
-  const redoStack: ProjectItem[][] = [];
+  type Snap = { items: ProjectItem[]; areas: Area[] };
+  const undoStack: Snap[] = [];
+  const redoStack: Snap[] = [];
   const drawUndo = () => {
     $<HTMLButtonElement>('[data-action=undo]').disabled = !undoStack.length;
     $<HTMLButtonElement>('[data-action=redo]').disabled = !redoStack.length;
@@ -582,13 +770,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let pending: Project | null = null;
   const persist = (p: Project, o: { quiet?: boolean; history?: boolean } = {}) => {
     if (project && o.history !== false) {
-      undoStack.push(project.items);
+      undoStack.push({ items: project.items, areas: project.areas ?? [] });
       if (undoStack.length > 100) undoStack.shift();
       redoStack.length = 0;
     }
     drawUndo();
     // Kette fest speichern: jede Position kennt ihren Vorgänger (ältere Anlagen bekommen ihn hier)
-    p = { ...p, items: withParents(p.items) };
+    // Bereiche: jede Position kennt ihren Bereich, leere Bereiche fallen weg
+    const st = normalizeAreas({ items: withParents(p.items), areas: p.areas ?? [] });
+    p = { ...p, items: st.items, areas: st.areas };
     project = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
@@ -619,10 +809,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function undo(redo = false) {
     if (!project) return;
     const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
-    const items = from.pop();
-    if (!items) return;
-    to.push(project.items);
-    persist({ ...project, items }, { history: false });
+    const snap = from.pop();
+    if (!snap) return;
+    to.push({ items: project.items, areas: project.areas ?? [] });
+    persist({ ...project, items: snap.items, areas: snap.areas }, { history: false });
     scene?.select(selected);
   }
 
@@ -685,11 +875,37 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
-    offer: (el) => void makeOffer(el as HTMLButtonElement),
+    offer: (el) => {
+      // mit Bereichen: erst fragen, ob Überschriften + Zwischensummen ins Angebot sollen (Standard aus)
+      if (groups().length) openPop(`
+        <div class="offer-pop">
+          <label><input type="checkbox" data-offer-areas /> <span><b>Bereiche anzeigen</b><br /><span class="muted small">Überschrift je Bereich und Zwischensumme. Aus = Angebot wie bisher.</span></span></label>
+          <button type="button" class="btn accent" data-action="offer-go">PDF erzeugen</button>
+        </div>`, el.getBoundingClientRect());
+      else void makeOffer(el as HTMLButtonElement, false);
+    },
+    'offer-go': () => {
+      const withAreas = !!popEl.querySelector<HTMLInputElement>('[data-offer-areas]')?.checked;
+      closePop();
+      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), withAreas);
+    },
+    'area-toggle': (el) => {
+      const id = el.dataset.area!;
+      if (areasClosed.has(id)) areasClosed.delete(id); else areasClosed.add(id);
+      saveJson(AREAS_CLOSED_KEY, [...areasClosed]);
+      drawProject();
+    },
+    'area-color': (el) => colorMenu(el.dataset.area!, (itemsEl.querySelector(`[data-area-head="${CSS.escape(el.dataset.area!)}"] .area-dot`) ?? el).getBoundingClientRect()),
+    'area-set-color': (el) => { setAreas(editArea(areaState(), el.dataset.area!, { color: el.dataset.color! })); closePop(); },
+    'area-menu': (el) => areaMenu(el.dataset.area!, el.getBoundingClientRect()),
+    'area-rename': (el) => { closePop(); startRename(el.dataset.area!); },
+    'area-dissolve': (el) => { closePop(); setAreas(dissolveArea(areaState(), el.dataset.area!)); },
+    'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
+    'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
   /** Angebot als PDF: Positionen 010, 020 …, Gesamtbild der Linie, Vorschaubilder der Maschinen */
-  async function makeOffer(btn: HTMLButtonElement) {
+  async function makeOffer(btn: HTMLButtonElement, withAreas: boolean) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
@@ -698,7 +914,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const { buildOffer } = await import('@/domain/offer');
       const offer = buildOffer(project.items, catalog);
       const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
-      const overview = scene?.overview(1600, 900, tags) ?? null;
+      const overview = scene?.overview(1600, 900, tags, withAreas) ?? null;
+      const { offerSections } = await import('@/domain/offer');
+      const sections = withAreas ? offerSections(offer, project.items, project.areas ?? []) : undefined;
       const images = new Map<string, string>();
       await Promise.all(offer.positions.map(async (p) => {
         const url = await previewOf(p.asset);
@@ -707,7 +925,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }));
       const { downloadOfferPdf } = await import('./offer-pdf');
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
-      await downloadOfferPdf({ plantName: project.name, offer, overview, images }, `${name}.pdf`);
+      await downloadOfferPdf({ plantName: project.name, offer, overview, images, sections }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${(e as Error).message}`, 'err');
@@ -721,6 +939,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(e.shiftKey); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); undo(true); }
+    else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip) { openStrip(null); drawProject(); }
   };

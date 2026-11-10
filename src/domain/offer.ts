@@ -10,6 +10,7 @@
 import { basePrice, defaultNgoValue, itemPrice, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { positionNumbers } from './positions';
+import { areaGroups, rangeText, type Area } from './areas';
 
 export interface OfferAccessory {
   /** NGO-Art, z. B. „Motoren“ */
@@ -93,4 +94,33 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos: Ngo
     });
   }
   return { positions, missing, total: positions.reduce((s, p) => s + p.total, 0) };
+}
+
+export interface OfferSection {
+  /** „Bereich 1 · Zuführung“ bzw. „Bereich 2“ */
+  title: string;
+  /** z. B. „040–080, 100“ */
+  range: string;
+  color: string;
+  positions: OfferPosition[];
+  total: number;
+}
+
+/** Angebot nach Bereichen (0.046, nur wenn beim Angebot eingeschaltet): Überschrift + Zwischensumme je Bereich */
+export function offerSections(offer: Offer, items: ProjectItem[], areas: Area[]): OfferSection[] {
+  const byUid = new Map(offer.positions.map((p) => [p.uid, p]));
+  const out: OfferSection[] = [];
+  for (const g of areaGroups(items, areas)) {
+    const positions = g.uids.map((u) => byUid.get(u)).filter((p): p is OfferPosition => !!p);
+    if (!positions.length) continue;
+    const runs = { ...g, runs: g.runs.map((r) => r.filter((u) => byUid.has(u))).filter((r) => r.length) };
+    out.push({
+      title: g.area.name?.trim() ? `Bereich ${g.index} · ${g.title}` : g.title,
+      range: rangeText(runs, (u) => byUid.get(u)?.pos),
+      color: g.area.color,
+      positions,
+      total: positions.reduce((s, p) => s + p.total, 0),
+    });
+  }
+  return out;
 }

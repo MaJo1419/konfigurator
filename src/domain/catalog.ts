@@ -5,6 +5,7 @@
  * Gespeichert wird jedes Asset unter seiner Nummer (00001).
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
+import type { Area } from './areas';
 
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
@@ -318,6 +319,8 @@ export interface ProjectItem {
   parentPort?: string;
   /** Positionsnummer von Hand (0.044), z. B. „100“; fehlt = automatisch 010, 020 … (siehe domain/positions.ts) */
   pos?: string;
+  /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
+  area?: string;
 }
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
@@ -326,6 +329,8 @@ export interface Project {
   id: string;
   name: string;
   items: ProjectItem[];
+  /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
+  areas?: Area[];
   createdAt: number;
   updatedAt: number;
 }
