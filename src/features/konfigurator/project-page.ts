@@ -191,6 +191,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]');
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
+  // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
+  const syncStripSpace = () => {
+    const sb = stripEl.hidden ? 0 : Math.max(0, plant.getBoundingClientRect().bottom - stripEl.getBoundingClientRect().top);
+    plant.style.setProperty('--sb', `${Math.round(sb)}px`);
+  };
+  new ResizeObserver(syncStripSpace).observe(stripEl);
+  new MutationObserver(syncStripSpace).observe(stripEl, { attributes: true, attributeFilter: ['hidden'] });
+  window.addEventListener('resize', syncStripSpace);
 
   // ---------- Positionsfenster (0.049): links/rechts, angeheftet oder ausklappbar ----------
   const posEl = $('[data-pos]'), posTab = $('[data-pos-tab]'), posPanel = $('[data-pos-panel]');
