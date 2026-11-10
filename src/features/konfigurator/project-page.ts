@@ -462,8 +462,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const on = typeFilter === code;
       const c = code ? CAT_COLORS[names.get(code)?.cat ?? ''] ?? '#94a3b8' : 'var(--accent)';
       return `<button type="button" class="type-chip${on ? ' on' : ''}" data-type="${esc(code ?? '')}" aria-pressed="${on}"
-        title="${esc(code ? `${label} (${code}) – ${n} Maschinen` : `Alle Maschinenarten – ${n} Maschinen`)}">
-        <b style="--c:${c}">${esc(code ?? 'Alle')}</b><span class="hide-sm">${esc(code ? label : '')}</span><i>${n}</i></button>`;
+        title="${esc(code ? `${label} (${n} Maschinen)` : `Alle Maschinenarten (${n} Maschinen)`)}" aria-label="${esc(code ? label : 'Alle Maschinenarten')}">
+        <b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
     };
     el.innerHTML = chip(null, 'Alle', list.length) + codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
   }

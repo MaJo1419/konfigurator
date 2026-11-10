@@ -23,7 +23,7 @@ export interface Category {
 export interface AssetType {
   id: string;          // `${category}-${code}`
   category: string;
-  code: string;        // 2–6 Großbuchstaben/Ziffern, Teil der Asset-ID
+  code: string;        // 1–6 Großbuchstaben/Ziffern, Teil der Asset-ID
   name: string;
 }
 
@@ -198,7 +198,7 @@ export function kennung(a: Pick<Asset, 'id' | 'kurz' | 'type' | 'name' | 'wwSeit
 
 export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
 
-export const CODE_PATTERN = /^[A-Z0-9]{2,6}$/;
+export const CODE_PATTERN = /^[A-Z0-9]{1,6}$/;
 
 export function normalizeCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
