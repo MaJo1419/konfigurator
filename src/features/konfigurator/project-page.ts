@@ -580,13 +580,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const sep = dim && i === topCount && i > 0
         ? `<div class="strip-sep" aria-hidden="true"><span>weitere</span></div>` : '';
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
-        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
+        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : kennung(a) + (isGroup(a) ? ' · Gruppe' : '');
+      // 0.062: Info aus dem Admin immer zeigen (falls vorhanden), abgeschnitten – ganz beim Darüberfahren
+      const desc = a.description?.trim() ?? '';
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
+      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a) + (desc ? `\n${desc}` : ''))}">
         ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
+        ${desc ? `<span class="pcard-info small one-line">${esc(desc)}</span>` : ''}
         <span class="muted small one-line">${esc(info)}</span>
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
       </button>`;
