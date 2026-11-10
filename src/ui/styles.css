@@ -809,3 +809,9 @@ button.measure-val:hover { border-color: currentColor; }
 /* 0.068: Anzeige-Menü liegt über der Auswahlleiste */
 .plant-top:has(.view-pop:not([hidden])) { z-index: 9; }
 .view-pop { max-height: calc(100vh - 90px); overflow-y: auto; }
+
+/* 0.071: Positionen in 3D ein-/ausblenden */
+.pos-check { flex: 0 0 auto; align-self: center; width: 18px; height: 18px; min-height: 0; margin: 0 2px; accent-color: var(--accent); cursor: pointer; }
+.pos-row.off .pos-main, .pos-row.off .pos-nr { opacity: .45; }
+.pos-row.off .pos-main .grow { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.area-head.off .area-name, .area-head.off .area-range { opacity: .5; }
