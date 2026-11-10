@@ -866,6 +866,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         void chooseFrom(anchor, `${members.length} freie Punkte an ${at} – welcher?`, targetChoices(members), members).then((i) => {
           if (i === null || !scene) return;
           const t = members[i];
+          scene.pickPlus(t);
           openStrip({ kind: 'plus', target: t, title: scene.portTitle(t) });
           drawProject();
         });
