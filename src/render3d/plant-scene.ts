@@ -406,6 +406,61 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // feine Linien je 1 m, kräftigere je 5 m
   let floor: THREE.Mesh | null = null;
   let major: THREE.GridHelper | null = null;
+  // 0.066: Bemaßung außen am Raster an jeder 5-m-Linie (ab Nullpunkt 0,0,0; + in Förderrichtung Y und nach rechts X)
+  const gridLabels = new THREE.Group();
+  scene.add(gridLabels);
+  function clearGridLabels() {
+    for (const m of [...gridLabels.children] as THREE.Mesh[]) {
+      gridLabels.remove(m);
+      m.geometry.dispose();
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+  }
+  /**
+   * flach auf dem Boden liegende Schrift (Höhe h in mm), läuft in Förderrichtung (+Y) – im Grundriss waagerecht lesbar.
+   * `at` = wo die Schrift entlang Y sitzt: Mitte, beginnt bei y (start) oder endet bei y (end)
+   */
+  function floorText(text: string, color: string, h: number, x: number, y: number, at: 'center' | 'start' | 'end' = 'center') {
+    const px = 64;
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d')!;
+    ctx.font = `600 ${px}px system-ui, sans-serif`;
+    const w = Math.ceil(ctx.measureText(text).width) + 8;
+    c.width = w; c.height = px + 16;
+    ctx.font = `600 ${px}px system-ui, sans-serif`;
+    ctx.fillStyle = color;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 4, c.height / 2);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const ww = h * c.width / c.height;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    m.rotation.z = Math.PI / 2; // Schriftrichtung = +Y, Oberkante zeigt nach −X
+    m.position.set(x, at === 'start' ? y + ww / 2 : at === 'end' ? y - ww / 2 : y, 2);
+    m.raycast = () => {};
+    gridLabels.add(m);
+  }
+  function drawGridLabels(meters: number, cx: number, cy: number) {
+    clearGridLabels();
+    const half = meters * 500, gap = 600, h = 900;
+    const color = css('--muted', '#71717a');
+    const fmt = (v: number) => `${v === 0 ? '0' : (v / 1000).toLocaleString('de-DE')} m`;
+    // Y-Werte (Förderrichtung) an den beiden Rändern quer zur Förderrichtung
+    for (let y = cy - half; y <= cy + half; y += 5000) {
+      floorText(fmt(y), color, h, cx - half - gap - h / 2, y);
+      floorText(fmt(y), color, h, cx + half + gap + h / 2, y);
+    }
+    // X-Werte (quer) an den Rändern vorne und hinten
+    for (let x = cx - half; x <= cx + half; x += 5000) {
+      floorText(fmt(x), color, h, x, cy - half - gap, 'end');
+      floorText(fmt(x), color, h, x, cy + half + gap, 'start');
+    }
+    floorText('Y Förderrichtung →', '#30a46c', h, cx - half - gap - h * 2, cy + half, 'end');
+    floorText('X quer', '#e5484d', h, cx + half + gap + h * 2, cy - half - gap, 'end');
+  }
   function updateGrid() {
     const box = sceneBox();
     const size = box.isEmpty() ? 40000 : Math.max(40000, Math.max(box.max.x - box.min.x, box.max.y - box.min.y) + 30000);
@@ -437,6 +492,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     floor.renderOrder = -1;
     floor.raycast = () => {};
     scene.add(floor, grid, major);
+    drawGridLabels(meters, cx, cy);
   }
   // Hell/Dunkel umgeschaltet: Fläche und Linien neu einfärben
   const themeWatch = new MutationObserver(() => updateGrid());
