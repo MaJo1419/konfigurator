@@ -15,7 +15,13 @@ import { openNgoPopup } from './ngo-popup';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
+/** alt (bis 0.048): Positionsliste auf-/zugeklappt – „zu“ wird zu „ausklappbar“ */
 const POS_KEY = 'konfigurator.positionen-offen';
+/** 0.049: Positionsfenster links/rechts angedockt, angeheftet oder ausklappbar (je Browser) */
+const POS_SIDE_KEY = 'konfigurator.positionen-seite';
+const POS_PIN_KEY = 'konfigurator.positionen-angeheftet';
+/** unter dieser Breite ist das Fenster immer ausklappbar (sonst bliebe zu wenig 3D übrig) */
+const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
@@ -74,8 +80,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
   try { onlyAllowed = localStorage.getItem(ONLY_KEY) === '1'; } catch { /* egal */ }
   let display = loadJson(DISPLAY_KEY, DISPLAY_DEFAULT);
   const panels = loadJson<ScenePanels>(PANELS_KEY, { tools: false, dims: false });
-  let posOpen = true;
-  try { posOpen = localStorage.getItem(POS_KEY) !== '0'; } catch { /* egal */ }
+  let posSide: 'left' | 'right' = 'right';
+  let posPinned = true;
+  try {
+    posSide = localStorage.getItem(POS_SIDE_KEY) === 'left' ? 'left' : 'right';
+    const pin = localStorage.getItem(POS_PIN_KEY);
+    posPinned = pin === null ? localStorage.getItem(POS_KEY) !== '0' : pin === '1';
+  } catch { /* egal */ }
 
   root.innerHTML = `
     <div class="plant">
@@ -135,9 +146,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
       <nav class="plant-dock" data-dock aria-label="Hinzufügen"></nav>
 
-      <section class="plant-pos${posOpen ? ' open' : ''}" data-pos>
-        <button type="button" class="pos-head" data-action="toggle-pos"><strong>Positionen (<span data-count>0</span>)</strong><span aria-hidden="true" class="caret">▴</span></button>
-        <div class="pos-list" data-items></div>
+      <section class="plant-pos" data-pos aria-label="Positionen">
+        <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – mit der Maus darüberfahren oder antippen">
+          <span aria-hidden="true">☰</span><span class="pos-tab-txt">Positionen</span><b data-count>0</b></button>
+        <div class="pos-panel" data-pos-panel>
+          <div class="pos-head">
+            <strong>Positionen (<span data-count>0</span>)</strong>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" data-action="pos-side" data-pos-side></button>
+            <button type="button" class="icon-btn pos-pin" data-action="pos-pin" data-pos-pin></button>
+          </div>
+          <div class="pos-list" data-items></div>
+        </div>
       </section>
       <span class="plant-ver">Version ${__APP_VERSION__}</span>
       <div class="area-pop" data-area-pop hidden role="dialog"></div>
@@ -147,6 +167,65 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]'), dockEl = $('[data-dock]');
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
+
+  // ---------- Positionsfenster (0.049): links/rechts, angeheftet oder ausklappbar ----------
+  const posEl = $('[data-pos]'), posTab = $('[data-pos-tab]'), posPanel = $('[data-pos-panel]');
+  const wideMq = window.matchMedia(`(min-width: ${POS_PIN_MIN + 1}px)`);
+  let posOver = false, posTimer = 0, lastPointer = 'mouse';
+  const pinnedNow = () => posPinned && wideMq.matches;
+  function layoutPos() {
+    const pin = pinnedNow();
+    posEl.classList.toggle('left', posSide === 'left');
+    posEl.classList.toggle('pinned', pin);
+    plant.classList.toggle('pos-pin-left', pin && posSide === 'left');
+    plant.classList.toggle('pos-pin-right', pin && posSide === 'right');
+    const sideBtn = $('[data-pos-side]'), pinBtn = $('[data-pos-pin]');
+    sideBtn.textContent = posSide === 'right' ? '⇤' : '⇥';
+    sideBtn.title = posSide === 'right' ? 'Links andocken' : 'Rechts andocken';
+    sideBtn.setAttribute('aria-label', sideBtn.title);
+    pinBtn.textContent = '📌';
+    pinBtn.hidden = !wideMq.matches;
+    pinBtn.setAttribute('aria-pressed', String(posPinned));
+    pinBtn.title = posPinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
+    pinBtn.setAttribute('aria-label', pinBtn.title);
+    posTab.hidden = pin;
+  }
+  /** ausklappbar: ein- oder ausfahren */
+  function posShow(open: boolean) {
+    clearTimeout(posTimer);
+    posEl.classList.toggle('open', open);
+    posTab.setAttribute('aria-expanded', String(open));
+  }
+  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe, kein Menü, kein Ziehen) */
+  function posCloseLater(ms = 450) {
+    clearTimeout(posTimer);
+    posTimer = window.setTimeout(() => {
+      if (pinnedNow() || !posEl.classList.contains('open')) return;
+      const typing = document.activeElement?.matches('input, textarea, select') && posPanel.contains(document.activeElement);
+      const busy = posOver || grip || typing || !popEl.hidden;
+      if (busy) posCloseLater(400); else posShow(false);
+    }, ms);
+  }
+  posEl.addEventListener('pointerenter', (e) => {
+    posOver = e.pointerType === 'mouse';
+    if (posOver && !pinnedNow()) posShow(true);
+  });
+  posEl.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    posOver = false;
+    if (!pinnedNow()) posCloseLater();
+  });
+  posTab.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
+  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
+  posTab.addEventListener('pointerup', (e) => {
+    if (e.pointerType !== 'mouse') posShow(!posEl.classList.contains('open'));
+  });
+  posTab.addEventListener('click', () => { if (lastPointer === 'mouse') posShow(true); }); // auch Tastatur (Enter)
+  posTab.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
+  posEl.addEventListener('focusout', () => { if (!pinnedNow()) posCloseLater(); });
+  const onWide = () => layoutPos();
+  wideMq.addEventListener('change', onWide);
+  layoutPos();
 
   // ---------- Anzeige-Einstellungen ----------
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
@@ -161,6 +240,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setDisplay(display);
   });
   const onDocDown = (e: PointerEvent) => {
+    // ausklappbares Positionsfenster: Tippen daneben schließt es
+    const t = e.target as HTMLElement;
+    if (posEl.classList.contains('open') && !pinnedNow() && !t.closest('[data-pos]') && !t.closest('[data-area-pop]')) posShow(false);
     if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
     if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
@@ -559,7 +641,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
     }).join('');
-    $('[data-count]').textContent = String(project.items.length);
+    root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length); });
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0 || !!strip;
     syncScene();
@@ -859,10 +941,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     remove: (el) => tool(el.dataset.uid!, 'delete'),
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
-    'toggle-pos': () => {
-      posOpen = !posOpen;
-      $('[data-pos]').classList.toggle('open', posOpen);
-      try { localStorage.setItem(POS_KEY, posOpen ? '1' : '0'); } catch { /* egal */ }
+    'pos-side': () => {
+      posSide = posSide === 'right' ? 'left' : 'right';
+      try { localStorage.setItem(POS_SIDE_KEY, posSide); } catch { /* egal */ }
+      layoutPos();
+    },
+    'pos-pin': () => {
+      posPinned = !posPinned;
+      try { localStorage.setItem(POS_PIN_KEY, posPinned ? '1' : '0'); } catch { /* egal */ }
+      // nach dem Lösen bleibt es offen, bis die Maus es verlässt
+      posShow(!posPinned);
+      layoutPos();
     },
     undo: () => undo(),
     redo: () => undo(true),
@@ -965,6 +1054,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     clearTimeout(saveTimer);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
+    wideMq.removeEventListener('change', onWide);
+    clearTimeout(posTimer);
     stopCatalog(); stopProject();
     scene?.dispose();
   };
