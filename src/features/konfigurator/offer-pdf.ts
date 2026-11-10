@@ -4,7 +4,7 @@
  */
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
 import { formatEuro, kennung } from '@/domain/catalog';
-import type { Offer, OfferPosition } from '@/domain/offer';
+import type { Offer, OfferPosition, OfferSection } from '@/domain/offer';
 
 const ACCENT = '#2563eb';
 const MUTED = '#57606a';
@@ -17,6 +17,8 @@ export interface OfferPdfInput {
   overview: string | null;
   /** Vorschaubild je Position (uid → Daten-URL) */
   images: Map<string, string>;
+  /** Bereiche mit Zwischensumme (0.046, beim Angebot eingeschaltet); fehlt = eine Liste wie bisher */
+  sections?: OfferSection[];
 }
 
 export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
@@ -28,15 +30,28 @@ export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): 
 
 const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
-export function offerDocument({ plantName, offer, overview, images }: OfferPdfInput): TDocumentDefinitions {
+export function offerDocument({ plantName, offer, overview, images, sections }: OfferPdfInput): TDocumentDefinitions {
   const thin = { hLineWidth: () => 0.5, vLineWidth: () => 0, hLineColor: () => LINE, paddingTop: () => 4, paddingBottom: () => 4 };
 
-  const summaryRows = offer.positions.map((p) => [
+  const row = (p: OfferPosition) => [
     p.pos, p.label, kennung(p.asset),
     { text: formatEuro(p.machinePrice), alignment: 'right' },
     { text: formatEuro(p.accessoryPrice), alignment: 'right' },
     { text: formatEuro(p.total), alignment: 'right' },
-  ]);
+  ];
+  const grouped = sections?.length ? sections : null;
+  /** Zeilen-Art für die Hintergrundfarbe: Kopf, Bereichs-Überschrift, Zwischensumme */
+  const kinds: string[] = ['head'];
+  const summaryRows: unknown[][] = [];
+  if (grouped) {
+    for (const sec of grouped) {
+      summaryRows.push([{ text: `${sec.title}   ·   Pos. ${sec.range}`, colSpan: 6, bold: true, color: sec.color, fontSize: 9.5, margin: [0, 4, 0, 0] }, '', '', '', '', '']);
+      kinds.push('area');
+      for (const p of sec.positions) { summaryRows.push(row(p)); kinds.push('row'); }
+      summaryRows.push([{ text: `Zwischensumme ${sec.title}`, colSpan: 5, bold: true, alignment: 'right' }, '', '', '', '', { text: formatEuro(sec.total), bold: true, alignment: 'right' }]);
+      kinds.push('sub');
+    }
+  } else for (const p of offer.positions) { summaryRows.push(row(p)); kinds.push('row'); }
   const head = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
 
   const content: Content[] = [
@@ -57,14 +72,20 @@ export function offerDocument({ plantName, offer, overview, images }: OfferPdfIn
         ...summaryRows,
       ],
     },
-    layout: { ...thin, fillColor: (row: number) => (row === 0 ? '#f1f3f5' : null) },
+    layout: { ...thin, fillColor: (r: number) => (kinds[r] === 'head' ? '#f1f3f5' : kinds[r] === 'sub' ? '#f6f8fa' : null) },
     fontSize: 9,
   } as Content);
   content.push(sumLine(offer));
   if (offer.missing) content.push({ text: `${offer.missing} Position(en) ohne Maschine im Katalog wurden weggelassen.`, style: 'caption', margin: [0, 6, 0, 0] });
 
   content.push({ text: 'POSITIONEN', style: 'h2', pageBreak: 'before' });
-  for (const p of offer.positions) content.push(positionBox(p, images.get(p.uid)));
+  if (grouped) {
+    for (const sec of grouped) {
+      content.push(areaHead(sec));
+      for (const p of sec.positions) content.push(positionBox(p, images.get(p.uid)));
+      content.push(subLine(sec));
+    }
+  } else for (const p of offer.positions) content.push(positionBox(p, images.get(p.uid)));
   content.push(sumLine(offer));
 
   return {
@@ -90,6 +111,22 @@ export function offerDocument({ plantName, offer, overview, images }: OfferPdfIn
     }),
     content,
   };
+}
+
+function areaHead(sec: OfferSection): Content {
+  return {
+    margin: [0, 6, 0, 8],
+    table: { widths: ['*', 'auto'], body: [[{ text: sec.title, bold: true, fontSize: 13, color: sec.color }, { text: `Pos. ${sec.range}`, style: 'muted', fontSize: 9, margin: [0, 3, 0, 0] }]] },
+    layout: { hLineWidth: (i: number) => (i === 1 ? 1.5 : 0), vLineWidth: () => 0, hLineColor: () => sec.color, paddingLeft: () => 0, paddingRight: () => 0 },
+  } as Content;
+}
+
+function subLine(sec: OfferSection): Content {
+  return {
+    margin: [0, 0, 0, 14],
+    table: { widths: ['*', 'auto'], body: [[{ text: `Zwischensumme ${sec.title}`, bold: true }, { text: formatEuro(sec.total), bold: true, alignment: 'right' }]] },
+    layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => '#f1f3f5', paddingTop: () => 5, paddingBottom: () => 5 },
+  } as Content;
 }
 
 function sumLine(offer: Offer): Content {

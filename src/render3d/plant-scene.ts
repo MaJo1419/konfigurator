@@ -61,8 +61,13 @@ export interface SceneDisplay {
   ports: Record<Port['source'], boolean>;
   /** Kurzzeichen (RT1 …) an den Maschinen */
   labels: boolean;
+  /** Bereiche als farbige Fläche unter den Maschinen (0.046) */
+  areas: boolean;
 }
-export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true };
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true };
+
+/** Ein zusammenhängendes Stück eines Bereichs (0.046): farbige Fläche unter diesen Maschinen + Schild */
+export interface SceneArea { key: string; color: string; title: string; uids: string[] }
 
 /** Aufgeklappt am gewählten Element: Werkzeugleiste und Lage/Maße (0.044: sonst nur ein kleines Symbol) */
 export interface ScenePanels { tools: boolean; dims: boolean }
@@ -93,6 +98,8 @@ export interface PlantScene {
   /** Anzeige-Einstellungen (Punkt-Arten, Kurzzeichen) für die ganze Anlage */
   setDisplay(d: SceneDisplay): void;
   setView(v: '3d' | 'plan'): void;
+  /** Bereiche (0.046) */
+  setAreas(list: SceneArea[]): void;
   fitAll(): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
@@ -111,7 +118,7 @@ export interface PlantScene {
   /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
   portTitle(t: PortRef): string;
   /** Gesamtbild der Anlage (schräg von oben, weißer Hintergrund) mit Beschriftung je Element, als JPEG-Daten-URL */
-  overview(width: number, height: number, tags: Map<string, string>): string | null;
+  overview(width: number, height: number, tags: Map<string, string>, withAreas?: boolean): string | null;
   dispose(): void;
 }
 
@@ -261,7 +268,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
 
   /** Gesamtbild für das Angebot: eigene Kamera, ohne Raster und Auswahlrahmen */
-  function overview(width: number, height: number, tags: Map<string, string>): string | null {
+  function overview(width: number, height: number, tags: Map<string, string>, withAreas = false): string | null {
     const list = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && n.uid !== '__new');
     if (!list.length) return null;
     const box = sceneBox();
@@ -289,7 +296,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden = [grid, selBox].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
+    const shown = display.areas;
+    display.areas = withAreas;
+    drawAreas(container.clientWidth, container.clientHeight);
+    display.areas = shown;
     hidden.forEach((o) => { o.visible = false; });
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
     renderer.setPixelRatio(1);
@@ -324,6 +336,22 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       g.beginPath(); g.roundRect(px - tw / 2, py - th / 2, tw, th, th / 4); g.fill();
       g.fillStyle = '#ffffff';
       g.fillText(text, px, py + 1);
+    }
+    // Schilder der Bereiche
+    if (withAreas) for (const b of bands.values()) {
+      if (!b.mesh.visible) continue;
+      const p = b.mesh.position, sc = b.mesh.scale;
+      const pts = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => new THREE.Vector3(p.x + i * sc.x / 2, p.y + j * sc.y / 2, 0).project(cam))
+        .map((q) => ({ x: (q.x + 1) / 2 * width, y: (1 - q.y) / 2 * height }));
+      const c = pts.reduce((m, q) => (q.x - q.y < m.x - m.y ? q : m));
+      const text = b.area.title;
+      const tw = g.measureText(text).width + fs * 0.8, th = fs * 1.4;
+      const x = Math.min(Math.max(c.x, 4), width - tw - 4), y = Math.min(Math.max(c.y + 4, 4), height - th - 4);
+      g.fillStyle = b.area.color;
+      g.beginPath(); g.roundRect(x, y, tw, th, th / 2); g.fill();
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'left';
+      g.fillText(text, x + fs * 0.4, y + th / 2 + 1);
     }
     return out.toDataURL('image/jpeg', 0.9);
   }
@@ -1019,6 +1047,56 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   document.addEventListener('keydown', onKey);
 
   // ---------- Bildschleife ----------
+  // ---------- Bereiche (0.046): farbige Fläche je zusammenhängendem Stück ----------
+  interface Band { area: SceneArea; mesh: THREE.Mesh; edge: THREE.LineLoop; tag: HTMLElement }
+  const bands = new Map<string, Band>();
+  const AREA_PAD = 120; // mm Rand um die Maschinen
+  function setAreas(list: SceneArea[]) {
+    const keep = new Set(list.map((a) => a.key));
+    for (const [k, b] of bands) if (!keep.has(k)) { world.remove(b.mesh, b.edge); b.mesh.geometry.dispose(); (b.mesh.material as THREE.Material).dispose(); b.edge.geometry.dispose(); (b.edge.material as THREE.Material).dispose(); b.tag.remove(); bands.delete(k); }
+    for (const a of list) {
+      let b = bands.get(a.key);
+      if (!b) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }));
+        const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.5, -0.5, 0), new THREE.Vector3(0.5, -0.5, 0), new THREE.Vector3(0.5, 0.5, 0), new THREE.Vector3(-0.5, 0.5, 0)]), new THREE.LineBasicMaterial({ transparent: true, opacity: 0.9 }));
+        mesh.renderOrder = -1;
+        world.add(mesh, edge);
+        const tag = document.createElement('div');
+        tag.className = 'ps-area';
+        overlay.prepend(tag);
+        b = { area: a, mesh, edge, tag };
+        bands.set(a.key, b);
+      }
+      b.area = a;
+      (b.mesh.material as THREE.MeshBasicMaterial).color.set(a.color);
+      (b.edge.material as THREE.LineBasicMaterial).color.set(a.color);
+      b.tag.textContent = a.title;
+      b.tag.style.setProperty('--c', a.color);
+    }
+  }
+  function drawAreas(w: number, h: number) {
+    for (const b of bands.values()) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const u of b.area.uids) {
+        const n = nodes.get(u);
+        const bb = n && n.group.visible ? wbox(n, n.place) : null;
+        if (!bb) continue;
+        x0 = Math.min(x0, bb.min[0]); y0 = Math.min(y0, bb.min[1]); x1 = Math.max(x1, bb.max[0]); y1 = Math.max(y1, bb.max[1]);
+      }
+      const show = display.areas && x0 < x1;
+      b.mesh.visible = b.edge.visible = show;
+      b.tag.hidden = !show;
+      if (!show) continue;
+      x0 -= AREA_PAD; y0 -= AREA_PAD; x1 += AREA_PAD; y1 += AREA_PAD;
+      for (const o of [b.mesh, b.edge]) { o.position.set((x0 + x1) / 2, (y0 + y1) / 2, 3); o.scale.set(x1 - x0, y1 - y0, 1); o.updateMatrixWorld(true); }
+      // Schild an der vorderen linken Ecke (Bildschirm: die Ecke ganz links unten)
+      const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => toScreen(new THREE.Vector3(x, y, 0)));
+      const c = corners.reduce((m, q) => (q.x - q.y < m.x - m.y ? q : m));
+      const s = { x: Math.min(Math.max(c.x, 8), w - 40), y: Math.min(Math.max(c.y, 70), h - 20) };
+      place(b.tag, s.x, s.y);
+    }
+  }
+
   const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; };
   let raf = 0;
   const loop = () => {
@@ -1083,6 +1161,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         place(snapTag, q.x, q.y);
       }
     }
+    drawAreas(w, h);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
@@ -1095,6 +1174,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setGrid(step) { gridStep = step; },
     setDisplay(d) { display = structuredClone(d); updateSelection(); drawGhostPorts(); },
     setView(v) { setView(v); },
+    setAreas,
     fitAll,
     setActivePlus(t) { activePlus = t; drawPlus(); },
     dragNew,
