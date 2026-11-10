@@ -417,7 +417,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
    * Schrift am Raster (Höhe h in mm), als Schild, das sich zur Kamera dreht (0.069).
    * `at` = wo die Schrift entlang Y sitzt: Mitte, beginnt bei y (start) oder endet bei y (end)
    */
-  function floorText(text: string, color: string, h: number, x: number, y: number, at: 'center' | 'start' | 'end' = 'center') {
+  function floorText(text: string, color: string, h: number, x: number, y: number, at: 'center' | 'start' | 'end', axis: 'x' | 'y') {
     const px = 64;
     const c = document.createElement('canvas');
     const ctx = c.getContext('2d')!;
@@ -433,11 +433,27 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     tex.anisotropy = 4;
     const ww = h * c.width / c.height;
     // 0.069: Schild dreht sich immer zur Kamera – von oben, von vorne und von der Seite lesbar
-    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.5 })); // 0.073: halbtransparent
     m.scale.set(ww, h, 1);
     m.position.set(x, at === 'start' ? y + ww / 2 : at === 'end' ? y - ww / 2 : y, h * 0.6);
     m.raycast = () => {};
+    m.userData.axis = axis;
     gridLabels.add(m);
+  }
+  /**
+   * 0.073 (Basti): nur die Maßzahlen zeigen, die zur Blickrichtung passen –
+   * von vorne/hinten (Blick entlang Y) nur die X-Werte, von der Seite (Blick entlang X) nur die Y-Werte, schräg/von oben beide.
+   */
+  const viewDir = new THREE.Vector3();
+  let labelAxes = '';
+  function syncGridLabelAxes() {
+    camera.getWorldDirection(viewDir);
+    const ax = Math.abs(viewDir.x), ay = Math.abs(viewDir.y);
+    const flat = Math.abs(viewDir.z) < 0.9;
+    const show = !flat ? 'xy' : ay > ax * 2 ? 'x' : ax > ay * 2 ? 'y' : 'xy';
+    if (show === labelAxes) return;
+    labelAxes = show;
+    gridLabels.children.forEach((o) => { o.visible = show.includes(o.userData.axis as string); });
   }
   /** 0.067 (Basti): feste Grundfläche Y −20 … +60 m, X −15 … +15 m ab Nullpunkt; wächst nur, wenn die Anlage hinausragt */
   const GROUND = { x0: -15000, x1: 15000, y0: -20000, y1: 60000 };
@@ -447,16 +463,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const fmt = (v: number) => `${v === 0 ? '0' : (v / 1000).toLocaleString('de-DE')} m`;
     // Y-Werte (Förderrichtung) an den beiden Längsrändern
     for (let y = y0; y <= y1; y += 5000) {
-      floorText(fmt(y), color, h, x0 - gap - h / 2, y);
-      floorText(fmt(y), color, h, x1 + gap + h / 2, y);
+      floorText(fmt(y), color, h, x0 - gap - h / 2, y, 'center', 'y');
+      floorText(fmt(y), color, h, x1 + gap + h / 2, y, 'center', 'y');
     }
     // X-Werte (quer) vorne und hinten
     for (let x = x0; x <= x1; x += 5000) {
-      floorText(fmt(x), color, h, x, y0 - gap, 'end');
-      floorText(fmt(x), color, h, x, y1 + gap, 'start');
+      floorText(fmt(x), color, h, x, y0 - gap, 'end', 'x');
+      floorText(fmt(x), color, h, x, y1 + gap, 'start', 'x');
     }
-    floorText('Y Förderrichtung →', '#30a46c', h, x0 - gap - h * 2, y1, 'end');
-    floorText('X quer', '#e5484d', h, x1 + gap + h * 2, y0 - gap - h * 4, 'end');
+    floorText('Y Förderrichtung →', '#30a46c', h, x0 - gap - h * 2, y1, 'end', 'y');
+    floorText('X quer', '#e5484d', h, x1 + gap + h * 2, y0 - gap - h * 4, 'end', 'x');
   }
   /** Linien alle `step` mm über das Rechteck */
   function gridLines(x0: number, x1: number, y0: number, y1: number, step: number, color: string, opacity: number, z: number) {
@@ -498,6 +514,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     floor.raycast = () => {};
     grid.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
     gridLabels = new THREE.Group();
+    labelAxes = '';
     gridLabels.visible = display.gridLabels;
     grid.add(gridLabels);
     drawGridLabels(x0, x1, y0, y1);
@@ -1512,6 +1529,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     for (const t of axisTags) { const q = toScreen(t.at); place(t.el, q.x, q.y); }
     drawAreas(w, h);
+    syncGridLabelAxes();
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
