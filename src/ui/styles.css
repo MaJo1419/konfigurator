@@ -575,6 +575,30 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tools:not(.open) .ps-tool, .ps-dims:not(.open) .ps-chip { display: none; }
 .ps-tools .ps-mini { align-self: start; margin-top: 8px; }
 
+/* 0.051: Koordinatensystem der Anlage, erstes Element fixieren */
+.ps-axis { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 0.78rem; font-weight: 700; transform-origin: left; }
+.ps-axis.ax { margin: -11px 0 0 -10px; padding: 1px 7px; border-radius: 6px; color: #fff; }
+.ps-axis.ax small { font-weight: 500; opacity: .9; }
+.ps-axis.ax.x { background: #e5484d; } .ps-axis.ax.y { background: #30a46c; } .ps-axis.ax.z { background: #3e63dd; }
+.ps-axis.origin { margin: -36px 0 0 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.ps-axis.val { margin: -12px 0 0 -24px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1.5px solid currentColor; font-variant-numeric: tabular-nums; }
+.ps-axis.val.x { color: #e5484d; } .ps-axis.val.y { color: #30a46c; } .ps-axis.val.z { color: #3e63dd; }
+.ps-axis.root-pos { margin: 14px 0 0 14px; padding: 3px 9px; border-radius: 8px; background: var(--surface); color: var(--fg); border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0,0,0,.15); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ps-axis.root-pos.free { border: 2px solid #f97316; }
+.ps-tag.root.locked::after { content: ' 🔒'; }
+.ps-tag.root:not(.locked)::after { content: ' 🔓'; }
+.ps-tag.root:not(.locked) { border: 2px solid #f97316; }
+.ps-chip.lock { cursor: pointer; font: inherit; font-weight: 700; font-size: 0.85rem; color: var(--fg); border-color: #f97316; }
+.ps-dims.locked .ps-chip.lock { border-color: var(--border); border-width: 1px; }
+.ps-chip.lock:hover { background: var(--surface-2); }
+.ps-dims:not(.open) .ps-chip.lock { display: inline-flex; }
+.ps-chip.rot { color: var(--fg); border-width: 1px; border-color: var(--border); }
+.ps-chip.rot select { min-height: 0; height: 30px; padding: 0 4px; border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 600; }
+.ps-dims.locked .ps-chip input, .ps-dims.locked .ps-chip select { color: var(--muted); cursor: not-allowed; }
+
 /* 0.044: Anzeige-Einstellungen in der Kopfleiste */
 .view-menu { position: relative; }
 .view-menu > .pill-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }

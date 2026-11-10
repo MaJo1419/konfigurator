@@ -38,6 +38,8 @@ export interface SceneItem {
   parent: string | null;
   /** Anschlusspunkt des Vorgängers, an dem es hängt */
   parentPort?: string;
+  /** erstes Element (ohne Vorgänger) ist fixiert (0.051): nicht ziehen, Werte gesperrt */
+  locked?: boolean;
   build(): Promise<THREE.Object3D>;
 }
 
@@ -64,8 +66,12 @@ export interface SceneDisplay {
   labels: boolean;
   /** Bereiche als farbige Fläche unter den Maschinen (0.046) */
   areas: boolean;
+  /** Achsenkreuz X/Y/Z am Nullpunkt der Anlage (0.051) */
+  axes: boolean;
+  /** Werte: Lage des ersten Elements ab dem Nullpunkt der Anlage als Maßkette im Bild (0.051) */
+  coords: boolean;
 }
-export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true };
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true };
 
 /** Ein zusammenhängendes Stück eines Bereichs (0.046): farbige Fläche unter diesen Maschinen + Schild */
 export interface SceneArea { key: string; color: string; title: string; uids: string[] }
@@ -90,6 +96,10 @@ export interface PlantSceneOptions {
   relate?(uid: string, port: Port, assetId: string): SceneRelation | null;
   /** Werkzeugleiste oder Lage auf-/zugeklappt (zum Merken) */
   onPanels?(p: ScenePanels): void;
+  /** erstes Element fixieren (true) oder entsperren (false) (0.051) */
+  onLock?(uid: string, locked: boolean): void;
+  /** man hat versucht, ein fixiertes Element zu bewegen */
+  onLockedTry?(uid: string): void;
   panels?: ScenePanels;
   display?: SceneDisplay;
 }
@@ -142,6 +152,7 @@ interface Node {
   place?: Placement;
   parent: string | null;
   parentPort?: string;
+  locked: boolean;
   tag: HTMLElement;
   building: number;
 }
@@ -193,7 +204,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let gridStep = 100;
   let fitted = false;
   let view: '3d' | 'plan' = '3d';
-  let display: SceneDisplay = structuredClone(opts.display ?? DEFAULT_DISPLAY);
+  let display: SceneDisplay = structuredClone({ ...DEFAULT_DISPLAY, ...opts.display });
   const panels: ScenePanels = { tools: false, dims: false, ...opts.panels };
   const shows = (p: Port | undefined) => !!p && display.ports[p.source] !== false;
 
@@ -257,6 +268,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function fitAll() {
     const box = sceneBox();
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
+    // Achsenkreuz sichtbar: den Nullpunkt der Anlage mit ins Bild nehmen (0.051)
+    else if (display.axes) box.expandByPoint(new THREE.Vector3(0, 0, 0));
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const r = Math.max(size.x, size.y, size.z, 6000);
@@ -309,7 +322,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, axes, coordLine].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -393,6 +406,88 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     scene.add(grid);
   }
 
+  // ---------- Koordinatensystem der Anlage (0.051) ----------
+  // Achsenkreuz am Nullpunkt (X rot, Y grün = Förderrichtung, Z blau = oben), Farben wie die Maßfelder
+  const AXIS_COLORS = [0xe5484d, 0x30a46c, 0x3e63dd];
+  const axes = new THREE.Group();
+  axes.renderOrder = 23;
+  scene.add(axes);
+  /** Maßkette vom Nullpunkt der Anlage zum Nullpunkt jedes ersten Elements */
+  const coordLine = new THREE.Group();
+  coordLine.renderOrder = 22;
+  scene.add(coordLine);
+  const axisLayer = document.createElement('div');
+  overlay.prepend(axisLayer);
+  /** HTML-Schilder mit Weltpunkt, werden in der Bildschleife nachgeführt */
+  let axisTags: { el: HTMLElement; at: THREE.Vector3 }[] = [];
+  let axisLen = 0;
+  const fmtMm = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
+  function clearGroup(g: THREE.Group) { for (const c of [...g.children]) { g.remove(c); disposeTree(c); } }
+  function addTag(cls: string, html: string, at: THREE.Vector3, title = '') {
+    const el = document.createElement('div');
+    el.className = `ps-axis ${cls}`;
+    el.innerHTML = html;
+    if (title) el.title = title;
+    axisLayer.append(el);
+    axisTags.push({ el, at });
+  }
+  function drawAxes() {
+    clearGroup(axes);
+    clearGroup(coordLine);
+    axisLayer.innerHTML = '';
+    axisTags = [];
+    const box = sceneBox();
+    const size = box.isEmpty() ? 6000 : Math.max(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z);
+    axisLen = Math.round(Math.min(4000, Math.max(1500, size * 0.12)) / 100) * 100;
+    const o = new THREE.Vector3(0, 0, 0);
+    if (display.axes) {
+      ['X', 'Y', 'Z'].forEach((name, i) => {
+        const dir = new THREE.Vector3().setComponent(i, 1);
+        const a = new THREE.ArrowHelper(dir, o, axisLen, AXIS_COLORS[i], axisLen * 0.14, axisLen * 0.07);
+        a.traverse((c) => {
+          const m = (c as THREE.Mesh).material as THREE.Material | undefined;
+          if (m) { m.depthTest = false; m.transparent = true; }
+          c.renderOrder = 23;
+        });
+        axes.add(a);
+        const label = name === 'Y' ? 'Y <small>Förderrichtung</small>' : name === 'Z' ? 'Z <small>oben</small>' : 'X <small>quer</small>';
+        addTag(`ax ${name.toLowerCase()}`, label, dir.clone().multiplyScalar(axisLen * 1.12));
+      });
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(axisLen * 0.035, 16, 10), new THREE.MeshBasicMaterial({ color: 0x111827, depthTest: false }));
+      dot.renderOrder = 24;
+      axes.add(dot);
+      addTag('origin', '⌖ Nullpunkt Anlage', o, 'Nullpunkt der Anlage: X 0 · Y 0 · Z 0 (Y = Förderrichtung, Z = oben)');
+    }
+    if (!display.coords) return;
+    // Werte: vom Nullpunkt der Anlage in X, dann Y, dann Z zum Nullpunkt des ersten Elements
+    for (const n of nodes.values()) {
+      if (n.parent || !n.place || !n.obj || n.uid === '__new' || n.uid === '__tmp') continue;
+      const p = n.place;
+      const v: V3 = [p.x, p.y, p.z];
+      let at = o.clone();
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(v[i]) < 0.5) continue;
+        const next = at.clone().setComponent(i, v[i]);
+        const g = new THREE.BufferGeometry().setFromPoints([at, next]);
+        const line = new THREE.Line(g, new THREE.LineDashedMaterial({ color: AXIS_COLORS[i], dashSize: axisLen * 0.08, gapSize: axisLen * 0.05, depthTest: false }));
+        line.computeLineDistances();
+        line.renderOrder = 22;
+        coordLine.add(line);
+        addTag(`val ${'xyz'[i]}`, `${'XYZ'[i]} ${fmtMm(v[i])}`, at.clone().lerp(next, 0.5));
+        at = next;
+      }
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(axisLen * 0.025, 12, 8), new THREE.MeshBasicMaterial({ color: 0x111827, depthTest: false }));
+      dot.position.set(p.x, p.y, p.z);
+      dot.renderOrder = 24;
+      coordLine.add(dot);
+      const here = Math.abs(p.x) < 0.5 && Math.abs(p.y) < 0.5 && Math.abs(p.z) < 0.5;
+      addTag(`root-pos${n.locked ? ' locked' : ' free'}`,
+        `${n.locked ? '🔒' : '🔓'} ${esc(n.label)} · X ${fmtMm(p.x)} · Y ${fmtMm(p.y)} · Z ${fmtMm(p.z)} · ${normRot(p.rot)}°`,
+        new THREE.Vector3(p.x, p.y, p.z),
+        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert' : 'Frei beweglich'}`);
+    }
+  }
+
   // ---------- Elemente ----------
   function applyPlace(n: Node, instant = false) {
     const p = n.place ?? { x: 0, y: 0, z: 0, rot: 0 };
@@ -407,7 +502,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const tag = document.createElement('div');
     tag.className = 'ps-tag';
     overlay.append(tag);
-    const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], parent: null, tag, building: 0 };
+    const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], parent: null, locked: false, tag, building: 0 };
     n.group.userData.uid = uid;
     world.add(n.group);
     return n;
@@ -432,6 +527,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   async function build(n: Node, item: SceneItem) {
     if (!(await buildInto(n, item.build))) return;
     autoPlace();
+    drawAxes();
     if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }
     else if (fitted && !inView(n)) fitAll(); // neues Element außerhalb des Bildes: alles zeigen
     else updateGrid();
@@ -519,12 +615,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.asset = it.asset;
       n.parent = it.parent;
       n.parentPort = it.parentPort;
+      n.locked = !it.parent && !!it.locked;
       n.tag.textContent = it.label;
+      // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
+      n.tag.classList.toggle('root', !it.parent);
+      n.tag.classList.toggle('locked', n.locked);
       if (drag?.node !== n) { n.place = it.place ? { ...it.place } : undefined; applyPlace(n); }
       if (n.key !== it.key) { n.key = it.key; void build(n, it); }
     }
     autoPlace();
     drawPlus();
+    updateSelection();
+    drawAxes();
   }
   function removeNode(n: Node) {
     world.remove(n.group);
@@ -572,12 +674,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     <label class="ps-chip x" data-tip="x">X <input name="x" inputmode="decimal" /></label>
     <label class="ps-chip y" data-tip="y">Y <input name="y" inputmode="decimal" /></label>
     <label class="ps-chip z" data-tip="z">Z <input name="z" inputmode="decimal" /></label>
-    <span class="ps-chip size" data-size></span>`;
+    <span class="ps-chip size" data-size></span>
+    <label class="ps-chip rot" data-rot-chip title="Drehung um Z (von oben gegen den Uhrzeigersinn)">⟲ <select name="rot" aria-label="Drehung">${[0, 90, 180, 270].map((r) => `<option value="${r}">${r}°</option>`).join('')}</select></label>
+    <button type="button" class="ps-chip lock" data-lock></button>`;
   overlay.append(dims);
   for (const el of [tools, dims, plusLayer]) el.addEventListener('pointerdown', (e) => e.stopPropagation());
   tools.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]');
     if (b && selected) opts.onTool(selected, b.dataset.tool as ToolAction);
+  });
+  dims.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-lock]')) return;
+    const n = selected ? nodes.get(selected) : undefined;
+    if (n && !n.parent) opts.onLock?.(n.uid, !n.locked);
   });
   for (const el of [tools, dims]) el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-panel]');
@@ -612,9 +721,17 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title);
   });
-  const commitDims = () => {
+  const commitDims = (e?: Event) => {
     const n = selected ? nodes.get(selected) : undefined;
     if (!n?.place) return;
+    if (n.locked) { opts.onLockedTry?.(n.uid); updateSelection(); return; }
+    // Drehung (nur erstes Element): die ganze Anlage schwenkt um seinen Nullpunkt
+    if ((e?.target as HTMLElement | undefined)?.matches?.('select[name=rot]')) {
+      const rot = normRot(Number((dims.elements.namedItem('rot') as HTMLSelectElement).value));
+      if (rot !== n.place.rot) moveTree(n, { ...n.place, rot });
+      updateSelection();
+      return;
+    }
     // gezeigt werden die Maße zum Vorgänger (beim ersten Element die Lage in der Anlage)
     const cur = measure(n)?.dims ?? [n.place.x, n.place.y, n.place.z] as V3;
     const v = (k: 'x' | 'y' | 'z', i: number) => {
@@ -641,6 +758,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       applyPlace(f);
       moves.push({ uid: u, place: { ...f.place } });
     }
+    drawAxes();
     opts.onMove(moves, link);
   }
   const parentMap = () => new Map(order.map((u) => [u, nodes.get(u)?.parent ?? null] as [string, string | null]));
@@ -713,8 +831,28 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       inp.closest('label')!.title = m ? `Abstand ${what} von ${m.from.label} · ${m.port.name} bis Einfügepunkt YE` : `Lage ${what} in der Anlage`;
     });
     const from = dims.querySelector<HTMLElement>('[data-from]')!;
-    from.textContent = m ? `ab ${m.from.label} · ${m.port.name}` : 'Lage in der Anlage';
-    from.title = m ? 'Die Maße gelten vom Anschlusspunkt des Vorgängers bis zum Einfügepunkt YE. Ändern verschiebt alle Nachfolger mit.' : 'Erstes Element: Lage seines Nullpunkts in der Anlage. Ändern verschiebt die ganze Anlage.';
+    from.textContent = m ? `ab ${m.from.label} · ${m.port.name}` : 'ab Nullpunkt Anlage';
+    from.title = m ? 'Die Maße gelten vom Anschlusspunkt des Vorgängers bis zum Einfügepunkt YE. Ändern verschiebt alle Nachfolger mit.' : 'Erstes Element: Lage seines Nullpunkts ab dem Nullpunkt der Anlage (X 0 · Y 0 · Z 0). Ändern verschiebt die ganze Anlage.';
+    // erstes Element: Drehung und Schloss (0.051); fixiert = Werte gesperrt
+    const root = !n.parent;
+    const lockBtn = dims.querySelector<HTMLButtonElement>('[data-lock]')!;
+    const rotChip = dims.querySelector<HTMLElement>('[data-rot-chip]')!;
+    lockBtn.hidden = !root;
+    rotChip.hidden = !root;
+    dims.classList.toggle('locked', n.locked);
+    if (root) {
+      lockBtn.textContent = n.locked ? '🔒 Fixiert' : '🔓 Frei';
+      lockBtn.title = n.locked ? 'Erstes Element ist fixiert. Antippen entsperrt es – dann per Werte oder Ziehen verschieben.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.';
+      lockBtn.setAttribute('aria-pressed', String(n.locked));
+      const sel = dims.elements.namedItem('rot') as HTMLSelectElement;
+      if (document.activeElement !== sel) sel.value = String(normRot(n.place!.rot));
+      sel.disabled = n.locked;
+    }
+    (['x', 'y', 'z'] as const).forEach((k) => {
+      const inp = dims.elements.namedItem(k) as HTMLInputElement;
+      inp.readOnly = n.locked;
+      if (n.locked) inp.closest('label')!.title = 'Fixiert – zum Ändern erst 🔒 antippen';
+    });
     // die Maßkette im Bild gehört zur Lage – nur wenn aufgeklappt
     drawDimLine(drag?.active || !panels.dims ? null : m);
     const s = n.local!.getSize(new THREE.Vector3());
@@ -828,6 +966,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     follow: { n: Node; start: Placement }[];
   } | null = null;
   let downEmpty: { x: number; y: number } | null = null;
+  /** gedrückt auf fixiertem Element: beim Ziehen einmal Hinweis geben */
+  let lockedDown: { x: number; y: number; uid: string; told: boolean } | null = null;
 
   function pick(cx: number, cy: number): string | undefined {
     const rc = rayAt(cx, cy);
@@ -886,6 +1026,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (d.start) for (const f of d.follow) { f.n.place = carry(d.start, place, f.start); applyPlace(f.n); }
     updateSelection();
     drawGhostPorts();
+    if (!n.parent && !d.isNew) drawAxes();
   }
 
   function cycleOwn() {
@@ -942,6 +1083,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     updateSelection();
     updateGrid();
+    drawAxes();
   }
 
   /** eingerastet → neuer Vorgänger ist das Element, an dessen Punkt es sitzt */
@@ -984,6 +1126,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
     if (!n?.place) return;
+    // fixiertes erstes Element: nur wählen, die Kamera dreht weiter wie sonst
+    if (n.locked) { setSelected(uid); lockedDown = { x: e.clientX, y: e.clientY, uid, told: false }; return; }
     e.stopImmediatePropagation(); // Kamera nicht drehen
     setSelected(uid);
     const f = floorAt(e.clientX, e.clientY, n.place.z) ?? new THREE.Vector3(n.place.x, n.place.y, 0);
@@ -993,10 +1137,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     listenDoc();
   };
   const onCanvasUp = (e: PointerEvent) => {
+    lockedDown = null;
     if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) setSelected(null);
     downEmpty = null;
   };
   const onHover = (e: PointerEvent) => {
+    if (lockedDown && !lockedDown.told && Math.hypot(e.clientX - lockedDown.x, e.clientY - lockedDown.y) > 12) {
+      lockedDown.told = true;
+      opts.onLockedTry?.(lockedDown.uid);
+    }
     if (!drag && e.pointerType === 'mouse') dom.style.cursor = pick(e.clientX, e.clientY) ? 'grab' : '';
   };
   const onWheel = (e: WheelEvent) => {
@@ -1100,6 +1249,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!n?.place) return;
     const move = (a: 'x' | 'y' | 'z', s: number) => {
       e.preventDefault();
+      if (n.locked) { opts.onLockedTry?.(n.uid); return; }
       moveTree(n, { ...n.place!, [a]: snapTo(n.place![a] + s * gridStep, gridStep) });
       updateSelection();
     };
@@ -1228,18 +1378,20 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         place(snapTag, q.x, q.y);
       }
     }
+    for (const t of axisTags) { const q = toScreen(t.at); place(t.el, q.x, q.y); }
     drawAreas(w, h);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
   loop();
   updateGrid();
+  drawAxes();
 
   return {
     sync,
     select(uid) { setSelected(uid, true); },
     setGrid(step) { gridStep = step; },
-    setDisplay(d) { display = structuredClone(d); updateSelection(); drawGhostPorts(); },
+    setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); updateSelection(); drawGhostPorts(); drawAxes(); },
     setView(v) { setView(v); },
     setAreas,
     fitAll,
