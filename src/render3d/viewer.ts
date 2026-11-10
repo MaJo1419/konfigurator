@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
+import { homeDir, plumbDir, stepRoll } from './view-roll';
 import { overlaps, portLabel, type Port } from '@/domain/ports';
 import { PORT_COLORS } from './ports';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
@@ -104,11 +105,11 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   resize();
 
   // Ausrichtungswürfel: Klick auf eine Seite dreht die Ansicht gerade darauf
-  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number } | null = null;
+  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number; spin?: number } | null = null;
   function turnTo(dir: THREE.Vector3) {
     const to = dir.clone().normalize();
     // senkrecht von oben/unten: minimal kippen, damit Y (Förderrichtung) auf dem Bildschirm nach oben zeigt
-    if (Math.abs(to.z) > 0.999) to.set(0, -1e-4, Math.sign(to.z)).normalize();
+    if (Math.abs(to.z) > 0.999) to.copy(plumbDir(to.z));
     anim = { from: camera.position.clone().sub(controls.target).normalize(), to, t0: performance.now() };
   }
   /** Pfeile am Würfel: um 90° zur Nachbarseite drehen (Richtung auf dem Bildschirm, auf die nächste Achse gerundet) */
@@ -121,7 +122,13 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     axis.setComponent(i, Math.sign(v.getComponent(i)));
     turnTo(axis);
   }
-  const cube = createViewCube(container, turnTo, () => fit(true), turnBy);
+  /** ⟲/⟳ am Würfel: Ansicht 90° um die Hochachse drehen (wird gemerkt, 0.048) */
+  function spinBy(delta: 1 | -1) {
+    const a = stepRoll(delta);
+    const from = camera.position.clone().sub(controls.target).normalize();
+    anim = { from, to: from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), a), t0: performance.now(), spin: a };
+  }
+  const cube = createViewCube(container, turnTo, () => fit(true), turnBy, spinBy);
 
   // Werkzeugleiste: Zeichnung (immer), Messen, Ausrichten und Vollbild (Admin)
   const bar = document.createElement('div');
@@ -201,7 +208,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
       const d = camera.position.distanceTo(controls.target);
-      const dir = anim.from.clone().lerp(anim.to, k);
+      const dir = anim.spin !== undefined ? anim.from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), anim.spin * k) : anim.from.clone().lerp(anim.to, k);
       if (dir.lengthSq() < 1e-6) dir.copy(anim.to); // genau gegenüber: direkt springen
       camera.position.copy(controls.target).addScaledVector(dir.normalize(), d);
       if (t >= 1) anim = null;
@@ -297,7 +304,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     }
     anim = null;
     const dist = r * 10;
-    camera.position.copy(center).addScaledVector(new THREE.Vector3(1.4, -1.8, 1.1).normalize(), dist);
+    camera.position.copy(center).addScaledVector(homeDir(), dist);
     controls.target.copy(center);
     camera.zoom = 1;
     viewSize = Math.max(size.x, size.y, size.z, 1) * 1.7;

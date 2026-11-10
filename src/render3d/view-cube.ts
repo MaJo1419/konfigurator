@@ -7,8 +7,8 @@ import * as THREE from 'three';
  */
 type V3 = [number, number, number];
 const FACES: { id: string; label: string; n: V3; r: V3; u: V3 }[] = [
-  { id: 'oben', label: 'Oben', n: [0, 0, 1], r: [1, 0, 0], u: [0, 1, 0] },
-  { id: 'unten', label: 'Unten', n: [0, 0, -1], r: [1, 0, 0], u: [0, -1, 0] },
+  { id: 'oben', label: 'Oben', n: [0, 0, 1], r: [0, 1, 0], u: [-1, 0, 0] },
+  { id: 'unten', label: 'Unten', n: [0, 0, -1], r: [0, 1, 0], u: [1, 0, 0] },
   { id: 'vorne', label: 'Vorne', n: [0, -1, 0], r: [1, 0, 0], u: [0, 0, 1] },
   { id: 'hinten', label: 'Hinten', n: [0, 1, 0], r: [-1, 0, 0], u: [0, 0, 1] },
   { id: 'rechts', label: 'Rechts', n: [1, 0, 0], r: [0, 1, 0], u: [0, 0, 1] },
@@ -18,7 +18,7 @@ const FACES: { id: string; label: string; n: V3; r: V3; u: V3 }[] = [
 const SIZE = 64; // px
 
 export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3) => void, onHome: () => void,
-  onTurn: (dx: number, dy: number) => void) {
+  onTurn: (dx: number, dy: number) => void, onSpin?: (delta: 1 | -1) => void) {
   const wrap = document.createElement('div');
   wrap.className = 'viewcube';
   wrap.innerHTML = `<div class="viewcube-stage"><div class="viewcube-cube"></div>
@@ -26,7 +26,11 @@ export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3)
       <button type="button" class="viewcube-arrow down" data-turn="0,-1" title="Nach unten drehen">▼</button>
       <button type="button" class="viewcube-arrow left" data-turn="-1,0" title="Nach links drehen">◀</button>
       <button type="button" class="viewcube-arrow right" data-turn="1,0" title="Nach rechts drehen">▶</button></div>
-    <button type="button" class="viewcube-home" title="Schräge Ansicht (alles zeigen)">Schräg</button>`;
+    <div class="viewcube-row">
+      <button type="button" class="viewcube-spin" data-spin="-1" title="Ansicht 90° gegen den Uhrzeigersinn drehen (um die Hochachse)">⟲</button>
+      <button type="button" class="viewcube-home" title="Schräge Ansicht (alles zeigen)">Schräg</button>
+      <button type="button" class="viewcube-spin" data-spin="1" title="Ansicht 90° im Uhrzeigersinn drehen (um die Hochachse)">⟳</button>
+    </div>`;
   const cube = wrap.querySelector<HTMLElement>('.viewcube-cube')!;
   const h = SIZE / 2;
   for (const f of FACES) {
@@ -45,6 +49,10 @@ export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3)
     const [dx, dy] = el.dataset.turn!.split(',').map(Number);
     onTurn(dx, dy);
   }));
+  wrap.querySelectorAll<HTMLElement>('[data-spin]').forEach((el) => {
+    if (!onSpin) { el.remove(); return; }
+    el.addEventListener('click', (e) => { e.stopPropagation(); onSpin(Number(el.dataset.spin) as 1 | -1); });
+  });
   wrap.querySelector('.viewcube-home')!.addEventListener('click', (e) => { e.stopPropagation(); onHome(); });
   parent.append(wrap);
 
