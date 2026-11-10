@@ -784,3 +784,4 @@ button.measure-val:hover { border-color: currentColor; }
   .strip-head input[type="search"] { width: 120px; flex: 1; }
 }
 .ps-plus.origin[hidden] { display: none; }
+.pcard-info { color: var(--fg); opacity: .8; }
