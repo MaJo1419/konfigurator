@@ -512,14 +512,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     $('[data-name]').textContent = project.name;
-    const prices = new Map<string, number>();
     let sum = 0;
     const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);
       const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in einen anderen Bereich · Antippen: Menü (Bereich)" aria-label="Bereich wählen">⠿</span>`;
       if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
-      const price = prices.get(it.uid) ?? 0;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
       const nr = nums.get(it.uid)!;
@@ -532,7 +530,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
             <span class="kurz">${esc(labels.get(it.uid))}</span>
             <span class="grow one-line">${esc(displayName(a))}</span>
-            <strong class="price">${formatEuro(price)}</strong>
           </button>
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
         </div>`;
@@ -540,9 +537,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
-      const price = itemPrice(a, it.selections, byId, ngos);
-      prices.set(it.uid, price);
-      sum += price;
+      sum += itemPrice(a, it.selections, byId, ngos);
     }
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
@@ -552,7 +547,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (!gs.length) itemsEl.innerHTML = rows(project.items);
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
-      const total = g.uids.reduce((t, u) => t + (prices.get(u) ?? 0), 0);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
       const id = esc(g.area.id);
       return `
@@ -561,7 +555,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="area-dot" data-action="area-color" data-area="${id}" title="Farbe wählen" aria-label="Farbe von ${esc(g.title)} wählen"></button>
           <span class="area-name" data-area-name="${id}" title="Doppelklick: umbenennen">${esc(g.title)}</span>
           <span class="area-range" title="Positionen ${esc(range)}">Pos ${esc(range)}${closed ? ` · ${g.uids.length} Masch.` : ''}</span>
-          <span class="area-sum">${formatEuro(total)}</span>
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
