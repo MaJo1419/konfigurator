@@ -6,7 +6,7 @@ import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedC
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
-import { AREA_COLORS, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
+import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, type Port, type PortDir } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
@@ -876,11 +876,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function colorMenu(id: string, anchor: DOMRect) {
     const a = project?.areas?.find((x) => x.id === id);
     if (!a) return;
+    const own = (project?.areaColors ?? []).filter(isColor);
+    const swatch = (list: [string, string][]) => list.map(([c, name]) =>
+      `<button type="button" class="${c === a.color.toLowerCase() ? 'on' : ''}" data-action="area-set-color" data-area="${esc(id)}" data-color="${c}" style="--c:${c}" title="${esc(name)}" aria-label="${esc(name)}"></button>`).join('');
     openPop(`
       <div class="pop-title">Farbe für ${esc(groups().find((g) => g.area.id === id)?.title ?? 'Bereich')}</div>
-      <div class="swatches">${AREA_COLORS.map((c) => `<button type="button" class="${c === a.color.toLowerCase() ? 'on' : ''}" data-action="area-set-color" data-area="${esc(id)}" data-color="${c}" style="--c:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
+      <div class="swatches">${swatch(AREA_COLOR_NAMES)}</div>
+      ${own.length ? `<div class="pop-sub">Eigene Farben dieser Anlage</div><div class="swatches">${swatch(own.map((c) => [c, `eigene Farbe ${c}`]))}</div>` : ''}
       <label class="own"><input type="color" data-own-color="${esc(id)}" value="${esc(a.color)}" /> Eigene Farbe …</label>
-      <p class="muted small" style="margin:2px 10px 6px">Mehrere Bereiche dürfen dieselbe Farbe haben.</p>`, anchor);
+      <p class="muted small" style="margin:2px 10px 6px">Eigene Farben kommen in die Liste dieser Anlage. Mehrere Bereiche dürfen dieselbe Farbe haben.</p>`, anchor);
   }
 
   function areaMenu(id: string, anchor: DOMRect) {
@@ -930,7 +934,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
   popEl.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
     const id = el.dataset.ownColor;
-    if (id && isColor(el.value)) setAreas(editArea(areaState(), id, { color: el.value.toLowerCase() }));
+    if (!id || !isColor(el.value) || !project) return;
+    const c = el.value.toLowerCase();
+    // 0.076: eigene Farbe kommt in die Farbliste dieser Anlage
+    const known = new Set([...AREA_COLOR_NAMES.map(([x]) => x), ...(project.areaColors ?? [])]);
+    const st = editArea(areaState(), id, { color: c });
+    persist({ ...project, items: st.items, areas: st.areas, ...(known.has(c) ? {} : { areaColors: [...(project.areaColors ?? []), c] }) });
+    const anchor = itemsEl.querySelector(`[data-area-head="${CSS.escape(id)}"] .area-dot`)?.getBoundingClientRect();
+    if (anchor) colorMenu(id, anchor);
   });
 
   // Griff ⠿: ziehen = in einen anderen Bereich hängen (Lage in der Anlage bleibt), antippen = Menü
@@ -1019,7 +1030,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const bands: SceneArea[] = [];
     for (const g of groups()) g.runs.forEach((r, k) => bands.push({
       key: `${g.area.id}#${k}`, color: g.area.color, uids: r,
-      title: g.area.name?.trim() ? `Bereich ${g.index} · ${g.title}` : g.title,
+      title: g.title, // 0.076: umbenannt = nur der Name (ohne „Bereich N“)
     }));
     scene.setAreas(bands);
   }

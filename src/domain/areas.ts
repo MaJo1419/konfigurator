@@ -20,8 +20,15 @@ export interface Area {
   color: string;
 }
 
-/** Vorschlagsfarben – bewusst ohne Grün/Rot/Gelb (die stehen für die Maschinengruppen) */
-export const AREA_COLORS = ['#0891b2', '#7c3aed', '#db2777', '#2563eb', '#ea580c', '#4f46e5', '#c026d3', '#64748b', '#92400e', '#0e7490'];
+/**
+ * Vorschlagsfarben (0.076, Basti): 12 klar unterscheidbare Farben inkl. Schwarz.
+ * Reihenfolge = Reihenfolge für neue Bereiche (Schwarz/Grau erst zum Schluss).
+ */
+export const AREA_COLOR_NAMES: [string, string][] = [
+  ['#2563eb', 'Blau'], ['#dc2626', 'Rot'], ['#16a34a', 'Grün'], ['#eab308', 'Gelb'], ['#7c3aed', 'Violett'], ['#ea580c', 'Orange'],
+  ['#0891b2', 'Türkis'], ['#db2777', 'Pink'], ['#92400e', 'Braun'], ['#84cc16', 'Hellgrün'], ['#64748b', 'Grau'], ['#111111', 'Schwarz'],
+];
+export const AREA_COLORS = AREA_COLOR_NAMES.map(([c]) => c);
 
 /** nächste noch nicht benutzte Vorschlagsfarbe (sind alle vergeben, geht es von vorne los) */
 export function nextColor(areas: Area[]): string {

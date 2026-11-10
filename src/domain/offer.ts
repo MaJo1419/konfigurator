@@ -115,7 +115,7 @@ export function offerSections(offer: Offer, items: ProjectItem[], areas: Area[])
     if (!positions.length) continue;
     const runs = { ...g, runs: g.runs.map((r) => r.filter((u) => byUid.has(u))).filter((r) => r.length) };
     out.push({
-      title: g.area.name?.trim() ? `Bereich ${g.index} · ${g.title}` : g.title,
+      title: g.title, // 0.076: umbenannt = nur der Name (ohne „Bereich N“)
       range: rangeText(runs, (u) => byUid.get(u)?.pos),
       color: g.area.color,
       positions,
