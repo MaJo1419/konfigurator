@@ -769,7 +769,8 @@ button.measure-val:hover { border-color: currentColor; }
 .area-pop button.pop-item.on { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .area-pop .dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; background: var(--c); }
 .area-pop hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
-.swatches { display: grid; grid-template-columns: repeat(5, 36px); gap: 8px; padding: 6px 8px; }
+.pop-sub { margin: 6px 10px 0; font-size: .75rem; color: var(--muted); }
+.swatches { display: grid; grid-template-columns: repeat(6, 36px); gap: 8px; padding: 6px 8px; }
 .swatches button { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; border: 3px solid var(--surface); box-shadow: 0 0 0 1px var(--border); background: var(--c); cursor: pointer; }
 .swatches button.on { box-shadow: 0 0 0 2px var(--fg); }
 .area-pop label.own { display: flex; align-items: center; gap: 10px; padding: 6px 10px; font-size: .9rem; cursor: pointer; }

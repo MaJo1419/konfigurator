@@ -352,6 +352,8 @@ export interface Project {
   items: ProjectItem[];
   /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
   areas?: Area[];
+  /** eigene Bereichsfarben dieser Anlage (0.076), z. B. ['#ff00aa'] – kommen zur Farbauswahl dazu */
+  areaColors?: string[];
   /** Linien-Infos (0.072); fehlt = noch nicht ausgefüllt */
   line?: LineInfo;
   createdAt: number;
