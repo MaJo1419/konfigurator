@@ -535,11 +535,12 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-plus.ins { background: #f97316; box-shadow: 0 0 0 8px rgba(249,115,22,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus:hover, .ps-plus.on { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px rgba(0,0,0,.3); }
 .ps-plus.on { outline: 3px solid var(--surface); }
-/* 0.050: mehrere gleichnamige Punkte an einem Element – ein Symbol, Antippen klappt die Liste auf */
-.ps-plus.group { width: auto; min-width: 50px; padding: 0 8px 0 14px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
-.ps-plus.group.picked { font-size: 2rem; font-weight: 400; padding-left: 12px; }
-.ps-plus.group .ps-more { padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.92); color: #0f172a; font-size: .75rem; line-height: 1.2; }
-.ps-plus.group.picked .ps-more:hover { outline: 2px solid #fff; }
+/* 0.053: mehrere Punkte an genau derselben Stelle – ein Symbol mit Anzahl */
+.ps-plus.group { width: auto; min-width: 50px; padding: 0 8px 0 12px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 2rem; font-weight: 400; white-space: nowrap; }
+.ps-plus.group .ps-more { padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.92); color: #0f172a; font-size: .75rem; font-weight: 700; line-height: 1.2; }
+/* 0.053: Element hat mehrere freie Punkte – kleines ▾ zeigt: Antippen öffnet die Liste */
+.ps-plus.list::after { content: '▾'; position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 50%; background: #fff; color: #0f172a;
+  font-size: .7rem; line-height: 18px; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .ps-tools { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 10px; }
 .ps-tool { display: grid; justify-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--fg); cursor: pointer; font: inherit; }
 .ps-tool span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent); font-size: 1.3rem;
