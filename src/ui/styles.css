@@ -806,3 +806,6 @@ button.measure-val:hover { border-color: currentColor; }
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent), 0 6px 18px rgba(0,0,0,.25); }
 .strip-expand:hover { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px rgba(0,0,0,.3); }
 .strip-expand[hidden] { display: none; }
+/* 0.068: Anzeige-Menü liegt über der Auswahlleiste */
+.plant-top:has(.view-pop:not([hidden])) { z-index: 9; }
+.view-pop { max-height: calc(100vh - 90px); overflow-y: auto; }

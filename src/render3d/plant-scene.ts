@@ -70,8 +70,10 @@ export interface SceneDisplay {
   axes: boolean;
   /** Werte: Lage des ersten Elements ab dem Nullpunkt der Anlage als Maßkette im Bild (0.051) */
   coords: boolean;
+  /** Maßzahlen außen am Raster (0.068) */
+  gridLabels: boolean;
 }
-export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true };
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
 
 /** Ein zusammenhängendes Stück eines Bereichs (0.046): farbige Fläche unter diesen Maschinen + Schild */
 export interface SceneArea { key: string; color: string; title: string; uids: string[] }
@@ -491,6 +493,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     floor.raycast = () => {};
     grid.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
     gridLabels = new THREE.Group();
+    gridLabels.visible = display.gridLabels;
     grid.add(gridLabels);
     drawGridLabels(x0, x1, y0, y1);
     scene.add(grid);
@@ -1512,7 +1515,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     sync,
     select(uid) { setSelected(uid, true); },
     setGrid(step) { gridStep = step; },
-    setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); updateSelection(); drawGhostPorts(); drawAxes(); },
+    setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); gridLabels.visible = display.gridLabels; updateSelection(); drawGhostPorts(); drawAxes(); },
     setView(v) { setView(v); },
     setAreas,
     fitAll,
