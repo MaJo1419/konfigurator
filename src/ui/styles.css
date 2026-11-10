@@ -429,7 +429,7 @@ button.measure-val:hover { border-color: currentColor; }
 
 /* Kartenleiste */
 /* 0.060: fest unten angedockt und breit; oben eine Zeile mit allen Filtern, darunter die Karten */
-.plant-strip { position: absolute; left: calc(var(--pl) + 12px); right: calc(var(--pr) + 12px); bottom: 12px; z-index: 6;
+.plant-strip { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6; /* 0.070: immer volle Breite */
   border-radius: 20px; border: 2px solid var(--accent); background: color-mix(in srgb, var(--surface) 94%, transparent);
   box-shadow: 0 16px 40px rgba(0,0,0,.25); backdrop-filter: blur(12px); padding: 10px 12px 12px; }
 .plant-strip[hidden] { display: none; }
@@ -507,12 +507,12 @@ button.measure-val:hover { border-color: currentColor; }
 .plant.dragging .plant-strip { opacity: .35; pointer-events: none; }
 
 /* Positionsfenster (0.049): volle Höhe, links oder rechts angedockt; angeheftet oder ausklappbar */
-.plant { --pw: 360px; --pl: 0px; --pr: 0px; }
+.plant { --pw: 360px; --pl: 0px; --pr: 0px; --sb: 0px; }
 .plant:has(.area-head) { --pw: 410px; }
 .plant.pos-pin-left { --pl: calc(var(--pw) + 24px); }
 .plant.pos-pin-right { --pr: calc(var(--pw) + 24px); }
 .plant-host { left: var(--pl); right: var(--pr); }
-.plant-pos { position: absolute; right: 14px; top: 72px; bottom: 18px; z-index: 5; width: min(var(--pw), calc(100vw - 28px)); pointer-events: none; }
+.plant-pos { position: absolute; right: 14px; top: 72px; bottom: calc(var(--sb, 0px) + 18px); /* 0.070: sitzt auf der Auswahlleiste auf */ z-index: 5; width: min(var(--pw), calc(100vw - 28px)); pointer-events: none; }
 .plant-pos.left { right: auto; left: 14px; }
 .plant-pos:not(.pinned) { z-index: 7; }
 .pos-panel { pointer-events: auto; position: absolute; inset: 0; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden;
