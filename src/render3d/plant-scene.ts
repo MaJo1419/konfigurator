@@ -52,6 +52,21 @@ export interface PortRef { uid: string; port: number }
 
 export type ToolAction = 'swap' | 'rotate' | 'options' | 'duplicate' | 'delete';
 
+/**
+ * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
+ * Nur die Anzeige – eingerastet wird weiterhin an allen Punkten.
+ */
+export interface SceneDisplay {
+  /** Anschlusspunkte: grau = automatisch, lila = aus Solid Edge, grün = von Hand; orange = Einfügepunkt YE */
+  ports: Record<Port['source'], boolean>;
+  /** Kurzzeichen (RT1 …) an den Maschinen */
+  labels: boolean;
+}
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true };
+
+/** Aufgeklappt am gewählten Element: Werkzeugleiste und Lage/Maße (0.044: sonst nur ein kleines Symbol) */
+export interface ScenePanels { tools: boolean; dims: boolean }
+
 export interface PlantSceneOptions {
   onSelect(uid: string | null): void;
   /** Element wurde verschoben, gedreht oder angedockt; `moves` enthält auch die mitgewanderten Nachfolger (zuerst das Element selbst) */
@@ -65,12 +80,18 @@ export interface PlantSceneOptions {
   onDrop(src: NewSource, place: Placement, link?: SceneLink): void;
   /** Regelwerk: darf die Maschine `assetId` am Punkt `port` von Element `uid` ansetzen? */
   relate?(uid: string, port: Port, assetId: string): SceneRelation | null;
+  /** Werkzeugleiste oder Lage auf-/zugeklappt (zum Merken) */
+  onPanels?(p: ScenePanels): void;
+  panels?: ScenePanels;
+  display?: SceneDisplay;
 }
 
 export interface PlantScene {
   sync(items: SceneItem[]): void;
   select(uid: string | null): void;
   setGrid(step: number): void;
+  /** Anzeige-Einstellungen (Punkt-Arten, Kurzzeichen) für die ganze Anlage */
+  setDisplay(d: SceneDisplay): void;
   setView(v: '3d' | 'plan'): void;
   fitAll(): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
@@ -152,6 +173,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let gridStep = 100;
   let fitted = false;
   let view: '3d' | 'plan' = '3d';
+  let display: SceneDisplay = structuredClone(opts.display ?? DEFAULT_DISPLAY);
+  const panels: ScenePanels = { tools: false, dims: false, ...opts.panels };
+  const shows = (p: Port | undefined) => !!p && display.ports[p.source] !== false;
 
   // ---------- Größe und Kamera ----------
   const resize = () => {
@@ -482,13 +506,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
   ];
-  tools.innerHTML = TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
+  // 0.044: zugeklappt nur ein kleines Symbol, Antippen klappt Tauschen … Löschen aus
+  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Optionen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
+    + TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
   overlay.append(tools);
 
   const dims = document.createElement('form');
   dims.className = 'ps-dims';
   dims.hidden = true;
   dims.innerHTML = `
+    <button type="button" class="ps-mini" data-panel="dims" aria-expanded="false" title="Lage und Maße zeigen" aria-label="Lage und Maße zeigen"><span aria-hidden="true">⌖</span></button>
     <span class="ps-chip from" data-from></span>
     <label class="ps-chip x" data-tip="x">X <input name="x" inputmode="decimal" /></label>
     <label class="ps-chip y" data-tip="y">Y <input name="y" inputmode="decimal" /></label>
@@ -500,6 +527,26 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]');
     if (b && selected) opts.onTool(selected, b.dataset.tool as ToolAction);
   });
+  for (const el of [tools, dims]) el.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-panel]');
+    if (!b) return;
+    const k = b.dataset.panel as keyof ScenePanels;
+    panels[k] = !panels[k];
+    opts.onPanels?.({ ...panels });
+    updateSelection();
+  });
+  /** Auf-/zugeklappt anzeigen */
+  function drawPanels() {
+    tools.classList.toggle('open', panels.tools);
+    dims.classList.toggle('open', panels.dims);
+    for (const [el, k, what] of [[tools, 'tools', 'Werkzeuge'], [dims, 'dims', 'Lage und Maße']] as const) {
+      const b = el.querySelector<HTMLElement>('[data-panel]')!;
+      b.setAttribute('aria-expanded', String(panels[k]));
+      b.title = panels[k] ? `${what} zuklappen` : `${what} zeigen`;
+      b.setAttribute('aria-label', b.title);
+      b.querySelector('span')!.textContent = panels[k] ? '✕' : k === 'tools' ? '⋯' : '⌖';
+    }
+  }
   plusLayer.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
     if (!b) return;
@@ -591,6 +638,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const n = selected ? nodes.get(selected) : undefined;
     for (const x of nodes.values()) x.tag.classList.toggle('on', x.uid === selected);
     const b = n && n.obj ? wbox(n) : null;
+    drawPanels();
     if (!n || !b) { selBox.visible = false; tools.hidden = true; dims.hidden = true; drawDimLine(null); drawPlus(); return; }
     selBox.box.copy(box3(b));
     selBox.visible = true;
@@ -608,7 +656,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const from = dims.querySelector<HTMLElement>('[data-from]')!;
     from.textContent = m ? `ab ${m.from.label} · ${m.port.name}` : 'Lage in der Anlage';
     from.title = m ? 'Die Maße gelten vom Anschlusspunkt des Vorgängers bis zum Einfügepunkt YE. Ändern verschiebt alle Nachfolger mit.' : 'Erstes Element: Lage seines Nullpunkts in der Anlage. Ändern verschiebt die ganze Anlage.';
-    drawDimLine(drag?.active ? null : m);
+    // die Maßkette im Bild gehört zur Lage – nur wenn aufgeklappt
+    drawDimLine(drag?.active || !panels.dims ? null : m);
     const s = n.local!.getSize(new THREE.Vector3());
     dims.querySelector('[data-size]')!.textContent = `L ${fmt(s.y)} · B ${fmt(s.x)} · H ${fmt(s.z)} mm`;
     drawPlus();
@@ -616,11 +665,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   /** ⊕ an den freien Punkten des gewählten Elements */
   function drawPlus() {
-    plusList = selected && !drag?.active ? targets().filter((t) => t.uid === selected) : [];
+    // ausgeblendete Punkt-Arten (Anzeige-Einstellungen) bekommen kein ⊕
+    plusList = selected && !drag?.active ? targets().filter((t) => t.uid === selected && shows(nodes.get(t.uid)?.ports[t.port])) : [];
     plusLayer.innerHTML = plusList.map((t, i) => {
       const p = nodes.get(t.uid)!.ports[t.port];
       const on = activePlus && activePlus.uid === t.uid && activePlus.port === t.port;
-      return `<button type="button" class="ps-plus${p.source === 'ins' ? ' ins' : p.source !== 'auto' ? ' real' : ''}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
+      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
     }).join('');
   }
 
@@ -755,6 +805,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!d?.active) { ghostLayer.innerHTML = ''; snapTag.hidden = true; return; }
     ghostLayer.innerHTML = d.cands.map((t, i) => {
       const r = d.rels[i];
+      // ausgeblendete Punkt-Arten nicht zeigen (eingerastet wird trotzdem); den eingerasteten immer
+      if (d.snap?.t !== t && !shows(nodes.get(t.uid)?.ports[t.port])) return '';
       return `<span class="ps-dot${r ? ' ok' : ''}${r?.preferred ? ' pref' : ''}${d.snap?.t === t ? ' on' : ''}" data-dot="${i}"></span>`;
     }).join('');
     if (d.snap) {
@@ -969,7 +1021,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const b = wbox(n);
       if (!n.obj || !b) { n.tag.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
-      n.tag.hidden = s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
+      n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
       place(n.tag, s.x, s.y);
     }
     // ⊕ und Werkzeuge am gewählten Element
@@ -1016,6 +1068,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     sync,
     select(uid) { setSelected(uid, true); },
     setGrid(step) { gridStep = step; },
+    setDisplay(d) { display = structuredClone(d); updateSelection(); drawGhostPorts(); },
     setView(v) { setView(v); },
     fitAll,
     setActivePlus(t) { activePlus = t; drawPlus(); },

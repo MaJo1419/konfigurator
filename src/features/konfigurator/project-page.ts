@@ -4,17 +4,40 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject } from '@/data/projects-repo';
 import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
+import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { isDockFrame, type Port } from '@/domain/ports';
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
-import type { NewSource, PlantScene, PortRef, SceneItem, SceneLink, SceneMove, ToolAction } from '@/render3d/plant-scene';
+import type { NewSource, PlantScene, PortRef, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
 const POS_KEY = 'konfigurator.positionen-offen';
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
+/** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
+const DISPLAY_KEY = 'konfigurator.anzeige';
+const PANELS_KEY = 'konfigurator.aufgeklappt';
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true };
+const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
+  { k: 'auto', color: '#64748b', text: 'grau · automatisch (Flächenmitten)' },
+  { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
+  { k: 'hand', color: '#16a34a', text: 'grün · von Hand gesetzt' },
+];
+function loadJson<T extends object>(key: string, def: T): T {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (v && typeof v === 'object') {
+      const out = { ...structuredClone(def), ...v };
+      // Punkt-Arten einzeln ergänzen (neue Arten sind sichtbar)
+      if ('ports' in def) out.ports = { ...(def.ports as object), ...(v.ports ?? {}) };
+      return out;
+    }
+  } catch { /* egal */ }
+  return structuredClone(def);
+}
+const saveJson = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* egal */ } };
 
 /** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
@@ -46,6 +69,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
   let onlyAllowed = false;
   try { onlyAllowed = localStorage.getItem(ONLY_KEY) === '1'; } catch { /* egal */ }
+  let display = loadJson(DISPLAY_KEY, DISPLAY_DEFAULT);
+  const panels = loadJson<ScenePanels>(PANELS_KEY, { tools: false, dims: false });
   let posOpen = true;
   try { posOpen = localStorage.getItem(POS_KEY) !== '0'; } catch { /* egal */ }
 
@@ -67,6 +92,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <label class="pill raster" title="Raster beim freien Ziehen"><span class="muted hide-sm">Raster</span>
           <select data-grid aria-label="Raster beim Ziehen">${GRID_STEPS.map((s) => `<option value="${s}" ${s === grid ? 'selected' : ''}>${s.toLocaleString('de-DE')} mm</option>`).join('')}</select>
         </label>
+        <div class="view-menu" data-view-menu>
+          <button type="button" class="pill-btn round" data-action="view-menu" aria-expanded="false" aria-haspopup="true" title="Anzeige: Punkte und Kurzzeichen ein-/ausblenden" aria-label="Anzeige-Einstellungen">👁</button>
+          <div class="view-pop" data-view-pop hidden role="dialog" aria-label="Anzeige">
+            <h4>Anschlusspunkte</h4>
+            ${PORT_KINDS.map((p) => `<label><input type="checkbox" data-show="${p.k}" ${display.ports[p.k] ? 'checked' : ''} /><span class="dot" style="background:${p.color}"></span>${p.text}</label>`).join('')}
+            <h4>Einfügepunkte</h4>
+            <label><input type="checkbox" data-show="ins" ${display.ports.ins ? 'checked' : ''} /><span class="dot" style="background:#f97316"></span>orange · Einfügepunkt YE</label>
+            <h4>Beschriftung</h4>
+            <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
+            <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
+          </div>
+        </div>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
@@ -104,6 +141,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]'), dockEl = $('[data-dock]');
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
 
+  // ---------- Anzeige-Einstellungen ----------
+  const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
+  const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
+  viewPop.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    const k = el.dataset.show;
+    if (!k) return;
+    display = k === 'labels' ? { ...display, labels: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    saveJson(DISPLAY_KEY, display);
+    scene?.setDisplay(display);
+  });
+  const onDocDown = (e: PointerEvent) => {
+    if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
+  };
+  document.addEventListener('pointerdown', onDocDown, true);
+
   $<HTMLSelectElement>('[data-grid]').addEventListener('change', (e) => {
     grid = Number((e.target as HTMLSelectElement).value);
     try { localStorage.setItem(GRID_KEY, String(grid)); } catch { /* egal */ }
@@ -120,6 +173,30 @@ export function renderProjectPage(root: HTMLElement): () => void {
     onlyAllowed = on;
     try { localStorage.setItem(ONLY_KEY, onlyAllowed ? '1' : '0'); } catch { /* egal */ }
     drawCards();
+  });
+  // Positionsnummer von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
+  itemsEl.addEventListener('keydown', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    if (!el) return;
+    if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); el.dataset.cancel = '1'; el.blur(); }
+  });
+  itemsEl.addEventListener('focusin', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    if (el) el.select();
+  });
+  itemsEl.addEventListener('focusout', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    if (!el || !project) return;
+    const uid = el.dataset.posNr!;
+    const it = project.items.find((x) => x.uid === uid);
+    if (!it) return;
+    if (el.dataset.cancel) { delete el.dataset.cancel; drawProject(); return; }
+    const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
+    let v = normalizePos(el.value);
+    if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
+    if (v === (it.pos ?? '')) { drawProject(); return; }
+    updateItem(uid, { pos: v || undefined });
   });
   $<HTMLInputElement>('[data-search]').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value.trim().toLowerCase();
@@ -323,6 +400,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project || !catalog) return;
     const { byId, ngos } = maps();
     const labels = itemLabels(project.items, byId);
+    const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     $('[data-name]').textContent = project.name;
     let sum = 0;
     itemsEl.innerHTML = project.items.map((it) => {
@@ -333,8 +411,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       sum += price;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
+      const nr = nums.get(it.uid)!;
+      const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
         <div class="pos-row${it.uid === selected ? ' on' : ''}">
+          <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
+            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
             <span class="kurz">${esc(labels.get(it.uid))}</span>
             <span class="grow one-line">${esc(displayName(a))}</span>
@@ -386,6 +468,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onTool: (uid, action) => tool(uid, action),
       onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
       relate,
+      display,
+      panels,
+      onPanels: (p) => saveJson(PANELS_KEY, p),
     });
     scene.setGrid(grid);
     if (selected) scene.select(selected);
@@ -496,6 +581,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'close-strip': () => { openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
+    'view-menu': () => showMenu(viewPop.hidden),
     'toggle-pos': () => {
       posOpen = !posOpen;
       $('[data-pos]').classList.toggle('open', posOpen);
@@ -541,6 +627,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(e.shiftKey); }
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); undo(true); }
+    else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip) { openStrip(null); drawProject(); }
   };
   document.addEventListener('keydown', onKey);
@@ -571,6 +658,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (pending) void saveProject(pending);
     clearTimeout(saveTimer);
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('pointerdown', onDocDown, true);
     stopCatalog(); stopProject();
     scene?.dispose();
   };

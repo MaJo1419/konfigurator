@@ -3,12 +3,13 @@
  * Reine Rechenregeln, keine Grafik und kein Firebase.
  *
  * Regeln (Basti, 2026-11-06):
- *  - Positionsnummern 010, 020, 030 … in der Reihenfolge der Positionsliste
+ *  - Positionsnummern 010, 020, 030 … in der Reihenfolge der Positionsliste, von Hand überschreibbar (0.044, positions.ts)
  *  - Zubehör = gewählte NGO; aufgeführt wird nur die Bezeichnung (mehrzeilig), ohne Einzelpreis
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
 import { basePrice, defaultNgoValue, itemPrice, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
+import { positionNumbers } from './positions';
 
 export interface OfferAccessory {
   /** NGO-Art, z. B. „Motoren“ */
@@ -71,6 +72,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos: Ngo
   const catName = new Map(c.categories.map((x) => [x.code, x.name]));
   const typeName = new Map(c.types.map((x) => [x.id, x.name]));
   const labels = itemLabels(items, byId);
+  const nums = positionNumbers(items, (it) => byId.has(it.assetId));
   const positions: OfferPosition[] = [];
   let missing = 0;
   for (const it of items) {
@@ -80,7 +82,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos: Ngo
     const total = itemPrice(a, it.selections, byId, ngos);
     positions.push({
       uid: it.uid,
-      pos: posNumber(positions.length),
+      pos: nums.get(it.uid)?.pos ?? posNumber(positions.length),
       label: labels.get(it.uid) ?? '',
       asset: a,
       subtitle: [catName.get(a.category), typeName.get(`${a.category}-${a.type}`) ?? a.type, a.wwSeite && WW_TEXT[a.wwSeite]].filter(Boolean).join(' · '),

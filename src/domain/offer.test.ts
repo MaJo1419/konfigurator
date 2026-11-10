@@ -41,4 +41,11 @@ describe('Angebot', () => {
     expect(o.positions[1].accessories).toEqual([{ art: 'Motoren', text: 'Motor 4 kW\nIE3' }]);
     expect(JSON.stringify(o.positions.map((p) => p.accessories))).not.toMatch(/GEHEIM|intern/);
   });
+  it('Positionsnummer von Hand kommt ins Angebot', () => {
+    const items: ProjectItem[] = [
+      { uid: 'p1', assetId: '00001', selections: {}, pos: '100' },
+      { uid: 'p2', assetId: '00002', selections: {} },
+    ];
+    expect(buildOffer(items, cat).positions.map((p) => p.pos)).toEqual(['100', '110']);
+  });
 });
