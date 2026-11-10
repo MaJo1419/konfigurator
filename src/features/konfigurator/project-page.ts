@@ -26,7 +26,7 @@ const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
-const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true };
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
@@ -117,6 +117,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
             <h4>Bereiche</h4>
             <label><input type="checkbox" data-show="areas" ${display.areas ? 'checked' : ''} />Bereiche farbig unter den Maschinen</label>
+            <h4>Koordinatensystem</h4>
+            <label><input type="checkbox" data-show="axes" ${display.axes ? 'checked' : ''} />Achsen X/Y/Z am Nullpunkt der Anlage</label>
+            <label><input type="checkbox" data-show="coords" ${display.coords ? 'checked' : ''} />Werte: Lage des ersten Elements ab Nullpunkt</label>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -235,7 +238,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const el = e.target as HTMLInputElement;
     const k = el.dataset.show;
     if (!k) return;
-    display = k === 'labels' || k === 'areas' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
     saveJson(DISPLAY_KEY, display);
     scene?.setDisplay(display);
   });
@@ -811,6 +814,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         place: it.place,
         parent: parents.get(it.uid) ?? null,
         parentPort: it.parentPort,
+        // erstes Element: fixiert, solange es nicht entsperrt ist (0.051)
+        locked: !it.free,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
     }
@@ -852,6 +857,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       display,
       panels,
       onPanels: (p) => saveJson(PANELS_KEY, p),
+      onLock: (uid, locked) => {
+        updateItem(uid, { free: locked ? undefined : true });
+        toast(locked ? 'Erstes Element fixiert 🔒' : 'Erstes Element entsperrt 🔓 – jetzt ziehen oder Werte eingeben, danach wieder fixieren.', locked ? 'ok' : undefined);
+      },
+      onLockedTry: () => lockedHint(),
     });
     scene.setGrid(grid);
     if (selected) scene.select(selected);
@@ -916,10 +926,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.select(selected);
   }
 
+  /** Hinweis, wenn man das fixierte erste Element bewegen will (höchstens alle paar Sekunden) */
+  let lockedToldAt = 0;
+  function lockedHint() {
+    if (Date.now() - lockedToldAt < 4000) return;
+    lockedToldAt = Date.now();
+    toast('Das erste Element ist fixiert 🔒. Zum Verschieben unter der Maschine auf „🔒 Fixiert“ tippen.');
+  }
+  const isLockedRoot = (it: ProjectItem) => !it.free && project ? chainParents(project.items).get(it.uid) === null : false;
+
   function tool(uid: string, action: ToolAction) {
     if (!project) return;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
+    if (action === 'rotate' && isLockedRoot(it)) { lockedHint(); return; }
     if (action === 'rotate') {
       // die Nachfolger schwenken mit (um den Nullpunkt des gedrehten Elements)
       if (!it.place) return;
@@ -933,7 +953,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });

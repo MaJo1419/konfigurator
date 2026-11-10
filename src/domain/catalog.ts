@@ -321,6 +321,11 @@ export interface ProjectItem {
   pos?: string;
   /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
   area?: string;
+  /**
+   * Erstes Element (ohne Vorgänger) entsperrt (0.051): true = frei verschiebbar per Werte oder Ziehen;
+   * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
+   */
+  free?: boolean;
 }
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
