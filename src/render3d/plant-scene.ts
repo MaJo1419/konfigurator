@@ -637,6 +637,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.obj = obj;
     obj.traverse((c) => { c.userData.uid = n.uid; });
     n.group.add(obj);
+    // Maße im eigenen Koordinatensystem messen: Gruppe kurz auf den Nullpunkt, sonst steckt die Lage
+    // schon in den Punkten und wird beim Ansetzen ein zweites Mal dazugezählt (Fehler bis 0.073)
+    n.group.position.set(0, 0, 0);
+    n.group.rotation.set(0, 0, 0);
+    n.group.updateMatrixWorld(true);
     n.local = new THREE.Box3().setFromObject(obj, true);
     if (n.local.isEmpty()) n.local.set(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(500, 500, 1000));
     n.ports = assetPorts(n.asset, n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null);
