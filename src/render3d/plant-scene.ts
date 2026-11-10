@@ -1405,10 +1405,23 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       moveTree(n, { ...n.place!, [a]: snapTo(n.place![a] + s * gridStep, gridStep) });
       updateSelection();
     };
-    if (e.key === 'ArrowUp') move(e.shiftKey ? 'z' : 'y', 1);
-    else if (e.key === 'ArrowDown') move(e.shiftKey ? 'z' : 'y', -1);
-    else if (e.key === 'ArrowRight') move('x', 1);
-    else if (e.key === 'ArrowLeft') move('x', -1);
+    // 0.077 (Basti): Pfeiltasten wie auf dem Bildschirm – das Element läuft in die Richtung des Pfeils,
+    // entlang der Achse, die dort am meisten zeigt (von oben: ←/→ = Y, ↑ = X−, ↓ = X+; von der Seite: ←/→ = Y, ↑/↓ = Z).
+    // Umschalt + ↑/↓ = immer Z (hoch/runter).
+    const arrow = (sx: number, sy: number) => {
+      if (e.shiftKey && sy) { move('z', sy); return; }
+      camera.updateMatrixWorld();
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      const v = right.multiplyScalar(sx).add(up.multiplyScalar(sy));
+      const c = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+      const i = c[2] >= c[0] && c[2] >= c[1] ? 2 : c[1] >= c[0] ? 1 : 0;
+      move((['x', 'y', 'z'] as const)[i], Math.sign([v.x, v.y, v.z][i]) || 1);
+    };
+    if (e.key === 'ArrowUp') arrow(0, 1);
+    else if (e.key === 'ArrowDown') arrow(0, -1);
+    else if (e.key === 'ArrowRight') arrow(1, 0);
+    else if (e.key === 'ArrowLeft') arrow(-1, 0);
     else if (e.key === 'r' || e.key === 'R') opts.onTool(n.uid, 'rotate');
     else if (e.key === 'Delete') opts.onTool(n.uid, 'delete');
     else if (e.key === 'Escape') setSelected(null);
