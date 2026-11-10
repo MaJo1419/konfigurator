@@ -951,7 +951,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function lockedHint() {
     if (Date.now() - lockedToldAt < 4000) return;
     lockedToldAt = Date.now();
-    toast('Das erste Element ist fixiert 🔒. Zum Verschieben unter der Maschine auf „🔒 Fixiert“ tippen.');
+    toast('Das erste Element ist fixiert 🔒 – Ziehen ist gesperrt. Werte X/Y/Z kannst du direkt ändern (Schild am Nullpunkt antippen), zum Ziehen auf „🔒 Fixiert“ tippen.');
   }
   const isLockedRoot = (it: ProjectItem) => !it.free && project ? chainParents(project.items).get(it.uid) === null : false;
 

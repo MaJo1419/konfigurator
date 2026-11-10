@@ -425,13 +425,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let axisLen = 0;
   const fmtMm = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
   function clearGroup(g: THREE.Group) { for (const c of [...g.children]) { g.remove(c); disposeTree(c); } }
-  function addTag(cls: string, html: string, at: THREE.Vector3, title = '') {
+  function addTag(cls: string, html: string, at: THREE.Vector3, title = ''): HTMLElement {
     const el = document.createElement('div');
     el.className = `ps-axis ${cls}`;
     el.innerHTML = html;
     if (title) el.title = title;
     axisLayer.append(el);
     axisTags.push({ el, at });
+    return el;
   }
   function drawAxes() {
     clearGroup(axes);
@@ -483,11 +484,25 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       dot.renderOrder = 24;
       coordLine.add(dot);
       const here = Math.abs(p.x) < 0.5 && Math.abs(p.y) < 0.5 && Math.abs(p.z) < 0.5;
-      addTag(`root-pos${n.locked ? ' locked' : ' free'}`,
+      const rp = addTag(`root-pos${n.locked ? ' locked' : ' free'}`,
         `${n.locked ? '🔒' : '🔓'} ${esc(n.label)} · X ${fmtMm(p.x)} · Y ${fmtMm(p.y)} · Z ${fmtMm(p.z)} · ${normRot(p.rot)}°`,
         new THREE.Vector3(p.x, p.y, p.z),
-        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert' : 'Frei beweglich'}`);
+        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert' : 'Frei beweglich'} – antippen, um X/Y/Z zu ändern`);
+      // 0.055: Schild antippen → erstes Element wählen, Werte aufklappen, X zum Eintippen
+      rp.setAttribute('role', 'button');
+      rp.addEventListener('pointerdown', (e) => e.stopPropagation());
+      rp.addEventListener('click', () => editRoot(n.uid));
     }
+  }
+
+  /** Werte des ersten Elements zum Ändern öffnen */
+  function editRoot(uid: string) {
+    setSelected(uid);
+    if (!panels.dims) { panels.dims = true; opts.onPanels?.({ ...panels }); }
+    updateSelection();
+    const x = dims.elements.namedItem('x') as HTMLInputElement | null;
+    x?.focus();
+    x?.select();
   }
 
   // ---------- Elemente ----------
@@ -650,8 +665,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let plusItems: { t: Target; group?: Target[] }[] = [];
   /** gewählter Punkt je Element (bleibt als ⊕ stehen, ▾ daneben öffnet die Liste wieder) */
   const plusPick = new Map<string, number>();
-  /** eigene Punkte (nicht grau-automatisch) – diese kommen in die Auswahlliste */
-  const isOwn = (t: PortRef) => { const p = nodes.get(t.uid)?.ports[t.port]; return !!p && p.source !== 'auto'; };
+  /**
+   * Punkte für die Auswahlliste: eigene Punkte (lila/grün). Graue automatische und der Einfügepunkt YE (orange)
+   * stehen immer einzeln als ⊕ da (0.055: YE nie in der Liste).
+   */
+  const isOwn = (t: PortRef) => { const p = nodes.get(t.uid)?.ports[t.port]; return !!p && p.source !== 'auto' && p.source !== 'ins'; };
   /** 0.053: freie eigene Punkte eines Elements, wie sie als ⊕ gezeigt werden */
   function freeOwn(uid: string): Target[] {
     return targets().filter((t) => t.uid === uid && isOwn(t) && shows(nodes.get(uid)?.ports[t.port]));
@@ -731,7 +749,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const commitDims = (e?: Event) => {
     const n = selected ? nodes.get(selected) : undefined;
     if (!n?.place) return;
-    if (n.locked) { opts.onLockedTry?.(n.uid); updateSelection(); return; }
+    // 0.055: Werte sind auch beim fixierten ersten Element änderbar – fixiert sperrt nur das Ziehen
     // Drehung (nur erstes Element): die ganze Anlage schwenkt um seinen Nullpunkt
     if ((e?.target as HTMLElement | undefined)?.matches?.('select[name=rot]')) {
       const rot = normRot(Number((dims.elements.namedItem('rot') as HTMLSelectElement).value));
@@ -849,16 +867,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     dims.classList.toggle('locked', n.locked);
     if (root) {
       lockBtn.textContent = n.locked ? '🔒 Fixiert' : '🔓 Frei';
-      lockBtn.title = n.locked ? 'Erstes Element ist fixiert. Antippen entsperrt es – dann per Werte oder Ziehen verschieben.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.';
+      lockBtn.title = n.locked ? 'Erstes Element ist fixiert: Ziehen gesperrt, Werte X/Y/Z bleiben änderbar. Antippen entsperrt das Ziehen.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.';
       lockBtn.setAttribute('aria-pressed', String(n.locked));
       const sel = dims.elements.namedItem('rot') as HTMLSelectElement;
       if (document.activeElement !== sel) sel.value = String(normRot(n.place!.rot));
-      sel.disabled = n.locked;
+      sel.disabled = false;
     }
     (['x', 'y', 'z'] as const).forEach((k) => {
       const inp = dims.elements.namedItem(k) as HTMLInputElement;
-      inp.readOnly = n.locked;
-      if (n.locked) inp.closest('label')!.title = 'Fixiert – zum Ändern erst 🔒 antippen';
+      inp.readOnly = false;
+      inp.closest('label')!.title = root ? 'Lage ab Nullpunkt Anlage – Wert eingeben verschiebt die ganze Anlage' : '';
     });
     // die Maßkette im Bild gehört zur Lage – nur wenn aufgeklappt
     drawDimLine(drag?.active || !panels.dims ? null : m);

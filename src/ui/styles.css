@@ -589,6 +589,9 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-axis.root-pos { margin: 14px 0 0 14px; padding: 3px 9px; border-radius: 8px; background: var(--surface); color: var(--fg); border: 1px solid var(--border);
   box-shadow: 0 2px 8px rgba(0,0,0,.15); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ps-axis.root-pos.free { border: 2px solid #f97316; }
+/* 0.055: Schild antippen öffnet die Werte X/Y/Z */
+.ps-axis.root-pos { pointer-events: auto; cursor: pointer; }
+.ps-axis.root-pos:hover { border-color: var(--accent); }
 .ps-tag.root.locked::after { content: ' 🔒'; }
 .ps-tag.root:not(.locked)::after { content: ' 🔓'; }
 .ps-tag.root:not(.locked) { border: 2px solid #f97316; }
@@ -598,7 +601,6 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-dims:not(.open) .ps-chip.lock { display: inline-flex; }
 .ps-chip.rot { color: var(--fg); border-width: 1px; border-color: var(--border); }
 .ps-chip.rot select { min-height: 0; height: 30px; padding: 0 4px; border: 0; background: transparent; color: var(--fg); font: inherit; font-weight: 600; }
-.ps-dims.locked .ps-chip input, .ps-dims.locked .ps-chip select { color: var(--muted); cursor: not-allowed; }
 
 /* 0.044: Anzeige-Einstellungen in der Kopfleiste */
 .view-menu { position: relative; }
