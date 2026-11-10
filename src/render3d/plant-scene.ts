@@ -652,8 +652,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let plusItems: { t: Target; group?: Target[] }[] = [];
   /** gewählter Punkt je Element (bleibt als ⊕ stehen, ▾ daneben öffnet die Liste wieder) */
   const plusPick = new Map<string, number>();
-  /** eigene Punkte (nicht grau-automatisch) – diese kommen in die Auswahlliste */
-  const isOwn = (t: PortRef) => { const p = nodes.get(t.uid)?.ports[t.port]; return !!p && p.source !== 'auto'; };
+  /**
+   * Punkte für die Auswahlliste: eigene Punkte (lila/grün). Graue automatische und der Einfügepunkt YE (orange)
+   * stehen immer einzeln als ⊕ da (0.056: YE nie in der Liste).
+   */
+  const isOwn = (t: PortRef) => { const p = nodes.get(t.uid)?.ports[t.port]; return !!p && p.source !== 'auto' && p.source !== 'ins'; };
   /** 0.053: freie eigene Punkte eines Elements, wie sie als ⊕ gezeigt werden */
   function freeOwn(uid: string): Target[] {
     return targets().filter((t) => t.uid === uid && isOwn(t) && shows(nodes.get(uid)?.ports[t.port]));
