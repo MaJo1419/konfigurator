@@ -25,6 +25,8 @@ const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
 const WWS_KEY = 'konfigurator.wws';
+/** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
+const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
@@ -79,6 +81,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let query = '';
   /** 0.057: Filter Maschinenart in der Kartenleiste (Typ-Kürzel, z. B. „PS“; null = alle) */
   let typeFilter: string | null = null;
+  /** 0.065: Leiste bleibt immer offen, außer der Nutzer klappt sie ein */
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(STRIP_KEY) === '1'; } catch { /* egal */ }
   /** 0.060: Kategorie-Filter in der Leiste (gilt für Hinzufügen, ⊕ und Tauschen) */
   let catFilter: string | null = null;
   let wws: '' | 'WWR' | 'WWL' = '';
@@ -155,11 +160,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
             <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
           <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
-          <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
+          <button type="button" class="icon-btn" data-action="close-strip" aria-label="Leiste einklappen" title="Leiste einklappen">▾</button>
         </div>
         <div class="strip-title"><strong data-strip-title></strong><span class="muted small hide-sm" data-strip-hint></span></div>
         <div class="strip-cards" data-cards></div>
       </section>
+      <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
 
       <section class="plant-pos" data-pos aria-label="Positionen">
@@ -409,7 +415,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }, true);
 
   // ---------- Kartenleiste ----------
+  /**
+   * Leiste umschalten. null = zurück zur normalen Auswahl (Hinzufügen) – die Leiste bleibt offen (0.065),
+   * nur eingeklappt ist sie weg; ein ausdrückliches Öffnen (⊕, Tauschen) klappt sie wieder aus.
+   */
   function openStrip(s: Strip | null) {
+    if (s) setCollapsed(false);
+    if (!s && !collapsed) s = { kind: 'add', cat: null };
     strip = s;
     closePortMenu();
     scene?.setHint(null);
@@ -418,8 +430,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     catFilter = s?.kind === 'add' ? s.cat : null;
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
-    scene?.setOriginActive(s?.kind === 'add');
     drawCards();
+  }
+  function setCollapsed(on: boolean) {
+    collapsed = on;
+    try { localStorage.setItem(STRIP_KEY, on ? '1' : '0'); } catch { /* egal */ }
   }
 
   /** Kann das Asset überhaupt irgendwo andocken? (automatische, eigene oder Solid-Edge-Punkte) */
@@ -520,6 +535,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function drawCards() {
     stripEl.hidden = !strip;
     plant.classList.toggle('strip-open', !!strip);
+    $('[data-action="expand-strip"]').hidden = !!strip;
     if (!strip || !catalog) return;
     const { byId, ngos } = maps();
     let list = catalog.assets.slice();
@@ -715,7 +731,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   async function continueAt(uid: string, from: PortRef | null) {
     for (let i = 0; i < 50; i++) {
       await new Promise((r) => setTimeout(r, 100));
-      if (!scene || strip || disposed || selected !== uid) return; // inzwischen etwas anderes gemacht
+      if (!scene || (strip && strip.kind !== 'add') || disposed || selected !== uid) return; // inzwischen etwas anderes gemacht
       const t = scene.nextPoint(uid, from);
       if (t) {
         openStrip({ kind: 'plus', target: t, title: scene.portTitle(t) });
@@ -801,7 +817,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }).join('');
     root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length); });
     $('[data-sum]').textContent = formatEuro(sum);
-    emptyEl.hidden = project.items.length > 0 || !!strip;
+    emptyEl.hidden = project.items.length > 0;
     syncScene();
   }
 
@@ -978,7 +994,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     host.innerHTML = '';
     scene = createPlantScene(host, {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
-      onSelect: (uid) => { selected = uid; if (strip && (strip.kind !== 'add' || !uid)) openStrip(null); drawProject(); },
+      onSelect: (uid) => { selected = uid; if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
       onMove: (moves, link) => applyMoves(moves, link),
       onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
@@ -995,7 +1011,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         });
       },
       onTool: (uid, action) => tool(uid, action),
-      onOriginPlus: () => { openStrip(strip?.kind === 'add' ? null : { kind: 'add', cat: null }); drawProject(); },
+      onOriginPlus: () => { openStrip({ kind: 'add', cat: null }); drawProject(); },
       onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
       relate,
       display,
@@ -1121,7 +1137,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   onAction(root, {
-    'close-strip': () => { openStrip(null); drawProject(); },
+    'close-strip': () => { setCollapsed(true); openStrip(null); drawProject(); },
+    'expand-strip': () => { setCollapsed(false); openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
@@ -1246,7 +1263,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); undo(true); }
     else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
-    else if (e.key === 'Escape' && strip) { openStrip(null); drawProject(); }
+    else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
   };
   document.addEventListener('keydown', onKey);
 
@@ -1263,7 +1280,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
-  const stopCatalog = watchCatalog((c) => { catalog = c; drawCards(); drawProject(); });
+  const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
     if (pending) return; // eigene Änderung ist noch nicht gespeichert
