@@ -204,7 +204,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   const world = new THREE.Group();
   scene.add(world);
-  let grid: THREE.GridHelper | null = null;
+  /** Boden: helle Fläche, Raster und Bemaßung (eine Gruppe – fürs Angebotsbild ausblendbar) */
+  let grid: THREE.Group | null = null;
 
   const nodes = new Map<string, Node>();
   let order: string[] = [];
@@ -404,20 +405,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   // 0.064: Platzierungsfläche größer (mind. 40 m, 15 m Rand um die Anlage), hell abgesetzt vom dunkleren Umfeld;
   // feine Linien je 1 m, kräftigere je 5 m
-  let floor: THREE.Mesh | null = null;
-  let major: THREE.GridHelper | null = null;
   // 0.066: Bemaßung außen am Raster an jeder 5-m-Linie (ab Nullpunkt 0,0,0; + in Förderrichtung Y und nach rechts X)
-  const gridLabels = new THREE.Group();
-  scene.add(gridLabels);
-  function clearGridLabels() {
-    for (const m of [...gridLabels.children] as THREE.Mesh[]) {
-      gridLabels.remove(m);
-      m.geometry.dispose();
-      const mat = m.material as THREE.MeshBasicMaterial;
-      mat.map?.dispose();
-      mat.dispose();
-    }
-  }
+  let gridLabels = new THREE.Group();
   /**
    * flach auf dem Boden liegende Schrift (Höhe h in mm), läuft in Förderrichtung (+Y) – im Grundriss waagerecht lesbar.
    * `at` = wo die Schrift entlang Y sitzt: Mitte, beginnt bei y (start) oder endet bei y (end)
@@ -443,56 +432,68 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     m.raycast = () => {};
     gridLabels.add(m);
   }
-  function drawGridLabels(meters: number, cx: number, cy: number) {
-    clearGridLabels();
-    const half = meters * 500, gap = 600, h = 900;
+  /** 0.067 (Basti): feste Grundfläche Y −20 … +60 m, X −15 … +15 m ab Nullpunkt; wächst nur, wenn die Anlage hinausragt */
+  const GROUND = { x0: -15000, x1: 15000, y0: -20000, y1: 60000 };
+  function drawGridLabels(x0: number, x1: number, y0: number, y1: number) {
+    const gap = 600, h = 900;
     const color = css('--muted', '#71717a');
     const fmt = (v: number) => `${v === 0 ? '0' : (v / 1000).toLocaleString('de-DE')} m`;
-    // Y-Werte (Förderrichtung) an den beiden Rändern quer zur Förderrichtung
-    for (let y = cy - half; y <= cy + half; y += 5000) {
-      floorText(fmt(y), color, h, cx - half - gap - h / 2, y);
-      floorText(fmt(y), color, h, cx + half + gap + h / 2, y);
+    // Y-Werte (Förderrichtung) an den beiden Längsrändern
+    for (let y = y0; y <= y1; y += 5000) {
+      floorText(fmt(y), color, h, x0 - gap - h / 2, y);
+      floorText(fmt(y), color, h, x1 + gap + h / 2, y);
     }
-    // X-Werte (quer) an den Rändern vorne und hinten
-    for (let x = cx - half; x <= cx + half; x += 5000) {
-      floorText(fmt(x), color, h, x, cy - half - gap, 'end');
-      floorText(fmt(x), color, h, x, cy + half + gap, 'start');
+    // X-Werte (quer) vorne und hinten
+    for (let x = x0; x <= x1; x += 5000) {
+      floorText(fmt(x), color, h, x, y0 - gap, 'end');
+      floorText(fmt(x), color, h, x, y1 + gap, 'start');
     }
-    floorText('Y Förderrichtung →', '#30a46c', h, cx - half - gap - h * 2, cy + half, 'end');
-    floorText('X quer', '#e5484d', h, cx + half + gap + h * 2, cy - half - gap, 'end');
+    floorText('Y Förderrichtung →', '#30a46c', h, x0 - gap - h * 2, y1, 'end');
+    floorText('X quer', '#e5484d', h, x1 + gap + h * 2, y0 - gap, 'end');
+  }
+  /** Linien alle `step` mm über das Rechteck */
+  function gridLines(x0: number, x1: number, y0: number, y1: number, step: number, color: string, opacity: number, z: number) {
+    const pts: number[] = [];
+    for (let x = x0; x <= x1; x += step) pts.push(x, y0, z, x, y1, z);
+    for (let y = y0; y <= y1; y += step) pts.push(x0, y, z, x1, y, z);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+    l.raycast = () => {};
+    return l;
   }
   function updateGrid() {
     const box = sceneBox();
-    const size = box.isEmpty() ? 40000 : Math.max(40000, Math.max(box.max.x - box.min.x, box.max.y - box.min.y) + 30000);
-    const meters = Math.ceil(size / 10000) * 10;
-    const cx = box.isEmpty() ? 0 : Math.round((box.min.x + box.max.x) / 10000) * 5000;
-    const cy = box.isEmpty() ? 0 : Math.round((box.min.y + box.max.y) / 10000) * 5000;
+    const out = (v: number, dir: -1 | 1) => (dir < 0 ? Math.floor((v - 5000) / 5000) : Math.ceil((v + 5000) / 5000)) * 5000;
+    const x0 = box.isEmpty() ? GROUND.x0 : Math.min(GROUND.x0, out(box.min.x, -1));
+    const x1 = box.isEmpty() ? GROUND.x1 : Math.max(GROUND.x1, out(box.max.x, 1));
+    const y0 = box.isEmpty() ? GROUND.y0 : Math.min(GROUND.y0, out(box.min.y, -1));
+    const y1 = box.isEmpty() ? GROUND.y1 : Math.max(GROUND.y1, out(box.max.y, 1));
     const theme = document.documentElement.dataset.theme ?? '';
-    const key = `${meters}/${cx}/${cy}/${theme}`;
+    const key = `${x0}/${x1}/${y0}/${y1}/${theme}`;
     if (grid && grid.userData.k === key) return;
-    for (const o of [grid, major, floor]) {
-      if (!o) continue;
-      scene.remove(o);
-      o.geometry.dispose();
-      (o.material as THREE.Material).dispose();
+    if (grid) {
+      scene.remove(grid);
+      grid.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        const mat = m.material as THREE.MeshBasicMaterial | undefined;
+        mat?.map?.dispose();
+        mat?.dispose();
+      });
     }
-    const line = css('--border', '#ccc');
-    grid = new THREE.GridHelper(meters * 1000, meters, line, line);
-    grid.rotation.x = Math.PI / 2;
-    grid.position.set(cx, cy, 0);
+    grid = new THREE.Group();
     grid.userData.k = key;
-    major = new THREE.GridHelper(meters * 1000, meters / 5, css('--muted', '#999'), css('--muted', '#999'));
-    (major.material as THREE.LineBasicMaterial).transparent = true;
-    (major.material as THREE.LineBasicMaterial).opacity = 0.35;
-    major.rotation.x = Math.PI / 2;
-    major.position.set(cx, cy, 0.5);
-    floor = new THREE.Mesh(new THREE.PlaneGeometry(meters * 1000, meters * 1000),
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0),
       new THREE.MeshBasicMaterial({ color: css('--surface', '#fff'), side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-    floor.position.set(cx, cy, -1);
+    floor.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1);
     floor.renderOrder = -1;
     floor.raycast = () => {};
-    scene.add(floor, grid, major);
-    drawGridLabels(meters, cx, cy);
+    grid.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
+    gridLabels = new THREE.Group();
+    grid.add(gridLabels);
+    drawGridLabels(x0, x1, y0, y1);
+    scene.add(grid);
   }
   // Hell/Dunkel umgeschaltet: Fläche und Linien neu einfärben
   const themeWatch = new MutationObserver(() => updateGrid());
