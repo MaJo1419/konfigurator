@@ -81,6 +81,8 @@ export interface PlantSceneOptions {
   onAutoPlace(uid: string, place: Placement, link?: SceneLink): void;
   /** ⊕ an einem freien Anschlusspunkt angetippt */
   onPlus(target: PortRef, title: string): void;
+  /** 0.050: mehrere gleichnamige Punkte (z. B. zwei „VZO“) an einem Element – Symbol ▾ angetippt, Liste zeigen */
+  onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
   /** neues Element wurde in der Anlage losgelassen */
   onDrop(src: NewSource, place: Placement, link?: SceneLink): void;
@@ -106,8 +108,12 @@ export interface PlantScene {
   setActivePlus(t: PortRef | null): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
   dragNew(src: NewSource, e: PointerEvent): void;
-  /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk) */
-  attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
+  /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk); `own` = eigener Punkt (Index), sonst der beste */
+  attachPlace(target: PortRef, src: NewSource, own?: number): Promise<Placement | null>;
+  /** 0.050: gleich gute eigene Punkte des neuen Elements für diesen Zielpunkt (z. B. zwei eigene „VZO“); weniger als 2 = keine Wahl */
+  ownOptions(target: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]>;
+  /** 0.050: aus mehreren gleichnamigen ⊕ diesen zeigen (die anderen verschwinden hinter dem Symbol ▾) */
+  pickPlus(t: PortRef): void;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
   preferredTarget(assetId: string, uid: string | null): PortRef | null;
   /** Alle gleich guten freien Punkte dafür (z. B. zwei „VZO“), der erste = preferredTarget */
@@ -536,6 +542,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const plusLayer = document.createElement('div');
   overlay.append(plusLayer);
   let plusList: Target[] = [];
+  /** 0.050: ⊕ wie gezeigt – mehrere gleichnamige Punkte eines Elements als ein Symbol mit Liste */
+  let plusItems: { t: Target; group?: Target[] }[] = [];
+  /** gewählter Punkt je Gruppe (Element + Punkt-Name) */
+  const plusPick = new Map<string, number>();
+  const groupKey = (t: PortRef) => `${t.uid}|${nodes.get(t.uid)?.ports[t.port]?.name ?? ''}`;
 
   const tools = document.createElement('div');
   tools.className = 'ps-tools';
@@ -591,8 +602,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   plusLayer.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
     if (!b) return;
-    const t = plusList[Number(b.dataset.plus)];
-    if (t) opts.onPlus({ uid: t.uid, port: t.port }, t.title);
+    const it = plusItems[Number(b.dataset.plus)];
+    if (!it) return;
+    const picked = it.group && plusPick.has(groupKey(it.t));
+    // Gruppe: noch nichts gewählt oder ▾ angetippt → Liste; sonst wie ein einzelnes ⊕
+    if (it.group && opts.onPlusGroup && (!picked || (e.target as HTMLElement).closest('[data-more]'))) {
+      opts.onPlusGroup(it.group.map((g) => ({ uid: g.uid, port: g.port })), b.getBoundingClientRect());
+      return;
+    }
+    opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title);
   });
   const commitDims = () => {
     const n = selected ? nodes.get(selected) : undefined;
@@ -716,10 +734,36 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         if (t && !plusList.some((x) => same(x, t))) plusList.push(t);
       }
     }
-    plusLayer.innerHTML = plusList.map((t, i) => {
+    // 0.050: gleichnamige eigene Punkte (z. B. zwei „VZO“) als ein Symbol ▾ mit Liste;
+    // ist einer gewählt, steht nur dieser da (▾ daneben öffnet die Liste wieder). Bei nummerierter Auswahl (hint) einzeln.
+    plusItems = [];
+    const groups = new Map<string, Target[]>();
+    if (!hint?.length) for (const t of plusList) {
       const p = nodes.get(t.uid)!.ports[t.port];
-      const on = activePlus && same(activePlus, t);
+      if (p.source === 'auto') continue;
+      const k = groupKey(t);
+      groups.set(k, [...(groups.get(k) ?? []), t]);
+    }
+    const done = new Set<string>();
+    for (const t of plusList) {
+      const k = groupKey(t);
+      const g = groups.get(k);
+      if (!g || g.length < 2) { plusItems.push({ t }); continue; }
+      if (done.has(k)) continue;
+      done.add(k);
+      const pk = plusPick.get(k);
+      plusItems.push({ t: g.find((x) => x.port === pk) ?? g[0], group: g });
+    }
+    plusLayer.innerHTML = plusItems.map(({ t, group }, i) => {
+      const p = nodes.get(t.uid)!.ports[t.port];
+      const on = activePlus && (group ? group.some((g) => same(activePlus!, g)) : same(activePlus, t));
       const hi = hint ? hint.findIndex((h) => same(h, t)) : -1;
+      if (group) {
+        const picked = plusPick.has(groupKey(t)) && group.some((g) => g.port === plusPick.get(groupKey(t)));
+        const tip = picked ? `Hier anbauen: ${t.title} · ▾ zeigt alle ${group.length} Punkte „${p.name}“` : `${group.length} Punkte „${p.name}“ – antippen zum Auswählen`;
+        return `<button type="button" class="ps-plus ${p.source} group${picked ? ' picked' : ''}${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
+          + `${picked ? '+' : `<span class="ps-group-name">${esc(p.name)}</span>`}<b class="ps-more" data-more aria-hidden="true">▾${group.length}</b></button>`;
+      }
       const txt = hi >= 0 && hint!.length > 1 ? String(hi + 1) : '+';
       return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
     }).join('');
@@ -984,7 +1028,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     });
   }
 
-  async function attachPlace(t: PortRef, src: NewSource): Promise<Placement | null> {
+  /** Zielpunkt + eigene Punkte des neuen Elements (einmal aufgebaut, dann wieder entfernt) */
+  async function prepare(t: PortRef, src: NewSource) {
     const target = targets().find((x) => x.uid === t.uid && x.port === t.port)
       ?? (() => { const n = nodes.get(t.uid); return n?.place && n.ports[t.port] ? { wp: toWorld(n.ports[t.port], n.place) } as Target : null; })();
     if (!target) return null;
@@ -995,8 +1040,23 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (tmp.obj) disposeTree(tmp.obj);
     if (!ok) return null;
     const rel = relOf(t, src.id);
-    const own = ownOrder(tmp.ports, target.wp, rel)[0];
-    return own === undefined ? null : placeAt(tmp.ports, own, target.wp, rel);
+    return { wp: target.wp, ports: tmp.ports, rel, order: ownOrder(tmp.ports, target.wp, rel) };
+  }
+
+  async function attachPlace(t: PortRef, src: NewSource, own?: number): Promise<Placement | null> {
+    const r = await prepare(t, src);
+    if (!r) return null;
+    const i = own !== undefined && r.order.includes(own) ? own : r.order[0];
+    return i === undefined ? null : placeAt(r.ports, i, r.wp, r.rel);
+  }
+
+  async function ownOptions(t: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]> {
+    const r = await prepare(t, src);
+    const first = r?.order[0];
+    if (!r || first === undefined || r.ports[first].source === 'auto') return [];
+    // gleich gut = gleicher Name wie der beste eigene Punkt (z. B. zwei eigene „VZO“)
+    const name = r.ports[first].name;
+    return r.order.filter((i) => r.ports[i].source !== 'auto' && r.ports[i].name === name).map((i) => ({ own: i, port: r.ports[i] }));
   }
 
   /**
@@ -1136,7 +1196,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     // ⊕ und Werkzeuge am gewählten Element
     plusLayer.querySelectorAll<HTMLElement>('[data-plus]').forEach((el) => {
-      const t = plusList[Number(el.dataset.plus)];
+      const t = plusItems[Number(el.dataset.plus)]?.t;
       if (!t) return;
       // etwas nach außen versetzt, damit sich die ⊕ eines kleinen Elements nicht überdecken
       const q = toScreen(t.show);
@@ -1186,6 +1246,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setActivePlus(t) { activePlus = t; drawPlus(); },
     dragNew,
     attachPlace,
+    ownOptions,
+    pickPlus(t) { plusPick.set(groupKey(t), t.port); drawPlus(); },
     preferredTarget,
     candidateTargets,
     setHint(list) { hint = list; drawPlus(); },
