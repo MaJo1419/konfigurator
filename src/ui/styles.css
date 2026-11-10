@@ -425,12 +425,18 @@ button.measure-val:hover { border-color: currentColor; }
 .dock-btn.on em { color: var(--accent); font-weight: 600; }
 
 /* Kartenleiste */
-.plant-strip { position: absolute; left: calc(var(--pl) + (100% - var(--pl) - var(--pr)) / 2); bottom: 112px; transform: translateX(-50%); z-index: 6;
-  width: min(980px, calc(100vw - var(--pl) - var(--pr) - 48px));
+/* 0.060: fest unten angedockt und breit; oben eine Zeile mit allen Filtern, darunter die Karten */
+.plant-strip { position: absolute; left: calc(var(--pl) + 12px); right: calc(var(--pr) + 12px); bottom: 12px; z-index: 6;
   border-radius: 20px; border: 2px solid var(--accent); background: color-mix(in srgb, var(--surface) 94%, transparent);
   box-shadow: 0 16px 40px rgba(0,0,0,.25); backdrop-filter: blur(12px); padding: 10px 12px 12px; }
 .plant-strip[hidden] { display: none; }
-.strip-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.strip-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.strip-chips { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 2px 0; }
+.strip-cats { display: flex; gap: 6px; flex-shrink: 0; }
+.strip-types:not([hidden]) { padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--border); }
+.strip-title { display: flex; align-items: baseline; gap: 10px; margin: 0 2px 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-title strong { color: var(--accent); }
+.plant.strip-open .plant-dock, .plant.strip-open .plant-ver { display: none; }
 .strip-head strong { color: var(--accent); white-space: nowrap; }
 .strip-head input { width: 180px; min-height: 38px; }
 .strip-head .spacer { flex: 1; }
@@ -447,12 +453,14 @@ button.measure-val:hover { border-color: currentColor; }
 .strip-empty { padding: 20px; }
 /* Regelwerk (0.033): erlaubte Maschinen beim ⊕ */
 .pcard { position: relative; }
-.pcard.ok { border: 2px solid var(--accent); padding: 9px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
-.pcard.ok .muted { color: var(--accent); }
-.pcard.dim { opacity: .45; }
-.pcard.dim:hover { opacity: .8; }
-.pcard-tag { position: absolute; top: 6px; right: 6px; z-index: 1; padding: 0 8px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 600; }
-.pcard-tag { max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcard.ok { border-color: color-mix(in srgb, #16a34a 55%, var(--border)); }
+.pcard.dim { opacity: .4; filter: grayscale(1); }
+.pcard.dim:hover { opacity: .85; filter: none; }
+/* 0.060: einheitlich „passt“ = grünes Häkchen oben rechts, Schild (VZO, → Se1 …) oben links */
+.pcard-ok { position: absolute; top: 6px; right: 6px; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: #16a34a; color: #fff; font-size: .8rem; font-weight: 800; box-shadow: 0 0 0 2px var(--surface-2); }
+.pcard-tag { position: absolute; top: 6px; left: 6px; z-index: 1; padding: 0 8px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 600; }
+.pcard-tag { max-width: calc(100% - 40px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 0.045: mehrere passende Punkte – Symbol ▾ klappt die Auswahl auf */
 .pcard-tag.pick { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding-right: 3px; }
 .pcard-tag.pick .pick-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -476,8 +484,11 @@ button.measure-val:hover { border-color: currentColor; }
 .strip-head .only-allowed { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: .875rem; font-weight: 500; }
 .strip-head .only-allowed[hidden] { display: none; }
 .strip-head .only-allowed input { width: auto; min-height: 0; accent-color: var(--accent); }
+.strip-head .wws { padding: 2px; }
+.strip-head .wws[hidden] { display: none; }
+.strip-head .wws button { min-height: 32px; padding: 0 10px; font-size: .8rem; }
 /* 0.057: Filter Maschinenart + Trenner „weitere“ */
-.strip-types { display: flex; gap: 6px; margin: -2px 0 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.strip-types { display: flex; gap: 6px; flex-shrink: 0; }
 .strip-types[hidden] { display: none; }
 .type-chip { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 34px; padding: 3px; border-radius: 99px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); font: inherit; font-size: .82rem; cursor: pointer; white-space: nowrap; }
@@ -767,3 +778,8 @@ button.measure-val:hover { border-color: currentColor; }
 .offer-piclist-rows { max-height: 240px; overflow-y: auto; }
 .offer-pop label.offer-pic { padding: 4px 2px; font-size: .9rem; }
 .offer-pop label.offer-pic input { width: 18px; height: 18px; }
+@media (max-width: 700px) {
+  .strip-head { flex-wrap: wrap; }
+  .strip-chips { flex-basis: 100%; order: -1; }
+  .strip-head input[type="search"] { width: 120px; flex: 1; }
+}

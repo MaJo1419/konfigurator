@@ -23,6 +23,8 @@ const POS_PIN_KEY = 'konfigurator.positionen-angeheftet';
 /** unter dieser Breite ist das Fenster immer ausklappbar (sonst bliebe zu wenig 3D übrig) */
 const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
+/** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
+const WWS_KEY = 'konfigurator.wws';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
@@ -77,6 +79,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let query = '';
   /** 0.057: Filter Maschinenart in der Kartenleiste (Typ-Kürzel, z. B. „PS“; null = alle) */
   let typeFilter: string | null = null;
+  /** 0.060: Kategorie-Filter in der Leiste (gilt für Hinzufügen, ⊕ und Tauschen) */
+  let catFilter: string | null = null;
+  let wws: '' | 'WWR' | 'WWL' = '';
+  try { const v = localStorage.getItem(WWS_KEY); if (v === 'WWR' || v === 'WWL') wws = v; } catch { /* egal */ }
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
@@ -139,15 +145,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
         <div class="strip-head">
-          <strong data-strip-title></strong>
-          <span class="muted small hide-sm" data-strip-hint></span>
-          <span class="spacer"></span>
+          <div class="strip-chips">
+            <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
+            <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
+          </div>
+          <div class="pill seg2 wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite: passende Maschinen bekommen ein grünes Häkchen" hidden>
+            <button type="button" data-wws-v="">WW egal</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="WWL">WWL</button>
+          </div>
           <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
             <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
           <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
         </div>
-        <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
+        <div class="strip-title"><strong data-strip-title></strong><span class="muted small hide-sm" data-strip-hint></span></div>
         <div class="strip-cards" data-cards></div>
       </section>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
@@ -417,6 +427,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setHint(null);
     query = '';
     typeFilter = null;
+    catFilter = s?.kind === 'add' ? s.cat : null;
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
     drawDock();
@@ -456,7 +467,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     for (const t of catalog.types) if (!names.has(t.code)) names.set(t.code, { name: t.name, cat: t.category });
     const codes = [...count.keys()].sort((a, b) => (catOrder.get(names.get(a)?.cat ?? '') ?? 99) - (catOrder.get(names.get(b)?.cat ?? '') ?? 99)
       || (catalog!.types.findIndex((t) => t.code === a) - catalog!.types.findIndex((t) => t.code === b)));
-    el.hidden = codes.length < 2;
+    el.hidden = codes.length < 2 && !typeFilter;
     if (el.hidden) return;
     const chip = (code: string | null, label: string, n: number) => {
       const on = typeFilter === code;
@@ -465,7 +476,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         title="${esc(code ? `${label} (${n} Maschinen)` : `Alle Maschinenarten (${n} Maschinen)`)}" aria-label="${esc(code ? label : 'Alle Maschinenarten')}">
         <b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
     };
-    el.innerHTML = chip(null, 'Alle', list.length) + codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
+    el.innerHTML = codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
   }
   $('[data-types]').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type]');
@@ -476,14 +487,59 @@ export function renderProjectPage(root: HTMLElement): () => void {
     cardsEl.scrollLeft = 0;
   });
 
+  /** 0.060: Schalter Werkzeugwechselseite (nur, wenn es im Katalog Maschinen mit Seite gibt) */
+  function drawWws() {
+    const el = $('[data-wws]');
+    el.hidden = !catalog?.assets.some((a) => a.wwSeite);
+    el.querySelectorAll<HTMLButtonElement>('[data-wws-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.wwsV === wws)));
+  }
+  $('[data-wws]').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-wws-v]');
+    if (!b) return;
+    const v = b.dataset.wwsV;
+    wws = v === 'WWR' || v === 'WWL' ? v : '';
+    try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
+    drawCards();
+  });
+
+  /** 0.060: Kategorien als Kürzel-Knöpfe in der Filterzeile (Name beim Darüberfahren) */
+  function drawCats(list: Asset[]) {
+    const el = $('[data-cats]');
+    if (!catalog) return;
+    const count = new Map<string, number>();
+    for (const a of list) count.set(a.category, (count.get(a.category) ?? 0) + 1);
+    if (catFilter && !count.has(catFilter) && strip?.kind !== 'add') catFilter = null;
+    const cats = catalog.categories.filter((c) => count.has(c.code) || c.code === catFilter);
+    const chip = (code: string | null, name: string, n: number) => {
+      const on = catFilter === code;
+      const c = code ? CAT_COLORS[code] ?? '#94a3b8' : 'var(--accent)';
+      return `<button type="button" class="type-chip cat${on ? ' on' : ''}" data-cat-f="${esc(code ?? '')}" aria-pressed="${on}"
+        title="${esc(`${name} (${n} Maschinen)`)}" aria-label="${esc(name)}"><b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
+    };
+    el.innerHTML = chip(null, 'Alle Kategorien', list.length) + cats.map((c) => chip(c.code, c.name, count.get(c.code) ?? 0)).join('');
+  }
+  $('[data-cats]').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cat-f]');
+    if (!b) return;
+    const code = b.dataset.catF || null;
+    catFilter = catFilter === code ? null : code;
+    typeFilter = null;
+    if (strip?.kind === 'add') strip.cat = catFilter;
+    drawDock();
+    drawCards();
+    cardsEl.scrollLeft = 0;
+  });
+
   function drawCards() {
     stripEl.hidden = !strip;
+    plant.classList.toggle('strip-open', !!strip);
     if (!strip || !catalog) return;
     const { byId, ngos } = maps();
     let list = catalog.assets.slice();
-    if (strip.kind === 'add' && strip.cat) list = list.filter((a) => a.category === (strip as { cat: string }).cat);
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
+    drawCats(list);
+    if (catFilter) list = list.filter((a) => a.category === catFilter);
     drawTypes(list);
     if (typeFilter) list = list.filter((a) => a.type === typeFilter);
     // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
@@ -492,19 +548,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'plus' && plusPort) for (const a of list) rel.set(a.id, relate(strip.target.uid, plusPort, a.id));
     const allowedCount = [...rel.values()].filter(Boolean).length;
     const nameCount = [...rel.values()].filter((r) => r?.byName).length;
-    // Punkt mit passendem Namen (z. B. „VZO“): sofort nur die passenden zeigen – Schalter hebt das auf
-    // 0.057: passende stehen oben und leuchten, alle anderen bleiben (leicht grau) darunter wählbar
-    const only = strip.kind === 'plus' ? strip.only ?? onlyAllowed : false;
-    const onlyEl = $('[data-only]');
-    onlyEl.hidden = strip.kind !== 'plus';
-    onlyEl.querySelector('span')!.textContent = `nur passende (${allowedCount})`;
-    $<HTMLInputElement>('[data-only-input]').checked = only;
-    if (only) list = list.filter((a) => rel.get(a.id));
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
     list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || Number(!rel.get(a.id)?.byName) - Number(!rel.get(b.id)?.byName) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
-    /** Treffer oben: gibt es Namens-Treffer (z. B. „VZO“), zählen nur diese, sonst die laut Regelwerk erlaubten */
-    const isTop = (id: string) => nameCount > 0 ? !!rel.get(id)?.byName : !!rel.get(id);
-    list.sort((a, b) => Number(!isTop(a.id)) - Number(!isTop(b.id)));
     // Hinzufügen: Maschinen, die per Name an einen freien Punkt der Anlage passen, zeigen wohin (antippen setzt dort an)
     // mehrere gleich gute Punkte (z. B. zwei „VZO“): ▾ öffnet die Auswahl (0.045)
     const goes = new Map<string, { title: string; count: number; assetId: string }>();
@@ -512,14 +557,30 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const c = goCandidates(a.id);
       if (c.length) goes.set(a.id, { title: scene.portTitle(c[0]), count: addTargets(a.id).all.length, assetId: a.id });
     }
-    if (goes.size) list.sort((a, b) => Number(!goes.has(a.id)) - Number(!goes.has(b.id)));
-    const top = (id: string) => strip!.kind === 'plus' ? isTop(id) : goes.has(id);
-    const topCount = list.filter((a) => top(a.id)).length;
-    const dim = topCount > 0;
+    // 0.060: alle „passt“-Prüfungen gleich gekennzeichnet – grünes Häkchen, alle anderen ausgegraut (aber wählbar)
+    // 1) Punkt/Regelwerk: gibt es Namens-Treffer (z. B. „VZO“), zählen nur diese, sonst die laut Regelwerk erlaubten
+    const byPoint: ((id: string) => boolean) | null = strip.kind === 'plus'
+      ? (nameCount > 0 ? (id) => !!rel.get(id)?.byName : allowedCount > 0 ? (id) => !!rel.get(id) : null)
+      : goes.size ? (id) => goes.has(id) : null;
+    // 2) Werkzeugwechselseite: Maschinen ohne Seite passen immer
+    const byWws = wws ? (a: Asset) => !a.wwSeite || a.wwSeite === wws : null;
+    const fits = (a: Asset) => (!byPoint || byPoint(a.id)) && (!byWws || byWws(a));
+    const checking = !!byPoint || !!byWws;
+    const fitCount = checking ? list.filter(fits).length : 0;
+    const only = checking && (strip.kind === 'plus' ? strip.only ?? onlyAllowed : onlyAllowed);
+    const onlyEl = $('[data-only]');
+    onlyEl.hidden = !checking;
+    onlyEl.querySelector('span')!.textContent = `nur passende (${fitCount})`;
+    $<HTMLInputElement>('[data-only-input]').checked = only;
+    if (only) list = list.filter(fits);
+    list.sort((a, b) => Number(!fits(a)) - Number(!fits(b)));
+    const top = (a: Asset) => checking && fits(a);
+    const topCount = list.filter(top).length;
+    const dim = checking;
     const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
     const title = strip.kind === 'plus' ? `Passt an ${strip.title}${key && only ? ` · nur „${key}“` : ''}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
-      : strip.cat ? catalog.categories.find((c) => c.code === (strip as { cat: string }).cat)?.name ?? strip.cat : 'Hinzufügen';
+      : catFilter ? `Hinzufügen · ${catalog.categories.find((c) => c.code === catFilter)?.name ?? catFilter}` : 'Hinzufügen';
     const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
       : strip.kind === 'swap' ? 'Antippen tauscht, die Lage bleibt'
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
@@ -527,13 +588,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-strip-hint]').textContent = hint;
     cardsEl.innerHTML = list.map((a, i) => {
       const r = rel.get(a.id);
-      const cls = top(a.id) ? ' ok' : dim ? ' dim' : '';
+      const ok = top(a);
+      const cls = ok ? ' ok' : dim ? ' dim' : '';
       const sep = dim && i === topCount && i > 0
         ? `<div class="strip-sep" aria-hidden="true"><span>weitere</span></div>` : '';
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
         : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
       return `${sep}
       <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
+        ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
@@ -541,7 +604,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
-      : strip.kind === 'plus' && only && !query ? 'Hier passt laut Regelwerk und Punkt-Namen nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
+      : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
+    drawWws();
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
       const a = byId.get(el.dataset.card!);
       const p = a && previewOf(a);
