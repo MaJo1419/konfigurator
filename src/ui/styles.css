@@ -408,7 +408,7 @@ button.measure-val:hover { border-color: currentColor; }
 .pill.raster select { border: 0; background: transparent; color: var(--accent); font-weight: 700; min-height: 0; padding: 0 4px; width: auto; font: inherit; }
 .plant-ver { position: absolute; left: calc(var(--pl) + 14px); bottom: 8px; font-size: 0.72rem; color: var(--muted); z-index: 4; pointer-events: none; }
 .plant-loading { position: relative; }
-.plant-empty { position: absolute; left: calc(var(--pl) + (100% - var(--pl) - var(--pr)) / 2); top: 42%; transform: translate(-50%, -50%); z-index: 3; max-width: 380px; text-align: center;
+.plant-empty { position: absolute; left: calc(var(--pl) + (100% - var(--pl) - var(--pr)) / 2); top: 24%; transform: translate(-50%, -50%); z-index: 3; max-width: 380px; text-align: center;
   padding: 18px 22px; border-radius: 16px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px dashed var(--border); pointer-events: none; }
 .plant-empty p { margin: 0; line-height: 1.5; }
 
@@ -783,3 +783,4 @@ button.measure-val:hover { border-color: currentColor; }
   .strip-chips { flex-basis: 100%; order: -1; }
   .strip-head input[type="search"] { width: 120px; flex: 1; }
 }
+.ps-plus.origin[hidden] { display: none; }

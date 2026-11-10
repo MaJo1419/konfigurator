@@ -90,6 +90,8 @@ export interface PlantSceneOptions {
   /** 0.054: Symbol „N Punkte ▾“ eines Elements angetippt (Punkte egal wie sie heißen) – Liste zeigen */
   onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
+  /** 0.061: leere Anlage – ⊕ am Nullpunkt (0,0,0) angetippt: erste Maschine wählen */
+  onOriginPlus?(): void;
   /** neues Element wurde in der Anlage losgelassen */
   onDrop(src: NewSource, place: Placement, link?: SceneLink): void;
   /** Regelwerk: darf die Maschine `assetId` am Punkt `port` von Element `uid` ansetzen? */
@@ -116,6 +118,8 @@ export interface PlantScene {
   fitAll(): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
+  /** 0.061: ⊕ am Nullpunkt als „offen“ markieren */
+  setOriginActive(on: boolean): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
   dragNew(src: NewSource, e: PointerEvent): void;
   /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk); `own` = eigener Punkt (Index), sonst der beste */
@@ -652,6 +656,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   const plusLayer = document.createElement('div');
   overlay.append(plusLayer);
+  // 0.061: leere Anlage – ein einzelnes ⊕ am Nullpunkt für die erste Maschine
+  const originPlus = document.createElement('button');
+  originPlus.type = 'button';
+  originPlus.className = 'ps-plus origin';
+  originPlus.textContent = '+';
+  originPlus.title = 'Erste Maschine am Nullpunkt der Anlage platzieren';
+  originPlus.setAttribute('aria-label', originPlus.title);
+  originPlus.hidden = true;
+  originPlus.addEventListener('click', (e) => { e.stopPropagation(); opts.onOriginPlus?.(); });
+  overlay.append(originPlus);
   let plusList: Target[] = [];
   /** ⊕ wie gezeigt – 0.054: alle freien eigenen Punkte eines Elements als EIN Symbol mit Liste */
   let plusItems: { t: Target; group?: Target[] }[] = [];
@@ -1367,6 +1381,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
       place(n.tag, s.x, s.y);
     }
+    originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
+    if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y); }
     // ⊕ und Werkzeuge am gewählten Element
     plusLayer.querySelectorAll<HTMLElement>('[data-plus]').forEach((el) => {
       const t = plusItems[Number(el.dataset.plus)]?.t;
@@ -1419,6 +1435,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setAreas,
     fitAll,
     setActivePlus(t) { activePlus = t; drawPlus(); },
+    setOriginActive(on) { originPlus.classList.toggle('on', on); },
     dragNew,
     attachPlace,
     ownOptions,
