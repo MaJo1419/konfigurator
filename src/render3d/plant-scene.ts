@@ -402,20 +402,45 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
+  // 0.064: Platzierungsfläche größer (mind. 40 m, 15 m Rand um die Anlage), hell abgesetzt vom dunkleren Umfeld;
+  // feine Linien je 1 m, kräftigere je 5 m
+  let floor: THREE.Mesh | null = null;
+  let major: THREE.GridHelper | null = null;
   function updateGrid() {
     const box = sceneBox();
-    const size = box.isEmpty() ? 10000 : Math.max(box.max.x - box.min.x, box.max.y - box.min.y) + 12000;
-    const meters = Math.ceil(size / 2000) * 2;
-    const cx = box.isEmpty() ? 0 : Math.round((box.min.x + box.max.x) / 2000) * 1000;
-    const cy = box.isEmpty() ? 0 : Math.round((box.min.y + box.max.y) / 2000) * 1000;
-    if (grid && grid.userData.k === `${meters}/${cx}/${cy}`) return;
-    if (grid) { scene.remove(grid); grid.geometry.dispose(); (grid.material as THREE.Material).dispose(); }
-    grid = new THREE.GridHelper(meters * 1000, meters, css('--border', '#ccc'), css('--border', '#ccc'));
+    const size = box.isEmpty() ? 40000 : Math.max(40000, Math.max(box.max.x - box.min.x, box.max.y - box.min.y) + 30000);
+    const meters = Math.ceil(size / 10000) * 10;
+    const cx = box.isEmpty() ? 0 : Math.round((box.min.x + box.max.x) / 10000) * 5000;
+    const cy = box.isEmpty() ? 0 : Math.round((box.min.y + box.max.y) / 10000) * 5000;
+    const theme = document.documentElement.dataset.theme ?? '';
+    const key = `${meters}/${cx}/${cy}/${theme}`;
+    if (grid && grid.userData.k === key) return;
+    for (const o of [grid, major, floor]) {
+      if (!o) continue;
+      scene.remove(o);
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
+    const line = css('--border', '#ccc');
+    grid = new THREE.GridHelper(meters * 1000, meters, line, line);
     grid.rotation.x = Math.PI / 2;
     grid.position.set(cx, cy, 0);
-    grid.userData.k = `${meters}/${cx}/${cy}`;
-    scene.add(grid);
+    grid.userData.k = key;
+    major = new THREE.GridHelper(meters * 1000, meters / 5, css('--muted', '#999'), css('--muted', '#999'));
+    (major.material as THREE.LineBasicMaterial).transparent = true;
+    (major.material as THREE.LineBasicMaterial).opacity = 0.35;
+    major.rotation.x = Math.PI / 2;
+    major.position.set(cx, cy, 0.5);
+    floor = new THREE.Mesh(new THREE.PlaneGeometry(meters * 1000, meters * 1000),
+      new THREE.MeshBasicMaterial({ color: css('--surface', '#fff'), side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    floor.position.set(cx, cy, -1);
+    floor.renderOrder = -1;
+    floor.raycast = () => {};
+    scene.add(floor, grid, major);
   }
+  // Hell/Dunkel umgeschaltet: Fläche und Linien neu einfärben
+  const themeWatch = new MutationObserver(() => updateGrid());
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   // ---------- Koordinatensystem der Anlage (0.051) ----------
   // Achsenkreuz am Nullpunkt (X rot, Y grün = Förderrichtung, Z blau = oben), Farben wie die Maßfelder
@@ -1464,6 +1489,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (drag) endDrag(true);
       cancelAnimationFrame(raf);
       ro.disconnect();
+      themeWatch.disconnect();
       controls.dispose();
       cube.dispose();
       document.removeEventListener('keydown', onKey);

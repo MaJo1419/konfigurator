@@ -385,7 +385,10 @@ button.measure-val:hover { border-color: currentColor; }
 .xyz input { color: var(--fg); font-weight: 500; padding: 0 8px; font-variant-numeric: tabular-nums; }
 .one-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.plant { position: fixed; inset: 0; overflow: hidden; background: radial-gradient(circle at 50% 35%, var(--surface) 0%, var(--bg) 75%); color: var(--fg); }
+.plant { position: fixed; inset: 0; overflow: hidden; color: var(--fg);
+  /* 0.064: Umfeld etwas dunkler, damit sich die helle Platzierungsfläche abhebt */
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--bg) 88%, #64748b) 0%, color-mix(in srgb, var(--bg) 78%, #475569) 80%); }
+:root[data-theme="dark"] .plant { background: radial-gradient(circle at 50% 35%, #0b0b0e 0%, #030304 80%); }
 .plant-host { position: absolute; inset: 0; display: grid; place-items: center; }
 .plant-host canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; touch-action: none; }
 .plant-host .viewcube { top: 76px; right: 14px; }
