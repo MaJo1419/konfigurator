@@ -314,6 +314,8 @@ export interface ProjectItem {
   parent?: string | null;
   /** Anschlusspunkt des Vorgängers, an dem es hängt (Name, z. B. „Vorne“); fehlt = der nächstgelegene */
   parentPort?: string;
+  /** Positionsnummer von Hand (0.044), z. B. „100“; fehlt = automatisch 010, 020 … (siehe domain/positions.ts) */
+  pos?: string;
 }
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
