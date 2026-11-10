@@ -1,7 +1,7 @@
 import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
-import { saveProject, watchProject } from '@/data/projects-repo';
+import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
@@ -12,6 +12,7 @@ import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
+import { lineKinds, openLineDialog } from './line-info';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -108,7 +109,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
         <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
-        <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
+        <div class="pill plant-title"><strong data-name>…</strong><button type="button" class="pill-btn round line-btn" data-action="line-info" title="Linien-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Linien-Infos">ℹ</button><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button>
@@ -758,6 +759,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const last = project.items[project.items.length - 1]?.uid ?? null;
     // Bereich: wie die Maschine, an der sie hängt (sonst wie die letzte)
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
+    // 0.072: erstes Element steht auf der Höhe aus den Linien-Infos
+    if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     selected = item.uid;
@@ -1206,6 +1209,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       closePop();
       void makeOffer($<HTMLButtonElement>('[data-action=offer]'), withAreas, pics);
     },
+    'line-info': () => lineInfo(),
     'area-toggle': (el) => {
       const id = el.dataset.area!;
       if (areasClosed.has(id)) areasClosed.delete(id); else areasClosed.add(id);
@@ -1314,6 +1318,35 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
+  // ---------- Linien-Infos (0.072) ----------
+  let others: Project[] = [];
+  const stopOthers = watchProjects((ps) => { others = ps; });
+  function lineInfo(first = false) {
+    if (!project) return;
+    const before = project.line?.z ?? 0;
+    openLineDialog({
+      title: first ? 'Linien-Infos zur neuen Anlage' : 'Linien-Infos',
+      submitLabel: 'Speichern',
+      value: { name: project.name, line: project.line ?? {} },
+      kinds: lineKinds(others),
+      onSave: ({ name, line }) => {
+        if (!project) return;
+        // Höhe geändert: die ganze Linie hebt/senkt sich mit
+        const dz = (line.z ?? 0) - before;
+        const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
+        persist({ ...project, name, line, items });
+        // WW-Seite der Linie gleich als Filter in der Auswahlleiste
+        if (line.ww && line.ww !== wws) {
+          wws = line.ww;
+          try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
+          drawCards();
+        }
+        toast('Linien-Infos gespeichert', 'ok');
+      },
+    });
+  }
+  let askedLine = false;
+
   const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
@@ -1321,6 +1354,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     project = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
+    // beim ersten Öffnen einer neuen, leeren Anlage ohne Linien-Infos gleich danach fragen
+    if (!askedLine && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
+    askedLine = true;
   });
   return () => {
     disposed = true;
@@ -1330,7 +1366,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('pointerdown', onDocDown, true);
     wideMq.removeEventListener('change', onWide);
     clearTimeout(posTimer);
-    stopCatalog(); stopProject();
+    stopCatalog(); stopProject(); stopOthers();
     scene?.dispose();
   };
 }

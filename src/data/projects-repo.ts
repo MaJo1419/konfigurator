@@ -1,5 +1,5 @@
 import { collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc } from 'firebase/firestore';
-import type { Project } from '@/domain/catalog';
+import type { LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { newId } from './catalog-repo';
@@ -13,9 +13,9 @@ export function watchProject(id: string, cb: (p: Project | null) => void): () =>
   return onSnapshot(doc(getFirebase().db, COLLECTIONS.projects, id), (s) => cb(s.exists() ? (s.data() as Project) : null));
 }
 
-export async function createProject(name: string): Promise<Project> {
+export async function createProject(name: string, line?: LineInfo): Promise<Project> {
   const now = Date.now();
-  const p: Project = { id: newId('anl'), name, items: [], createdAt: now, updatedAt: now };
+  const p: Project = { id: newId('anl'), name, items: [], ...(line ? { line } : {}), createdAt: now, updatedAt: now };
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
   return p;
 }
