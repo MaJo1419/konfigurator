@@ -425,8 +425,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let axisLen = 0;
   const fmtMm = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
   function clearGroup(g: THREE.Group) { for (const c of [...g.children]) { g.remove(c); disposeTree(c); } }
-  function addTag(cls: string, html: string, at: THREE.Vector3, title = '') {
+  function addTag(cls: string, html: string, at: THREE.Vector3, title = '', uid?: string) {
     const el = document.createElement('div');
+    // Schild mit den Werten: antippen wählt das erste Element (dort sind X/Y/Z, Drehung und 🔒)
+    if (uid) { el.dataset.pick = uid; el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => { setSelected(uid); if (!panels.dims) { panels.dims = true; opts.onPanels?.({ ...panels }); updateSelection(); } }); }
     el.className = `ps-axis ${cls}`;
     el.innerHTML = html;
     if (title) el.title = title;
@@ -486,7 +488,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       addTag(`root-pos${n.locked ? ' locked' : ' free'}`,
         `${n.locked ? '🔒' : '🔓'} ${esc(n.label)} · X ${fmtMm(p.x)} · Y ${fmtMm(p.y)} · Z ${fmtMm(p.z)} · ${normRot(p.rot)}°`,
         new THREE.Vector3(p.x, p.y, p.z),
-        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert' : 'Frei beweglich'}`);
+        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert – antippen, dann unter der Maschine 🔒 lösen' : 'Frei – antippen und X/Y/Z eingeben'}`, n.uid);
     }
   }
 
@@ -693,7 +695,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dims.addEventListener('click', (e) => {
     if (!(e.target as HTMLElement).closest('[data-lock]')) return;
     const n = selected ? nodes.get(selected) : undefined;
-    if (n && !n.parent) opts.onLock?.(n.uid, !n.locked);
+    if (!n || n.parent) return;
+    // nach dem Entsperren gleich ins Feld X springen
+    focusX = n.locked;
+    opts.onLock?.(n.uid, !n.locked);
   });
   for (const el of [tools, dims]) el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-panel]');
@@ -847,6 +852,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     lockBtn.hidden = !root;
     rotChip.hidden = !root;
     dims.classList.toggle('locked', n.locked);
+    // 0.055: entsperrtes erstes Element zeigt X/Y/Z und Drehung immer als Eingabefelder (auch wenn „Lage“ zugeklappt ist)
+    dims.classList.toggle('root-free', root && !n.locked);
+    if (root && !n.locked && focusX) {
+      focusX = false;
+      const x = dims.elements.namedItem('x') as HTMLInputElement;
+      requestAnimationFrame(() => { x.focus(); x.select(); });
+    }
     if (root) {
       lockBtn.textContent = n.locked ? '🔒 Fixiert' : '🔓 Frei';
       lockBtn.title = n.locked ? 'Erstes Element ist fixiert. Antippen entsperrt es – dann per Werte oder Ziehen verschieben.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.';
@@ -971,6 +983,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let downEmpty: { x: number; y: number } | null = null;
   /** gedrückt auf fixiertem Element: beim Ziehen einmal Hinweis geben */
   let lockedDown: { x: number; y: number; uid: string; told: boolean } | null = null;
+  /** nach dem Entsperren das Feld X wählen */
+  let focusX = false;
 
   function pick(cx: number, cy: number): string | undefined {
     const rc = rayAt(cx, cy);
