@@ -586,3 +586,8 @@ button.measure-val:hover { border-color: currentColor; }
 .scope-btn [data-scope-text] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .family-copy { align-items: center; gap: 10px; }
 .dlg.wide:has(.entry-row) { width: min(1180px, calc(100vw - 24px)); }
+
+/* 0.043: Anschlusspunkt passt automatisch per Name */
+.badge.ok { background: color-mix(in srgb, #22c55e 18%, transparent); color: #15803d; font-size: .75rem; padding: 0 6px; border-radius: 6px; cursor: help; margin-left: 6px; }
+.name-hit:empty { display: none; }
+.name-hit { grid-column: 1 / -1; }

@@ -111,7 +111,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const v = model.viewer();
       if (!calc || !v) return [];
       return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto }, v.assetBox(), v.toAsset(), hand, insert ?? null, insertOffset ?? null);
-    });
+    }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
