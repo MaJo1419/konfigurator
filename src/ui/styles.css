@@ -458,13 +458,13 @@ button.measure-val:hover { border-color: currentColor; }
 .pcard-tag.pick .pick-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pcard-tag.pick .pick-ico { flex-shrink: 0; padding: 0 6px; border-radius: 99px; background: var(--accent-fg); color: var(--accent); font-size: .7rem; }
 .pcard-tag.pick:hover .pick-ico, .pcard-tag.pick.picked .pick-ico { outline: 2px solid var(--accent-fg); }
-.port-menu { position: absolute; z-index: 8; width: 260px; max-height: 320px; overflow-y: auto; display: grid; gap: 2px; padding: 6px;
+.port-menu { position: fixed; z-index: 30; width: 260px; max-height: 320px; overflow-y: auto; display: grid; gap: 2px; padding: 6px;
   border-radius: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 14px 34px rgba(0,0,0,.28); }
 .port-menu[hidden] { display: none; }
 .port-menu-head { padding: 4px 8px 6px; font-size: .8rem; font-weight: 600; color: var(--muted); }
 .port-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 10px;
   background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
-.port-menu-item:hover { background: var(--surface-2); }
+.port-menu-item:hover, .port-menu-item:focus-visible { background: var(--surface-2); outline: none; }
 .port-menu-item.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .port-menu-item .num { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; color: #fff; font-size: .8rem; font-weight: 700; background: var(--accent); }
 .port-menu-item .num.auto { background: #64748b; } .port-menu-item .num.cad { background: #8b5cf6; } .port-menu-item .num.hand { background: #16a34a; } .port-menu-item .num.ins { background: #f97316; }
@@ -535,6 +535,11 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-plus.ins { background: #f97316; box-shadow: 0 0 0 8px rgba(249,115,22,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus:hover, .ps-plus.on { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px rgba(0,0,0,.3); }
 .ps-plus.on { outline: 3px solid var(--surface); }
+/* 0.050: mehrere gleichnamige Punkte an einem Element – ein Symbol, Antippen klappt die Liste auf */
+.ps-plus.group { width: auto; min-width: 50px; padding: 0 8px 0 14px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
+.ps-plus.group.picked { font-size: 2rem; font-weight: 400; padding-left: 12px; }
+.ps-plus.group .ps-more { padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.92); color: #0f172a; font-size: .75rem; line-height: 1.2; }
+.ps-plus.group.picked .ps-more:hover { outline: 2px solid #fff; }
 .ps-tools { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 10px; }
 .ps-tool { display: grid; justify-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--fg); cursor: pointer; font: inherit; }
 .ps-tool span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent); font-size: 1.3rem;
