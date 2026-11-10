@@ -22,7 +22,7 @@ const NAMES: Record<PortDir, string> = { vorne: 'Vorne', hinten: 'Hinten', recht
 /** Im Admin gesetzter Anschlusspunkt (gespeichert am Asset) */
 export interface PortDef {
   name: string; pos: V3; dir: PortDir;
-  /** freie Info (0.046), z. B. „unten“ oder „baut nach links“ – hilft bei gleichnamigen Punkten */
+  /** freie Info (0.045), z. B. „unten“ oder „baut nach links“ – hilft bei gleichnamigen Punkten */
   info?: string;
 }
 
@@ -34,7 +34,7 @@ export interface Port {
   pos: V3;
   /** Richtung nach außen (Länge 1) */
   dir: V3;
-  /** freie Info aus dem Admin (0.046), z. B. „unten“ */
+  /** freie Info aus dem Admin (0.045), z. B. „unten“ */
   info?: string;
 }
 

@@ -450,7 +450,7 @@ button.measure-val:hover { border-color: currentColor; }
 .pcard.dim:hover { opacity: .8; }
 .pcard-tag { position: absolute; top: 6px; right: 6px; z-index: 1; padding: 0 8px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 600; }
 .pcard-tag { max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 0.046: mehrere passende Punkte – Symbol ▾ klappt die Auswahl auf */
+/* 0.045: mehrere passende Punkte – Symbol ▾ klappt die Auswahl auf */
 .pcard-tag.pick { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding-right: 3px; }
 .pcard-tag.pick .pick-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pcard-tag.pick .pick-ico { flex-shrink: 0; padding: 0 6px; border-radius: 99px; background: var(--accent-fg); color: var(--accent); font-size: .7rem; }

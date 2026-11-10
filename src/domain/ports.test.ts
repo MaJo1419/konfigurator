@@ -29,7 +29,7 @@ describe('Anschlusspunkte', () => {
   });
 });
 
-describe('Info am Anschlusspunkt (0.046)', () => {
+describe('Info am Anschlusspunkt (0.045)', () => {
   it('wird bereinigt und mitgegeben, leer entfällt', () => {
     const p = cleanPortDef({ name: 'VZO', pos: [0, 0, 0], dir: 'links', info: '  baut   nach links ' }, 0);
     expect(p.info).toBe('baut nach links');

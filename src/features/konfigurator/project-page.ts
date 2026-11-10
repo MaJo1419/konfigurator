@@ -220,7 +220,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="dock-icon" style="--c:${CAT_COLORS[c.code] ?? '#94a3b8'}">${esc(c.code)}</span><em>${esc(c.name)}</em></button>`).join('')}`;
   }
 
-  // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.046) ----------
+  // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.045) ----------
   /** gewählter Punkt je Maschine (bis zum Ansetzen oder Zurücksetzen) */
   const portChoice = new Map<string, PortRef>();
   const sameRef = (a: PortRef, b: PortRef) => a.uid === b.uid && a.port === b.port;
@@ -358,7 +358,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || Number(!rel.get(a.id)?.byName) - Number(!rel.get(b.id)?.byName) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
     const dim = strip.kind === 'plus' && allowedCount > 0;
     // Hinzufügen: Maschinen, die per Name an einen freien Punkt der Anlage passen, zeigen wohin (antippen setzt dort an)
-    // mehrere gleich gute Punkte (z. B. zwei „VZO“): ▾ öffnet die Auswahl (0.046)
+    // mehrere gleich gute Punkte (z. B. zwei „VZO“): ▾ öffnet die Auswahl (0.045)
     const goes = new Map<string, { title: string; count: number }>();
     if (strip.kind === 'add' && scene && project?.items.length) for (const a of list) {
       const c = goCandidates(a.id);

@@ -174,7 +174,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let order: string[] = [];
   let selected: string | null = null;
   let activePlus: PortRef | null = null;
-  /** Punkt-Auswahl aus der Leiste (0.046): diese ⊕ zusätzlich zeigen, nummeriert */
+  /** Punkt-Auswahl aus der Leiste (0.045): diese ⊕ zusätzlich zeigen, nummeriert */
   let hint: PortRef[] | null = null;
   let gridStep = 100;
   let fitted = false;
@@ -965,7 +965,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
 
   /**
-   * Freie Punkte, an die die Maschine laut Regelwerk/Name am besten passt – alle gleich guten (0.046),
+   * Freie Punkte, an die die Maschine laut Regelwerk/Name am besten passt – alle gleich guten (0.045),
    * z. B. zwei Punkte „VZO“ am gewählten Element. Der erste ist der bisherige Vorschlag.
    */
   function candidateTargets(assetId: string, uid: string | null): PortRef[] {
