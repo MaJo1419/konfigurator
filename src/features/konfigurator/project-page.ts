@@ -37,7 +37,7 @@ const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
 const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
-  { k: 'auto', color: '#64748b', text: 'grau · automatisch (Flächenmitten)' },
+  { k: 'auto', color: 'linear-gradient(90deg,#dc2626 33%,#0891b2 33% 66%,#db2777 66%)', text: 'automatisch (Flächenmitten): rot rechts/links · türkis vorne/hinten · pink oben/unten' },
   { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
   { k: 'hand', color: '#16a34a', text: 'grün · von Hand gesetzt' },
 ];

@@ -560,6 +560,9 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-plus.auto { background: #64748b; box-shadow: 0 0 0 8px rgba(100,116,139,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.cad { background: #8b5cf6; box-shadow: 0 0 0 8px rgba(139,92,246,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.hand { background: #16a34a; box-shadow: 0 0 0 8px rgba(22,163,74,.25), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.auto.ax-x { background: #dc2626; box-shadow: 0 0 0 8px rgba(220,38,38,.25), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.auto.ax-y { background: #0891b2; box-shadow: 0 0 0 8px rgba(8,145,178,.25), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.auto.ax-z { background: #db2777; box-shadow: 0 0 0 8px rgba(219,39,119,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.ins { background: #f97316; box-shadow: 0 0 0 8px rgba(249,115,22,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus:hover, .ps-plus.on { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px rgba(0,0,0,.3); }
 .ps-plus.on { outline: 3px solid var(--surface); }
@@ -671,6 +674,7 @@ button.measure-val:hover { border-color: currentColor; }
 .port-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .port-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 .port-dot.auto, .port-key.auto { background: #94a3b8; }
+.port-dot.auto.ax-x, .port-key.auto.ax-x { background: #dc2626; } .port-dot.auto.ax-y, .port-key.auto.ax-y { background: #0891b2; } .port-dot.auto.ax-z, .port-key.auto.ax-z { background: #db2777; }
 .port-dot.cad, .port-key.cad { background: #8b5cf6; }
 .port-dot.hand, .port-key.hand { background: #16a34a; }
 .port-dot.ins, .port-key.ins { background: #f97316; }

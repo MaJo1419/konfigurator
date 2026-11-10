@@ -6,7 +6,7 @@ import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 import { overlaps, portLabel, type Port } from '@/domain/ports';
-import { PORT_COLORS } from './ports';
+import { portColor } from './ports';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
 import { createAlignTool } from './align-tool';
 import type { Drawing } from './drawing';
@@ -245,7 +245,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     const len = portSize;
     ports.forEach((p, i) => {
       const hi = i === portHi;
-      const color = hi ? 0xf59e0b : PORT_COLORS[p.source];
+      const color = hi ? 0xf59e0b : portColor(p);
       const origin = new THREE.Vector3(...p.pos);
       const dir = new THREE.Vector3(...p.dir).normalize();
       const l = hi ? len * 1.3 : len;
