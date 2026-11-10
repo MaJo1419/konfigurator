@@ -662,7 +662,6 @@ button.measure-val:hover { border-color: currentColor; }
 .area-name { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
 .area-name-input { font-weight: 700; min-height: 0; height: 30px; padding: 0 6px; width: 140px; flex: 1; }
 .area-range { font-size: .75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
-.area-sum { font-size: .85rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .area-items { display: grid; gap: 4px; }
 .plant-pos:has(.area-head) { width: 410px; }
 .area-items[hidden] { display: none; }
