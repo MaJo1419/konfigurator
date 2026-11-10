@@ -87,7 +87,7 @@ export interface PlantSceneOptions {
   onAutoPlace(uid: string, place: Placement, link?: SceneLink): void;
   /** ⊕ an einem freien Anschlusspunkt angetippt */
   onPlus(target: PortRef, title: string): void;
-  /** 0.053: ⊕ an einem Element mit mehreren freien eigenen Punkten angetippt (egal wie sie heißen) – Liste zeigen; der angetippte zuerst */
+  /** 0.054: Symbol „N Punkte ▾“ eines Elements angetippt (Punkte egal wie sie heißen) – Liste zeigen */
   onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
   /** neues Element wurde in der Anlage losgelassen */
@@ -124,6 +124,8 @@ export interface PlantScene {
   ownOptions(target: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]>;
   /** 0.053: freie eigene Punkte (nicht grau-automatisch) eines Elements, wie sie als ⊕ gezeigt werden */
   freePoints(uid: string): PortRef[];
+  /** 0.054: aus dem Symbol „N Punkte ▾“ diesen Punkt zeigen */
+  pickPlus(t: PortRef): void;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
   preferredTarget(assetId: string, uid: string | null): PortRef | null;
   /** Alle gleich guten freien Punkte dafür (z. B. zwei „VZO“), der erste = preferredTarget */
@@ -644,10 +646,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const plusLayer = document.createElement('div');
   overlay.append(plusLayer);
   let plusList: Target[] = [];
-  /** ⊕ wie gezeigt – Punkte an genau derselben Stelle eines Elements als ein Symbol (0.053) */
+  /** ⊕ wie gezeigt – 0.054: alle freien eigenen Punkte eines Elements als EIN Symbol mit Liste */
   let plusItems: { t: Target; group?: Target[] }[] = [];
-  /** gleiche Stelle (auf 1 mm) am selben Element */
-  const groupKey = (t: Target) => `${t.uid}|${t.wp.pos.map((v) => Math.round(v)).join(',')}`;
+  /** gewählter Punkt je Element (bleibt als ⊕ stehen, ▾ daneben öffnet die Liste wieder) */
+  const plusPick = new Map<string, number>();
   /** eigene Punkte (nicht grau-automatisch) – diese kommen in die Auswahlliste */
   const isOwn = (t: PortRef) => { const p = nodes.get(t.uid)?.ports[t.port]; return !!p && p.source !== 'auto'; };
   /** 0.053: freie eigene Punkte eines Elements, wie sie als ⊕ gezeigt werden */
@@ -718,16 +720,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!b) return;
     const it = plusItems[Number(b.dataset.plus)];
     if (!it) return;
-    // 0.053: hat das Element mehrere freie eigene Punkte (egal wie sie heißen) → immer die Liste,
-    // der angetippte Punkt steht oben. Graue automatische Punkte setzen direkt an.
-    if (opts.onPlusGroup && isOwn(it.t)) {
-      const all = freeOwn(it.t.uid);
-      const first = it.group ?? [it.t];
-      const list = [...first, ...all.filter((x) => !first.some((f) => f.port === x.port))];
-      if (list.length > 1) {
-        opts.onPlusGroup(list.map((g) => ({ uid: g.uid, port: g.port })), b.getBoundingClientRect());
-        return;
-      }
+    // 0.054: ein Symbol je Element – noch nichts gewählt oder ▾ angetippt → Liste aller Punkte; sonst wie ein einzelnes ⊕
+    const picked = it.group && it.group.some((g) => g.port === plusPick.get(it.t.uid));
+    if (it.group && opts.onPlusGroup && (!picked || (e.target as HTMLElement).closest('[data-more]'))) {
+      opts.onPlusGroup(it.group.map((g) => ({ uid: g.uid, port: g.port })), b.getBoundingClientRect());
+      return;
     }
     opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title);
   });
@@ -882,39 +879,34 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         if (t && !plusList.some((x) => same(x, t))) plusList.push(t);
       }
     }
-    // 0.053: jeder Punkt hat sein ⊕; liegen mehrere genau an derselben Stelle, ein Symbol mit Anzahl ▾.
-    // Bei nummerierter Auswahl (hint) einzeln.
+    // 0.054: mehrere freie eigene Punkte an einem Element (egal wie sie heißen) → nur EIN Symbol „N Punkte ▾“;
+    // ist einer gewählt, steht dieser als ⊕ da (▾ daneben öffnet die Liste wieder). Bei nummerierter Auswahl (hint) einzeln.
     plusItems = [];
     const groups = new Map<string, Target[]>();
     if (!hint?.length) for (const t of plusList) {
       if (!isOwn(t)) continue;
-      const k = groupKey(t);
-      groups.set(k, [...(groups.get(k) ?? []), t]);
+      groups.set(t.uid, [...(groups.get(t.uid) ?? []), t]);
     }
     const done = new Set<string>();
     for (const t of plusList) {
-      const k = groupKey(t);
-      const g = groups.get(k);
+      const g = isOwn(t) ? groups.get(t.uid) : undefined;
       if (!g || g.length < 2) { plusItems.push({ t }); continue; }
-      if (done.has(k)) continue;
-      done.add(k);
-      plusItems.push({ t: g[0], group: g });
+      if (done.has(t.uid)) continue;
+      done.add(t.uid);
+      plusItems.push({ t: g.find((x) => x.port === plusPick.get(t.uid)) ?? g[0], group: g });
     }
-    // Elemente mit mehreren freien eigenen Punkten: Antippen zeigt die Liste
-    const many = new Set<string>();
-    for (const t of plusList) if (isOwn(t) && plusList.filter((x) => x.uid === t.uid && isOwn(x)).length > 1) many.add(t.uid);
     plusLayer.innerHTML = plusItems.map(({ t, group }, i) => {
       const p = nodes.get(t.uid)!.ports[t.port];
       const on = activePlus && (group ? group.some((g) => same(activePlus!, g)) : same(activePlus, t));
       const hi = hint ? hint.findIndex((h) => same(h, t)) : -1;
-      const list = !hint?.length && p.source !== 'auto' && many.has(t.uid);
-      const tip = list ? `${t.title} – antippen zeigt alle freien Punkte zur Auswahl` : `Hier anbauen: ${t.title}`;
       if (group) {
-        return `<button type="button" class="ps-plus ${p.source} group${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
-          + `+<b class="ps-more" aria-hidden="true">▾${group.length}</b></button>`;
+        const picked = group.some((g) => g.port === plusPick.get(t.uid));
+        const tip = picked ? `Hier anbauen: ${t.title} · ▾ zeigt alle ${group.length} Punkte` : `${group.length} freie Punkte – antippen zum Auswählen`;
+        return `<button type="button" class="ps-plus ${picked ? p.source : 'multi'} group${picked ? ' picked' : ''}${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
+          + `${picked ? '+' : `<span class="ps-group-name">${group.length} Punkte</span>`}<b class="ps-more" data-more aria-hidden="true">▾</b></button>`;
       }
       const txt = hi >= 0 && hint!.length > 1 ? String(hi + 1) : '+';
-      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}${list ? ' list' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">${txt}</button>`;
+      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
     }).join('');
   }
 
@@ -1409,6 +1401,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     ownOptions,
     freePoints(uid) { return freeOwn(uid).map((t) => ({ uid: t.uid, port: t.port })); },
+    pickPlus(t) { plusPick.set(t.uid, t.port); drawPlus(); },
     preferredTarget,
     candidateTargets,
     setHint(list) { hint = list; drawPlus(); },
