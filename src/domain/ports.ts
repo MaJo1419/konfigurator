@@ -20,7 +20,11 @@ export const PORT_DIRS: { id: PortDir; label: string; v: V3 }[] = [
 const NAMES: Record<PortDir, string> = { vorne: 'Vorne', hinten: 'Hinten', rechts: 'Rechts', links: 'Links', oben: 'Oben', unten: 'Unten' };
 
 /** Im Admin gesetzter Anschlusspunkt (gespeichert am Asset) */
-export interface PortDef { name: string; pos: V3; dir: PortDir }
+export interface PortDef {
+  name: string; pos: V3; dir: PortDir;
+  /** freie Info (0.045), z. B. „unten“ oder „baut nach links“ – hilft bei gleichnamigen Punkten */
+  info?: string;
+}
 
 /** Anschlusspunkt, wie er gilt (aus einer der drei Quellen) */
 export interface Port {
@@ -30,7 +34,15 @@ export interface Port {
   pos: V3;
   /** Richtung nach außen (Länge 1) */
   dir: V3;
+  /** freie Info aus dem Admin (0.045), z. B. „unten“ */
+  info?: string;
 }
+
+/** Punkt mit Info, z. B. „VZO (unten)“ */
+export const portLabel = (p: Pick<Port, 'name' | 'info'>) => (p.info ? `${p.name} (${p.info})` : p.name);
+
+/** Info bereinigen: eine Zeile, ohne Leerzeichen am Rand, höchstens 80 Zeichen */
+export const cleanInfo = (v: unknown): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 export const dirVector = (d: PortDir): V3 => PORT_DIRS.find((x) => x.id === d)?.v ?? [0, 1, 0];
 
@@ -67,14 +79,15 @@ export function autoPorts(min: V3, max: V3): Port[] {
 export const isDockFrame = (name: string) => /^\s*dock/i.test(name);
 
 export function handPorts(defs: PortDef[] | undefined): Port[] {
-  return (defs ?? []).map((d) => ({ name: d.name, source: 'hand', pos: [...d.pos] as V3, dir: dirVector(d.dir) }));
+  return (defs ?? []).map((d) => ({ name: d.name, source: 'hand', pos: [...d.pos] as V3, dir: dirVector(d.dir), ...(d.info ? { info: d.info } : {}) }));
 }
 
 /** Eingabe bereinigen: Name ohne Leerzeichen am Rand, Zahlen auf 0,1 mm */
-export function cleanPortDef(p: { name: string; pos: number[]; dir: string }, i: number): PortDef {
+export function cleanPortDef(p: { name: string; pos: number[]; dir: string; info?: unknown }, i: number): PortDef {
   const dir = PORT_DIRS.some((d) => d.id === p.dir) ? (p.dir as PortDir) : 'vorne';
   const pos = [0, 1, 2].map((k) => { const n = Number(p.pos[k]); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
-  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir };
+  const info = cleanInfo(p.info);
+  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir, ...(info ? { info } : {}) };
 }
 
 /** Liegen zwei Punkte an derselben Stelle (auf 1 mm genau)? */

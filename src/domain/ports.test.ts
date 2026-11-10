@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPorts, cleanPortDef, handPorts, isDockFrame, nearestDir } from './ports';
+import { autoPorts, cleanPortDef, handPorts, isDockFrame, nearestDir, portLabel } from './ports';
 
 describe('Anschlusspunkte', () => {
   it('automatisch: Mitte jeder Seite, seitlich auf dem Boden', () => {
@@ -26,5 +26,18 @@ describe('Anschlusspunkte', () => {
     const d = cleanPortDef({ name: ' ', pos: [1.26, Number.NaN, 3], dir: 'quatsch' }, 1);
     expect(d).toEqual({ name: 'Punkt 2', pos: [1.3, 0, 3], dir: 'vorne' });
     expect(handPorts([{ name: 'A', pos: [1, 2, 3], dir: 'links' }])[0].dir).toEqual([-1, 0, 0]);
+  });
+});
+
+describe('Info am Anschlusspunkt (0.045)', () => {
+  it('wird bereinigt und mitgegeben, leer entfällt', () => {
+    const p = cleanPortDef({ name: 'VZO', pos: [0, 0, 0], dir: 'links', info: '  baut   nach links ' }, 0);
+    expect(p.info).toBe('baut nach links');
+    expect(handPorts([p])[0].info).toBe('baut nach links');
+    expect(cleanPortDef({ name: 'VZO', pos: [0, 0, 0], dir: 'links', info: '  ' }, 0)).not.toHaveProperty('info');
+  });
+  it('Beschriftung mit Info', () => {
+    expect(portLabel({ name: 'VZO', info: 'unten' })).toBe('VZO (unten)');
+    expect(portLabel({ name: 'VZO' })).toBe('VZO');
   });
 });

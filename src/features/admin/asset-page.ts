@@ -107,10 +107,10 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   });
   if (model) {
     let calc: typeof import('@/render3d/ports') | null = null;
-    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset) => {
+    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset, portInfo) => {
       const v = model.viewer();
       if (!calc || !v) return [];
-      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto }, v.assetBox(), v.toAsset(), hand, insert ?? null, insertOffset ?? null);
+      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo }, v.assetBox(), v.toAsset(), hand, insert ?? null, insertOffset ?? null);
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);

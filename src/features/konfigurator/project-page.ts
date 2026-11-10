@@ -125,6 +125,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
         </div>
         <div class="strip-cards" data-cards></div>
+        <div class="port-menu" data-port-menu role="menu" hidden></div>
       </section>
 
       <nav class="plant-dock" data-dock aria-label="Hinzufügen"></nav>
@@ -219,9 +220,91 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="dock-icon" style="--c:${CAT_COLORS[c.code] ?? '#94a3b8'}">${esc(c.code)}</span><em>${esc(c.name)}</em></button>`).join('')}`;
   }
 
+  // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.045) ----------
+  /** gewählter Punkt je Maschine (bis zum Ansetzen oder Zurücksetzen) */
+  const portChoice = new Map<string, PortRef>();
+  const sameRef = (a: PortRef, b: PortRef) => a.uid === b.uid && a.port === b.port;
+  /** gleich gute freie Punkte, an die die Maschine per Name passt */
+  function goCandidates(assetId: string): PortRef[] {
+    if (!scene) return [];
+    return scene.candidateTargets(assetId, selected).filter((t) => { const p = scene!.portOf(t); return !!p && !!relate(t.uid, p, assetId)?.byName; });
+  }
+  const chosenOf = (assetId: string, c: PortRef[]): PortRef => {
+    const ch = portChoice.get(assetId);
+    return (ch && c.find((t) => sameRef(t, ch))) || c[0];
+  };
+  function goTag(assetId: string, g: { title: string; count: number } | undefined): string {
+    if (!g) return '';
+    if (g.count < 2) return `<span class="pcard-tag" title="Antippen setzt hier an">→ ${esc(g.title)}</span>`;
+    const picked = portChoice.has(assetId);
+    return `<span class="pcard-tag pick${picked ? ' picked' : ''}" data-pick-port="${esc(assetId)}" role="button" tabindex="0"
+      title="${g.count} passende Punkte – antippen zum Auswählen. Jetzt: ${esc(g.title)}"><span class="pick-txt">→ ${esc(g.title)}</span><b class="pick-ico" aria-hidden="true">▾${g.count}</b></span>`;
+  }
+  const menuEl = $('[data-port-menu]');
+  let menuFor: string | null = null;
+  function closePortMenu() {
+    if (!menuFor) return;
+    const id = menuFor;
+    menuFor = null;
+    menuEl.hidden = true;
+    const ch = portChoice.get(id);
+    scene?.setHint(ch ? [ch] : null);
+  }
+  function openPortMenu(assetId: string, anchor: HTMLElement) {
+    if (!scene) return;
+    const c = goCandidates(assetId);
+    if (c.length < 2) return;
+    const a = maps().byId.get(assetId);
+    const cur = chosenOf(assetId, c);
+    menuFor = assetId;
+    menuEl.innerHTML = `<div class="port-menu-head">${esc(a ? displayName(a) : '')} ansetzen an …</div>
+      ${c.map((t, i) => {
+        const p = scene!.portOf(t)!;
+        const on = sameRef(t, cur);
+        const owner = scene!.portTitle(t).split(' · ')[0];
+        return `<button type="button" class="port-menu-item${on ? ' on' : ''}" data-port-pick="${i}" role="menuitemradio" aria-checked="${on}">
+          <span class="num ${p.source}">${i + 1}</span>
+          <span class="txt"><strong>${esc(p.name)}</strong>${p.info ? `<span class="info">${esc(p.info)}</span>` : '<span class="info muted">keine Info</span>'}<span class="muted small">an ${esc(owner)}</span></span>
+          ${on ? '<span class="check" aria-hidden="true">✓</span>' : ''}</button>`;
+      }).join('')}
+      ${portChoice.has(assetId) ? '<button type="button" class="port-menu-item reset" data-port-reset>↺ Auswahl zurücksetzen</button>' : ''}`;
+    menuEl.hidden = false;
+    // unter dem Symbol aufklappen
+    const sr = stripEl.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+    const w = 260;
+    menuEl.style.left = `${Math.max(8, Math.min(ar.right - sr.left - w, sr.width - w - 8))}px`;
+    menuEl.style.top = `${ar.bottom - sr.top + 4}px`;
+    scene.setHint(c);
+    const pick = (i: number | null) => {
+      if (i === null) portChoice.delete(assetId); else portChoice.set(assetId, c[i]);
+      closePortMenu();
+      drawCards();
+    };
+    menuEl.onclick = (e) => {
+      const t = e.target as HTMLElement;
+      const b = t.closest<HTMLElement>('[data-port-pick]');
+      if (b) pick(Number(b.dataset.portPick));
+      else if (t.closest('[data-port-reset]')) pick(null);
+    };
+    // Maus über einem Eintrag: diesen Punkt im Bild hervorheben
+    menuEl.onpointerover = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-port-pick]');
+      scene?.setActivePlus(b ? c[Number(b.dataset.portPick)] : null);
+    };
+    menuEl.onpointerleave = () => scene?.setActivePlus(null);
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (!menuFor) return;
+    const t = e.target as HTMLElement;
+    if (menuEl.contains(t) || t.closest('[data-pick-port]')) return;
+    closePortMenu();
+  }, true);
+
   // ---------- Kartenleiste ----------
   function openStrip(s: Strip | null) {
     strip = s;
+    closePortMenu();
+    scene?.setHint(null);
     query = '';
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
@@ -275,11 +358,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || Number(!rel.get(a.id)?.byName) - Number(!rel.get(b.id)?.byName) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
     const dim = strip.kind === 'plus' && allowedCount > 0;
     // Hinzufügen: Maschinen, die per Name an einen freien Punkt der Anlage passen, zeigen wohin (antippen setzt dort an)
-    const goes = new Map<string, string>();
+    // mehrere gleich gute Punkte (z. B. zwei „VZO“): ▾ öffnet die Auswahl (0.045)
+    const goes = new Map<string, { title: string; count: number }>();
     if (strip.kind === 'add' && scene && project?.items.length) for (const a of list) {
-      const t = scene.preferredTarget(a.id, selected);
-      const p = t && scene.portOf(t);
-      if (t && p && relate(t.uid, p, a.id)?.byName) goes.set(a.id, scene.portTitle(t));
+      const c = goCandidates(a.id);
+      if (c.length) goes.set(a.id, { title: scene.portTitle(chosenOf(a.id, c)), count: c.length });
     }
     if (goes.size) list.sort((a, b) => Number(!goes.has(a.id)) - Number(!goes.has(b.id)));
     const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
@@ -298,7 +381,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
       return `
       <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
-        ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goes.has(a.id) ? `<span class="pcard-tag" title="Antippen setzt hier an">→ ${esc(goes.get(a.id)!)}</span>` : ''}
+        ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(a.id, goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
         <span class="muted small one-line">${esc(info)}</span>
@@ -325,7 +408,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let press: { id: string; x: number; y: number; pointer: number; type: string; dragged: boolean } | null = null;
   cardsEl.addEventListener('pointerdown', (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-card]');
-    if (!el || e.button !== 0) return;
+    if (!el || e.button !== 0 || (e.target as HTMLElement).closest('[data-pick-port]')) return;
     press = { id: el.dataset.card!, x: e.clientX, y: e.clientY, pointer: e.pointerId, type: e.pointerType, dragged: false };
   });
   cardsEl.addEventListener('pointermove', (e) => {
@@ -345,6 +428,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.addEventListener('pointercancel', done);
   });
   cardsEl.addEventListener('click', (e) => {
+    const pk = (e.target as HTMLElement).closest<HTMLElement>('[data-pick-port]');
+    if (pk) {
+      e.preventDefault();
+      press = null;
+      if (menuFor === pk.dataset.pickPort) closePortMenu(); else { closePortMenu(); openPortMenu(pk.dataset.pickPort!, pk); }
+      return;
+    }
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-card]');
     const wasDrag = press?.dragged;
     press = null;
@@ -374,7 +464,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (scene) {
       // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
       // auch automatisch per Name: Maschine „VZO …“ kommt an den freien Punkt „VZO“
-      const t = scene.preferredTarget(a.id, selected);
+      const c = goCandidates(a.id);
+      const t = c.length ? chosenOf(a.id, c) : scene.preferredTarget(a.id, selected);
+      portChoice.delete(a.id);
+      closePortMenu();
+      scene.setHint(null);
       if (t) {
         await at(t);
         if (place) toast(`Angesetzt an ${scene.portTitle(t)}`);
