@@ -410,7 +410,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.066: Bemaßung außen am Raster an jeder 5-m-Linie (ab Nullpunkt 0,0,0; + in Förderrichtung Y und nach rechts X)
   let gridLabels = new THREE.Group();
   /**
-   * flach auf dem Boden liegende Schrift (Höhe h in mm), läuft in Förderrichtung (+Y) – im Grundriss waagerecht lesbar.
+   * Schrift am Raster (Höhe h in mm), als Schild, das sich zur Kamera dreht (0.069).
    * `at` = wo die Schrift entlang Y sitzt: Mitte, beginnt bei y (start) oder endet bei y (end)
    */
   function floorText(text: string, color: string, h: number, x: number, y: number, at: 'center' | 'start' | 'end' = 'center') {
@@ -428,9 +428,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     const ww = h * c.width / c.height;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-    m.rotation.z = Math.PI / 2; // Schriftrichtung = +Y, Oberkante zeigt nach −X
-    m.position.set(x, at === 'start' ? y + ww / 2 : at === 'end' ? y - ww / 2 : y, 2);
+    // 0.069: Schild dreht sich immer zur Kamera – von oben, von vorne und von der Seite lesbar
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    m.scale.set(ww, h, 1);
+    m.position.set(x, at === 'start' ? y + ww / 2 : at === 'end' ? y - ww / 2 : y, h * 0.6);
     m.raycast = () => {};
     gridLabels.add(m);
   }
@@ -451,7 +452,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       floorText(fmt(x), color, h, x, y1 + gap, 'start');
     }
     floorText('Y Förderrichtung →', '#30a46c', h, x0 - gap - h * 2, y1, 'end');
-    floorText('X quer', '#e5484d', h, x1 + gap + h * 2, y0 - gap, 'end');
+    floorText('X quer', '#e5484d', h, x1 + gap + h * 2, y0 - gap - h * 4, 'end');
   }
   /** Linien alle `step` mm über das Rechteck */
   function gridLines(x0: number, x1: number, y0: number, y1: number, step: number, color: string, opacity: number, z: number) {
@@ -478,7 +479,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       scene.remove(grid);
       grid.traverse((o) => {
         const m = o as THREE.Mesh;
-        m.geometry?.dispose();
+        if (!(o instanceof THREE.Sprite)) m.geometry?.dispose(); // Schilder teilen sich eine Geometrie
         const mat = m.material as THREE.MeshBasicMaterial | undefined;
         mat?.map?.dispose();
         mat?.dispose();
