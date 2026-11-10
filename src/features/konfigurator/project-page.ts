@@ -75,6 +75,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let scene: PlantScene | null = null;
   let strip: Strip | null = null;
   let query = '';
+  /** 0.057: Filter Maschinenart in der Kartenleiste (Typ-Kürzel, z. B. „PS“; null = alle) */
+  let typeFilter: string | null = null;
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
@@ -145,6 +147,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Schließen">✕</button>
         </div>
+        <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
         <div class="strip-cards" data-cards></div>
       </section>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
@@ -413,6 +416,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     closePortMenu();
     scene?.setHint(null);
     query = '';
+    typeFilter = null;
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
     drawDock();
@@ -440,6 +444,38 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return a && b ? relationAt(a, port, b) : null;
   };
 
+  /** 0.057: Knöpfe je Maschinenart (nur Arten, die in der aktuellen Auswahl vorkommen) */
+  function drawTypes(list: Asset[]) {
+    const el = $('[data-types]');
+    if (!catalog) { el.hidden = true; return; }
+    const count = new Map<string, number>();
+    for (const a of list) if (a.type) count.set(a.type, (count.get(a.type) ?? 0) + 1);
+    if (typeFilter && !count.has(typeFilter)) typeFilter = null;
+    const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
+    const names = new Map<string, { name: string; cat: string }>();
+    for (const t of catalog.types) if (!names.has(t.code)) names.set(t.code, { name: t.name, cat: t.category });
+    const codes = [...count.keys()].sort((a, b) => (catOrder.get(names.get(a)?.cat ?? '') ?? 99) - (catOrder.get(names.get(b)?.cat ?? '') ?? 99)
+      || (catalog!.types.findIndex((t) => t.code === a) - catalog!.types.findIndex((t) => t.code === b)));
+    el.hidden = codes.length < 2;
+    if (el.hidden) return;
+    const chip = (code: string | null, label: string, n: number) => {
+      const on = typeFilter === code;
+      const c = code ? CAT_COLORS[names.get(code)?.cat ?? ''] ?? '#94a3b8' : 'var(--accent)';
+      return `<button type="button" class="type-chip${on ? ' on' : ''}" data-type="${esc(code ?? '')}" aria-pressed="${on}"
+        title="${esc(code ? `${label} (${code}) – ${n} Maschinen` : `Alle Maschinenarten – ${n} Maschinen`)}">
+        <b style="--c:${c}">${esc(code ?? 'Alle')}</b><span class="hide-sm">${esc(code ? label : '')}</span><i>${n}</i></button>`;
+    };
+    el.innerHTML = chip(null, 'Alle', list.length) + codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
+  }
+  $('[data-types]').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type]');
+    if (!b) return;
+    const code = b.dataset.type || null;
+    typeFilter = typeFilter === code ? null : code;
+    drawCards();
+    cardsEl.scrollLeft = 0;
+  });
+
   function drawCards() {
     stripEl.hidden = !strip;
     if (!strip || !catalog) return;
@@ -448,6 +484,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'add' && strip.cat) list = list.filter((a) => a.category === (strip as { cat: string }).cat);
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
+    drawTypes(list);
+    if (typeFilter) list = list.filter((a) => a.type === typeFilter);
     // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
     const rel = new Map<string, ReturnType<typeof relate>>();
     const plusPort = strip.kind === 'plus' ? scene?.portOf(strip.target) ?? null : null;
@@ -455,7 +493,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const allowedCount = [...rel.values()].filter(Boolean).length;
     const nameCount = [...rel.values()].filter((r) => r?.byName).length;
     // Punkt mit passendem Namen (z. B. „VZO“): sofort nur die passenden zeigen – Schalter hebt das auf
-    const only = strip.kind === 'plus' ? strip.only ?? (nameCount > 0 || onlyAllowed) : false;
+    // 0.057: passende stehen oben und leuchten, alle anderen bleiben (leicht grau) darunter wählbar
+    const only = strip.kind === 'plus' ? strip.only ?? onlyAllowed : false;
     const onlyEl = $('[data-only]');
     onlyEl.hidden = strip.kind !== 'plus';
     onlyEl.querySelector('span')!.textContent = `nur passende (${allowedCount})`;
@@ -463,7 +502,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (only) list = list.filter((a) => rel.get(a.id));
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
     list.sort((a, b) => Number(!rel.get(a.id)) - Number(!rel.get(b.id)) || Number(!rel.get(a.id)?.byName) - Number(!rel.get(b.id)?.byName) || (catOrder.get(a.category) ?? 99) - (catOrder.get(b.category) ?? 99) || collator.compare(a.name, b.name) || (a.wwSeite ?? '').localeCompare(b.wwSeite ?? '') || a.id.localeCompare(b.id));
-    const dim = strip.kind === 'plus' && allowedCount > 0;
+    /** Treffer oben: gibt es Namens-Treffer (z. B. „VZO“), zählen nur diese, sonst die laut Regelwerk erlaubten */
+    const isTop = (id: string) => nameCount > 0 ? !!rel.get(id)?.byName : !!rel.get(id);
+    list.sort((a, b) => Number(!isTop(a.id)) - Number(!isTop(b.id)));
     // Hinzufügen: Maschinen, die per Name an einen freien Punkt der Anlage passen, zeigen wohin (antippen setzt dort an)
     // mehrere gleich gute Punkte (z. B. zwei „VZO“): ▾ öffnet die Auswahl (0.045)
     const goes = new Map<string, { title: string; count: number; assetId: string }>();
@@ -472,6 +513,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (c.length) goes.set(a.id, { title: scene.portTitle(c[0]), count: addTargets(a.id).all.length, assetId: a.id });
     }
     if (goes.size) list.sort((a, b) => Number(!goes.has(a.id)) - Number(!goes.has(b.id)));
+    const top = (id: string) => strip!.kind === 'plus' ? isTop(id) : goes.has(id);
+    const topCount = list.filter((a) => top(a.id)).length;
+    const dim = topCount > 0;
     const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
     const title = strip.kind === 'plus' ? `Passt an ${strip.title}${key && only ? ` · nur „${key}“` : ''}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
@@ -481,13 +525,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
     $('[data-strip-title]').textContent = title;
     $('[data-strip-hint]').textContent = hint;
-    cardsEl.innerHTML = list.map((a) => {
+    cardsEl.innerHTML = list.map((a, i) => {
       const r = rel.get(a.id);
-      const cls = r || goes.has(a.id) ? ' ok' : dim ? ' dim' : '';
+      const cls = top(a.id) ? ' ok' : dim ? ' dim' : '';
+      const sep = dim && i === topCount && i > 0
+        ? `<div class="strip-sep" aria-hidden="true"><span>weitere</span></div>` : '';
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
         : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
-      return `
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
+      return `${sep}
+      <button type="button" class="pcard${cls}" data-card=""${esc(a.id)}" title="${esc(kennung(a))}">
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>

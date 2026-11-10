@@ -476,6 +476,20 @@ button.measure-val:hover { border-color: currentColor; }
 .strip-head .only-allowed { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: .875rem; font-weight: 500; }
 .strip-head .only-allowed[hidden] { display: none; }
 .strip-head .only-allowed input { width: auto; min-height: 0; accent-color: var(--accent); }
+/* 0.057: Filter Maschinenart + Trenner „weitere“ */
+.strip-types { display: flex; gap: 6px; margin: -2px 0 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.strip-types[hidden] { display: none; }
+.type-chip { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 34px; padding: 3px 10px 3px 4px; border-radius: 99px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); font: inherit; font-size: .82rem; cursor: pointer; white-space: nowrap; }
+.type-chip b { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 99px; font-size: .72rem; font-weight: 700;
+  background: color-mix(in srgb, var(--c) 22%, var(--surface)); color: var(--fg); }
+.type-chip i { font-style: normal; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.type-chip:hover { border-color: var(--accent); }
+.type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.type-chip.on b { background: var(--accent-fg); color: var(--accent); }
+.type-chip.on i { color: var(--accent-fg); }
+.strip-sep { flex: 0 0 auto; display: grid; place-items: center; width: 22px; margin: 0 2px; border-left: 2px dashed var(--border); }
+.strip-sep span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .7rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
 .plant.dragging .plant-strip { opacity: .35; pointer-events: none; }
 
 /* Positionsfenster (0.049): volle Höhe, links oder rechts angedockt; angeheftet oder ausklappbar */
