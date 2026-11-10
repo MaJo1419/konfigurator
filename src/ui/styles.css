@@ -479,9 +479,9 @@ button.measure-val:hover { border-color: currentColor; }
 /* 0.057: Filter Maschinenart + Trenner „weitere“ */
 .strip-types { display: flex; gap: 6px; margin: -2px 0 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
 .strip-types[hidden] { display: none; }
-.type-chip { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 34px; padding: 3px 10px 3px 4px; border-radius: 99px;
+.type-chip { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 34px; padding: 3px; border-radius: 99px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); font: inherit; font-size: .82rem; cursor: pointer; white-space: nowrap; }
-.type-chip b { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 99px; font-size: .72rem; font-weight: 700;
+.type-chip b { display: grid; place-items: center; min-width: 30px; height: 28px; padding: 0 8px; border-radius: 99px; font-size: .72rem; font-weight: 700;
   background: color-mix(in srgb, var(--c) 22%, var(--surface)); color: var(--fg); }
 .type-chip i { font-style: normal; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .type-chip:hover { border-color: var(--accent); }

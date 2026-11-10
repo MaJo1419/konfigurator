@@ -62,7 +62,7 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
   openDialog({
     title: cat ? `Kategorie ${cat.code}` : 'Neue Kategorie',
     body: `
-      <label>Kürzel (2–6 Zeichen, Teil der ID)
+      <label>Kürzel (1–6 Zeichen, Teil der ID)
         <input name="code" value="${esc(cat?.code ?? '')}" ${cat ? 'readonly' : ''} maxlength="6" placeholder="z. B. MT" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(cat?.name ?? '')}" required /></label>
@@ -79,7 +79,7 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
       const d = new FormData(form);
       const code = cat?.code ?? normalizeCode(String(d.get('code')));
       const name = String(d.get('name')).trim();
-      if (!CODE_PATTERN.test(code)) fail('Kürzel: 2–6 Buchstaben oder Ziffern.');
+      if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       if (!cat && c.categories.some((x) => x.code === code)) fail(`Kürzel ${code} gibt es schon.`);
       await saveCategory({ code, name, sort: num(d.get('sort')) });
@@ -92,7 +92,7 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
   openDialog({
     title: t ? `Maschinenart ${t.id}` : `Neue Maschinenart in ${category}`,
     body: `
-      <label>Kürzel (2–6 Zeichen)
+      <label>Kürzel (1–6 Zeichen)
         <input name="code" value="${esc(t?.code ?? '')}" ${t ? 'readonly' : ''} maxlength="6" placeholder="z. B. PS" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Profilspaner" required /></label>
@@ -108,7 +108,7 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
       const d = new FormData(form);
       const code = t?.code ?? normalizeCode(String(d.get('code')));
       const name = String(d.get('name')).trim();
-      if (!CODE_PATTERN.test(code)) fail('Kürzel: 2–6 Buchstaben oder Ziffern.');
+      if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       const id = `${category}-${code}`;
       if (!t && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
