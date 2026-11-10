@@ -140,7 +140,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </header>
 
       <div class="plant-empty" data-empty hidden>
-        <p><strong>Die Anlage ist noch leer.</strong><br />Tippe unten auf <b>＋ Hinzufügen</b> und wähle die erste Maschine – oder ziehe sie direkt hierher.</p>
+        <p><strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.</p>
       </div>
 
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
@@ -162,8 +162,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </section>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
 
-      <nav class="plant-dock" data-dock aria-label="Hinzufügen"></nav>
-
       <section class="plant-pos" data-pos aria-label="Positionen">
         <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – mit der Maus darüberfahren oder antippen">
           <span aria-hidden="true">☰</span><span class="pos-tab-txt">Positionen</span><b data-count>0</b></button>
@@ -183,7 +181,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   bindThemeButton(root);
   const plant = root.querySelector<HTMLElement>('.plant')!;
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
-  const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]'), dockEl = $('[data-dock]');
+  const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]');
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
 
   // ---------- Positionsfenster (0.049): links/rechts, angeheftet oder ausklappbar ----------
@@ -317,16 +315,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ngos: new Map((catalog?.ngos ?? []).map((n) => [n.id, n] as [string, Ngo])),
   });
 
-  // ---------- Dock unten ----------
-  function drawDock() {
-    if (!catalog) return;
-    const cats = catalog.categories.filter((c) => catalog!.assets.some((a) => a.category === c.code));
-    const on = (cat: string | null) => strip?.kind === 'add' && strip.cat === cat;
-    dockEl.innerHTML = `
-      <button type="button" class="dock-btn main${on(null) ? ' on' : ''}" data-action="dock" data-cat=""><span class="dock-icon">＋</span><em>Hinzufügen</em></button>
-      ${cats.map((c) => `<button type="button" class="dock-btn${on(c.code) ? ' on' : ''}" data-action="dock" data-cat="${esc(c.code)}">
-        <span class="dock-icon" style="--c:${CAT_COLORS[c.code] ?? '#94a3b8'}">${esc(c.code)}</span><em>${esc(c.name)}</em></button>`).join('')}`;
-  }
 
   // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.045, automatisch seit 0.050) ----------
   /** gleich gute freie Punkte, an die die Maschine per Name passt */
@@ -430,7 +418,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     catFilter = s?.kind === 'add' ? s.cat : null;
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
-    drawDock();
+    scene?.setOriginActive(s?.kind === 'add');
     drawCards();
   }
 
@@ -525,7 +513,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     catFilter = catFilter === code ? null : code;
     typeFilter = null;
     if (strip?.kind === 'add') strip.cat = catFilter;
-    drawDock();
     drawCards();
     cardsEl.scrollLeft = 0;
   });
@@ -711,9 +698,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     if (!project || !strip) return;
     const from = wasPlus ? (strip as { target: PortRef }).target : null;
+    const first = !project.items.length;
     const uid = addItem(a, place, link);
     // 0.058: nach dem Ansetzen am ⊕ bleibt die Leiste offen und springt zum nächsten freien Punkt der neuen Maschine
-    if (wasPlus) {
+    // 0.061: ebenso nach der ersten Maschine (⊕ am Nullpunkt)
+    if (wasPlus || first) {
       openStrip(null);
       if (uid) void continueAt(uid, from);
     }
@@ -1003,6 +992,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         });
       },
       onTool: (uid, action) => tool(uid, action),
+      onOriginPlus: () => { openStrip(strip?.kind === 'add' ? null : { kind: 'add', cat: null }); drawProject(); },
       onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
       relate,
       display,
@@ -1128,11 +1118,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   onAction(root, {
-    dock: (el) => {
-      const cat = el.dataset.cat || null;
-      openStrip(strip?.kind === 'add' && strip.cat === cat ? null : { kind: 'add', cat });
-      drawProject();
-    },
     'close-strip': () => { openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
@@ -1275,7 +1260,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
-  const stopCatalog = watchCatalog((c) => { catalog = c; drawDock(); drawCards(); drawProject(); });
+  const stopCatalog = watchCatalog((c) => { catalog = c; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
     if (pending) return; // eigene Änderung ist noch nicht gespeichert
