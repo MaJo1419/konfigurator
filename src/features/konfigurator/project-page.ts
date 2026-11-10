@@ -175,6 +175,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <span aria-hidden="true">☰</span><span class="pos-tab-txt">Positionen</span><b data-count>0</b></button>
         <div class="pos-panel" data-pos-panel>
           <div class="pos-head">
+            <input type="checkbox" class="pos-check" data-show-all title="Alle Positionen in 3D zeigen / ausblenden" aria-label="Alle zeigen" />
             <strong>Positionen (<span data-count>0</span>)</strong>
             <span class="spacer"></span>
             <button type="button" class="icon-btn" data-action="pos-side" data-pos-side></button>
@@ -781,16 +782,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     let sum = 0;
     const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);
+      const check = `<input type="checkbox" class="pos-check" data-show-uid="${esc(it.uid)}"${it.off ? '' : ' checked'} title="${it.off ? 'Ausgeblendet – anhaken: in 3D wieder zeigen' : 'In 3D zeigen – Haken weg: ausblenden (bleibt in der Anlage)'}" aria-label="In 3D zeigen" />`;
       const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in einen anderen Bereich · Antippen: Menü (Bereich)" aria-label="Bereich wählen">⠿</span>`;
-      if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
+      if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${check}${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
       const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
       const nr = nums.get(it.uid)!;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
-        <div class="pos-row${it.uid === selected ? ' on' : ''}" data-row="${esc(it.uid)}">
-          ${grip}
+        <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
+          ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
@@ -815,8 +817,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
       const id = esc(g.area.id);
+      const offs = g.uids.filter((u) => byUid.get(u)?.off).length;
+      const allOff = offs === g.uids.length;
       return `
-        <div class="area-head${closed ? ' closed' : ''}" data-area-head="${id}" style="--c:${esc(g.area.color)}">
+        <div class="area-head${closed ? ' closed' : ''}${allOff ? ' off' : ''}" data-area-head="${id}" style="--c:${esc(g.area.color)}">
+          <input type="checkbox" class="pos-check" data-show-area="${id}"${allOff ? '' : ' checked'}${offs && !allOff ? ' data-mixed' : ''} title="Ganzen Bereich in 3D zeigen / ausblenden" aria-label="Bereich zeigen" />
           <button type="button" class="caret-btn" data-action="area-toggle" data-area="${id}" aria-expanded="${!closed}" title="${closed ? 'Aufklappen' : 'Zuklappen'}">▾</button>
           <button type="button" class="area-dot" data-action="area-color" data-area="${id}" title="Farbe wählen" aria-label="Farbe von ${esc(g.title)} wählen"></button>
           <span class="area-name" data-area-name="${id}" title="Doppelklick: umbenennen">${esc(g.title)}</span>
@@ -825,6 +830,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
     }).join('');
+    // teils an, teils aus: Kästchen halb gefüllt
+    itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
+    const offAll = project.items.filter((x) => x.off).length;
+    const all = $<HTMLInputElement>('[data-show-all]');
+    all.hidden = !project.items.length;
+    all.checked = offAll < project.items.length;
+    all.indeterminate = offAll > 0 && offAll < project.items.length;
     root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length); });
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0;
@@ -959,6 +971,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   itemsEl.addEventListener('pointerup', gripEnd);
   itemsEl.addEventListener('pointercancel', gripEnd);
+  // 0.071: Positionen/Bereiche/alle in 3D ein- und ausblenden (nicht löschen)
+  const setOff = (uids: Set<string> | null, on: boolean) => {
+    if (!project) return;
+    persist({ ...project, items: project.items.map((x) => (!uids || uids.has(x.uid) ? { ...x, off: on ? undefined : true } : x)) }, { history: false });
+  };
+  root.addEventListener('change', (e) => {
+    const c = e.target as HTMLInputElement;
+    if (c.dataset.showUid) setOff(new Set([c.dataset.showUid]), c.checked);
+    else if (c.dataset.showArea) setOff(new Set(groups().find((g) => g.area.id === c.dataset.showArea)?.uids ?? []), c.checked);
+    else if (c.hasAttribute('data-show-all')) setOff(null, c.checked);
+  });
   itemsEl.addEventListener('keydown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
@@ -984,6 +1007,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         parentPort: it.parentPort,
         // erstes Element: fixiert, solange es nicht entsperrt ist (0.051)
         locked: !it.free,
+        off: !!it.off,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
     }

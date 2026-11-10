@@ -326,6 +326,8 @@ export interface ProjectItem {
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
    */
   free?: boolean;
+  /** 0.071: in der Positionsliste ausgeschaltet – in 3D ausgeblendet, bleibt aber in der Anlage (und im Angebot) */
+  off?: boolean;
 }
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */

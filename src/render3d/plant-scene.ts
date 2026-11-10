@@ -40,6 +40,8 @@ export interface SceneItem {
   parentPort?: string;
   /** erstes Element (ohne Vorgänger) ist fixiert (0.051): nicht ziehen, Werte gesperrt */
   locked?: boolean;
+  /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
+  off?: boolean;
   build(): Promise<THREE.Object3D>;
 }
 
@@ -166,6 +168,8 @@ interface Node {
   parent: string | null;
   parentPort?: string;
   locked: boolean;
+  /** 0.071: ausgeblendet */
+  off?: boolean;
   tag: HTMLElement;
   building: number;
 }
@@ -593,7 +597,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.group.userData.to = new THREE.Vector3(p.x, p.y, p.z);
     if (instant || !n.group.visible) n.group.position.set(p.x, p.y, p.z);
     n.group.rotation.set(0, 0, (p.rot * Math.PI) / 180);
-    n.group.visible = !!n.place && !!n.obj;
+    n.group.visible = !!n.place && !!n.obj && !n.off;
     n.group.updateMatrixWorld(true);
   }
 
@@ -659,6 +663,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         // ⊕ der seitlichen Punkte auf halber Höhe zeigen (der Punkt selbst liegt am Boden)
         const show = new THREE.Vector3(...wp.pos);
         if (Math.abs(wp.dir[2]) < 0.7 && p.source === 'auto') show.z = (b.min[2] + b.max[2]) / 2;
+        if (n.off) return; // ausgeblendet: keine ⊕ (belegt aber weiter seine Punkte)
         out.push({ uid: n.uid, port: i, wp, show, title: `${n.label} · ${portLabel(p)}` });
       });
     }
@@ -715,6 +720,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.parent = it.parent;
       n.parentPort = it.parentPort;
       n.locked = !it.parent && !!it.locked;
+      n.off = !!it.off;
+      if (n.off && selected === it.uid) setSelected(null, true);
       n.tag.textContent = it.label;
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
       n.tag.classList.toggle('root', !it.parent);
@@ -1462,7 +1469,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         n.group.updateMatrixWorld(true);
       } else if (to) n.group.position.copy(to);
       const b = wbox(n);
-      if (!n.obj || !b) { n.tag.hidden = true; continue; }
+      if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
       place(n.tag, s.x, s.y);
