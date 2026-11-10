@@ -533,7 +533,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
         : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : (a.description || kennung(a)) + (isGroup(a) ? ' · Gruppe' : '');
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card=""${esc(a.id)}" title="${esc(kennung(a))}">
+      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a))}">
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
@@ -646,13 +646,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }
     }
     if (!project || !strip) return;
-    addItem(a, place, link);
-    if (wasPlus) openStrip(null);
+    const from = wasPlus ? (strip as { target: PortRef }).target : null;
+    const uid = addItem(a, place, link);
+    // 0.058: nach dem Ansetzen am ⊕ bleibt die Leiste offen und springt zum nächsten freien Punkt der neuen Maschine
+    if (wasPlus) {
+      openStrip(null);
+      if (uid) void continueAt(uid, from);
+    }
+  }
+
+  /** Weiterbauen: sobald die neue Maschine im Bild steht, deren nächsten freien Punkt öffnen */
+  async function continueAt(uid: string, from: PortRef | null) {
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (!scene || strip || disposed || selected !== uid) return; // inzwischen etwas anderes gemacht
+      const t = scene.nextPoint(uid, from);
+      if (t) {
+        openStrip({ kind: 'plus', target: t, title: scene.portTitle(t) });
+        drawProject();
+        return;
+      }
+    }
   }
 
   /** Neue Position; Vorgänger = das Element, an dem sie eingerastet ist, sonst die letzte Position */
-  function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink) {
-    if (!project) return;
+  function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink): string | null {
+    if (!project) return null;
     const last = project.items[project.items.length - 1]?.uid ?? null;
     // Bereich: wie die Maschine, an der sie hängt (sonst wie die letzte)
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
@@ -661,6 +680,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
+    return item.uid;
   }
 
   // ---------- Positionen ----------
@@ -901,7 +921,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (disposed) return;
     host.innerHTML = '';
     scene = createPlantScene(host, {
-      onSelect: (uid) => { selected = uid; if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
+      // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
+      onSelect: (uid) => { selected = uid; if (strip && (strip.kind !== 'add' || !uid)) openStrip(null); drawProject(); },
       onMove: (moves, link) => applyMoves(moves, link),
       onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },

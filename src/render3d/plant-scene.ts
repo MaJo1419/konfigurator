@@ -124,6 +124,11 @@ export interface PlantScene {
   ownOptions(target: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]>;
   /** 0.053: freie eigene Punkte (nicht grau-automatisch) eines Elements, wie sie als ⊕ gezeigt werden */
   freePoints(uid: string): PortRef[];
+  /**
+   * 0.058: nächster freier Punkt zum Weiterbauen an Element `uid` (null = noch nicht geladen oder keiner frei).
+   * Bevorzugt die Richtung, in der angesetzt wurde (`from` = Punkt, an dem `uid` hängt), sonst Förderrichtung +Y.
+   */
+  nextPoint(uid: string, from?: PortRef | null): PortRef | null;
   /** 0.054: aus dem Symbol „N Punkte ▾“ diesen Punkt zeigen */
   pickPlus(t: PortRef): void;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
@@ -1418,6 +1423,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     ownOptions,
     freePoints(uid) { return freeOwn(uid).map((t) => ({ uid: t.uid, port: t.port })); },
+    nextPoint(uid, from) {
+      const n = nodes.get(uid);
+      if (!n?.obj || !n.place) return null;
+      const f = from ? nodes.get(from.uid) : undefined;
+      const fp = f?.place ? f.ports[from!.port] : undefined;
+      const want = fp ? toWorld(fp, f!.place!).dir : [0, 1, 0];
+      const list = targets().filter((t) => t.uid === uid && n.ports[t.port]?.source !== 'ins' && shows(n.ports[t.port])
+        && Math.abs(t.wp.dir[2]) < 0.7);
+      const dot = (t: Target) => t.wp.dir[0] * want[0] + t.wp.dir[1] * want[1] + t.wp.dir[2] * want[2];
+      list.sort((a, b) => dot(b) - dot(a));
+      const best = list[0];
+      return best && dot(best) > 0.5 ? { uid: best.uid, port: best.port } : null;
+    },
     pickPlus(t) { plusPick.set(t.uid, t.port); drawPlus(); },
     preferredTarget,
     candidateTargets,
