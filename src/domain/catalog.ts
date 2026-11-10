@@ -160,6 +160,8 @@ export interface Asset {
   components?: Component[];
   /** Im Admin gesetzte Anschlusspunkte (dazu kommen automatische und die aus Solid Edge) */
   ports?: PortDef[];
+  /** Info zu Punkten aus Solid Edge (DOCK…), je Name des Koordinatensystems (0.046) */
+  portInfo?: Record<string, string>;
   /** true = keine automatischen Anschlusspunkte (Mitte jeder Seite) */
   noAutoPorts?: boolean;
   /** Einfügepunkt YE von Hand (mm, Asset-Koordinaten); fehlt = Mitte Einlaufseite unten */

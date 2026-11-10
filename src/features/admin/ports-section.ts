@@ -1,6 +1,6 @@
 import { displayName, type Asset } from '@/domain/catalog';
 import { nameMatches } from '@/domain/rules';
-import { cleanPortDef, overlaps, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -34,7 +34,8 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <label class="check"><input type="checkbox" name="ports-auto" ${a.noAutoPorts ? '' : 'checked'} /> Automatische Punkte in der Mitte jeder Seite (vorne, links, rechts, oben, unten – hinten ist der Einfügepunkt YE)</label>
     <div data-ports-auto class="port-list"></div>
     <h3>Aus Solid Edge</h3>
-    <div data-ports-cad class="port-list"></div>
+    <p class="muted small">Info je Punkt (z. B. „unten“, „baut nach links“) – erscheint in der Anlage in der Punkt-Auswahl und am ⊕.</p>
+    <div data-ports-cad class="port-list">${Object.entries(a.portInfo ?? {}).map(([n, v]) => cadInfoHidden(n, v)).join('')}</div>
     <h3>Von Hand</h3>
     <div data-ports-hand class="port-list">${(a.ports ?? []).map(handRowHtml).join('')}</div>
     <div class="row wrap">
@@ -50,29 +51,41 @@ function handRowHtml(p: PortDef, i: number): string {
     <label class="port-name">Name<input name="port-name" value="${esc(p.name)}" placeholder="Punkt ${i + 1}" /></label>
     ${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}
     <label class="port-dir">Richtung<select name="port-dir">${PORT_DIRS.map((d) => `<option value="${d.id}" ${d.id === p.dir ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
+    <label class="port-info">Info<input name="port-info" value="${esc(p.info ?? '')}" maxlength="80" placeholder="frei, z. B. unten / baut nach links" /></label>
     <button type="button" class="icon-btn" data-remove-port aria-label="Punkt entfernen" title="Entfernen">✕</button>
   </div>`;
 }
 
+const cadInfoHidden = (name: string, info: string) =>
+  `<input type="hidden" name="cad-info-name" value="${esc(name)}" /><input type="hidden" name="cad-info" value="${esc(info)}" />`;
+
+/** Info zu den Solid-Edge-Punkten aus dem Formular: Name → Info (leere entfallen) */
+function readCadInfo(d: FormData): Record<string, string> | undefined {
+  const names = d.getAll('cad-info-name').map(String), vals = d.getAll('cad-info');
+  const out: Record<string, string> = {};
+  names.forEach((n, i) => { const v = cleanInfo(vals[i]); if (n && v) out[n] = v; });
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Von Hand gesetzte Punkte und Schalter aus dem Formular (undefined = Reiter nicht vorhanden) */
-export function readPorts(d: FormData): { ports: PortDef[]; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined } | undefined {
+export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<string, string> | undefined; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined } | undefined {
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
-  const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String);
-  const ports = names.map((name, i) => cleanPortDef({ name, pos: [num(xs[i]), num(ys[i]), num(zs[i])], dir: dirs[i] }, i));
+  const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String), infos = d.getAll('port-info');
+  const ports = names.map((name, i) => cleanPortDef({ name, pos: [num(xs[i]), num(ys[i]), num(zs[i])], dir: dirs[i], info: infos[i] }, i));
   const r1 = (v: FormDataEntryValue | null) => Math.round(num(v) * 10) / 10 + 0;
   const auto = d.get('ins-auto') !== null;
   const insert = auto ? undefined : [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3;
   const off = [r1(d.get('ins-off-x')), r1(d.get('ins-off-y')), r1(d.get('ins-off-z'))] as V3;
   const insertOffset = auto && off.some((v) => v !== 0) ? off : undefined;
-  return { ports, noAutoPorts: d.get('ports-auto') === null, insert, insertOffset };
+  return { ports, portInfo: readCadInfo(d), noAutoPorts: d.get('ports-auto') === null, insert, insertOffset };
 }
 
 /**
  * Verhalten: Punkte hinzufügen/entfernen, Listen und Pfeile live aktualisieren.
  * compute liefert aus den aktuellen Formularwerten alle Punkte (mit Quelle).
  */
-export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined) => Port[], catalog: Asset[] = []) {
+export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined, portInfo: Record<string, string> | undefined) => Port[], catalog: Asset[] = []) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
   let current: Port[] = [];
   if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, current: () => current };
@@ -102,7 +115,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   function refresh() {
     const r = readPorts(new FormData(form));
     if (!r) return;
-    all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset);
+    all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset, r.portInfo);
     current = all;
     insManual.hidden = !r.insert;
     insOffset.hidden = !!r.insert;
@@ -111,8 +124,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     const cad = all.filter((p) => p.source === 'cad');
     autoEl.innerHTML = auto.map(line).join('');
     autoEl.hidden = !auto.length;
-    cadEl.innerHTML = cad.length ? cad.map(line).join('')
-      : '<p class="muted small">Keine. In Solid Edge Koordinatensysteme anlegen, deren Name mit DOCK beginnt (z. B. DOCK_VORNE_1). Die Z-Achse zeigt nach außen. Sie werden beim Hochladen von STEP (oder GLB + STEP) übernommen.</p>';
+    drawCad(cad, r.portInfo ?? {});
     // hervorheben: Zeile mit Fokus
     const rows = [...handEl.querySelectorAll('[data-port-row]')];
     const hand = all.filter((p) => p.source === 'hand');
@@ -125,6 +137,21 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     const offset = all.length - r.ports.length;
     viewer()?.showPorts(all, focused >= 0 ? offset + focused : -1);
     form.dispatchEvent(new Event('ports-changed'));
+  }
+
+  /**
+   * Solid-Edge-Punkte mit Info-Feld. Nur neu zeichnen, wenn sich Punkte geändert haben (sonst ginge beim Tippen der Fokus verloren).
+   * Info zu Punkten, die (noch) nicht im Modell sind, bleibt versteckt erhalten.
+   */
+  let cadSig = '';
+  function drawCad(cad: Port[], info: Record<string, string>) {
+    const sig = JSON.stringify(cad.map((p) => [p.name, p.pos, all.map((o) => o.pos.join()).join('|')]));
+    if (sig === cadSig) return;
+    cadSig = sig;
+    const names = new Set(cad.map((p) => p.name));
+    const kept = Object.entries(info).filter(([n]) => !names.has(n)).map(([n, v]) => cadInfoHidden(n, v)).join('');
+    cadEl.innerHTML = (cad.length ? cad.map((p) => line(p).replace(/<\/div>$/, `<label class="cad-info">Info<input type="hidden" name="cad-info-name" value="${esc(p.name)}" /><input name="cad-info" value="${esc(info[p.name] ?? '')}" maxlength="80" placeholder="frei, z. B. unten" /></label></div>`)).join('')
+      : '<p class="muted small">Keine. In Solid Edge Koordinatensysteme anlegen, deren Name mit DOCK beginnt (z. B. DOCK_VORNE_1). Die Z-Achse zeigt nach außen. Sie werden beim Hochladen von STEP (oder GLB + STEP) übernommen.</p>') + kept;
   }
 
   function add(p: [number, number, number] = [0, 0, 0]) {

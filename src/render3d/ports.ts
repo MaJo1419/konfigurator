@@ -7,7 +7,7 @@ import { autoPorts, handPorts, insertPort, isDockFrame, type Port, type PortDef,
  * box = Außenmaße in Asset-Koordinaten, toAsset = Umrechnung Modell → Asset (Ausrichtung + Nullpunkt).
  */
 export function assetPorts(
-  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } },
+  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo'> & { model?: { frames?: ModelFrame[] } },
   box: THREE.Box3 | null,
   toAsset: THREE.Matrix4 | null,
   hand?: PortDef[],
@@ -21,18 +21,19 @@ export function assetPorts(
     out.push(insertPort(min, max, insert ?? undefined, insertOffset ?? undefined));
     if (!a.noAutoPorts) out.push(...autoPorts(min, max).filter((p) => p.name !== 'Hinten'));
   }
-  if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset));
+  if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset, a.portInfo));
   out.push(...handPorts(hand ?? a.ports));
   return out;
 }
 
 /** Koordinatensysteme DOCK… aus Solid Edge: Ursprung = Punkt, Z-Achse = Richtung nach außen */
-export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix4): Port[] {
+export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix4, info?: Record<string, string>): Port[] {
   const r = (v: number) => Math.round(v * 10) / 10 + 0;
   return (frames ?? []).filter((f) => isDockFrame(f.name)).map((f) => {
     const p = new THREE.Vector3(...f.origin).applyMatrix4(toAsset);
     const d = new THREE.Vector3(...f.z).transformDirection(toAsset);
-    return { name: f.name, source: 'cad', pos: p.toArray().map(r) as V3, dir: d.toArray().map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3 };
+    const i = info?.[f.name];
+    return { name: f.name, source: 'cad', pos: p.toArray().map(r) as V3, dir: d.toArray().map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3, ...(i ? { info: i } : {}) };
   });
 }
 

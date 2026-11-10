@@ -4,7 +4,7 @@ import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
-import type { Port, V3 } from '@/domain/ports';
+import { portLabel, type Port, type V3 } from '@/domain/ports';
 import { assetPorts } from './ports';
 import { createViewCube } from './view-cube';
 
@@ -18,7 +18,7 @@ import { createViewCube } from './view-cube';
  * Kette (0.041): jedes Element hängt an einem Vorgänger; die Maße X/Y/Z sind der Abstand
  * vom Anschlusspunkt des Vorgängers zum eigenen Einfügepunkt YE. Bewegt man ein Element, wandern alle Nachfolger mit.
  */
-export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset'> & { model?: { frames?: ModelFrame[] } };
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo'> & { model?: { frames?: ModelFrame[] } };
 
 /** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
 export interface SceneRelation { own: string; gap: number; preferred: boolean; /** passt automatisch über den Punkt-Namen, z. B. „VZO“ */ byName?: string }
@@ -102,6 +102,10 @@ export interface PlantScene {
   attachPlace(target: PortRef, src: NewSource): Promise<Placement | null>;
   /** Freier Punkt, an den die Maschine laut Regelwerk bevorzugt kommt (zuerst am Element `uid`) */
   preferredTarget(assetId: string, uid: string | null): PortRef | null;
+  /** Alle gleich guten freien Punkte dafür (z. B. zwei „VZO“), der erste = preferredTarget */
+  candidateTargets(assetId: string, uid: string | null): PortRef[];
+  /** Punkte zur Auswahl im Bild zeigen (nummeriert wie in der Liste), null = keine */
+  setHint(list: PortRef[] | null): void;
   /** Anschlusspunkt hinter einem Verweis */
   portOf(t: PortRef): Port | null;
   /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
@@ -170,6 +174,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let order: string[] = [];
   let selected: string | null = null;
   let activePlus: PortRef | null = null;
+  /** Punkt-Auswahl aus der Leiste (0.046): diese ⊕ zusätzlich zeigen, nummeriert */
+  let hint: PortRef[] | null = null;
   let gridStep = 100;
   let fitted = false;
   let view: '3d' | 'plan' = '3d';
@@ -417,7 +423,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         // ⊕ der seitlichen Punkte auf halber Höhe zeigen (der Punkt selbst liegt am Boden)
         const show = new THREE.Vector3(...wp.pos);
         if (Math.abs(wp.dir[2]) < 0.7 && p.source === 'auto') show.z = (b.min[2] + b.max[2]) / 2;
-        out.push({ uid: n.uid, port: i, wp, show, title: `${n.label} · ${p.name}` });
+        out.push({ uid: n.uid, port: i, wp, show, title: `${n.label} · ${portLabel(p)}` });
       });
     }
     return out;
@@ -667,10 +673,20 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function drawPlus() {
     // ausgeblendete Punkt-Arten (Anzeige-Einstellungen) bekommen kein ⊕
     plusList = selected && !drag?.active ? targets().filter((t) => t.uid === selected && shows(nodes.get(t.uid)?.ports[t.port])) : [];
+    const same = (a: PortRef, b: PortRef) => a.uid === b.uid && a.port === b.port;
+    if (hint?.length && !drag?.active) {
+      const free = targets();
+      for (const h of hint) {
+        const t = free.find((x) => same(x, h));
+        if (t && !plusList.some((x) => same(x, t))) plusList.push(t);
+      }
+    }
     plusLayer.innerHTML = plusList.map((t, i) => {
       const p = nodes.get(t.uid)!.ports[t.port];
-      const on = activePlus && activePlus.uid === t.uid && activePlus.port === t.port;
-      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}" data-plus="${i}" title="Hier anbauen: ${t.title}" aria-label="Hier anbauen: ${t.title}">+</button>`;
+      const on = activePlus && same(activePlus, t);
+      const hi = hint ? hint.findIndex((h) => same(h, t)) : -1;
+      const txt = hi >= 0 && hint!.length > 1 ? String(hi + 1) : '+';
+      return `<button type="button" class="ps-plus ${p.source}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
     }).join('');
   }
 
@@ -948,7 +964,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return own === undefined ? null : placeAt(tmp.ports, own, target.wp, rel);
   }
 
-  function preferredTarget(assetId: string, uid: string | null): PortRef | null {
+  /**
+   * Freie Punkte, an die die Maschine laut Regelwerk/Name am besten passt – alle gleich guten (0.046),
+   * z. B. zwei Punkte „VZO“ am gewählten Element. Der erste ist der bisherige Vorschlag.
+   */
+  function candidateTargets(assetId: string, uid: string | null): PortRef[] {
     const free = targets();
     const scored = free.map((t) => ({ t, r: relOf(t, assetId) })).filter((x) => x.r);
     const rank = (x: { t: Target; r: SceneRelation | null }) => (uid && x.t.uid === uid ? 0 : 2) + (x.r!.preferred ? 0 : 1);
@@ -956,14 +976,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const fine = (x: { r: SceneRelation | null }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
     // genauerer Namens-Treffer zuerst („VZO 460-460“ vor „VZO“)
     scored.sort((a, b) => rank(a) - rank(b) || fine(b) - fine(a) || order.indexOf(b.t.uid) - order.indexOf(a.t.uid));
-    const best = scored[0]?.t;
-    return best ? { uid: best.uid, port: best.port } : null;
+    const best = scored[0];
+    if (!best) return [];
+    return scored.filter((x) => rank(x) === rank(best) && fine(x) === fine(best)).map((x) => ({ uid: x.t.uid, port: x.t.port }));
+  }
+
+  function preferredTarget(assetId: string, uid: string | null): PortRef | null {
+    return candidateTargets(assetId, uid)[0] ?? null;
   }
 
   function portTitle(t: PortRef): string {
     const n = nodes.get(t.uid);
     const p = n?.ports[t.port];
-    return n && p ? `${n.label} · ${p.name}` : '';
+    return n && p ? `${n.label} · ${portLabel(p)}` : '';
   }
 
   // ---------- Tastatur ----------
@@ -1075,6 +1100,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     dragNew,
     attachPlace,
     preferredTarget,
+    candidateTargets,
+    setHint(list) { hint = list; drawPlus(); },
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
     overview,
