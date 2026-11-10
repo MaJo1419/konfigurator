@@ -281,7 +281,7 @@ details ul { margin: 4px 0 0; padding-left: 20px; max-height: 200px; overflow: a
 .viewer.tools { height: 440px; }
 .viewer.max { position: fixed; inset: 0; height: auto; z-index: 1000; border-radius: 0; border: 0; }
 .viewer.measuring canvas { cursor: crosshair; }
-.viewcube { position: absolute; top: 6px; right: 6px; width: 100px; display: grid; justify-items: center; gap: 6px; z-index: 2; user-select: none; }
+.viewcube { position: absolute; top: 6px; right: 6px; width: 124px; display: grid; justify-items: center; gap: 6px; z-index: 2; user-select: none; }
 .viewcube-stage { position: relative; width: 100px; height: 100px; display: grid; place-items: center; perspective: 400px; }
 .viewcube-arrow { position: absolute; min-height: 0; width: 20px; height: 20px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 10px; line-height: 1; }
 .viewcube-arrow:hover { color: var(--accent); }
@@ -297,6 +297,8 @@ details ul { margin: 4px 0 0; padding-left: 20px; max-height: 200px; overflow: a
 .viewcube-face:hover { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border-color: var(--accent); }
 .viewcube-face:active { transform: none; }
 .viewcube-home { min-height: 26px; padding: 0 8px; font-size: 0.7rem; }
+.viewcube-row { display: flex; gap: 4px; align-items: center; }
+.viewcube-spin { min-height: 26px; width: 26px; padding: 0; font-size: 0.9rem; line-height: 1; }
 .viewer-bar { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; z-index: 2; }
 .viewer-tool { min-height: 34px; padding: 0 12px; font-size: 0.8rem; background: var(--surface); }
 .viewer-tool.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }

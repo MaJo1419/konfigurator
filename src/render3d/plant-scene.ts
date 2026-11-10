@@ -7,6 +7,7 @@ import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '
 import { portLabel, type Port, type V3 } from '@/domain/ports';
 import { assetPorts } from './ports';
 import { createViewCube } from './view-cube';
+import { homeDir, plumbDir, stepRoll } from './view-roll';
 
 /**
  * Anlage in 3D (0.030 „Neue Platzierung“).
@@ -206,10 +207,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   ro.observe(container);
   resize();
 
-  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number } | null = null;
+  let anim: { from: THREE.Vector3; to: THREE.Vector3; t0: number; spin?: number } | null = null;
   function turnTo(dir: THREE.Vector3) {
     const to = dir.clone().normalize();
-    if (Math.abs(to.z) > 0.999) to.set(0, -1e-4, Math.sign(to.z)).normalize();
+    if (Math.abs(to.z) > 0.999) to.copy(plumbDir(to.z));
     anim = { from: camera.position.clone().sub(controls.target).normalize(), to, t0: performance.now() };
   }
   function turnBy(dx: number, dy: number) {
@@ -221,7 +222,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     axis.setComponent(i, Math.sign(v.getComponent(i)));
     turnTo(axis);
   }
-  const cube = createViewCube(container, (d) => { if (view === 'plan') setView('3d', false); turnTo(d); }, () => { setView('3d', false); fitAll(); }, turnBy);
+  /** ⟲/⟳ am Würfel: Ansicht 90° um die Hochachse drehen (wird gemerkt, 0.048) */
+  function spinBy(delta: 1 | -1) {
+    const a = stepRoll(delta);
+    const from = camera.position.clone().sub(controls.target).normalize();
+    anim = { from, to: from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), a), t0: performance.now(), spin: a };
+  }
+  const cube = createViewCube(container, (d) => { if (view === 'plan') setView('3d', false); turnTo(d); }, () => { setView('3d', false); fitAll(); }, turnBy, spinBy);
 
   // ---------- Außenmaße in der Welt ----------
   function wbox(n: Node, place = n.place): WBox | null {
@@ -249,7 +256,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const r = Math.max(size.x, size.y, size.z, 6000);
     camera.near = 1; camera.far = r * 200;
     anim = null;
-    const dir = view === 'plan' ? new THREE.Vector3(0, -1e-4, 1) : new THREE.Vector3(1.4, -1.8, 1.1);
+    const dir = view === 'plan' ? plumbDir(1) : homeDir();
     camera.position.copy(center).addScaledVector(dir.normalize(), r * 20);
     controls.target.copy(center);
     camera.zoom = 1;
@@ -276,7 +283,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e7);
     cam.up.set(0, 0, 1);
     const r = box.getSize(new THREE.Vector3()).length() || 6000;
-    cam.position.copy(center).addScaledVector(new THREE.Vector3(1.4, -1.8, 1.1).normalize(), r * 20);
+    cam.position.copy(center).addScaledVector(homeDir(), r * 20);
     cam.far = r * 200;
     cam.lookAt(center);
     cam.updateMatrixWorld(true);
@@ -361,7 +368,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     controls.enableRotate = v === '3d';
     container.classList.toggle('plan', v === 'plan');
     if (refit) {
-      turnTo(v === 'plan' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1.4, -1.8, 1.1));
+      turnTo(v === 'plan' ? new THREE.Vector3(0, 0, 1) : homeDir());
     }
   }
 
@@ -1104,7 +1111,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
       const dist = camera.position.distanceTo(controls.target);
-      const dir = anim.from.clone().lerp(anim.to, k);
+      const dir = anim.spin !== undefined ? anim.from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), anim.spin * k) : anim.from.clone().lerp(anim.to, k);
       if (dir.lengthSq() < 1e-6) dir.copy(anim.to);
       camera.position.copy(controls.target).addScaledVector(dir.normalize(), dist);
       if (t >= 1) anim = null;
