@@ -43,6 +43,8 @@ export interface SceneItem {
   locked?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
   off?: boolean;
+  /** 0.102: parametrisches Bauteil – Werkzeug „Maße“ anbieten */
+  params?: boolean;
   build(): Promise<THREE.Object3D>;
 }
 
@@ -56,7 +58,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'duplicate' | 'delete';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -107,6 +109,8 @@ export interface PlantSceneOptions {
   onLock?(uid: string, locked: boolean): void;
   /** man hat versucht, ein fixiertes Element zu bewegen */
   onLockedTry?(uid: string): void;
+  /** 0.102: Nachfolger sind nachgerückt, weil ein parametrisches Bauteil länger/kürzer wurde (siehe resizing) */
+  onResize?(moves: SceneMove[]): void;
   panels?: ScenePanels;
   display?: SceneDisplay;
 }
@@ -125,6 +129,11 @@ export interface PlantScene {
   fitAll(): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
+  /**
+   * 0.102: die Maße dieses Elements werden gleich geändert (parametrisches Bauteil). Nach dem Neuaufbau rücken die
+   * Nachfolger um so viel nach, wie sich ihr Anschlusspunkt verschoben hat (über onResize, ohne eigenen Rückgängig-Schritt).
+   */
+  resizing(uid: string): void;
   /** 0.061: ⊕ am Nullpunkt als „offen“ markieren */
   setOriginActive(on: boolean): void;
   /** Ziehen einer Karte beginnen (Zeiger ist schon unten) */
@@ -173,6 +182,8 @@ interface Node {
   locked: boolean;
   /** 0.071: ausgeblendet */
   off?: boolean;
+  /** 0.102: parametrisches Bauteil */
+  params?: boolean;
   tag: HTMLElement;
   building: number;
 }
@@ -643,13 +654,55 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.group.updateMatrixWorld(true);
     n.local = new THREE.Box3().setFromObject(obj, true);
     if (n.local.isEmpty()) n.local.set(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(500, 500, 1000));
-    n.ports = assetPorts(n.asset, n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null);
+    // 0.102: parametrische Bauteile haben einen eigenen Bezugskasten für die Punkte (ohne seitlichen Antrieb)
+    const pb = obj.userData.portBox as THREE.Box3 | null | undefined;
+    n.ports = assetPorts(n.asset, pb && !pb.isEmpty() ? pb : n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null);
     applyPlace(n, true);
     return true;
   }
 
+  /** 0.102: Elemente, deren Maße gerade geändert werden (Nachfolger rücken nach dem Neuaufbau nach) */
+  const resizeWait = new Set<string>();
+  /** Anschlusspunkte, an denen die direkten Nachfolger hängen, in der Welt (vor dem Neuaufbau) */
+  function childAnchors(n: Node): { uid: string; name: string; pos: V3 }[] {
+    if (!n.place || !n.obj) return [];
+    const out: { uid: string; name: string; pos: V3 }[] = [];
+    for (const c of nodes.values()) {
+      if (c.parent !== n.uid || !c.place || !c.obj) continue;
+      const a = anchorPoint(n.ports, n.place, c.parentPort, refPoint(c.ports, c.place));
+      if (a) out.push({ uid: c.uid, name: a.port.name, pos: a.wp.pos });
+    }
+    return out;
+  }
+  /** nach dem Neuaufbau: jeden direkten Nachfolger (samt dessen Nachfolgern) um die Verschiebung seines Punkts mitnehmen */
+  function shiftChildren(n: Node, before: { uid: string; name: string; pos: V3 }[]) {
+    if (!n.place || !before.length) return;
+    const moves: SceneMove[] = [];
+    const done = new Set<string>();
+    const pm = parentMap();
+    for (const b of before) {
+      const p = n.ports.find((x) => x.name === b.name);
+      if (!p) continue;
+      const now = toWorld(p, n.place).pos;
+      const d: V3 = [now[0] - b.pos[0], now[1] - b.pos[1], now[2] - b.pos[2]];
+      if (Math.hypot(...d) < 0.05) continue;
+      for (const u of [b.uid, ...followers(b.uid, pm)]) {
+        const f = nodes.get(u);
+        if (!f?.place || done.has(u)) continue;
+        done.add(u);
+        f.place = shiftPlace(f.place, d);
+        applyPlace(f, true);
+        moves.push({ uid: u, place: { ...f.place } });
+      }
+    }
+    if (moves.length) opts.onResize?.(moves);
+  }
+
   async function build(n: Node, item: SceneItem) {
+    const resize = resizeWait.delete(n.uid) && !!n.obj;
+    const before = resize ? childAnchors(n) : [];
     if (!(await buildInto(n, item.build))) return;
+    if (resize) shiftChildren(n, before);
     autoPlace();
     drawAxes();
     if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }
@@ -742,6 +795,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.parentPort = it.parentPort;
       n.locked = !!it.locked;
       n.off = !!it.off;
+      n.params = !!it.params;
       if (n.off && selected === it.uid) setSelected(null, true);
       n.tag.textContent = it.label;
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
@@ -847,6 +901,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
     { a: 'options', icon: '⚙', text: 'Optionen' },
+    { a: 'params', icon: '📐', text: 'Maße' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
   ];
@@ -1021,6 +1076,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     tools.hidden = !!drag?.active;
     dims.hidden = !!drag?.active;
+    tools.querySelector<HTMLElement>('[data-tool="params"]')!.hidden = !n.params;
     const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
     const m = measure(n);
     const vals = m?.dims ?? [n.place!.x, n.place!.y, n.place!.z];
@@ -1635,6 +1691,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setAreas,
     fitAll,
     setActivePlus(t) { activePlus = t; drawPlus(); },
+    resizing(uid) { resizeWait.add(uid); },
     setOriginActive(on) { originPlus.classList.toggle('on', on); },
     dragNew,
     attachPlace,

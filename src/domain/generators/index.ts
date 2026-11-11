@@ -1,0 +1,91 @@
+/**
+ * Register der Generator-Familien (0.102) und Hilfen für Katalog, Anlage und Preis.
+ * Neue Familie: Datei neben ar.ts anlegen und hier in FAMILIES eintragen
+ * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
+ */
+import { AR_FAMILY } from './ar';
+import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenValue, GenValues, ItemGen } from './types';
+
+export * from './types';
+
+export const FAMILIES: GenFamily[] = [AR_FAMILY];
+
+export const genFamily = (id: string | undefined): GenFamily | undefined => FAMILIES.find((f) => f.id === id);
+
+/** Grenzen und Standard eines Werts bei dieser Maschine (Admin-Einstellung vor Familie) */
+export function paramLimits(p: GenParamDef, cfg?: GenParamCfg): { min: number; max: number; step: number } {
+  if (p.kind !== 'number') return { min: 0, max: 0, step: 1 };
+  const min = finite(cfg?.min) ?? p.min;
+  const max = Math.max(min, finite(cfg?.max) ?? p.max);
+  const step = finite(cfg?.step) && cfg!.step! > 0 ? cfg!.step! : p.step;
+  return { min, max, step };
+}
+const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+/** Wert auf Grenzen und Raster bringen; ungültige Auswahl → Standard */
+export function cleanValue(p: GenParamDef, v: unknown, cfg?: GenParamCfg): GenValue {
+  const std = paramDefault(p, cfg);
+  if (p.kind === 'choice') return typeof v === 'string' && p.options.some((o) => o.id === v) ? v : std;
+  const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) : NaN;
+  if (!Number.isFinite(x)) return std;
+  const { min, max, step } = paramLimits(p, cfg);
+  const snapped = Math.round((x - min) / step) * step + min;
+  return Math.round(Math.min(max, Math.max(min, snapped)) * 1000) / 1000;
+}
+
+export function paramDefault(p: GenParamDef, cfg?: GenParamCfg): GenValue {
+  if (p.kind === 'choice') {
+    const d = cfg?.default;
+    return typeof d === 'string' && p.options.some((o) => o.id === d) ? d : p.default;
+  }
+  const d = finite(cfg?.default) ?? p.default;
+  const { min, max } = paramLimits(p, cfg);
+  return Math.min(max, Math.max(min, d));
+}
+
+/** Alle Werte einer Maschine/Position: eingestellt, sonst Standard; nicht einstellbare immer Standard */
+export function genValues(cfg: AssetGen, values?: GenValues): GenValues {
+  const fam = genFamily(cfg.family);
+  if (!fam) return {};
+  const out: GenValues = {};
+  for (const p of fam.params) {
+    const c = cfg.params?.[p.key];
+    out[p.key] = c?.editable === false || values?.[p.key] === undefined ? paramDefault(p, c) : cleanValue(p, values[p.key], c);
+  }
+  return out;
+}
+
+/** Was an Generator-Daten für eine Position gilt: eigene Kopie, sonst wie im Katalog */
+export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cfg: AssetGen; values: GenValues } | null {
+  if (item?.gen && genFamily(item.gen.cfg.family)) return { cfg: item.gen.cfg, values: genValues(item.gen.cfg, item.gen.values) };
+  if (asset.gen && genFamily(asset.gen.family)) return { cfg: asset.gen, values: genValues(asset.gen) };
+  return null;
+}
+
+export function genDerive(cfg: AssetGen, values: GenValues, ctx: GenContext): GenDerived | null {
+  const fam = genFamily(cfg.family);
+  return fam ? fam.derive(genValues(cfg, values), ctx) : null;
+}
+
+/** Aufpreis aus den Preisbausteinen (ohne Grundpreis), z. B. 7 Rollen × Preis je Rolle + 1 Antrieb × Preis je Antrieb */
+export function genExtraPrice(cfg: AssetGen, values: GenValues, ctx: GenContext): number {
+  const d = genDerive(cfg, values, ctx);
+  if (!d) return 0;
+  let sum = 0;
+  for (const [k, qty] of Object.entries(d.counts)) sum += qty * (Number(cfg.prices?.[k]) || 0);
+  return Math.round(sum * 100) / 100;
+}
+
+/** Kopie für eine neue Position (Werte = Standard) */
+export function snapshotGen(asset: { gen?: AssetGen }): ItemGen | undefined {
+  if (!asset.gen || !genFamily(asset.gen.family)) return undefined;
+  return { cfg: JSON.parse(JSON.stringify(asset.gen)) as AssetGen, values: genValues(asset.gen), at: Date.now() };
+}
+
+/** Leere Einstellung für eine Familie (alles wie in der Familie, Preise 0) */
+export function newAssetGen(family: GenFamily): AssetGen {
+  return { family: family.id, params: {}, prices: Object.fromEntries(family.prices.map((p) => [p.key, 0])) };
+}
+
+/** Schlüssel, der sich ändert, sobald sich die Form ändert (3D neu aufbauen) */
+export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}` : '');

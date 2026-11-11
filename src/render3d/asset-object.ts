@@ -1,34 +1,47 @@
 import * as THREE from 'three';
-import type { Asset } from '@/domain/catalog';
+import type { Asset, ProjectItem } from '@/domain/catalog';
+import { genDerive, genOf } from '@/domain/generators';
+import { buildGenerated } from './generators';
 import { fileUrl } from '@/data/model-storage';
 import { alignMatrix, defaultOrigin, originMatrix } from './origin';
 import { gltfLoader, gltfToApp } from './viewer';
 
 /**
  * 3D-Objekt eines Assets in Asset-Koordinaten (Nullpunkt = Ursprung, mm, Z oben, Y = Förderrichtung).
- * Reihenfolge: 3D-Modell → Quader in den Außenmaßen.
+ * Reihenfolge: Generator (0.102, mit den Maßen der Position) → 3D-Modell → Quader in den Außenmaßen.
+ * Bei Generatoren steht in userData.portBox der Bezugskasten für Einfügepunkt und automatische Punkte.
  */
-export async function buildAssetObject(asset: Asset): Promise<THREE.Object3D> {
+export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'gen'>): Promise<THREE.Object3D> {
   let content: THREE.Object3D | null = null;
-  if (asset.model) {
+  let portBox: THREE.Box3 | null = null;
+  const g = genOf(asset, item);
+  if (g) {
+    const ctx = { wwSeite: asset.wwSeite };
+    content = buildGenerated(g.cfg.family, g.values, ctx);
+    const d = content ? genDerive(g.cfg, g.values, ctx) : null;
+    if (d) portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max));
+  }
+  if (!content && asset.model) {
     try { content = await modelClone(asset.model.glbPath); } catch { content = null; }
   }
-  const fromModel = !!content;
+  const fromModel = !!content && !portBox;
   if (!content) content = box(asset);
   // wie in der Asset-Ansicht: erst ausrichten, dann Nullpunkt
-  const def = asset.origin ?? defaultOrigin(asset.model?.frames);
+  const frames = portBox ? undefined : asset.model?.frames; // Koordinatensysteme gehören zum Modell, nicht zum Generator
+  const def = asset.origin ?? defaultOrigin(frames, !!portBox);
   const holder = new THREE.Group();
   holder.add(content);
   holder.matrixAutoUpdate = false;
   holder.matrix.copy(alignMatrix(def));
   holder.updateMatrixWorld(true);
   const raw = new THREE.Box3().setFromObject(holder, true);
-  holder.matrix.copy(originMatrix(def, raw, asset.model?.frames));
+  holder.matrix.copy(originMatrix(def, raw, frames));
   holder.updateMatrixWorld(true);
   const outer = new THREE.Group();
   outer.add(holder);
   // für Anschlusspunkte aus Solid Edge: Umrechnung Modell → Asset-Koordinaten
   outer.userData.toAsset = fromModel ? holder.matrix.clone() : null;
+  outer.userData.portBox = portBox ? portBox.clone().applyMatrix4(holder.matrix) : null;
   return outer;
 }
 

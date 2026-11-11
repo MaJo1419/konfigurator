@@ -1,4 +1,4 @@
-import { allowedChoices, choiceKey, defaultChoice, defaultNgoValue, kennung, formatEuro, itemPrice, ngoSurcharge, selectedChoice, type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultChoice, defaultNgoValue, kennung, formatEuro, itemPrice, ngoSurcharge, selectedChoice, type Asset, type ItemNgo, type ProjectItem, type Ngo, type NgoSet, type NgoValue } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 import { fileUrl } from '@/data/model-storage';
@@ -17,6 +17,8 @@ export function openNgoPopup(opts: {
   copy?: ItemNgo;
   onSave: (sel: Record<string, NgoValue>, copy?: ItemNgo) => Promise<void>;
   onRefresh: () => void;
+  /** 0.102: Position (für den Preis eines parametrischen Bauteils mit ihren Maßen) */
+  item?: Pick<ProjectItem, 'gen'>;
 }): void {
   const { byId, set } = opts;
   const { ngos, owner: asset } = set;
@@ -145,7 +147,7 @@ export function openNgoPopup(opts: {
     const sel = read(form);
     const cur = editing ? editedList(form) : list;
     const curSet: NgoSet = { ngos: new Map(cur.map((n) => [n.id, n])), owner: asset };
-    const total = itemPrice(asset0, sel, byId, curSet);
+    const total = itemPrice(asset0, sel, byId, curSet, opts.item);
     const optSum = cur.reduce((s, n) => s + ngoSurcharge(n, sel[n.id], asset), 0);
     dlg.querySelector('[data-base]')!.textContent = formatEuro(total - optSum);
     dlg.querySelector('[data-opt]')!.textContent = formatEuro(optSum);
@@ -169,7 +171,7 @@ function attachPreview(dlg: HTMLDialogElement, asset: Asset) {
     const v = m.createViewer(el);
     dispose = () => v.dispose();
     const o = await import('@/render3d/origin');
-    const def = asset.origin ?? o.defaultOrigin(asset.model?.frames);
+    const def = asset.origin ?? o.defaultOrigin(asset.model?.frames, !!asset.gen);
     v.setOrigin((b) => o.originMatrix(def, b, asset.model?.frames), o.alignMatrix(def));
     const box = () => v.showBox(asset.dims ?? asset.model!.measured);
     if (!asset.model) return box();

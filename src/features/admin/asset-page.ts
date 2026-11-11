@@ -9,9 +9,11 @@ import { assetFormParts, bindAssetForm, openAssetWindow, readAssetForm, removeAs
 import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
 import { bindFamilyCopy, familyCopyHtml } from './family-copy';
+import { bindGen, genTabHtml, readGen } from './gen-section';
+import { genDerive, genValues } from '@/domain/generators';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
-type TabId = 'allgemein' | 'masse' | 'ports' | 'regeln' | 'datei' | 'ngo';
+type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'datei' | 'ngo';
 const TAB_KEY = 'konfigurator.assetTab';
 
 /**
@@ -48,6 +50,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${parts.comps}${parts.infos}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
+      { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
       { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset, familyCopyHtml('insert', asset, c)) },
       { id: 'regeln' as TabId, label: 'Regeln', html: rulesTabHtml(asset, c) },
       { id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() },
@@ -100,7 +103,17 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
 
   bindAssetForm(form, form, c, asset, parts);
   let ports: ReturnType<typeof bindPorts> | null = null;
+  // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
+  const genNow = () => {
+    const cfg = group ? null : readGen(form);
+    return cfg ? { cfg, values: genValues(cfg), ctx: { wwSeite: asWwSeite(new FormData(form).get('wwSeite')) } } : null;
+  };
   const model = group ? null : attachModelSection(form, asset, {
+    generated: async () => {
+      const g = genNow();
+      if (!g) return null;
+      return (await import('@/render3d/generators')).buildGenerated(g.cfg.family, g.values, g.ctx);
+    },
     onFit: () => ports?.refresh(),
     onAddPort: (p) => { showTab('ports'); ports?.add(p); },
     onSetInsert: (p) => { showTab('ports'); ports?.setInsert(p); },
@@ -110,10 +123,15 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset, portInfo) => {
       const v = model.viewer();
       if (!calc || !v) return [];
-      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo }, v.assetBox(), v.toAsset(), hand, insert ?? null, insertOffset ?? null);
+      const g = genNow();
+      const d = g ? genDerive(g.cfg, g.values, g.ctx) : null;
+      // Generator: Punkte am eigentlichen Förderer (ohne seitlichen Antrieb), Koordinatensysteme aus einem Modell gelten nicht
+      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
+        d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null);
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);
+    bindGen(form, asset, () => { void model.reshow(); });
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
   }
 
@@ -150,7 +168,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     try {
       const data = readAssetForm(c, asset, group, form);
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
-      await saveAsset({ ...base, ...data });
+      const gen = group ? undefined : readGen(form) ?? undefined;
+      await saveAsset({ ...base, ...data, gen });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {

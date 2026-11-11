@@ -1078,3 +1078,15 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pcard-thumb { height: 46px; }
 .pcard { grid-template-columns: 54px minmax(0, 1fr); }
 .pcard-info, .pcard > .muted, .pcard > .price { line-height: 1.2; }
+.ps-tool[hidden] { display: none; }
+/* 0.102 parametrische Bauteile */
+.warn-text { color: #d97706; }
+.warn-text:empty { display: none; }
+.gen-fields label .muted { display: block; }
+.gen-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.gen-table th, .gen-table td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.gen-table input, .gen-table select { width: 100%; min-width: 0; padding-left: 6px; padding-right: 4px; }
+.gen-table td:nth-child(n+2):nth-child(-n+5) { width: 17%; }
+.gen-table td.c { text-align: center; }
+.gen-table tr.off td:not(:first-child):not(:last-child) { opacity: 0.45; }
+.table-scroll { overflow-x: auto; }

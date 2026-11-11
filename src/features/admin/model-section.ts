@@ -64,14 +64,14 @@ export function originFieldsetHtml(a: Asset): string {
   return `<fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>`;
 }
 
-const hasIns = (a: Asset) => !!a.model?.frames?.some((f) => isBasisFrame(f.name));
-/** Nullpunkt, wie er gilt: gespeichert, sonst Koordinatensystem „Basis“, sonst unten Mitte */
-const originOf = (a: Asset): OriginDef => a.origin ?? { preset: hasIns(a) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
+const hasIns = (a: Asset) => !a.gen && !!a.model?.frames?.some((f) => isBasisFrame(f.name));
+/** Nullpunkt, wie er gilt: gespeichert, sonst Koordinatensystem „Basis“, sonst unten Mitte (0.102: Generator = sein Ursprung) */
+const originOf = (a: Asset): OriginDef => a.origin ?? { preset: a.gen ? 'cad' : hasIns(a) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 
 function originFieldsHtml(a: Asset): string {
   const o = originOf(a);
   const ins = hasIns(a);
-  const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
+  const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(id === 'cad' && a.gen ? 'Ursprung des Generators (Einlaufkante, Mitte, Boden)' : label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
     <p class="muted small">In der 3D-Ansicht zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der 3D-Ansicht einen Punkt anklicken, die gewünschten Werte (X, Y, Z) anklicken und „Nullpunkt verschieben“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
@@ -110,7 +110,9 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   onAddPort?: (p: [number, number, number]) => void;
   /** gemessenen Punkt als Einfügepunkt YE übernehmen */
   onSetInsert?: (p: [number, number, number]) => void;
-} = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; dispose: () => void } {
+  /** 0.102: parametrisches Bauteil – 3D aus dem Generator (null = Bauart 3D-Modell) */
+  generated?: () => Promise<import('three').Object3D | null>;
+} = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; reshow: () => Promise<void>; dispose: () => void } {
   let current = asset;
   const box = dlg;
   const formEl = dlg instanceof HTMLFormElement ? dlg : dlg.querySelector('form')!;
@@ -136,7 +138,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   async function applyOrigin() {
     const [v, o] = await Promise.all([viewerReady, originMod]);
     const def = readOrigin(new FormData(formEl)) ?? originOf(current);
-    const frames = current.model?.frames;
+    const frames = genOn ? undefined : current.model?.frames;
     v.setOrigin((b) => o.originMatrix(def, b, frames), o.alignMatrix(def));
   }
   /** Modell drehen (Ausrichten in der 3D-Ansicht) */
@@ -167,9 +169,16 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
     return readDims(d) ?? { laenge: 1000, breite: 1000, hoehe: 1000 };
   };
 
+  /** 0.102: zeigt die Ansicht gerade den Generator? */
+  let genOn = false;
   async function show() {
     const v = await viewerReady;
-    if (current.model) {
+    const gen = await extra.generated?.();
+    genOn = !!gen;
+    if (gen) {
+      v.showObject(gen);
+      setStatus('');
+    } else if (current.model) {
       try {
         setStatus('Modell wird geladen …');
         await v.loadGlb(await fileUrl(current.model.glbPath));
@@ -256,7 +265,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
 
   // Maße ändern → Quader live anpassen (nur ohne Modell)
   dlg.addEventListener('input', (e) => {
-    if ((e.target as HTMLElement).getAttribute('name')?.startsWith('dim-') && !current.model) viewer?.showBox(formDims());
+    if ((e.target as HTMLElement).getAttribute('name')?.startsWith('dim-') && !current.model && !genOn) viewer?.showBox(formDims());
   });
 
   input.addEventListener('change', async () => {
@@ -301,6 +310,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   return {
     latest: () => current,
     viewer: () => viewer,
+    reshow: () => show(),
     dispose: () => { disposed = true; viewer?.dispose(); void viewerReady.then((v) => { if (disposed) v.dispose(); }); },
   };
 }

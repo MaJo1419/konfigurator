@@ -209,7 +209,8 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
             {
               width: '*',
               stack: [
-                ...(p.subtitle ? [{ text: p.subtitle, style: 'muted', fontSize: 9, margin: [0, 0, 0, 5] }] : []),
+                ...(p.subtitle ? [{ text: p.subtitle, style: 'muted', fontSize: 9, margin: [0, 0, 0, p.specs ? 2 : 5] }] : []),
+                ...(p.specs ? [{ text: p.specs, fontSize: 9, margin: [0, 0, 0, 5] }] : []),
                 { text: 'Optionen', bold: true, fontSize: 9.5, color: ACCENT, margin: [0, 0, 0, 3] },
                 acc,
                 prices,

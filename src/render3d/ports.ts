@@ -37,6 +37,11 @@ export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix
   });
 }
 
+/** 0.102: Kasten (Generator-/Modell-Koordinaten) in Asset-Koordinaten umrechnen */
+export function boxToAsset(min: V3, max: V3, toAsset: THREE.Matrix4): THREE.Box3 {
+  return new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)).applyMatrix4(toAsset);
+}
+
 export const PORT_COLORS: Record<Port['source'], number> = { auto: 0x94a3b8, cad: 0x8b5cf6, hand: 0x16a34a, ins: 0xf97316 };
 
 /**
