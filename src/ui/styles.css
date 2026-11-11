@@ -957,3 +957,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .ngo-tpl h2, .ngo-bulk h2 { font-size: 1.1rem; margin: 0; }
 .ngo-bulk h3 { font-size: 1rem; margin: 16px 0 6px; }
 .ngo-purge { margin-top: 24px; }
+
+/* 0.089: NGO-Vorlage mit Überschriften und Bausteinen */
+.tpl-editor { display: grid; gap: 4px; margin-top: 8px; }
+.tpl-rows { display: grid; }
+.tpl-head { display: grid; grid-template-columns: 24px minmax(180px, 1fr) auto auto; gap: 8px; align-items: center; padding: 14px 0 6px; border-bottom: 2px solid var(--accent); }
+.tpl-head input[data-f=name] { font-weight: 700; font-size: 1.05rem; }
+.tpl-head .drag-handle { margin-top: 0; }
+.tpl-rows .entry-row { padding-left: 12px; }
+.entry-std input[type=checkbox] { width: 20px; height: 20px; }
+.tpl-foot { margin-top: 10px; gap: 8px; }
+.tpl-row.dragging { opacity: .6; }
