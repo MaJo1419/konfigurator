@@ -17,6 +17,8 @@ interface Col {
 }
 
 const SORT_KEY = 'konfigurator.anlagen-sortierung';
+/** 0.096: Text für leere Zellen in der Filterliste */
+const EMPTY = '(Leer)';
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
 /** Spalten = Linien-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
@@ -49,17 +51,33 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       <span class="muted small" data-count></span>
       <button type="button" class="btn accent" data-action="new">+ Neue Anlage</button>
     </div>
+    <div class="sheet-tools">
+      <input type="search" data-search placeholder="🔍 In allen Spalten suchen …" aria-label="Anlagen durchsuchen" autocomplete="off" />
+      <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
+    </div>
     <div class="sheet-wrap" data-wrap><p class="muted">Wird geladen …</p></div>
-    <p class="muted small">Spaltenkopf anklicken = sortieren (nochmal = umgekehrt). In der Zeile darunter filtern. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Linien-Infos</b> fest.</p>`;
+    <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Linien-Infos</b> fest.</p>`;
   const wrap = main.querySelector<HTMLElement>('[data-wrap]')!;
   const count = main.querySelector<HTMLElement>('[data-count]')!;
+  const search = main.querySelector<HTMLInputElement>('[data-search]')!;
+  const clearAll = main.querySelector<HTMLButtonElement>('[data-action="clear-all"]')!;
 
   let all: Project[] = [];
   let fields: LineFieldDef[] = [];
   let layout: LineLayout | null = null;
   let cols: Col[] = columns([], null);
   let gotProjects = false;
-  const filters: Record<string, string> = {};
+  /** 0.096: Excel-Filter je Spalte = Menge der angehakten Werte (fehlt = kein Filter) */
+  const filters: Record<string, Set<string>> = {};
+  let query = '';
+  let pop: HTMLElement | null = null;
+  let popCleanup: (() => void) | null = null;
+  const valueOf = (c: Col, p: Project) => cellText(c, p) || EMPTY;
+  const passes = (p: Project, skip?: string) => cols.every((c) => c.id === skip || !filters[c.id] || filters[c.id].has(valueOf(c, p)));
+  const matchesQuery = (p: Project) => {
+    const q = query.trim().toLowerCase();
+    return !q || cols.some((c) => cellText(c, p).toLowerCase().includes(q));
+  };
   let sort: { id: string; dir: 1 | -1 } = { id: '_upd', dir: -1 };
   try { const s = JSON.parse(localStorage.getItem(SORT_KEY) ?? 'null'); if (s?.id) sort = s; } catch { /* egal */ }
 
@@ -90,30 +108,155 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* egal */ }
       drawHead(); drawBody();
     },
+    filter: (el) => openFilter(el),
+    'clear-all': () => {
+      for (const k of Object.keys(filters)) delete filters[k];
+      query = ''; search.value = '';
+      drawHead(); drawBody();
+    },
   });
 
-  /** Kopf (Überschriften + Filterzeile) nur neu bauen, wenn sich die Spalten ändern – sonst verliert das Filterfeld den Fokus */
+  search.addEventListener('input', () => { query = search.value; drawBody(); });
+
+  const closeFilter = () => { popCleanup?.(); popCleanup = null; pop?.remove(); pop = null; };
+
+  /** 0.096: Filter-Menü wie in Excel: sortieren, Werte suchen, Werte an-/abhaken */
+  const openFilter = (btn: HTMLElement) => {
+    const id = btn.dataset.col!;
+    const wasOpen = pop?.dataset.col === id;
+    closeFilter();
+    if (wasOpen) return;
+    const c = cols.find((x) => x.id === id);
+    if (!c) return;
+    // Werte aus den Zeilen, die die ANDEREN Filter durchlassen (wie Excel)
+    const base = all.filter((p) => passes(p, id) && matchesQuery(p));
+    const map = new Map<string, string | number | undefined>();
+    for (const p of base) { const t = valueOf(c, p); if (!map.has(t)) map.set(t, c.get(p)); }
+    for (const t of filters[id] ?? []) if (!map.has(t)) map.set(t, undefined);
+    const values = [...map.entries()].sort(([ta, va], [tb, vb]) => {
+      if (ta === EMPTY || tb === EMPTY) return ta === tb ? 0 : ta === EMPTY ? 1 : -1;
+      return typeof va === 'number' && typeof vb === 'number' ? va - vb : ta.localeCompare(tb, 'de', { numeric: true });
+    }).map(([t]) => t);
+    const checked = new Set(filters[id] ?? values);
+
+    pop = document.createElement('div');
+    pop.className = 'filter-pop';
+    pop.dataset.col = id;
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', `${c.label} filtern`);
+    pop.innerHTML = `
+      <div class="fp-sort">
+        <button type="button" class="btn" data-fp="asc">${c.num ? '1 → 9' : 'A → Z'} sortieren</button>
+        <button type="button" class="btn" data-fp="desc">${c.num ? '9 → 1' : 'Z → A'} sortieren</button>
+      </div>
+      <input type="search" data-fp-q placeholder="Werte suchen …" autocomplete="off" />
+      <div class="fp-list" data-fp-list></div>
+      <div class="fp-foot">
+        <button type="button" class="btn" data-fp="reset" ${filters[id] ? '' : 'disabled'}>Filter löschen</button>
+        <span class="grow"></span>
+        <button type="button" class="btn" data-fp="cancel">Abbrechen</button>
+        <button type="button" class="btn accent" data-fp="ok">OK</button>
+      </div>`;
+    document.body.appendChild(pop);
+    const list = pop.querySelector<HTMLElement>('[data-fp-list]')!;
+    const q = pop.querySelector<HTMLInputElement>('[data-fp-q]')!;
+    const okBtn = pop.querySelector<HTMLButtonElement>('[data-fp="ok"]')!;
+    const visible = () => { const t = q.value.trim().toLowerCase(); return t ? values.filter((v) => v.toLowerCase().includes(t)) : values; };
+    const drawList = () => {
+      const vis = visible();
+      const allOn = vis.length > 0 && vis.every((v) => checked.has(v));
+      const someOn = vis.some((v) => checked.has(v));
+      list.innerHTML = vis.length ? `
+        <label class="fp-item fp-all"><input type="checkbox" data-all ${allOn ? 'checked' : ''} /> <span>(${q.value.trim() ? 'Alle Treffer auswählen' : 'Alle auswählen'})</span></label>
+        ${vis.map((v, i) => `<label class="fp-item"><input type="checkbox" data-i="${i}" ${checked.has(v) ? 'checked' : ''} /> <span class="${v === EMPTY ? 'muted' : ''}">${esc(v)}</span></label>`).join('')}`
+        : '<p class="muted small fp-none">Keine Werte gefunden.</p>';
+      const a = list.querySelector<HTMLInputElement>('[data-all]');
+      if (a) a.indeterminate = !allOn && someOn;
+      okBtn.disabled = !values.some((v) => checked.has(v));
+    };
+    list.addEventListener('change', (e) => {
+      const t = e.target as HTMLInputElement;
+      const vis = visible();
+      if (t.dataset.all !== undefined) for (const v of vis) { if (t.checked) checked.add(v); else checked.delete(v); }
+      else if (t.dataset.i) { const v = vis[Number(t.dataset.i)]; if (t.checked) checked.add(v); else checked.delete(v); }
+      drawList();
+    });
+    q.addEventListener('input', () => {
+      // wie Excel: beim Suchen sind erst einmal nur die Treffer angehakt
+      const t = q.value.trim().toLowerCase();
+      checked.clear();
+      for (const v of (t ? visible() : (filters[id] ?? values))) checked.add(v);
+      drawList();
+    });
+    const apply = () => {
+      const t = q.value.trim();
+      const sel = t ? new Set(visible().filter((v) => checked.has(v))) : checked;
+      if (!t && values.every((v) => sel.has(v))) delete filters[id];
+      else filters[id] = new Set(sel);
+      closeFilter(); drawHead(); drawBody();
+    };
+    pop.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-fp]');
+      if (!b) return;
+      const act = b.dataset.fp;
+      if (act === 'asc' || act === 'desc') {
+        sort = { id, dir: act === 'asc' ? 1 : -1 };
+        try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* egal */ }
+        closeFilter(); drawHead(); drawBody();
+      } else if (act === 'reset') { delete filters[id]; closeFilter(); drawHead(); drawBody(); }
+      else if (act === 'cancel') closeFilter();
+      else if (act === 'ok') apply();
+    });
+    pop.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeFilter(); btn.focus(); }
+      if (e.key === 'Enter' && !okBtn.disabled) { e.preventDefault(); apply(); }
+    });
+    drawList();
+
+    // unter dem Spaltenkopf anzeigen, aber immer im Bildschirm halten
+    const place = () => {
+      if (!pop) return;
+      const r = btn.getBoundingClientRect();
+      const w = pop.offsetWidth, h = pop.offsetHeight;
+      const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+      let top = r.bottom + 4;
+      if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+      pop.style.left = `${left}px`; pop.style.top = `${top}px`;
+    };
+    place();
+    const outside = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (pop && !pop.contains(t) && !btn.contains(t)) closeFilter();
+    };
+    const onScroll = (e: Event) => { if (pop && !pop.contains(e.target as Node)) place(); };
+    setTimeout(() => document.addEventListener('pointerdown', outside), 0);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', onScroll, true);
+    popCleanup = () => {
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+    if (matchMedia('(pointer: fine)').matches) q.focus();
+  };
+
+  /** Kopf (Überschriften mit Sortier- und Filterknopf) */
   const drawHead = () => {
     if (!gotProjects) return;
-    if (!wrap.querySelector('table')) {
-      wrap.innerHTML = '<table class="sheet"><thead></thead><tbody></tbody></table>';
-      wrap.querySelector('thead')!.addEventListener('input', (e) => {
-        const t = e.target as HTMLInputElement;
-        if (t.dataset.filter) { filters[t.dataset.filter] = t.value; drawBody(); }
-      });
-    }
+    if (!wrap.querySelector('table')) wrap.innerHTML = '<table class="sheet"><thead></thead><tbody></tbody></table>';
+    // Filter für Spalten, die es nicht mehr gibt, verwerfen
+    for (const k of Object.keys(filters)) if (!cols.some((c) => c.id === k)) delete filters[k];
     const arrow = (c: Col) => (sort.id === c.id ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
     wrap.querySelector('thead')!.innerHTML = `
-      <tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}" aria-sort="${sort.id === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
-        <button type="button" data-action="sort" data-col="${esc(c.id)}">${esc(c.label)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}${arrow(c)}</button></th>`).join('')}<th class="act"></th></tr>
-      <tr class="filters">${cols.map((c) => `<th class="${c.id === 'name' ? 'first' : ''}"><input data-filter="${esc(c.id)}" value="${esc(filters[c.id] ?? '')}" placeholder="Filter" size="4" aria-label="${esc(c.label)} filtern" autocomplete="off" /></th>`).join('')}<th class="act"></th></tr>`;
+      <tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}${filters[c.id] ? ' filtered' : ''}" aria-sort="${sort.id === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
+        <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(c.id)}">${esc(c.label)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}${arrow(c)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(c.id)}" aria-label="${esc(c.label)} filtern" title="${filters[c.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${filters[c.id] ? '⏷' : '▾'}</button></div></th>`).join('')}<th class="act"></th></tr>`;
   };
 
   const drawBody = () => {
     const body = wrap.querySelector('tbody');
     if (!body) return;
-    const active = cols.filter((c) => filters[c.id]?.trim());
-    const rows = all.filter((p) => active.every((c) => cellText(c, p).toLowerCase().includes(filters[c.id].trim().toLowerCase())));
+    const rows = all.filter((p) => passes(p) && matchesQuery(p));
+    clearAll.hidden = !query.trim() && !Object.keys(filters).length;
     const sc = cols.find((c) => c.id === sort.id) ?? cols[0];
     rows.sort((a, b) => {
       const va = sc.get(a), vb = sc.get(b);
@@ -127,7 +270,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
         ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}</td>`).join('')}
         <td class="act"><button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button></td>
-      </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zum Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
+      </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
 
   // Tastatur: Enter auf einer Zeile öffnet die Anlage
@@ -139,5 +282,5 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   const stopFields = watchLineFields((f) => { fields = f; cols = columns(f, layout); drawHead(); drawBody(); });
   const stopLayout = watchLineLayout((l) => { layout = l; cols = columns(fields, l); drawHead(); drawBody(); });
   const stopProjects = watchProjects((projects) => { all = projects; const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
-  return () => { stopFields(); stopLayout(); stopProjects(); };
+  return () => { closeFilter(); stopFields(); stopLayout(); stopProjects(); };
 }
