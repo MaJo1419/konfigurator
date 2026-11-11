@@ -1391,27 +1391,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopOthers = watchProjects((ps) => { others = ps; });
   function lineInfo(first = false) {
     if (!project) return;
-    const before = project.line?.z ?? 0;
     openLineDialog({
       title: first ? 'Linien-Infos zur neuen Anlage' : 'Linien-Infos',
-      submitLabel: 'Speichern',
       value: { name: project.name, line: project.line ?? {} },
       kinds: lineKinds(others),
       fields: catalog?.lineFields,
       layout: catalog?.lineLayout,
+      // 0.086: wird bei jeder Eingabe automatisch gespeichert
       onSave: ({ name, line }) => {
         if (!project) return;
         // Höhe geändert: die ganze Linie hebt/senkt sich mit
-        const dz = (line.z ?? 0) - before;
+        const dz = (line.z ?? 0) - (project.line?.z ?? 0);
         const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
-        persist({ ...project, name, line, items });
+        persist({ ...project, name, line, items }, { history: !!dz });
         // WW-Seite der Linie gleich als Filter in der Auswahlleiste
         if (line.ww && line.ww !== wws) {
           wws = line.ww;
           try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
           drawCards();
         }
-        toast('Linien-Infos gespeichert', 'ok');
       },
     });
   }

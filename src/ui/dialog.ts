@@ -12,6 +12,10 @@ export function openDialog(opts: {
   danger?: { label: string; onClick: () => Promise<void> | void };
   onSubmit?: (form: HTMLFormElement) => Promise<void> | void;
   wide?: boolean;
+  /** 0.086: Beschriftung des Schließen-Knopfs (ohne onSubmit) */
+  closeLabel?: string;
+  /** 0.086: wird beim Schließen aufgerufen (✕, Knopf, Esc oder nach dem Speichern) */
+  onClose?: () => void;
 }): HTMLDialogElement {
   const dlg = document.createElement('dialog');
   dlg.className = `dlg${opts.wide ? ' wide' : ''}`;
@@ -26,14 +30,21 @@ export function openDialog(opts: {
       <footer class="dlg-foot">
         ${opts.danger ? `<button type="button" class="btn danger" data-danger>${esc(opts.danger.label)}</button>` : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" data-close>${opts.onSubmit ? 'Abbrechen' : 'Schließen'}</button>
+        <button type="button" class="btn" data-close>${opts.onSubmit ? 'Abbrechen' : esc(opts.closeLabel ?? 'Schließen')}</button>
         ${opts.onSubmit ? `<button type="submit" class="btn primary-inline">${esc(opts.submitLabel ?? 'Speichern')}</button>` : ''}
       </footer>
     </form>`;
   document.body.append(dlg);
   const form = dlg.querySelector('form')!;
   const msg = dlg.querySelector<HTMLElement>('.msg')!;
-  const close = () => { dlg.close(); dlg.remove(); };
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    opts.onClose?.();
+    dlg.close();
+    dlg.remove();
+  };
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
 
