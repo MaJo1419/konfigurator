@@ -1,4 +1,4 @@
-import { createProject, deleteProject, watchProjects } from '@/data/projects-repo';
+import { createProject, deleteProject, saveProject, watchProjects } from '@/data/projects-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { navigate } from '@/core/router';
 import type { LineFieldDef, Project } from '@/domain/catalog';
@@ -65,18 +65,23 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
 
   onAction(main, {
     // 0.072: neue Anlage = gleich die Linien-Infos ausfüllen
-    new: () => openLineDialog({
-      title: 'Neue Anlage – Linien-Infos',
-      submitLabel: 'Anlegen',
-      value: { name: '', line: {} },
-      kinds: lineKinds(all),
-      fields,
-      layout,
-      onSave: async ({ name, line }) => {
-        const p = await createProject(name, line);
-        navigate(`/anlage?id=${p.id}`);
-      },
-    }),
+    // 0.086: die Anlage wird angelegt, sobald ein Name da ist; danach speichert jede Eingabe automatisch
+    new: () => {
+      let created: Project | null = null;
+      openLineDialog({
+        title: 'Neue Anlage – Linien-Infos',
+        value: { name: '', line: {} },
+        kinds: lineKinds(all),
+        fields,
+        layout,
+        note: 'Die Anlage wird angelegt, sobald ein Name eingetragen ist. Mit <b>Fertig</b> geht es in die Anlage. Alles lässt sich später über <b>ℹ Linien-Infos</b> ändern.',
+        onSave: async ({ name, line }) => {
+          if (!created) created = await createProject(name, line);
+          else { created = { ...created, name, line }; await saveProject(created); }
+        },
+        onClose: () => { if (created) navigate(`/anlage?id=${created.id}`); },
+      });
+    },
     open: (el) => navigate(`/anlage?id=${el.dataset.id}`),
     del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
     sort: (el) => {

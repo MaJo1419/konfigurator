@@ -935,3 +935,8 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   .ld-chips { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 520px) { .ld-canvas { grid-template-columns: 1fr; } }
+
+/* 0.086: Linien-Infos – Anzeige „automatisch gespeichert“ */
+.line-save { align-self: center; font-size: 0.85rem; color: var(--muted); min-height: 1.3em; }
+.line-save[data-kind="ok"] { color: var(--ok, var(--accent)); }
+.line-save[data-kind="err"] { color: var(--err); }
