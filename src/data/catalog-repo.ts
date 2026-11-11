@@ -57,6 +57,47 @@ export const saveCategory = (c: Category) => setDoc(ref(COLLECTIONS.categories, 
 export const deleteCategory = (code: string) => deleteDoc(ref(COLLECTIONS.categories, code));
 export const saveType = (t: AssetType) => setDoc(ref(COLLECTIONS.assetTypes, t.id), t);
 export const deleteType = (id: string) => deleteDoc(ref(COLLECTIONS.assetTypes, id));
+/** Viele Schreibvorgänge in Paketen (Firestore erlaubt max. 500 je Paket). */
+async function commitOps(ops: ((b: ReturnType<typeof writeBatch>) => void)[]): Promise<void> {
+  const { db } = getFirebase();
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = writeBatch(db);
+    ops.slice(i, i + 400).forEach((op) => op(batch));
+    await batch.commit();
+  }
+}
+
+/**
+ * Kürzel einer Kategorie ändern (0.080): Kategorie, ihre Maschinenarten und alle Maschinen werden mitgezogen.
+ * Die Nummern der Maschinen bleiben gleich.
+ */
+export async function renameCategory(oldCode: string, next: Category, c: Catalog): Promise<void> {
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  ops.push((b) => b.set(ref(COLLECTIONS.categories, next.code), next));
+  for (const t of c.types.filter((x) => x.category === oldCode)) {
+    const nt: AssetType = { ...t, id: `${next.code}-${t.code}`, category: next.code };
+    ops.push((b) => b.set(ref(COLLECTIONS.assetTypes, nt.id), nt));
+    ops.push((b) => b.delete(ref(COLLECTIONS.assetTypes, t.id)));
+  }
+  const now = Date.now();
+  for (const a of c.assets.filter((x) => x.category === oldCode)) {
+    ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { category: next.code, updatedAt: now }));
+  }
+  ops.push((b) => b.delete(ref(COLLECTIONS.categories, oldCode)));
+  await commitOps(ops);
+}
+
+/** Kürzel einer Maschinenart ändern (0.080): alle Maschinen dieser Art werden mitgezogen. */
+export async function renameType(old: AssetType, next: AssetType, c: Catalog): Promise<void> {
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  ops.push((b) => b.set(ref(COLLECTIONS.assetTypes, next.id), next));
+  const now = Date.now();
+  for (const a of c.assets.filter((x) => x.category === old.category && x.type === old.code)) {
+    ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { type: next.code, updatedAt: now }));
+  }
+  if (old.id !== next.id) ops.push((b) => b.delete(ref(COLLECTIONS.assetTypes, old.id)));
+  await commitOps(ops);
+}
 export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.key), f);
 export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
 export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
