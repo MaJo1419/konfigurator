@@ -9,6 +9,8 @@ export const COLLECTIONS = {
   assetTypes: 'assetTypes',
   fieldDefs: 'fieldDefs',
   ngos: 'ngos',
+  /** 0.084: Felder der Linien-Infos (Linien-Info Designer) */
+  lineFields: 'lineFields',
   assets: 'assets',
   counters: 'counters',
   /** Vorlagen des entfernten Baukastens (0.021–0.027), nur noch zum Aufräumen */

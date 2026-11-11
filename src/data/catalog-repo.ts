@@ -2,8 +2,8 @@ import {
   collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs, getDoc,
 } from 'firebase/firestore';
 import {
-  DEFAULT_CATEGORIES, DEFAULT_FIELDS, formatAssetNr,
-  type Asset, type AssetType, type Category, type FieldDef, type Ngo,
+  DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
+  type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo,
 } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -13,6 +13,8 @@ export interface Catalog {
   categories: Category[];
   types: AssetType[];
   fields: FieldDef[];
+  /** 0.084: Felder der Linien-Infos */
+  lineFields: LineFieldDef[];
   ngos: Ngo[];
   assets: Asset[];
 }
@@ -22,6 +24,7 @@ const SOURCES: [Key, string, string][] = [
   ['categories', COLLECTIONS.categories, 'code'],
   ['types', COLLECTIONS.assetTypes, 'id'],
   ['fields', COLLECTIONS.fieldDefs, 'key'],
+  ['lineFields', COLLECTIONS.lineFields, 'key'],
   ['ngos', COLLECTIONS.ngos, 'id'],
   ['assets', COLLECTIONS.assets, 'id'],
 ];
@@ -29,7 +32,7 @@ const SOURCES: [Key, string, string][] = [
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], ngos: [], assets: [] };
+  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], ngos: [], assets: [] };
   const loaded = new Set<Key>();
   const unsubs = SOURCES.map(([key, name]) =>
     onSnapshot(collection(db, name), (snap) => {
@@ -46,9 +49,18 @@ function sorted(c: Catalog): Catalog {
     categories: [...c.categories].sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code)),
     types: [...c.types].sort((a, b) => a.id.localeCompare(b.id)),
     fields: [...c.fields].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)),
+    lineFields: sortLineFields(c.lineFields),
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
   };
+}
+
+const sortLineFields = (l: LineFieldDef[]) => [...l].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label, 'de'));
+
+/** 0.084: nur die Linien-Felder abonnieren (Anlagenübersicht) */
+export function watchLineFields(cb: (l: LineFieldDef[]) => void, onError?: (e: Error) => void): () => void {
+  return onSnapshot(collection(getFirebase().db, COLLECTIONS.lineFields),
+    (snap) => cb(sortLineFields(snap.docs.map((d) => d.data() as LineFieldDef))), (e) => onError?.(e));
 }
 
 const ref = (name: string, id: string) => doc(getFirebase().db, name, id);
@@ -100,6 +112,8 @@ export async function renameType(old: AssetType, next: AssetType, c: Catalog): P
 }
 export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.key), f);
 export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
+export const saveLineField = (f: LineFieldDef) => setDoc(ref(COLLECTIONS.lineFields, f.key), f);
+export const deleteLineField = (key: string) => deleteDoc(ref(COLLECTIONS.lineFields, key));
 export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
 export const deleteNgo = (id: string) => deleteDoc(ref(COLLECTIONS.ngos, id));
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
@@ -141,6 +155,22 @@ export async function seedDefaultsIfEmpty(): Promise<boolean> {
   DEFAULT_FIELDS.forEach((f) => batch.set(doc(db, COLLECTIONS.fieldDefs, f.key), f));
   await batch.commit();
   return true;
+}
+
+/**
+ * 0.084: TSM, TPM, TSE einmalig anlegen (nur Admin). Ein Merker in counters sorgt dafür,
+ * dass gelöschte Felder nicht wiederkommen.
+ */
+export async function seedLineFieldsOnce(): Promise<void> {
+  const { db } = getFirebase();
+  const flag = doc(db, COLLECTIONS.counters, 'lineFieldsSeed');
+  if ((await getDoc(flag)).exists()) return;
+  const existing = await getDocs(collection(db, COLLECTIONS.lineFields));
+  const have = new Set(existing.docs.map((d) => d.id));
+  const batch = writeBatch(db);
+  DEFAULT_LINE_FIELDS.filter((f) => !have.has(f.key)).forEach((f) => batch.set(doc(db, COLLECTIONS.lineFields, f.key), f));
+  batch.set(flag, { done: Date.now() });
+  await batch.commit();
 }
 
 export function newId(prefix: string): string {

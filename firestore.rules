@@ -18,13 +18,13 @@ service cloud.firestore {
     match /system/{docId} {
       allow read, write: if hasAccess();
     }
-    // Katalog: Kategorien, Typen, Infofelder, NGO, Assets, ID-Zähler, Vorlagen (Baukasten)
+    // Katalog: Kategorien, Typen, Infofelder, Linien-Felder, NGO, Assets, ID-Zähler, Vorlagen (Baukasten)
     // alle mit Zugang lesen, nur Admin schreibt
     match /{col}/{docId} {
       allow read: if hasAccess()
-        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates'];
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates', 'lineFields'];
       allow write: if isAdmin()
-        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates'];
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates', 'lineFields'];
     }
     // 3D-Modelle: komprimierte Dateien in Stücken < 1 MB (siehe src/data/model-storage.ts)
     match /modelFiles/{fileId} {
