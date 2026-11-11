@@ -603,11 +603,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       dot.position.set(p.x, p.y, p.z);
       dot.renderOrder = 24;
       coordLine.add(dot);
-      const here = Math.abs(p.x) < 0.5 && Math.abs(p.y) < 0.5 && Math.abs(p.z) < 0.5;
-      addTag(`root-pos${n.locked ? ' locked' : ' free'}`,
-        `${n.locked ? '🔒' : '🔓'} ${esc(n.label)} · X ${fmtMm(p.x)} · Y ${fmtMm(p.y)} · Z ${fmtMm(p.z)} · ${normRot(p.rot)}°`,
-        new THREE.Vector3(p.x, p.y, p.z),
-        `${here ? 'Nullpunkt des ersten Elements liegt genau auf dem Nullpunkt der Anlage. ' : ''}${n.locked ? 'Fixiert – antippen, dann unter der Maschine 🔒 lösen' : 'Frei – antippen und X/Y/Z eingeben'}`, n.uid);
+      // 0.083 (Basti): kein eigenes Schild „🔒 Se1 · X … · Y …“ mehr unter der Maschine – Fixiert/Frei steht im Lage-Menü
     }
   }
 
@@ -1486,15 +1482,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)${k < 0.995 ? ` scale(${k.toFixed(3)})` : ''}`;
   };
   /**
-   * 0.082 (Basti): Symbole wachsen/schrumpfen mit der Maschine auf dem Bildschirm – weit herausgezoomt
-   * (50–70 m Anlage) überdecken ⊕, Werkzeuge und Schilder sonst alles. Nie größer als normal, nie kleiner als `min`.
+   * 0.083 (Basti): Symbole richten ihre Größe nach dem Zoom – je weiter herausgezoomt, desto kleiner,
+   * stufenlos (0.082 hing an der Bildschirmgröße der gewählten Maschine und stand weit draußen sofort auf der Mindestgröße).
+   * Nah dran normal groß (nie größer), weit draußen nie kleiner als `min`, damit man sie noch erkennt und antippen kann.
    */
-  const screenDiag = (b: WBox) => {
-    const a = toScreen(new THREE.Vector3(...b.min)), c = toScreen(new THREE.Vector3(...b.max));
-    const a2 = toScreen(new THREE.Vector3(b.min[0], b.max[1], b.min[2])), c2 = toScreen(new THREE.Vector3(b.max[0], b.min[1], b.max[2]));
-    return Math.max(Math.hypot(a.x - c.x, a.y - c.y), Math.hypot(a2.x - c2.x, a2.y - c2.y));
-  };
-  const fitScale = (diag: number, min: number) => Math.min(1, Math.max(min, diag / 260));
+  const pxPerM = () => (container.clientHeight * camera.zoom * 1000) / Math.max(1, camera.top - camera.bottom);
+  const zoomScale = (ppm: number, min: number) => Math.min(1, Math.max(min, Math.pow(ppm / 170, 0.6)));
   let raf = 0;
   let lastT = performance.now();
   // 0.081: Taste an der 3D-Maus = alles zeigen
@@ -1516,6 +1509,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     controls.update();
     cube.update(camera);
     const w = container.clientWidth, h = container.clientHeight;
+    const ppm = pxPerM();
+    const kTag = zoomScale(ppm, 0.6), kPlus = zoomScale(ppm, 0.35), kTools = zoomScale(ppm, 0.55), kDot = zoomScale(ppm, 0.45);
     const all = [...nodes.values()];
     if (drag?.isNew) all.push(drag.node);
     for (const n of all) {
@@ -1529,15 +1524,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
-      place(n.tag, s.x, s.y, n.tag.hidden ? 1 : fitScale(screenDiag(b), 0.75));
+      place(n.tag, s.x, s.y, n.tag.hidden ? 1 : kTag);
     }
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
-    if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y); }
-    // ⊕ und Werkzeuge am gewählten Element – Größe nach der Maschine auf dem Bildschirm (0.082)
+    if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y, kPlus); }
+    // ⊕ und Werkzeuge am gewählten Element – Größe nach dem Zoom (0.083)
     const n = selected ? nodes.get(selected) : undefined;
     const b = n ? wbox(n) : null;
-    const diag = b ? screenDiag(b) : 260;
-    const kPlus = fitScale(diag, 0.5), kTools = fitScale(diag, 0.7);
     plusLayer.querySelectorAll<HTMLElement>('[data-plus]').forEach((el) => {
       const t = plusItems[Number(el.dataset.plus)]?.t;
       if (!t) return;
@@ -1563,14 +1556,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (drag?.active) {
       ghostLayer.querySelectorAll<HTMLElement>('[data-dot]').forEach((el) => {
         const t = drag!.cands[Number(el.dataset.dot)];
-        if (t) { const q = toScreen(t.show); place(el, q.x, q.y); }
+        if (t) { const q = toScreen(t.show); place(el, q.x, q.y, kDot); }
       });
       if (drag.snap && !snapTag.hidden) {
         const q = toScreen(drag.snap.t.show);
         place(snapTag, q.x, q.y);
       }
     }
-    for (const t of axisTags) { const q = toScreen(t.at); place(t.el, q.x, q.y); }
+    for (const t of axisTags) { const q = toScreen(t.at); place(t.el, q.x, q.y, kTag); }
     drawAreas(w, h);
     syncGridLabelAxes();
     renderer.render(scene, camera);

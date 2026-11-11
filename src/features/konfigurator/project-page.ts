@@ -273,18 +273,31 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
   const popEl = $('[data-area-pop]');
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
-  // 0.081: 3D-Maus verbinden (nur Chrome/Edge – sonst fehlt der Abschnitt ganz)
+  // 0.081: 3D-Maus verbinden (WebHID in Chrome/Edge, 0.083 zusätzlich Gamepad-Weg)
   const smBox = viewPop.querySelector<HTMLElement>('[data-sm]');
   const drawSm = () => {
     if (!smBox) return;
     const inv = spaceMouse.invert;
-    smBox.innerHTML = spaceMouse.connected
-      ? `<div class="sm-status"><span class="dot" style="background:#22c55e"></span><span class="grow">${esc(spaceMouse.name)} verbunden</span><button type="button" class="link-btn" data-sm-off>Trennen</button></div>
+    const err = spaceMouse.error ? `<p class="sm-warn">⚠ ${esc(spaceMouse.error)}</p>` : '';
+    if (!spaceMouse.connected) {
+      smBox.innerHTML = `${spaceMouse.canPick ? `<button type="button" class="pill-btn sm-connect" data-sm-on>🎮 3D-Maus verbinden</button>` : ''}
+        <span class="note">${spaceMouse.canPick ? 'Antippen und im Fenster des Browsers die SpaceMouse wählen. Danach verbindet sie sich von selbst. ' : ''}Oder einfach die Kappe der 3D-Maus kurz bewegen – manche Browser erkennen sie dann von selbst.</span>${err}`;
+      return;
+    }
+    // 0.083: zeigen, ob wirklich Bewegung ankommt
+    const st = spaceMouse.status === 'ok'
+      ? ['#22c55e', `${esc(spaceMouse.name)} verbunden · Bewegung kommt an ✓`]
+      : spaceMouse.silent
+        ? ['#ef4444', `${esc(spaceMouse.name)} verbunden, aber es kommt keine Bewegung an`]
+        : ['#eab308', `${esc(spaceMouse.name)} verbunden – jetzt die Kappe bewegen`];
+    const silent = spaceMouse.silent
+      ? `<p class="sm-warn">⚠ Der Browser bekommt keine Werte. Meist hält der 3Dconnexion-Treiber (3DxWare) die 3D-Maus für sich fest. Zum Prüfen: 3DxWare unten rechts in der Taskleiste beenden, diese Seite neu laden und die Kappe bewegen.</p>`
+      : '';
+    smBox.innerHTML = `<div class="sm-status"><span class="dot" style="background:${st[0]}"></span><span class="grow" title="${st[1]}">${st[1]}</span>${spaceMouse.via === 'hid' ? '<button type="button" class="link-btn" data-sm-off>Trennen</button>' : ''}</div>
+        ${silent}${err}
         <label class="sm-speed">Tempo <select data-sm-speed>${([[0.5, 'langsam'], [1, 'normal'], [2, 'schnell']] as const).map(([v, t]) => `<option value="${v}"${spaceMouse.speed === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
         <label><input type="checkbox" data-sm-inv="move"${inv.move ? ' checked' : ''} />Schieben/Zoomen umkehren</label>
-        <label><input type="checkbox" data-sm-inv="turn"${inv.turn ? ' checked' : ''} />Drehen/Kippen umkehren</label>`
-      : `<button type="button" class="pill-btn sm-connect" data-sm-on>🎮 3D-Maus verbinden</button>
-        <span class="note">Einmal verbinden und im Fenster des Browsers die SpaceMouse wählen. Danach verbindet sie sich von selbst.</span>`;
+        <label><input type="checkbox" data-sm-inv="turn"${inv.turn ? ' checked' : ''} />Drehen/Kippen umkehren</label>`;
   };
   drawSm();
   const offSm = spaceMouse.onChange(drawSm);
