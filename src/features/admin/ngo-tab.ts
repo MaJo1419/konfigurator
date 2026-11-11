@@ -16,6 +16,8 @@ function summary(n: Ngo): string {
 
 /** 0.092: welche Vorlage gerade offen ist (leer = Liste); gilt bis zum Neuladen */
 let openTplId = '';
+/** 0.093: eingeklappte Überschriften (Bausteine: NGO-id, Matrix: „mx:“ + id); gilt bis zum Neuladen */
+const FOLDED = new Set<string>();
 
 /** 0.090: Maschinen, deren Name den Vorlagennamen enthält, und die, denen die Vorlage schon zugeordnet ist */
 const membersOf = (c: Catalog, t: NgoTemplate): Asset[] =>
@@ -135,9 +137,10 @@ async function deleteTpl(c: Catalog, t: NgoTemplate): Promise<void> {
 function headRow(members: Asset[], n?: Ngo): string {
   const used = n ? members.filter((a) => a.ngoIds.includes(n.id)).length : 0;
   return `<div class="tpl-row tpl-head" data-kind="h" data-id="${esc(n?.id ?? '')}">
+    <button type="button" class="icon-btn tpl-fold" data-fold aria-expanded="true" title="Bausteine ein- oder ausklappen">▾</button>
     ${dragHandleHtml('Überschrift verschieben')}
     <input data-f="name" value="${esc(n?.name ?? '')}" placeholder="Überschrift, z. B. Motoren" aria-label="Überschrift" />
-    <span class="muted small">${n ? `bei ${used} von ${members.length} Masch.` : 'neu'}</span>
+    <span class="muted small"><span data-fold-count></span>${n ? `bei ${used} von ${members.length} Masch.` : 'neu'}</span>
     <span class="entry-btns">
       <button type="button" class="btn small" data-add-here title="Baustein unter dieser Überschrift anfügen">+ Baustein</button>
       <button type="button" class="icon-btn" data-remove-head aria-label="Überschrift entfernen" title="Überschrift entfernen (Bausteine rutschen zur Überschrift darüber)">✕</button>
@@ -155,6 +158,8 @@ function templateEditorHtml(ngos: Ngo[], members: Asset[]): string {
     <div class="row wrap tpl-foot">
       <button type="button" class="btn" data-tpl-add-head>+ Überschrift</button>
       <button type="button" class="btn" data-tpl-add>+ Baustein</button>
+      <button type="button" class="btn small" data-fold-all="1">▸ Alle einklappen</button>
+      <button type="button" class="btn small" data-fold-all="0">▾ Alle ausklappen</button>
       <span class="spacer"></span>
       <span class="badge warn" data-tpl-dirty hidden>Nicht gespeichert</span>
       <button type="submit" class="btn primary-inline">Vorlage speichern</button>
@@ -182,12 +187,59 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     while (el.nextElementSibling && (el.nextElementSibling as HTMLElement).dataset.kind === 'e') el = el.nextElementSibling;
     return el;
   };
-  makeSortable(list, { item: '.tpl-row', onChange: changed });
+  // 0.093: Überschriften ein-/ausklappen; eingeklappte Bausteine wandern beim Ziehen mit ihrer Überschrift
+  const folded = new Map<HTMLElement, HTMLElement[]>();
+  const entriesOf = (head: HTMLElement) => {
+    const r: HTMLElement[] = [];
+    let el = head.nextElementSibling as HTMLElement | null;
+    while (el && el.dataset.kind === 'e') { r.push(el); el = el.nextElementSibling as HTMLElement | null; }
+    return r;
+  };
+  const setFold = (head: HTMLElement, fold: boolean) => {
+    if (fold === folded.has(head)) return;
+    if (fold) {
+      const es = entriesOf(head);
+      folded.set(head, es);
+      es.forEach((x) => x.classList.add('is-folded'));
+    } else {
+      folded.get(head)?.forEach((x) => x.classList.remove('is-folded'));
+      folded.delete(head);
+    }
+    head.classList.toggle('folded', fold);
+    const btn = head.querySelector<HTMLElement>('[data-fold]')!;
+    btn.textContent = fold ? '▸' : '▾';
+    btn.setAttribute('aria-expanded', String(!fold));
+    const n = fold ? folded.get(head)!.length : 0;
+    head.querySelector<HTMLElement>('[data-fold-count]')!.textContent = fold ? `${n} Baustein${n === 1 ? '' : 'e'} · ` : '';
+    const id = head.dataset.id;
+    if (id) { if (fold) FOLDED.add(id); else FOLDED.delete(id); }
+  };
+  const reattach = () => {
+    for (const [head, es] of folded) {
+      if (!head.isConnected) { folded.delete(head); continue; }
+      let after: Element = head;
+      for (const x of es) { if (x.isConnected) { after.after(x); after = x; } }
+    }
+  };
+  list.querySelectorAll<HTMLElement>('.tpl-head').forEach((h) => { if (h.dataset.id && FOLDED.has(h.dataset.id)) setFold(h, true); });
+  form.querySelectorAll<HTMLElement>('[data-fold-all]').forEach((b) => b.addEventListener('click', () => {
+    list.querySelectorAll<HTMLElement>('.tpl-head').forEach((h) => setFold(h, b.dataset.foldAll === '1'));
+  }));
+  // Überschrift ziehen = ganze Gruppe ziehen: Bausteine kurz einklappen, nach dem Loslassen wieder auf
+  list.addEventListener('pointerdown', (e) => {
+    const head = (e.target as HTMLElement).closest('[data-drag-handle]')?.closest<HTMLElement>('.tpl-head');
+    if (!head || folded.has(head) || e.button > 0) return;
+    setFold(head, true);
+    window.addEventListener('pointerup', () => { reattach(); setFold(head, false); }, { once: true });
+  }, { capture: true });
+  makeSortable(list, { item: '.tpl-row', onChange: () => { reattach(); changed(); } });
   form.querySelector('[data-tpl-add-head]')!.addEventListener('click', () => {
     insert(headRow(members)).querySelector<HTMLInputElement>('[data-f=name]')!.focus();
   });
   form.querySelector('[data-tpl-add]')!.addEventListener('click', () => {
     if (!list.querySelector('[data-kind=h]')) insert(headRow(members));
+    const heads = list.querySelectorAll<HTMLElement>('.tpl-head');
+    setFold(heads[heads.length - 1], false);
     insert(entryHtml()).querySelector<HTMLTextAreaElement>('[data-f=label]')!.focus();
   });
   list.addEventListener('input', (e) => { if (e.target instanceof HTMLTextAreaElement) grow(e.target); changed(); });
@@ -208,9 +260,13 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     const el = e.target as HTMLElement;
     const row = el.closest<HTMLElement>('.tpl-row');
     if (!row) return;
-    if (el.closest('[data-add-here]')) {
+    if (el.closest('[data-fold]')) {
+      setFold(row, !folded.has(row));
+    } else if (el.closest('[data-add-here]')) {
+      setFold(row, false);
       insert(entryHtml(), groupEnd(row)).querySelector<HTMLTextAreaElement>('[data-f=label]')!.focus();
     } else if (el.closest('[data-remove-head]')) {
+      setFold(row, false);
       row.remove(); changed();
     } else if (el.closest('[data-copy]')) {
       const v = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
@@ -274,8 +330,10 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
   const otherNgos = ngos.filter((n) => n.kind !== 'choice');
   const rowHead = (a: Asset) => `<th scope="row" class="mx-machine"><button type="button" class="mx-col mx-rowbtn" data-mx-rowtoggle title="${esc(kennung(a))}: alle Bausteine dieser Tabelle an- oder abhaken">${esc(a.name)}<small>${esc(a.id)}${hasTpl(a, t) ? '' : ' · noch ohne Vorlage'}${isGroup(a) ? ' · Gruppe' : ''}</small></button></th>`;
   const tools = `<div class="pick-tools mx-tools"><button type="button" class="btn small" data-mx-all="1">☑ Alle an</button><button type="button" class="btn small" data-mx-all="0">☐ Alle ab</button></div>`;
+  const group = (key: string, title: string, count: number) => `<details class="mx-group" data-mx-group="${esc(key)}" ${FOLDED.has(`mx:${key}`) ? '' : 'open'}>
+    <summary class="mx-title"><h3 class="grow">${esc(title)} <span class="muted small">${count} Baustein${count === 1 ? '' : 'e'}</span></h3>${tools}</summary>`;
   const table = (n: Extract<Ngo, { kind: 'choice' }>) => `
-    <div class="row mx-title"><h3 class="grow">${esc(n.name)}</h3>${tools}</div>
+    ${group(n.id, n.name, n.choices.length)}
     <div class="mx-scroll"><table class="mx" data-mx-ngo="${esc(n.id)}">
       <thead><tr><th></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${formatEuro(ch.surcharge || 0)}</small></button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => {
@@ -290,13 +348,13 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
           </label></td>`;
         }).join('')}</tr>`;
       }).join('')}</tbody>
-    </table></div>`;
+    </table></div></details>`;
   const others = otherNgos.length ? `
-    <div class="row mx-title"><h3 class="grow">Weitere Optionen</h3>${tools}</div>
+    ${group('other', 'Weitere Optionen', otherNgos.length)}
     <div class="mx-scroll"><table class="mx" data-mx-other>
       <thead><tr><th></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${otherNgos.map((n) => `<td><label class="mx-cell"><input type="checkbox" data-mx-has value="${esc(n.id)}" ${hasTpl(a, t) && a.ngoIds.includes(n.id) ? 'checked' : ''} /></label></td>`).join('')}</tr>`).join('')}</tbody>
-    </table></div>` : '';
+    </table></div></details>` : '';
   return `<section class="card ngo-matrix">
     <h2>2. Zuordnen: welche Maschine bekommt welche Bausteine? (${members.length} Maschinen)</h2>
     <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. <strong>Baustein</strong> (Spaltenkopf) anklicken = bei allen Maschinen an-/abhaken. <strong>Maschinenname</strong> anklicken = alle Bausteine dieser Maschine an-/abhaken. Danach „Übernehmen“.</p>
@@ -308,6 +366,10 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
 }
 
 function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members: Asset[]): void {
+  form.querySelectorAll<HTMLDetailsElement>('details[data-mx-group]').forEach((d) => d.addEventListener('toggle', () => {
+    const k = `mx:${d.dataset.mxGroup}`;
+    if (d.open) FOLDED.delete(k); else FOLDED.add(k);
+  }));
   const dirty = form.querySelector<HTMLElement>('[data-mx-dirty]')!;
   /** Standard folgt den Haken: nur angehakte, fehlt er, wird der erste angehakte Standard */
   const syncRow = (tr: HTMLElement) => {
@@ -339,7 +401,8 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
     const el = e.target as HTMLElement;
     const all = el.closest<HTMLElement>('[data-mx-all]');
     if (all) {
-      const table = all.closest('.mx-title')!.nextElementSibling!.querySelector('table')!;
+      e.preventDefault(); // Knopf in der Überschrift: nicht ein-/ausklappen
+      const table = all.closest('details')!.querySelector('table')!;
       setAll([...table.querySelectorAll<HTMLInputElement>('[data-mx-has]')], table, all.dataset.mxAll === '1');
       return;
     }
