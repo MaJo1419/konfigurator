@@ -1,0 +1,51 @@
+name: Einmalig - Info 00114-00145 setzen
+on:
+  push:
+    branches: [claude/project-thread-owozl0]
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i firebase-admin@13 --no-save --silent
+      - name: Info setzen
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          cat > run.cjs <<'JS'
+          const admin = require('firebase-admin');
+          admin.initializeApp({ credential: admin.credential.cert(require(process.argv[2])) });
+          const db = admin.firestore();
+          const NEU = 'vor CSMK 285/325';
+          (async () => {
+            const ids = [];
+            for (let n = 114; n <= 145; n++) ids.push(String(n).padStart(5, '0'));
+            const refs = ids.map((id) => db.collection('assets').doc(id));
+            const snaps = await db.getAll(...refs);
+            const backup = [];
+            const batch = db.batch();
+            let count = 0;
+            for (const s of snaps) {
+              if (!s.exists) { console.log('FEHLT', s.id); continue; }
+              const d = s.data();
+              backup.push({ id: s.id, kurz: d.kurz, name: d.name, wwSeite: d.wwSeite, description: d.description });
+              console.log(`${s.id} | ${d.kurz ?? ''} | ${d.name} | ${d.wwSeite ?? ''} | ALT: ${JSON.stringify(d.description)}`);
+              batch.update(s.ref, { description: NEU, updatedAt: Date.now() });
+              count++;
+            }
+            require('fs').writeFileSync('backup.json', JSON.stringify(backup, null, 2));
+            await batch.commit();
+            console.log('Geändert:', count);
+            const after = await db.getAll(...refs);
+            const falsch = after.filter((s) => s.exists && s.data().description !== NEU).map((s) => s.id);
+            console.log('Kontrolle - abweichend:', falsch.length ? falsch.join(',') : 'keine');
+          })().catch((e) => { console.error(e); process.exit(1); });
+          JS
+          node run.cjs "$RUNNER_TEMP/sa.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup
+          path: backup.json
