@@ -854,3 +854,8 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-plus.group { transform-origin: 30px 50%; }
 .ps-tools { transform-origin: 50% 100%; }
 .ps-dims { transform-origin: 50% 0; }
+
+/* 0.083: 3D-Maus – Hinweis, wenn keine Bewegung ankommt */
+.sm-box .sm-warn { margin: 2px 0 4px; padding: 6px 9px; border-radius: 8px; font-size: .78rem; line-height: 1.4;
+  background: color-mix(in srgb, #ef4444 12%, transparent); color: var(--fg); }
+.sm-status .grow { white-space: normal; }

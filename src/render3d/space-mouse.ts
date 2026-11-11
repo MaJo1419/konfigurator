@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 /**
- * 3D-Maus (SpaceMouse / 3Dconnexion) über WebHID (0.081).
- * Nur Chrome/Edge kennen WebHID – sonst ist `spaceMouse.supported` false und nichts erscheint.
+ * 3D-Maus (SpaceMouse / 3Dconnexion) über WebHID (0.081) und – 0.083 – zusätzlich über die Gamepad-Schnittstelle des Browsers.
+ * WebHID gibt es nur in Chrome/Edge; dort zeigt das 👁-Menü auch, ob wirklich Bewegung ankommt.
  * Einmal im 👁-Menü verbinden; der Browser merkt sich die Erlaubnis und verbindet danach von selbst.
  *
  * Bewegung wie im CAD („Objekt-Modus“: das Modell folgt der Kappe):
@@ -26,14 +26,24 @@ const hid = (): HIDApi | undefined => (navigator as unknown as { hid?: HIDApi })
 const VENDORS = [0x256f /* 3Dconnexion */, 0x046d /* Logitech (ältere SpaceMouse/SpaceNavigator) */];
 /** Mehrachsen-Eingabegerät (HID Generic Desktop / Multi-axis Controller) */
 const isSpaceMouse = (d: HIDDev) => VENDORS.includes(d.vendorId) && d.collections.some((c) => c.usagePage === 0x01 && c.usage === 0x08);
+/**
+ * 0.083: Unter Windows melden Chrome/Edge die SpaceMouse oft auch als „Gamepad“ (6 Achsen, ohne Erlaubnis-Fenster).
+ * Erkennung am Namen, den der Browser liefert, z. B. „SpaceMouse Wireless (Vendor: 256f Product: c62e)“.
+ */
+const isSpacePad = (g: Gamepad | null): g is Gamepad =>
+  !!g && g.connected && g.axes.length >= 6 && /3dconnexion|space ?mouse|space ?navigator|space ?pilot|space ?explorer|vendor: ?256f|256f-/i.test(g.id);
 
 const SPEED_KEY = 'konfigurator.spacemouse.speed';
 const INVERT_KEY = 'konfigurator.spacemouse.umkehren';
 /** Rohwerte gehen bis etwa ±350; darunter = Ruhe */
 const FULL = 350;
 const DEAD = 12;
+/** so lange nach dem Verbinden auf die erste Bewegung warten, bevor wir einen Hinweis zeigen */
+const WAIT_MS = 4000;
 
 export type SpaceSpeed = 0.5 | 1 | 2;
+/** off = nicht verbunden · wait = verbunden, aber noch keine Bewegung angekommen · ok = Bewegung kommt an */
+export type SpaceStatus = 'off' | 'wait' | 'ok';
 
 export interface SpaceState { t: [number, number, number]; r: [number, number, number] }
 
@@ -41,11 +51,21 @@ type Listener = () => void;
 
 function createSpaceMouse() {
   const api = hid();
-  const supported = !!api && window.isSecureContext;
+  const hidOk = !!api && window.isSecureContext;
+  const padOk = typeof navigator.getGamepads === 'function';
   let device: HIDDev | null = null;
+  let padIndex = -1;
+  let padName = '';
+  let padButtons = 0;
   const state: SpaceState = { t: [0, 0, 0], r: [0, 0, 0] };
   let last = 0;
+  /** letzte Bewegung über WebHID (getrennt vom Gamepad-Weg) */
+  let lastHid = 0;
   let buttons = 0;
+  let status: SpaceStatus = 'off';
+  let since = 0;
+  let error = '';
+  let waitTimer = 0;
   let speed: SpaceSpeed = 1;
   try { const s = Number(localStorage.getItem(SPEED_KEY)); if (s === 0.5 || s === 1 || s === 2) speed = s; } catch { /* egal */ }
   /** Richtung umkehren: Schieben/Zoomen bzw. Drehen/Kippen (falls es sich falsch herum anfühlt) */
@@ -54,8 +74,18 @@ function createSpaceMouse() {
   const changeListeners = new Set<Listener>();
   const buttonListeners = new Set<Listener>();
   const emit = () => changeListeners.forEach((f) => f());
+  const setStatus = (s: SpaceStatus) => {
+    if (status === s) return;
+    status = s;
+    clearTimeout(waitTimer);
+    if (s === 'wait') { since = performance.now(); waitTimer = window.setTimeout(emit, WAIT_MS + 50); }
+    emit();
+  };
+  /** erste echte Bewegung angekommen → grün */
+  const gotMotion = () => { if (status === 'wait') { error = ''; setStatus('ok'); } };
 
   const axis = (dv: DataView, i: number) => (dv.byteLength >= i * 2 + 2 ? dv.getInt16(i * 2, true) : 0);
+  const moving = (v: number[]) => v.some((x) => Math.abs(x) >= DEAD);
   function onReport(ev: Event) {
     const e = ev as HIDInputReportEvent;
     const dv = e.data;
@@ -72,7 +102,9 @@ function createSpaceMouse() {
       const pressed = b & ~buttons;
       buttons = b;
       if (pressed) buttonListeners.forEach((f) => f());
+      gotMotion();
     }
+    if (moving(state.t) || moving(state.r)) { lastHid = performance.now(); gotMotion(); }
   }
 
   async function use(d: HIDDev) {
@@ -82,40 +114,88 @@ function createSpaceMouse() {
       device?.removeEventListener('inputreport', onReport);
       device = d;
       d.addEventListener('inputreport', onReport);
+      error = '';
+      setStatus('wait');
       emit();
     } catch (err) {
       console.warn('3D-Maus konnte nicht geöffnet werden', err);
+      error = 'Die 3D-Maus lässt sich nicht öffnen – sie ist wahrscheinlich von einem anderen Programm belegt (3Dconnexion-Treiber).';
+      emit();
     }
   }
 
-  if (supported) {
+  if (hidOk) {
     // schon einmal erlaubt? dann gleich verbinden
     api!.getDevices().then((list) => { const d = list.find(isSpaceMouse); if (d) void use(d); }).catch(() => { /* egal */ });
     api!.addEventListener('connect', (ev) => { const d = (ev as unknown as { device: HIDDev }).device; if (!device && isSpaceMouse(d)) void use(d); });
     api!.addEventListener('disconnect', (ev) => {
       const d = (ev as unknown as { device: HIDDev }).device;
-      if (d === device) { device.removeEventListener('inputreport', onReport); device = null; state.t = [0, 0, 0]; state.r = [0, 0, 0]; emit(); }
+      if (d === device) { device.removeEventListener('inputreport', onReport); device = null; state.t = [0, 0, 0]; state.r = [0, 0, 0]; if (padIndex < 0) setStatus('off'); emit(); }
+    });
+  }
+  if (padOk) {
+    // Gamepad-Weg: der Browser meldet das Gerät erst, wenn man es einmal bewegt (dann kommen auch schon Werte)
+    window.addEventListener('gamepadconnected', (e) => {
+      const g = (e as GamepadEvent).gamepad;
+      if (!isSpacePad(g) || padIndex >= 0) return;
+      padIndex = g.index; padName = g.id.replace(/\s*\(.*$/, '') || '3D-Maus';
+      if (!device) setStatus('ok');
+      emit();
+    });
+    window.addEventListener('gamepaddisconnected', (e) => {
+      if ((e as GamepadEvent).gamepad.index !== padIndex) return;
+      padIndex = -1; padName = '';
+      if (!device) setStatus('off');
+      emit();
     });
   }
 
+  /** Werte vom Gamepad-Weg (−1 … +1 → wie Rohwerte ±FULL), nur wenn WebHID nichts liefert */
+  function readPad(): boolean {
+    if (padIndex < 0) return false;
+    const g = navigator.getGamepads()[padIndex];
+    if (!isSpacePad(g)) return false;
+    const a = g.axes.slice(0, 6).map((v) => v * FULL);
+    state.t = [a[0], a[1], a[2]];
+    state.r = [a[3], a[4], a[5]];
+    last = performance.now();
+    const b = g.buttons.reduce((m, x, i) => (x.pressed ? m | (1 << i) : m), 0);
+    if (b & ~padButtons) buttonListeners.forEach((f) => f());
+    padButtons = b;
+    if (moving(state.t) || moving(state.r)) gotMotion();
+    return true;
+  }
+
   return {
-    supported,
-    get connected() { return !!device; },
-    get name() { return device?.productName || '3D-Maus'; },
+    /** irgendein Weg vorhanden (WebHID in Chrome/Edge, Gamepad überall) */
+    supported: hidOk || padOk,
+    /** „Verbinden“-Knopf (WebHID) möglich */
+    canPick: hidOk,
+    get connected() { return !!device || padIndex >= 0; },
+    get via(): 'hid' | 'pad' | null { return device ? 'hid' : padIndex >= 0 ? 'pad' : null; },
+    get name() { return device?.productName || padName || '3D-Maus'; },
+    get status(): SpaceStatus { return status; },
+    /** verbunden, aber seit ein paar Sekunden keine Bewegung angekommen */
+    get silent() { return status === 'wait' && performance.now() - since > WAIT_MS; },
+    get error() { return error; },
     get speed() { return speed; },
     setSpeed(s: SpaceSpeed) { speed = s; try { localStorage.setItem(SPEED_KEY, String(s)); } catch { /* egal */ } emit(); },
     get invert() { return { ...invert }; },
     setInvert(k: 'move' | 'turn', on: boolean) { invert[k] = on; try { localStorage.setItem(INVERT_KEY, JSON.stringify(invert)); } catch { /* egal */ } emit(); },
     /** Muss aus einem Klick heraus aufgerufen werden (Browser fragt nach Erlaubnis) */
     async connect(): Promise<boolean> {
-      if (!supported) return false;
+      if (!hidOk) return false;
+      error = '';
       try {
         const list = await api!.requestDevice({ filters: VENDORS.map((vendorId) => ({ vendorId, usagePage: 0x01, usage: 0x08 })) });
         const d = list.find(isSpaceMouse) ?? list[0];
         if (d) await use(d);
+        else error = 'Keine 3D-Maus gewählt. Erscheint im Fenster keine SpaceMouse, gibt der 3Dconnexion-Treiber sie nicht an den Browser weiter.';
       } catch (err) {
         console.warn('3D-Maus: keine Erlaubnis', err);
+        error = 'Der Browser hat die Verbindung nicht erlaubt.';
       }
+      emit();
       return !!device;
     },
     async disconnect() {
@@ -124,11 +204,14 @@ function createSpaceMouse() {
       d.removeEventListener('inputreport', onReport);
       device = null;
       try { await d.close(); } catch { /* egal */ }
+      setStatus(padIndex >= 0 ? 'ok' : 'off');
       emit();
     },
     /** Aktuelle Auslenkung, je Achse −1 … +1 (nach Totzone und Tempo); null = Ruhe */
     read(): SpaceState | null {
-      if (!device) return null;
+      // WebHID liefert nichts (Treiber hält das Gerät fest)? dann den Gamepad-Weg nehmen
+      const hidFresh = !!device && performance.now() - lastHid < 400;
+      if (!hidFresh && !readPad() && !device) return null;
       // Funk-Aussetzer: ohne frische Werte nicht endlos weiterdrehen
       if (performance.now() - last > 400) return null;
       const f = (v: number) => (Math.abs(v) < DEAD ? 0 : (Math.sign(v) * Math.min(1, (Math.abs(v) - DEAD) / (FULL - DEAD))) * speed);
