@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
-import { newId, patchAssets, purgeAllNgos, saveTypeNgos } from '@/data/catalog-repo';
-import { allowedChoices, choiceKey, formatEuro, isGroup, kennung, templateAssignment, type Asset, type AssetType, type Ngo, type NgoChoice } from '@/domain/catalog';
+import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
+import { allowedChoices, choiceKey, formatEuro, isGroup, kennung, nameMatches, templateAssignment, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -15,41 +15,46 @@ function summary(n: Ngo): string {
   return `${formatEuro(n.unitPrice)} je ${n.unit || 'Stück'}`;
 }
 
-const TYPE_KEY = 'konfigurator.ngoType';
+const TYPE_KEY = 'konfigurator.ngoTemplate';
 
 /** Maschinen einer Maschinenart */
-const membersOf = (c: Catalog, t: AssetType): Asset[] =>
-  c.assets.filter((a) => `${a.category}-${a.type}` === t.id).sort((x, y) => x.id.localeCompare(y.id));
+/** 0.090: Maschinen, deren Name den Vorlagennamen enthält, und die, denen die Vorlage schon zugeordnet ist */
+const membersOf = (c: Catalog, t: NgoTemplate): Asset[] =>
+  c.assets.filter((a) => a.ngoTemplate === t.id || nameMatches(t.name, a.name)).sort((x, y) => x.id.localeCompare(y.id));
+const saveTypeNgos = (t: NgoTemplate, ngos: Ngo[]) => saveNgoTemplate({ ...t, ngos });
 
 /**
- * 0.087: NGO-Vorlagen je Maschinenart (z. B. alle VZO).
- * Oben die Vorlage (NGO-Arten mit Einträgen, Preis, Info, Standard-Haken), darunter die Sammelansicht:
- * alle Maschinen der Art, auswählen, was sie bekommen, und mit einem Schritt übertragen.
+ * NGO-Vorlagen mit eigenem Namen, z. B. „VZO“ (0.090; 0.087–0.089 je Maschinenart).
+ * Oben die Vorlage (Überschriften und Bausteine), darunter die Sammelansicht: alle Maschinen, deren Name
+ * den Vorlagennamen enthält, auswählen, was sie bekommen, und mit einem Schritt übertragen.
  */
 export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
-  const types = c.types.filter((t) => membersOf(c, t).length || t.ngos?.length);
-  let typeId = '';
-  try { typeId = localStorage.getItem(TYPE_KEY) ?? ''; } catch { /* egal */ }
-  const t = types.find((x) => x.id === typeId) ?? types[0];
-  const catName = new Map(c.categories.map((x) => [x.code, x.name]));
-  const options = c.categories.map((cat) => {
-    const ts = types.filter((x) => x.category === cat.code);
-    return ts.length ? `<optgroup label="${esc(cat.name)}">${ts.map((x) => `<option value="${esc(x.id)}" ${x === t ? 'selected' : ''}>${esc(x.code)} – ${esc(x.name)} (${membersOf(c, x).length} Masch., ${x.ngos?.length ?? 0} NGO)</option>`).join('')}</optgroup>` : '';
-  }).join('');
-  if (!t) { panel.innerHTML = '<p class="muted">Noch keine Maschinenarten mit Maschinen (Reiter „Kategorien & Maschinenarten“).</p>'; return; }
+  let tplId = '';
+  try { tplId = localStorage.getItem(TYPE_KEY) ?? ''; } catch { /* egal */ }
+  const t = c.ngoTemplates.find((x) => x.id === tplId) ?? c.ngoTemplates[0];
+  const purgeHtml = `<p class="muted small ngo-purge">Neu anfangen: <button type="button" class="btn small danger" data-action="purge">Alle NGO löschen…</button>
+      Löscht alle Vorlagen, alle Zuweisungen bei den Maschinen und die gewählten Optionen in den Anlagen. Vorher wird eine Sicherung als Datei heruntergeladen.</p>`;
+  const pickHtml = `<div class="toolbar">
+      ${c.ngoTemplates.length ? `<label class="grow">NGO-Vorlage <select data-type-pick>${c.ngoTemplates.map((x) => `<option value="${esc(x.id)}" ${x === t ? 'selected' : ''}>${esc(x.name)} (${membersOf(c, x).length} Masch., ${x.ngos.length} Überschr.)</option>`).join('')}</select></label>` : '<p class="muted grow">Noch keine NGO-Vorlage. Lege eine an, z. B. „VZO“: sie passt zu allen Maschinen, deren Name „VZO“ enthält.</p>'}
+      <button type="button" class="btn accent" data-action="new-tpl">+ Neue Vorlage</button>
+    </div>`;
+  const onTop = {
+    'new-tpl': () => tplNameDialog(c, null, panel),
+    purge: (el: HTMLElement) => void purge(c, el as HTMLButtonElement),
+  };
+  if (!t) { panel.innerHTML = pickHtml + purgeHtml; onAction(panel, onTop); return; }
   const ngos = t.ngos ?? [];
   const members = membersOf(c, t);
   panel.innerHTML = `
-    <div class="toolbar">
-      <label class="grow">Maschinenart <select data-type-pick>${options}</select></label>
-    </div>
+    ${pickHtml}
     <section class="card ngo-tpl">
       <div class="row wrap">
-        <h2 class="grow">NGO-Vorlage ${esc(t.code)} – ${esc(t.name)} <span class="muted small">${esc(catName.get(t.category) ?? t.category)}</span></h2>
-        <button type="button" class="btn" data-action="import">⧉ Von anderer Maschinenart übernehmen…</button>
+        <h2 class="grow">NGO-Vorlage „${esc(t.name)}“ <span class="muted small">passt zu ${members.length} Maschinen</span></h2>
+        <button type="button" class="btn" data-action="rename-tpl">✎ Umbenennen / Löschen</button>
+        <button type="button" class="btn" data-action="import">⧉ Von anderer Vorlage übernehmen…</button>
         <button type="button" class="btn" data-action="new" title="Option mit Ja/Nein oder Zahl (z. B. Meter)">+ Ja/Nein- oder Zahl-Option</button>
       </div>
-      <p class="muted small">Die Vorlage gilt für alle ${esc(t.name)}. <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach unten in der Sammelansicht auf die Maschinen übertragen.</p>
+      <p class="muted small">Die Vorlage passt zu allen Maschinen, deren <strong>Name „${esc(t.name)}“ enthält</strong>. <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach unten in der Sammelansicht auf die Maschinen übertragen.</p>
       ${templateEditorHtml(ngos, members)}
       ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere Optionen (Ja/Nein, Zahl)</h3><div class="list">
         ${ngos.filter((n) => n.kind !== 'choice').map((n) => {
@@ -61,7 +66,7 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         }).join('')}</div>` : ''}
     </section>
     ${ngos.length && members.length ? `<section class="card ngo-bulk">
-      <h2>Sammelansicht: alle ${esc(t.name)} (${members.length})</h2>
+      <h2>Sammelansicht: alle Maschinen mit „${esc(t.name)}“ im Namen (${members.length})</h2>
       <p class="muted small">1. Oben anhaken, welche NGO und Einträge die Maschinen bekommen sollen, Punkt rechts = Standard. 2. Unten die Maschinen auswählen. 3. „Übertragen“: die ausgewählten Maschinen bekommen genau diese Auswahl (abgewählte NGO werden dort entfernt).</p>
       <form data-bulk-form novalidate>
         ${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, templateAssignment(ngos))).join('')}</div>
@@ -82,9 +87,8 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         </div>
         <div class="row"><span class="spacer"></span><button type="submit" class="btn primary-inline" data-bulk-go>Übertragen</button></div>
       </form>
-    </section>` : ''}
-    <p class="muted small ngo-purge">Neu anfangen: <button type="button" class="btn small danger" data-action="purge">Alle NGO löschen…</button>
-      Löscht alle Vorlagen, alle Zuweisungen bei den Maschinen und die gewählten Optionen in den Anlagen. Vorher wird eine Sicherung als Datei heruntergeladen.</p>`;
+    </section>` : `<p class="muted">${ngos.length ? `Keine Maschine enthält „${esc(t.name)}“ im Namen.` : ''}</p>`}
+    ${purgeHtml}`;
 
   panel.querySelector<HTMLSelectElement>('[data-type-pick]')!.addEventListener('change', (e) => {
     try { localStorage.setItem(TYPE_KEY, (e.target as HTMLSelectElement).value); } catch { /* egal */ }
@@ -97,7 +101,8 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
     new: () => ngoDialog(c, t, null),
     edit: (el) => ngoDialog(c, t, ngos.find((n) => n.id === el.dataset.id) ?? null),
     import: () => importDialog(c, t),
-    purge: (el) => void purge(c, el as HTMLButtonElement),
+    'rename-tpl': () => tplNameDialog(c, t, panel),
+    ...onTop,
   });
   bindTemplateEditor(panel.querySelector<HTMLFormElement>('[data-tpl]')!, t, members);
   const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
@@ -136,7 +141,7 @@ function templateEditorHtml(ngos: Ngo[], members: Asset[]): string {
   </form>`;
 }
 
-function bindTemplateEditor(form: HTMLFormElement, t: AssetType, members: Asset[]): void {
+function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asset[]): void {
   const list = form.querySelector<HTMLElement>('[data-tpl-rows]')!;
   const dirty = form.querySelector<HTMLElement>('[data-tpl-dirty]')!;
   const grow = (x: HTMLTextAreaElement) => { x.style.height = 'auto'; x.style.height = `${x.scrollHeight + 2}px`; };
@@ -231,10 +236,38 @@ function bindTemplateEditor(form: HTMLFormElement, t: AssetType, members: Asset[
     if (empty.length) { toast(`Unter „${empty[0].name}“ steht noch kein Baustein.`, 'err'); return; }
     const others = (t.ngos ?? []).filter((n) => n.kind !== 'choice');
     try {
-      await saveTypeNgos(t.id, [...groups, ...others]);
+      await saveTypeNgos(t, [...groups, ...others]);
       dirty.hidden = true;
       toast('Vorlage gespeichert');
     } catch (ex) { toast(`Speichern fehlgeschlagen: ${(ex as Error).message}`, 'err'); }
+  });
+}
+
+/** 0.090: Vorlage anlegen, umbenennen oder löschen */
+function tplNameDialog(c: Catalog, t: NgoTemplate | null, panel: HTMLElement): void {
+  const used = t ? c.assets.filter((a) => a.ngoTemplate === t.id) : [];
+  openDialog({
+    title: t ? `NGO-Vorlage „${t.name}“` : 'Neue NGO-Vorlage',
+    body: `<label>Name der Vorlage <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. VZO" required /></label>
+      <p class="muted small">Die Vorlage passt zu allen Maschinen, deren <strong>Maschinenname</strong> diesen Text enthält (Groß-/Kleinschreibung egal). Zugeordnet wird in der Sammelansicht.</p>
+      ${t && used.length ? `<p class="muted small">${used.length} Maschine(n) haben diese Vorlage.</p>` : ''}`,
+    danger: t ? {
+      label: 'Vorlage löschen',
+      onClick: async () => {
+        if (!confirm(used.length ? `Vorlage „${t.name}“ löschen? Bei ${used.length} Maschine(n) werden die NGO entfernt.` : `Vorlage „${t.name}“ löschen?`)) fail('Löschen abgebrochen.');
+        await deleteNgoTemplate(t.id);
+        if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: [], ngoChoices: {}, ngoDefaults: {}, ngoTemplate: undefined }));
+      },
+    } : undefined,
+    onSubmit: async (form) => {
+      const name = String(new FormData(form).get('name') ?? '').trim();
+      if (!name) fail('Bitte einen Namen eingeben, z. B. VZO.');
+      if (c.ngoTemplates.some((x) => x.id !== t?.id && x.name.trim().toLowerCase() === name.toLowerCase())) fail(`Eine Vorlage „${name}“ gibt es schon.`);
+      const next: NgoTemplate = t ? { ...t, name } : { id: newId('tpl'), name, ngos: [] };
+      try { localStorage.setItem(TYPE_KEY, next.id); } catch { /* egal */ }
+      await saveNgoTemplate(next);
+      void panel;
+    },
   });
 }
 
@@ -251,7 +284,7 @@ async function purge(c: Catalog, btn: HTMLButtonElement): Promise<void> {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     });
-    toast(`NGO gelöscht: ${counts.types} Vorlagen, ${counts.global} alte Listen, ${counts.assets} Maschinen, ${counts.projects} Anlagen. Sicherung heruntergeladen.`);
+    toast(`NGO gelöscht: ${counts.templates + counts.types} Vorlagen, ${counts.global} alte Listen, ${counts.assets} Maschinen, ${counts.projects} Anlagen. Sicherung heruntergeladen.`);
   } catch (e) {
     toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err');
     btn.disabled = false;
@@ -265,7 +298,7 @@ function machineSummary(a: Asset, ngos: Ngo[]): string {
   return parts.length ? parts.join(' · ') : 'keine NGO';
 }
 
-function bindBulk(form: HTMLFormElement, t: AssetType, ngos: Ngo[], members: Asset[]): void {
+function bindBulk(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members: Asset[]): void {
   bindNgoList(form, form);
   form.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
     const boxes = [...form.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
@@ -309,10 +342,10 @@ function bindBulk(form: HTMLFormElement, t: AssetType, ngos: Ngo[], members: Ass
     if (!ids.length) return;
     let pick: ReturnType<typeof readNgoAssign>;
     try { pick = readNgoAssign(new FormData(form), ngos); } catch (err) { toast((err as Error).message, 'err'); return; }
-    if (!confirm(`${ids.length} ${t.name} bekommen genau diese NGO-Auswahl (${pick.ngoIds.length} NGO-Arten). Bisherige Auswahl dieser Maschinen wird ersetzt. Übertragen?`)) return;
+    if (!confirm(`${ids.length} Maschinen bekommen die Vorlage „${t.name}“ mit genau diese NGO-Auswahl (${pick.ngoIds.length} NGO-Arten). Bisherige Auswahl dieser Maschinen wird ersetzt. Übertragen?`)) return;
     go.disabled = true;
     try {
-      await patchAssets(ids, (a) => ({ ...a, ...JSON.parse(JSON.stringify(pick)) as typeof pick }));
+      await patchAssets(ids, (a) => ({ ...a, ...JSON.parse(JSON.stringify(pick)) as typeof pick, ngoTemplate: t.id }));
       toast(`NGO auf ${ids.length} Maschine${ids.length === 1 ? '' : 'n'} übertragen`);
     } catch (err) {
       toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
@@ -322,15 +355,15 @@ function bindBulk(form: HTMLFormElement, t: AssetType, ngos: Ngo[], members: Ass
 }
 
 /** NGO-Arten aus der Vorlage einer anderen Maschinenart kopieren (mit neuen ids) */
-function importDialog(c: Catalog, t: AssetType): void {
-  const others = c.types.filter((x) => x.id !== t.id && x.ngos?.length);
-  if (!others.length) { toast('Keine andere Maschinenart hat eine NGO-Vorlage.', 'err'); return; }
+function importDialog(c: Catalog, t: NgoTemplate): void {
+  const others = c.ngoTemplates.filter((x) => x.id !== t.id && x.ngos?.length);
+  if (!others.length) { toast('Es gibt keine andere NGO-Vorlage.', 'err'); return; }
   openDialog({
-    title: `NGO-Arten nach ${t.code} übernehmen`,
+    title: `Überschriften nach „${t.name}“ übernehmen`,
     wide: true,
     submitLabel: 'Übernehmen',
-    body: `<p class="muted small">Haken = diese NGO-Art (mit allen Einträgen, Preisen und Standard) wird als Kopie in die Vorlage von ${esc(t.name)} übernommen. Danach unabhängig änderbar.</p>
-      ${others.map((o) => `<fieldset><legend>${esc(o.code)} – ${esc(o.name)}</legend>
+    body: `<p class="muted small">Haken = diese NGO-Art (mit allen Einträgen, Preisen und Standard) wird als Kopie in die Vorlage „${esc(t.name)}“ übernommen. Danach unabhängig änderbar.</p>
+      ${others.map((o) => `<fieldset><legend>${esc(o.name)}</legend>
         ${(o.ngos ?? []).map((n) => `<label class="check"><input type="checkbox" name="imp" value="${esc(`${o.id}|${n.id}`)}" /> ${esc(n.name)} <span class="muted small">${esc(summary(n))}</span></label>`).join('')}
       </fieldset>`).join('')}`,
     onSubmit: async (form) => {
@@ -338,13 +371,13 @@ function importDialog(c: Catalog, t: AssetType): void {
       if (!keys.length) fail('Bitte mindestens eine NGO-Art anhaken.');
       const copies = keys.map((k) => {
         const [oid, nid] = k.split('|');
-        const n = c.types.find((x) => x.id === oid)!.ngos!.find((x) => x.id === nid)!;
+        const n = c.ngoTemplates.find((x) => x.id === oid)!.ngos.find((x) => x.id === nid)!;
         const copy = JSON.parse(JSON.stringify(n)) as Ngo;
         copy.id = newId('ngo');
         if (copy.kind === 'choice') copy.choices = copy.choices.map((ch) => ({ ...ch, id: newId('opt') }));
         return copy;
       });
-      await saveTypeNgos(t.id, [...(t.ngos ?? []), ...copies]);
+      await saveTypeNgos(t, [...(t.ngos ?? []), ...copies]);
       toast(`${copies.length} NGO-Art(en) übernommen`);
     },
   });
@@ -375,11 +408,11 @@ function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): stri
   </div>`;
 }
 
-function ngoDialog(c: Catalog, t: AssetType, n: Ngo | null): void {
+function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
   const members = membersOf(c, t);
   const kind = n?.kind ?? 'choice';
   const dlg = openDialog({
-    title: n ? `NGO-Art „${n.name}“ · ${t.code}` : `Neue NGO-Art für ${t.code} – ${t.name}`,
+    title: n ? `„${n.name}“ · Vorlage ${t.name}` : `Neue Option für Vorlage ${t.name}`,
     wide: true,
     body: `
       <label>Name der NGO-Art <input name="name" value="${esc(n?.name ?? '')}" placeholder="z. B. Motoren" required /></label>
@@ -389,7 +422,7 @@ function ngoDialog(c: Catalog, t: AssetType, n: Ngo | null): void {
         </select>
       </label>
       <fieldset data-kind="choice">
-        <legend>Einträge (Vorlage für alle ${esc(t.name)})</legend>
+        <legend>Einträge (Vorlage „${esc(t.name)}“)</legend>
         <p class="muted small"><strong>Bezeichnung</strong> kommt ins Angebot, Enter macht eine neue Zeile. <strong>Info</strong> ist nur für dich und kommt nie ins Angebot.
           Gleiche Bezeichnung mit anderem Preis: Eintrag mit ⧉ kopieren und Preis ändern.
           Punkt <strong>Std.</strong> = Standard der Vorlage; eine Maschine kann im Reiter „Optionen (NGO)“ einen eigenen Standard haben.</p>
@@ -420,7 +453,7 @@ function ngoDialog(c: Catalog, t: AssetType, n: Ngo | null): void {
       onClick: async () => {
         const used = members.filter((a) => a.ngoIds.includes(n.id));
         if (!confirm(used.length ? `„${n.name}“ aus der Vorlage löschen? Sie wird auch bei ${used.length} Maschine(n) entfernt.` : `„${n.name}“ aus der Vorlage löschen?`)) fail('Löschen abgebrochen.');
-        await saveTypeNgos(t.id, (t.ngos ?? []).filter((x) => x.id !== n.id));
+        await saveTypeNgos(t, (t.ngos ?? []).filter((x) => x.id !== n.id));
         if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: a.ngoIds.filter((x) => x !== n.id) }));
       },
     } : undefined,
@@ -452,7 +485,7 @@ function ngoDialog(c: Catalog, t: AssetType, n: Ngo | null): void {
           min: optNum('min'), max: optNum('max'), default: optNum('default') };
       }
       const list = t.ngos ?? [];
-      await saveTypeNgos(t.id, n ? list.map((x) => (x.id === n.id ? ngo : x)) : [...list, ngo]);
+      await saveTypeNgos(t, n ? list.map((x) => (x.id === n.id ? ngo : x)) : [...list, ngo]);
     },
   });
 

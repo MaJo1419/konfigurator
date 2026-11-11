@@ -5,7 +5,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, typeNgos, type NgoChoice, type NgoOwner, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -132,16 +132,17 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     ngo: !a ? `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        <p class="muted small">Die Maschine bekommt beim Anlegen die ganze <strong>NGO-Vorlage ihrer Maschinenart</strong> (Admin → Reiter „NGO-Vorlagen“). Danach kannst du im Reiter „Optionen (NGO)“ einzelne Einträge abwählen.</p>
+        <p class="muted small">Die Maschine bekommt beim Anlegen die <strong>NGO-Vorlage, deren Name im Maschinennamen vorkommt</strong> (z. B. Vorlage „VZO“ für „VZO 2000“, Admin → Reiter „NGO-Vorlagen“). Danach kannst du im Reiter „Optionen (NGO)“ einzelne Einträge abwählen.</p>
       </fieldset>` : (() => {
-      const ngos = typeNgos(a, c);
+      const ngos = assetNgos(a, c);
+      const tpl = c.ngoTemplates.find((x) => x.id === a.ngoTemplate);
       return `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        <p class="muted small">Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du in der <strong>NGO-Vorlage der Maschinenart</strong> (Reiter „NGO-Vorlagen“).</p>
+        <p class="muted small">${tpl ? `NGO-Vorlage: <strong>${esc(tpl.name)}</strong>. ` : ''}Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du in der NGO-Vorlage (Reiter „NGO-Vorlagen“).</p>
         ${ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
           <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
-          : '<p class="muted small">Die Maschinenart hat noch keine NGO-Vorlage (Admin → Reiter „NGO-Vorlagen“).</p>'}
+          : '<p class="muted small">Dieser Maschine ist noch keine NGO-Vorlage zugeordnet. Zuordnen: Admin → Reiter „NGO-Vorlagen“ → Vorlage wählen → Sammelansicht → übertragen.</p>'}
       </fieldset>`;
     })(),
     used: usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : '',
@@ -172,7 +173,9 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
   }
   // 0.087: neue Maschine = ganze NGO-Vorlage ihrer Maschinenart, sonst wie im Formular angehakt
-  const { ngoIds, ngoChoices, ngoDefaults } = a ? readNgoAssign(d, typeNgos(a, c)) : templateAssignment(typeNgos({ category, type }, c));
+  // 0.090: neue Maschine = Vorlage, deren Name im Maschinennamen vorkommt
+  const tpl = a ? undefined : bestTemplate(name, c.ngoTemplates);
+  const { ngoIds, ngoChoices, ngoDefaults } = a ? readNgoAssign(d, assetNgos(a, c)) : templateAssignment(tpl?.ngos ?? []);
   const wwSeite = group ? undefined : asWwSeite(d.get('wwSeite'));
   const description = String(d.get('description') ?? '').trim();
   return {
@@ -185,6 +188,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     ngoIds,
     ngoChoices,
     ngoDefaults,
+    ...(tpl ? { ngoTemplate: tpl.id } : {}),
     dims: readDims(d),
     origin: readOrigin(d),
     ...readPorts(d),

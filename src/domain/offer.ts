@@ -7,7 +7,7 @@
  *  - Zubehör = gewählte NGO; aufgeführt wird nur die Bezeichnung (mehrzeilig), ohne Einzelpreis
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
-import { basePrice, defaultNgoValue, itemNgoSet, itemPrice, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type NgoSet, type ProjectItem } from './catalog';
+import { basePrice, defaultNgoValue, itemNgoSet, itemPrice, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { positionNumbers } from './positions';
 import { areaGroups, rangeText, type Area } from './areas';
@@ -68,7 +68,7 @@ export function accessories(selections: Record<string, unknown>, set: NgoSet): O
   return out;
 }
 
-export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ngo[]; categories: Category[]; types: AssetType[] }): Offer {
+export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ngo[]; ngoTemplates?: NgoTemplate[]; categories: Category[]; types: AssetType[] }): Offer {
   const byId = new Map(c.assets.map((a) => [a.id, a]));
   const catName = new Map(c.categories.map((x) => [x.code, x.name]));
   const typeName = new Map(c.types.map((x) => [x.id, x.name]));
