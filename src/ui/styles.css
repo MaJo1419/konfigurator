@@ -969,3 +969,21 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .tpl-foot { margin-top: 10px; gap: 8px; }
 .tpl-row.dragging { opacity: .6; }
 .ngo-tpl > .row h2 { flex: 1 1 100%; }
+
+/* 0.091: Matrix Maschine × Baustein */
+.ngo-matrix { margin-bottom: 16px; }
+.ngo-matrix h2 { font-size: 1.1rem; margin: 0 0 4px; }
+.ngo-matrix h3 { font-size: 1rem; margin: 16px 0 6px; }
+.mx-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.mx { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .9rem; }
+.mx th, .mx td { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding: 4px 8px; text-align: center; }
+.mx thead th { position: sticky; top: 0; background: var(--surface-2); vertical-align: bottom; }
+.mx-machine { text-align: left !important; white-space: nowrap; position: sticky; left: 0; background: var(--surface); font-weight: 600; }
+.mx-machine small, .mx-col small { display: block; font-weight: 400; color: var(--muted); font-size: .75rem; }
+.mx-col { border: 0; background: transparent; min-height: 0; padding: 4px; font-weight: 600; font-size: .85rem; display: block; max-width: 160px; white-space: normal; color: var(--fg); }
+.mx-col:hover { color: var(--accent); }
+.mx-cell { display: inline-flex; gap: 6px; align-items: center; margin: 0; cursor: pointer; }
+.mx-cell input[type=checkbox] { width: 20px; height: 20px; }
+.mx-cell input[type=radio] { width: 14px; height: 14px; }
+.mx-cell input[type=radio]:disabled { opacity: .25; }
+.mx tbody tr:hover td, .mx tbody tr:hover th { background: var(--surface-2); }

@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
-import { allowedChoices, choiceKey, formatEuro, isGroup, kennung, nameMatches, templateAssignment, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, templateAssignment, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -65,6 +65,7 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
           </button>`;
         }).join('')}</div>` : ''}
     </section>
+    ${ngos.length && members.length ? matrixHtml(t, ngos, members) : ''}
     ${ngos.length && members.length ? `<section class="card ngo-bulk">
       <h2>Sammelansicht: alle Maschinen mit „${esc(t.name)}“ im Namen (${members.length})</h2>
       <p class="muted small">1. Oben anhaken, welche NGO und Einträge die Maschinen bekommen sollen, Punkt rechts = Standard. 2. Unten die Maschinen auswählen. 3. „Übertragen“: die ausgewählten Maschinen bekommen genau diese Auswahl (abgewählte NGO werden dort entfernt).</p>
@@ -107,6 +108,8 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
   bindTemplateEditor(panel.querySelector<HTMLFormElement>('[data-tpl]')!, t, members);
   const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
   if (form) bindBulk(form, t, ngos, members);
+  const mx = panel.querySelector<HTMLFormElement>('[data-matrix]');
+  if (mx) bindMatrix(mx, t, ngos, members);
 }
 
 // ---------- 0.089: Vorlagen-Editor mit Überschriften und Bausteinen ----------
@@ -240,6 +243,117 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       dirty.hidden = true;
       toast('Vorlage gespeichert');
     } catch (ex) { toast(`Speichern fehlgeschlagen: ${(ex as Error).message}`, 'err'); }
+  });
+}
+
+// ---------- 0.091: Matrix – je Maschine festlegen, welche Bausteine sie bekommt ----------
+
+/** Hat die Maschine diese Vorlage? (sonst zählt ihre bisherige Auswahl nicht) */
+const hasTpl = (a: Asset, t: NgoTemplate) => a.ngoTemplate === t.id;
+
+function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
+  const choiceNgos = ngos.filter((n): n is Extract<Ngo, { kind: 'choice' }> => n.kind === 'choice');
+  const otherNgos = ngos.filter((n) => n.kind !== 'choice');
+  const rowHead = (a: Asset) => `<th scope="row" class="mx-machine" title="${esc(kennung(a))}">${esc(a.name)}<small>${esc(a.id)}${hasTpl(a, t) ? '' : ' · noch ohne Vorlage'}</small></th>`;
+  const table = (n: Extract<Ngo, { kind: 'choice' }>) => `
+    <h3>${esc(n.name)}</h3>
+    <div class="mx-scroll"><table class="mx" data-mx-ngo="${esc(n.id)}">
+      <thead><tr><th></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${formatEuro(ch.surcharge || 0)}</small></button></th>`).join('')}</tr></thead>
+      <tbody>${members.map((a) => {
+        const on = hasTpl(a, t) && a.ngoIds.includes(n.id);
+        const allowed = new Set(on ? allowedChoices(n, a).map(choiceKey) : []);
+        const std = on ? defaultChoice(n, a) : undefined;
+        return `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${n.choices.map((ch) => {
+          const k = choiceKey(ch);
+          return `<td><label class="mx-cell">
+            <input type="checkbox" data-mx-has value="${esc(k)}" ${allowed.has(k) ? 'checked' : ''} aria-label="${esc(firstLine(ch.label))} bei ${esc(a.name)}" />
+            <input type="radio" name="std-${esc(n.id)}-${esc(a.id)}" data-mx-std value="${esc(k)}" ${std && choiceKey(std) === k ? 'checked' : ''} ${allowed.has(k) ? '' : 'disabled'} title="Standard bei dieser Maschine" aria-label="Standard" />
+          </label></td>`;
+        }).join('')}</tr>`;
+      }).join('')}</tbody>
+    </table></div>`;
+  const others = otherNgos.length ? `
+    <h3>Weitere Optionen</h3>
+    <div class="mx-scroll"><table class="mx" data-mx-other>
+      <thead><tr><th></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
+      <tbody>${members.map((a) => `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${otherNgos.map((n) => `<td><label class="mx-cell"><input type="checkbox" data-mx-has value="${esc(n.id)}" ${hasTpl(a, t) && a.ngoIds.includes(n.id) ? 'checked' : ''} /></label></td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>` : '';
+  return `<section class="card ngo-matrix">
+    <h2>Je Maschine: welche Bausteine? (${members.length} Maschinen)</h2>
+    <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. Spaltenüberschrift anklicken = bei allen an-/abhaken. Danach „Speichern“.</p>
+    <form data-matrix novalidate>
+      ${choiceNgos.map(table).join('')}${others}
+      <div class="row tpl-foot"><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht gespeichert</span><button type="submit" class="btn primary-inline">Speichern</button></div>
+    </form>
+  </section>`;
+}
+
+function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members: Asset[]): void {
+  const dirty = form.querySelector<HTMLElement>('[data-mx-dirty]')!;
+  /** Standard folgt den Haken: nur angehakte, fehlt er, wird der erste angehakte Standard */
+  const syncRow = (tr: HTMLElement) => {
+    const cells = [...tr.querySelectorAll<HTMLElement>('.mx-cell')];
+    let first: HTMLInputElement | undefined; let any = false;
+    for (const c of cells) {
+      const box = c.querySelector<HTMLInputElement>('[data-mx-has]')!;
+      const r = c.querySelector<HTMLInputElement>('[data-mx-std]');
+      if (!r) continue;
+      r.disabled = !box.checked;
+      if (!box.checked) r.checked = false;
+      if (box.checked && !first) first = r;
+      if (r.checked) any = true;
+    }
+    if (!any && first) first.checked = true;
+  };
+  form.addEventListener('change', (e) => {
+    dirty.hidden = false;
+    const tr = (e.target as HTMLElement).closest<HTMLElement>('tr');
+    if (tr) syncRow(tr);
+  });
+  form.addEventListener('click', (e) => {
+    const col = (e.target as HTMLElement).closest<HTMLElement>('[data-mx-col]');
+    if (!col) return;
+    const table = col.closest('table')!;
+    const boxes = [...table.querySelectorAll<HTMLInputElement>(`[data-mx-has][value="${CSS.escape(col.dataset.mxCol!)}"]`)];
+    const target = !boxes.every((b) => b.checked);
+    boxes.forEach((b) => { b.checked = target; });
+    table.querySelectorAll<HTMLElement>('tbody tr').forEach(syncRow);
+    dirty.hidden = false;
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector<HTMLButtonElement>('[type=submit]')!;
+    const next = new Map<string, Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults' | 'ngoTemplate'>>();
+    for (const a of members) {
+      const ngoIds: string[] = []; const ngoChoices: Record<string, string[]> = {}; const ngoDefaults: Record<string, string> = {};
+      for (const n of ngos) {
+        if (n.kind === 'choice') {
+          const tr = form.querySelector<HTMLElement>(`table[data-mx-ngo="${CSS.escape(n.id)}"] tr[data-mx-row="${CSS.escape(a.id)}"]`);
+          const keys = tr ? [...tr.querySelectorAll<HTMLInputElement>('[data-mx-has]:checked')].map((b) => b.value) : [];
+          if (!keys.length) continue;
+          ngoIds.push(n.id); ngoChoices[n.id] = keys;
+          const std = tr!.querySelector<HTMLInputElement>('[data-mx-std]:checked')?.value;
+          if (std && keys.includes(std)) ngoDefaults[n.id] = std;
+        } else {
+          const box = form.querySelector<HTMLInputElement>(`table[data-mx-other] tr[data-mx-row="${CSS.escape(a.id)}"] [data-mx-has][value="${CSS.escape(n.id)}"]`);
+          if (box?.checked) ngoIds.push(n.id);
+        }
+      }
+      const was = hasTpl(a, t) ? { ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? {}, ngoDefaults: a.ngoDefaults ?? {} } : null;
+      const now = { ngoIds, ngoChoices, ngoDefaults };
+      // nur speichern, was sich geändert hat; Maschinen ohne Haken behalten ihre bisherige (andere) Vorlage
+      if (!was && !ngoIds.length) continue;
+      if (was && JSON.stringify(was) === JSON.stringify(now)) continue;
+      next.set(a.id, { ...now, ngoTemplate: t.id });
+    }
+    if (!next.size) { toast('Nichts geändert'); dirty.hidden = true; return; }
+    btn.disabled = true;
+    try {
+      await patchAssets([...next.keys()], (a) => ({ ...a, ...next.get(a.id)! }));
+      toast(`${next.size} Maschine${next.size === 1 ? '' : 'n'} gespeichert`);
+      dirty.hidden = true;
+    } catch (err) { toast(`Speichern fehlgeschlagen: ${(err as Error).message}`, 'err'); }
+    finally { btn.disabled = false; }
   });
 }
 
