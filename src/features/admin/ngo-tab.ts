@@ -47,18 +47,18 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
       <div class="row wrap">
         <h2 class="grow">NGO-Vorlage ${esc(t.code)} – ${esc(t.name)} <span class="muted small">${esc(catName.get(t.category) ?? t.category)}</span></h2>
         <button type="button" class="btn" data-action="import">⧉ Von anderer Maschinenart übernehmen…</button>
-        <button type="button" class="btn accent" data-action="new">+ NGO-Art</button>
+        <button type="button" class="btn" data-action="new" title="Option mit Ja/Nein oder Zahl (z. B. Meter)">+ Ja/Nein- oder Zahl-Option</button>
       </div>
-      <p class="muted small">Die Vorlage gilt für alle ${esc(t.name)}. Jede Maschine bekommt daraus ihre Einträge; was eine einzelne Maschine anbietet, legst du unten in der Sammelansicht fest (oder bei der Maschine im Reiter „Optionen (NGO)“). Neue Maschinen dieser Art bekommen beim Anlegen die ganze Vorlage.</p>
-      <div class="list">
-        ${ngos.map((n) => {
+      <p class="muted small">Die Vorlage gilt für alle ${esc(t.name)}. <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach unten in der Sammelansicht auf die Maschinen übertragen.</p>
+      ${templateEditorHtml(ngos, members)}
+      ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere Optionen (Ja/Nein, Zahl)</h3><div class="list">
+        ${ngos.filter((n) => n.kind !== 'choice').map((n) => {
           const used = members.filter((a) => a.ngoIds.includes(n.id)).length;
           return `<button type="button" class="list-row" data-action="edit" data-id="${esc(n.id)}">
             <strong class="grow">${esc(n.name)}</strong>
             <span class="muted">${KIND_LABEL[n.kind]} · ${esc(summary(n))} · bei ${used} von ${members.length} Maschinen</span>
           </button>`;
-        }).join('') || '<p class="muted">Diese Maschinenart hat noch keine NGO. Lege mit „+ NGO-Art“ die erste an, z. B. „Motoren“.</p>'}
-      </div>
+        }).join('')}</div>` : ''}
     </section>
     ${ngos.length && members.length ? `<section class="card ngo-bulk">
       <h2>Sammelansicht: alle ${esc(t.name)} (${members.length})</h2>
@@ -99,8 +99,143 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
     import: () => importDialog(c, t),
     purge: (el) => void purge(c, el as HTMLButtonElement),
   });
+  bindTemplateEditor(panel.querySelector<HTMLFormElement>('[data-tpl]')!, t, members);
   const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
   if (form) bindBulk(form, t, ngos, members);
+}
+
+// ---------- 0.089: Vorlagen-Editor mit Überschriften und Bausteinen ----------
+
+function headRow(members: Asset[], n?: Ngo): string {
+  const used = n ? members.filter((a) => a.ngoIds.includes(n.id)).length : 0;
+  return `<div class="tpl-row tpl-head" data-kind="h" data-id="${esc(n?.id ?? '')}">
+    ${dragHandleHtml('Überschrift verschieben')}
+    <input data-f="name" value="${esc(n?.name ?? '')}" placeholder="Überschrift, z. B. Motoren" aria-label="Überschrift" />
+    <span class="muted small">${n ? `bei ${used} von ${members.length} Masch.` : 'neu'}</span>
+    <span class="entry-btns">
+      <button type="button" class="btn small" data-add-here title="Baustein unter dieser Überschrift anfügen">+ Baustein</button>
+      <button type="button" class="icon-btn" data-remove-head aria-label="Überschrift entfernen" title="Überschrift entfernen (Bausteine rutschen zur Überschrift darüber)">✕</button>
+    </span>
+  </div>`;
+}
+
+function templateEditorHtml(ngos: Ngo[], members: Asset[]): string {
+  const rows = ngos.filter((n): n is Extract<Ngo, { kind: 'choice' }> => n.kind === 'choice')
+    .map((n) => headRow(members, n) + n.choices.map((ch) => choiceRow(members, n.id, ch).replace('class="entry-row sortable"', 'class="entry-row sortable tpl-row" data-kind="e"')).join(''))
+    .join('');
+  return `<form class="tpl-editor" data-tpl novalidate>
+    <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+    <div class="tpl-rows" data-tpl-rows>${rows || '<p class="muted" data-tpl-empty>Noch keine Bausteine. Leg zuerst eine Überschrift an, z. B. „Motoren“.</p>'}</div>
+    <div class="row wrap tpl-foot">
+      <button type="button" class="btn" data-tpl-add-head>+ Überschrift</button>
+      <button type="button" class="btn" data-tpl-add>+ Baustein</button>
+      <span class="spacer"></span>
+      <span class="badge warn" data-tpl-dirty hidden>Nicht gespeichert</span>
+      <button type="submit" class="btn primary-inline">Vorlage speichern</button>
+    </div>
+  </form>`;
+}
+
+function bindTemplateEditor(form: HTMLFormElement, t: AssetType, members: Asset[]): void {
+  const list = form.querySelector<HTMLElement>('[data-tpl-rows]')!;
+  const dirty = form.querySelector<HTMLElement>('[data-tpl-dirty]')!;
+  const grow = (x: HTMLTextAreaElement) => { x.style.height = 'auto'; x.style.height = `${x.scrollHeight + 2}px`; };
+  const changed = () => { dirty.hidden = false; };
+  const entryHtml = () => choiceRow(members, null).replace('class="entry-row sortable"', 'class="entry-row sortable tpl-row" data-kind="e"');
+  const insert = (html: string, after?: Element | null) => {
+    list.querySelector('[data-tpl-empty]')?.remove();
+    if (after) after.insertAdjacentHTML('afterend', html); else list.insertAdjacentHTML('beforeend', html);
+    const row = (after ? after.nextElementSibling : list.lastElementChild) as HTMLElement;
+    row.querySelectorAll('textarea').forEach(grow);
+    changed();
+    return row;
+  };
+  /** letzte Zeile einer Gruppe (Überschrift + folgende Bausteine) */
+  const groupEnd = (head: HTMLElement) => {
+    let el: Element = head;
+    while (el.nextElementSibling && (el.nextElementSibling as HTMLElement).dataset.kind === 'e') el = el.nextElementSibling;
+    return el;
+  };
+  makeSortable(list, { item: '.tpl-row', onChange: changed });
+  form.querySelector('[data-tpl-add-head]')!.addEventListener('click', () => {
+    insert(headRow(members)).querySelector<HTMLInputElement>('[data-f=name]')!.focus();
+  });
+  form.querySelector('[data-tpl-add]')!.addEventListener('click', () => {
+    if (!list.querySelector('[data-kind=h]')) insert(headRow(members));
+    insert(entryHtml()).querySelector<HTMLTextAreaElement>('[data-f=label]')!.focus();
+  });
+  list.addEventListener('input', (e) => { if (e.target instanceof HTMLTextAreaElement) grow(e.target); changed(); });
+  list.addEventListener('change', (e) => {
+    const x = e.target as HTMLInputElement;
+    changed();
+    // Standard: nur einer je Überschrift
+    if (x.dataset.f !== 'std' || !x.checked) return;
+    const rows = [...list.querySelectorAll<HTMLElement>('.tpl-row')];
+    let i = rows.indexOf(x.closest('.tpl-row')!);
+    while (i > 0 && rows[i].dataset.kind === 'e') i--;
+    for (let k = i + 1; k < rows.length && rows[k].dataset.kind === 'e'; k++) {
+      const box = rows[k].querySelector<HTMLInputElement>('[data-f=std]')!;
+      if (box !== x) box.checked = false;
+    }
+  });
+  list.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    const row = el.closest<HTMLElement>('.tpl-row');
+    if (!row) return;
+    if (el.closest('[data-add-here]')) {
+      insert(entryHtml(), groupEnd(row)).querySelector<HTMLTextAreaElement>('[data-f=label]')!.focus();
+    } else if (el.closest('[data-remove-head]')) {
+      row.remove(); changed();
+    } else if (el.closest('[data-copy]')) {
+      const v = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
+      insert(choiceRow(members, null, { label: v('label'), info: v('info'), surcharge: num(v('price')) })
+        .replace('class="entry-row sortable"', 'class="entry-row sortable tpl-row" data-kind="e"'), row)
+        .querySelector<HTMLInputElement>('[data-f=price]')!.select();
+    } else if (el.closest('[data-remove]')) {
+      const used = Number(row.querySelector<HTMLElement>('[data-used]')?.dataset.used ?? 0);
+      if (used && !confirm(`Dieser Baustein ist bei ${used} Maschine(n) zugewiesen und wird dort entfernt (beim Speichern). Trotzdem entfernen?`)) return;
+      row.remove(); changed();
+    }
+  });
+  requestAnimationFrame(() => list.querySelectorAll('textarea').forEach(grow));
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const old = new Map((t.ngos ?? []).map((n) => [n.id, n]));
+    const groups: Extract<Ngo, { kind: 'choice' }>[] = [];
+    let err = '';
+    for (const row of list.querySelectorAll<HTMLElement>('.tpl-row')) {
+      const f = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`);
+      if (row.dataset.kind === 'h') {
+        const name = f('name')!.value.trim();
+        if (!name) { err = 'Bitte jeder Überschrift einen Namen geben.'; break; }
+        const id = row.dataset.id || newId('ngo');
+        row.dataset.id = id;
+        groups.push({ ...(old.get(id) as Extract<Ngo, { kind: 'choice' }> | undefined ?? {}), id, name, kind: 'choice', choices: [] });
+        continue;
+      }
+      const label = f('label')!.value.replace(/\s+$/, '').replace(/^\s*\n/, '');
+      if (!label.trim()) continue;
+      if (!groups.length) { err = 'Über dem ersten Baustein fehlt eine Überschrift.'; break; }
+      const info = f('info')!.value.trim();
+      const idEl = f('id') as HTMLInputElement;
+      if (!idEl.value) idEl.value = newId('opt');
+      groups[groups.length - 1].choices.push({
+        id: idEl.value, label, surcharge: num(f('price')!.value),
+        ...(info ? { info } : {}),
+        ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
+      });
+    }
+    if (err) { toast(err, 'err'); return; }
+    const empty = groups.filter((g) => !g.choices.length);
+    if (empty.length) { toast(`Unter „${empty[0].name}“ steht noch kein Baustein.`, 'err'); return; }
+    const others = (t.ngos ?? []).filter((n) => n.kind !== 'choice');
+    try {
+      await saveTypeNgos(t.id, [...groups, ...others]);
+      dirty.hidden = true;
+      toast('Vorlage gespeichert');
+    } catch (ex) { toast(`Speichern fehlgeschlagen: ${(ex as Error).message}`, 'err'); }
+  });
 }
 
 /** 0.088: alle NGO löschen (mit Sicherungsdatei) */
@@ -230,7 +365,7 @@ function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): stri
     <input type="hidden" data-f="id" value="${esc(ch?.id ?? (ch && ngoId ? key : ''))}" />
     <textarea data-f="label" rows="2" placeholder="Text fürs Angebot (Enter = neue Zeile)" aria-label="Bezeichnung (kommt ins Angebot)">${esc(ch?.label ?? '')}</textarea>
     <textarea data-f="info" rows="2" placeholder="Nur zur Info, kommt nicht ins Angebot" aria-label="Info (intern)">${esc(ch?.info ?? '')}</textarea>
-    <label class="entry-std" title="Standard in der Vorlage (gilt, wenn die Maschine keinen eigenen Standard hat)"><input type="radio" name="tpl-std" data-f="std" ${ch?.isDefault ? 'checked' : ''} aria-label="Standard" /></label>
+    <label class="entry-std" title="Standard in der Vorlage (gilt, wenn die Maschine keinen eigenen Standard hat)"><input type="checkbox" data-f="std" ${ch?.isDefault ? 'checked' : ''} aria-label="Standard" /></label>
     <label class="entry-price"><input data-f="price" type="number" inputmode="decimal" step="any" value="${ch?.surcharge ?? 0}" aria-label="Preis in €" /><span>€</span></label>
     <span class="entry-used muted small" title="${esc(used.join('\n'))}" data-used="${used.length}">${used.length ? `bei ${used.length} Masch.` : 'nicht zugewiesen'}</span>
     <span class="entry-btns">
