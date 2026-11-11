@@ -1,5 +1,5 @@
 import {
-  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc,
+  collection, deleteDoc, deleteField as fsDeleteField, doc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc,
 } from 'firebase/firestore';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
@@ -208,6 +208,42 @@ export async function seedLineFieldsOnce(): Promise<void> {
   DEFAULT_LINE_FIELDS.filter((f) => !have.has(f.key)).forEach((f) => batch.set(doc(db, COLLECTIONS.lineFields, f.key), f));
   batch.set(flag, { done: Date.now() });
   await batch.commit();
+}
+
+/**
+ * 0.088 (Basti 2026-11-11): alle NGO löschen, Neustart mit eigenen Vorlagen je Maschinenart.
+ * Vorher wird alles als Sicherung zurückgegeben (der Admin lädt sie als Datei herunter).
+ * Gelöscht: alte globale Liste, alle Vorlagen, alle Zuweisungen der Maschinen,
+ * in den Anlagen die NGO-Kopien und gewählten Optionen.
+ */
+export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => void): Promise<{ counts: { global: number; types: number; assets: number; projects: number } }> {
+  const { db } = getFirebase();
+  const projSnap = await getDocs(collection(db, COLLECTIONS.projects));
+  const projects = projSnap.docs.map((d) => d.data() as { id: string; items?: { uid: string; selections?: unknown; ngo?: unknown }[] });
+  const types = c.types.filter((t) => t.ngos?.length);
+  const assets = c.assets.filter((a) => a.ngoIds?.length || a.ngoChoices || a.ngoDefaults);
+  const projs = projects.filter((p) => p.items?.some((it) => it.ngo || (it.selections && Object.keys(it.selections).length)));
+  const backup = {
+    at: new Date().toISOString(),
+    globalNgos: c.ngos,
+    typeNgos: types.map((t) => ({ id: t.id, ngos: t.ngos })),
+    assets: assets.map((a) => ({ id: a.id, ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? null, ngoDefaults: a.ngoDefaults ?? null })),
+    projects: projs.map((p) => ({ id: p.id, items: (p.items ?? []).map((it) => ({ uid: it.uid, selections: it.selections ?? null, ngo: it.ngo ?? null })) })),
+  };
+  // Sicherung zuerst: als Datei beim Admin und zusätzlich in der Datenbank (settings/ngoBackup)
+  saveBackup(backup);
+  const json = JSON.stringify(backup);
+  if (json.length < 900_000) await setDoc(ref(COLLECTIONS.settings, 'ngoBackup'), { at: backup.at, json });
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  c.ngos.forEach((n) => ops.push((b) => b.delete(ref(COLLECTIONS.ngos, n.id))));
+  types.forEach((t) => ops.push((b) => b.update(ref(COLLECTIONS.assetTypes, t.id), { ngos: [] })));
+  const now = Date.now();
+  assets.forEach((a) => ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoIds: [], ngoChoices: fsDeleteField(), ngoDefaults: fsDeleteField(), updatedAt: now })));
+  projs.forEach((p) => ops.push((b) => b.update(ref(COLLECTIONS.projects, p.id), {
+    items: JSON.parse(JSON.stringify((p.items ?? []).map(({ ngo: _n, ...it }) => ({ ...it, selections: {} })))) as unknown[],
+  })));
+  await commitOps(ops);
+  return { counts: { global: c.ngos.length, types: types.length, assets: assets.length, projects: projs.length } };
 }
 
 export function newId(prefix: string): string {
