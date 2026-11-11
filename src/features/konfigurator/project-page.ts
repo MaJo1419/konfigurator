@@ -2,7 +2,7 @@ import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
@@ -863,6 +863,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const { byId } = maps();
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
+    const parents = chainParents(project.items);
     $('[data-name]').textContent = project.name;
     let sum = 0;
     const row = (it: ProjectItem) => {
@@ -875,6 +876,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const opts = set.owner.ngoIds.map((nid) => set.ngos.get(nid)).filter((n): n is Ngo => !!n)
         .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, set.owner), set.owner)}`).join(' · ');
       const nr = nums.get(it.uid)!;
+      const fixedNow = isItemFixed(it, (parents.get(it.uid) ?? null) === null);
+      const lock = `<button type="button" class="icon-btn pos-lock${fixedNow ? ' on' : ''}" data-action="lock" data-uid="${esc(it.uid)}" aria-pressed="${fixedNow}"
+            aria-label="${fixedNow ? 'Fixiert – antippen löst es' : 'Lose – antippen fixiert es'}" title="${fixedNow ? 'Fixiert 🔒 – nicht verschiebbar. Antippen: lösen' : 'Lose 🔓 – frei verschiebbar. Antippen: fixieren'}">${fixedNow ? '🔒' : '🔓'}</button>`;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
         <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
@@ -885,6 +889,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <span class="kurz">${esc(labels.get(it.uid))}</span>
             <span class="grow one-line">${esc(displayName(a))}</span>
           </button>
+          ${lock}
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
         </div>`;
     };
@@ -1102,8 +1107,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         place: it.place,
         parent: parents.get(it.uid) ?? null,
         parentPort: it.parentPort,
-        // erstes Element: fixiert, solange es nicht entsperrt ist (0.051)
-        locked: !it.free,
+        // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
+        locked: isItemFixed(it, (parents.get(it.uid) ?? null) === null),
         off: !!it.off,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
       });
@@ -1148,10 +1153,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       display,
       panels,
       onPanels: (p) => Object.assign(panels, p),
-      onLock: (uid, locked) => {
-        updateItem(uid, { free: locked ? undefined : true });
-        toast(locked ? 'Erstes Element fixiert 🔒' : 'Erstes Element entsperrt 🔓 – jetzt ziehen oder Werte eingeben, danach wieder fixieren.', locked ? 'ok' : undefined);
-      },
+      onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
     });
     scene.setGrid(grid);
@@ -1217,20 +1219,30 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.select(selected);
   }
 
-  /** Hinweis, wenn man das fixierte erste Element bewegen will (höchstens alle paar Sekunden) */
+  /** Hinweis, wenn man ein fixiertes Element bewegen will (höchstens alle paar Sekunden) */
   let lockedToldAt = 0;
   function lockedHint() {
     if (Date.now() - lockedToldAt < 4000) return;
     lockedToldAt = Date.now();
-    toast('Das erste Element ist fixiert 🔒. Zum Verschieben unter der Maschine auf „🔒 Fixiert“ tippen.');
+    toast('Dieses Element ist fixiert 🔒. Zum Verschieben im Lage-Menü oder in der Positionsliste auf 🔒 tippen.');
   }
-  const isLockedRoot = (it: ProjectItem) => !it.free && project ? chainParents(project.items).get(it.uid) === null : false;
+  const isFirst = (it: ProjectItem) => (project ? (chainParents(project.items).get(it.uid) ?? null) === null : false);
+  const isLocked = (it: ProjectItem) => isItemFixed(it, isFirst(it));
+  /** 0.098: jedes Element fixieren oder lösen (erstes Element über `free`, alle anderen über `fixed`) */
+  function setFixed(uid: string, fix: boolean) {
+    const it = project?.items.find((x) => x.uid === uid);
+    if (!it) return;
+    const first = isFirst(it);
+    updateItem(uid, first ? { free: fix ? undefined : true } : { fixed: fix ? true : undefined });
+    const what = first ? 'Erstes Element' : itemLabels(project!.items, maps().byId).get(uid) || 'Element';
+    toast(fix ? `${what} fixiert 🔒` : `${what} gelöst 🔓 – jetzt ziehen oder Werte eingeben.`, fix ? 'ok' : undefined);
+  }
 
   function tool(uid: string, action: ToolAction) {
     if (!project) return;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
-    if (action === 'rotate' && isLockedRoot(it)) { lockedHint(); return; }
+    if (action === 'rotate' && isLocked(it)) { lockedHint(); return; }
     if (action === 'rotate') {
       // die Nachfolger schwenken mit (um den Nullpunkt des gedrehten Elements)
       if (!it.place) return;
@@ -1244,7 +1256,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -1274,6 +1286,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'close-strip': () => { setCollapsed(true); openStrip(null); drawProject(); },
     'expand-strip': () => { setCollapsed(false); openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
+    lock: (el) => {
+      const it = project?.items.find((x) => x.uid === el.dataset.uid);
+      if (it) setFixed(it.uid, !isLocked(it));
+    },
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
     'pos-side': () => {

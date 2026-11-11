@@ -442,8 +442,18 @@ export interface ProjectItem {
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
    */
   free?: boolean;
+  /**
+   * 0.098 (Basti): alle anderen Elemente sind standardmäßig lose; true = fixiert (nicht ziehen, Werte gesperrt,
+   * nicht drehen). Wandert mit, wenn sein Vorgänger verschoben wird. Beim ersten Element ohne Bedeutung (dort gilt `free`).
+   */
+  fixed?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – in 3D ausgeblendet, bleibt aber in der Anlage (und im Angebot) */
   off?: boolean;
+}
+
+/** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
+export function isItemFixed(it: Pick<ProjectItem, 'free' | 'fixed'>, first: boolean): boolean {
+  return first ? !it.free : !!it.fixed;
 }
 
 /** Linien-Infos einer Anlage (0.072) – alles frei, nichts Pflicht außer dem Namen der Anlage */

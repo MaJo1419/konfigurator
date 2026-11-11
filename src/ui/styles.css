@@ -625,6 +625,9 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tag.root:not(.locked) { border: 2px solid #f97316; }
 .ps-chip.lock { cursor: pointer; font: inherit; font-weight: 700; font-size: 0.85rem; color: var(--fg); border-color: #f97316; }
 .ps-dims.locked .ps-chip.lock { border-color: var(--border); border-width: 1px; }
+/* 0.098: lose Elemente (nicht das erste) – Schloss neutral; fixierte zeigen 🔒 am Kurzzeichen */
+.ps-dims:not(.root-free):not(.locked) .ps-chip.lock { border-color: var(--border); border-width: 1px; font-weight: 600; }
+.ps-tag.locked:not(.root)::after { content: ' 🔒'; }
 .ps-chip.lock:hover { background: var(--surface-2); }
 .ps-dims:not(.open) .ps-chip.lock { display: inline-flex; }
 .ps-dims.root-free:not(.open) .ps-chip.x, .ps-dims.root-free:not(.open) .ps-chip.y, .ps-dims.root-free:not(.open) .ps-chip.z,
@@ -760,6 +763,10 @@ button.measure-val:hover { border-color: currentColor; }
 .pos-cut:hover button, .pos-cut:hover::before, .pos-cut:focus-within button, .pos-cut:focus-within::before { opacity: 1; }
 .pos-grip { align-self: center; color: var(--muted); cursor: grab; padding: 0 2px; touch-action: none; user-select: none; }
 .pos-row.dragging { opacity: .5; }
+/* 0.098: Schloss je Position – lose blass, fixiert deutlich */
+.pos-lock { opacity: .4; font-size: 0.95rem; }
+.pos-lock:hover, .pos-lock:focus-visible { opacity: .9; }
+.pos-lock.on { opacity: 1; }
 .area-pop { position: fixed; z-index: 50; min-width: 220px; max-width: 280px; padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border);
   box-shadow: 0 12px 32px rgba(0,0,0,.2); display: grid; gap: 2px; }
 .area-pop[hidden] { display: none; }
