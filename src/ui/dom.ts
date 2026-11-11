@@ -10,14 +10,20 @@ export function qs<T extends Element = HTMLElement>(root: ParentNode, sel: strin
 }
 
 /** Klicks auf [data-action] in einem Bereich an Handler verteilen. */
-export function onAction(root: HTMLElement, handlers: Record<string, (el: HTMLElement) => void>): void {
-  root.addEventListener('click', (ev) => {
+/**
+ * Klicks auf [data-action] an Handler verteilen. Gibt eine Funktion zurück, die den Listener wieder entfernt
+ * (0.100: nötig, wenn `root` beim Seitenwechsel bestehen bleibt – sonst sammeln sich alte Listener an).
+ */
+export function onAction(root: HTMLElement, handlers: Record<string, (el: HTMLElement) => void>): () => void {
+  const onClick = (ev: MouseEvent) => {
     const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-action]');
     if (el && root.contains(el) && handlers[el.dataset.action!]) {
       ev.preventDefault();
       handlers[el.dataset.action!](el);
     }
-  });
+  };
+  root.addEventListener('click', onClick);
+  return () => root.removeEventListener('click', onClick);
 }
 
 export function toast(text: string, kind: 'ok' | 'err' = 'ok'): void {
