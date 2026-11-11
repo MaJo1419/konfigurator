@@ -489,15 +489,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene!.portOf(t)!;
     return { cls: p.source, name: p.name, info: p.info, sub: `an ${scene!.portTitle(t).split(' · ')[0]} · baut ${dirWord(p)}`, hl: t };
   });
-  document.addEventListener('pointerdown', (e) => {
+  const onMenuDown = (e: PointerEvent) => {
     if (!menuEl.isConnected || menuEl.hidden) return;
     const t = e.target as HTMLElement;
     if (menuEl.contains(t)) return;
     closePortMenu();
-  }, true);
-  document.addEventListener('keydown', (e) => {
+  };
+  const onMenuKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && menuEl.isConnected && !menuEl.hidden) { e.stopImmediatePropagation(); closePortMenu(); }
-  }, true);
+  };
+  document.addEventListener('pointerdown', onMenuDown, true);
+  document.addEventListener('keydown', onMenuKey, true);
 
   // ---------- Kartenleiste ----------
   /**
@@ -1078,12 +1080,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project) return;
     persist({ ...project, items: project.items.map((x) => (!uids || uids.has(x.uid) ? { ...x, off: on ? undefined : true } : x)) }, { history: false });
   };
-  root.addEventListener('change', (e) => {
+  // 0.100: `root` bleibt beim Seitenwechsel bestehen → Listener beim Verlassen wieder entfernen
+  const onShowChange = (e: Event) => {
     const c = e.target as HTMLInputElement;
     if (c.dataset.showUid) setOff(new Set([c.dataset.showUid]), c.checked);
     else if (c.dataset.showArea) setOff(new Set(groups().find((g) => g.area.id === c.dataset.showArea)?.uids ?? []), c.checked);
     else if (c.hasAttribute('data-show-all')) setOff(null, c.checked);
-  });
+  };
+  root.addEventListener('change', onShowChange);
   itemsEl.addEventListener('keydown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
@@ -1282,7 +1286,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
   }
 
-  onAction(root, {
+  const offActions = onAction(root, {
     'close-strip': () => { setCollapsed(true); openStrip(null); drawProject(); },
     'expand-strip': () => { setCollapsed(false); openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
@@ -1478,6 +1482,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   return () => {
     disposed = true;
+    offActions();
+    root.removeEventListener('change', onShowChange);
+    window.removeEventListener('resize', syncStripSpace);
+    document.removeEventListener('pointerdown', onMenuDown, true);
+    document.removeEventListener('keydown', onMenuKey, true);
     if (pending) void saveProject(pending);
     clearTimeout(saveTimer);
     document.removeEventListener('keydown', onKey);

@@ -58,7 +58,11 @@ export function openDialog(opts: {
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', tryClose));
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); tryClose(); });
 
+  let busy = false;
   const run = async (fn: () => Promise<void> | void, btn: HTMLButtonElement | null) => {
+    // 0.100: während gespeichert wird, nicht noch einmal auslösen (Doppelklick, ✕, Esc)
+    if (busy || closed) return;
+    busy = true;
     msg.textContent = '';
     if (btn) btn.disabled = true;
     try { await fn(); close(); }
@@ -66,7 +70,7 @@ export function openDialog(opts: {
       msg.textContent = e instanceof Error ? e.message : String(e);
       if (opts.closeSubmits) { failedOnce = true; msg.textContent += ' (✕ noch einmal = ohne Speichern schließen)'; }
     }
-    finally { if (btn) btn.disabled = false; }
+    finally { busy = false; if (btn) btn.disabled = false; }
   };
   form.addEventListener('submit', (e) => {
     e.preventDefault();
