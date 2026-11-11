@@ -142,7 +142,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
         <p class="muted small">${tpl ? `NGO-Vorlage: <strong>${esc(tpl.name)}</strong>. ` : ''}Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du in der NGO-Vorlage (Reiter „NGO-Vorlagen“).</p>
         ${ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
           <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
-          : '<p class="muted small">Dieser Maschine ist noch keine NGO-Vorlage zugeordnet. Zuordnen: Admin → Reiter „NGO-Vorlagen“ → Vorlage wählen → Sammelansicht → übertragen.</p>'}
+          : '<p class="muted small">Dieser Maschine ist noch keine NGO-Vorlage zugeordnet. Zuordnen: Admin → Reiter „NGO-Vorlagen“ → Vorlage öffnen → unten in der Tabelle anhaken → Übernehmen.</p>'}
       </fieldset>`;
     })(),
     used: usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : '',

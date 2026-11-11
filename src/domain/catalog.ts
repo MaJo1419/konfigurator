@@ -34,7 +34,7 @@ export interface AssetType {
 
 /**
  * 0.090: NGO-Vorlage mit eigenem Namen, z. B. „VZO“ (Basti: nicht an die Maschinenart gebunden).
- * Passende Maschinen = Maschinenname enthält den Vorlagennamen; zugeordnet wird per Sammelansicht
+ * Passende Maschinen = Maschinenname enthält den Vorlagennamen; zugeordnet wird per Matrix
  * (Asset.ngoTemplate).
  */
 export interface NgoTemplate {

@@ -987,3 +987,17 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .mx-cell input[type=radio] { width: 14px; height: 14px; }
 .mx-cell input[type=radio]:disabled { opacity: .25; }
 .mx tbody tr:hover td, .mx tbody tr:hover th { background: var(--surface-2); }
+/* 0.092: NGO-Vorlagen-Liste, Matrix-Zeilenknopf */
+.ngo-list h2 { font-size: 1.1rem; margin: 0; }
+.tpl-table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+.tpl-table th, .tpl-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: middle; }
+.tpl-table thead th { background: var(--surface-2); font-size: .85rem; color: var(--muted); font-weight: 600; }
+.tpl-table tbody tr { cursor: pointer; }
+.tpl-table tbody tr:hover, .tpl-table tbody tr:focus-visible { background: var(--surface-2); outline: none; }
+.tpl-table-btns { text-align: right !important; white-space: nowrap; }
+.tpl-table-btns .btn + .btn { margin-left: 6px; }
+.mx-rowbtn { text-align: left; max-width: 240px; }
+.mx-title { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0 6px; }
+.mx-title h3 { margin: 0; }
+.mx-tools { margin: 0; display: flex; gap: 6px; }
+.ngo-matrix .tpl-foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 12px; }
