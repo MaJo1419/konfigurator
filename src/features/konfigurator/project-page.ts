@@ -1262,7 +1262,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
       scene?.select(copy.uid);
     } else if (action === 'delete') {
-      if (selected === uid) selected = null;
+      // 0.096 (Basti): danach ist das vorige Element in der Reihe aktiv (090 weg → 080, 040 weg → 030);
+      // gibt es kein voriges (erstes gelöscht), wird das neue erste aktiv
+      const at = project.items.indexOf(it);
+      selected = (project.items[at - 1] ?? project.items[at + 1])?.uid ?? null;
       if (strip && strip.kind !== 'add') openStrip(null);
       // Nachfolger bleiben stehen (es entsteht eine Lücke) und hängen sich an den Vorgänger des gelöschten Elements;
       // ihr Maß gilt dann bis zu dessen Anschlusspunkt (Basti 0.042)
