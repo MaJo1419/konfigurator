@@ -15,9 +15,9 @@ export interface Catalog {
   categories: Category[];
   types: AssetType[];
   fields: FieldDef[];
-  /** 0.084: Felder der Linien-Infos */
+  /** 0.084: Felder der Verkaufs-Infos */
   lineFields: LineFieldDef[];
-  /** 0.085: Layout der Linien-Infos, null = Standard */
+  /** 0.085: Layout der Verkaufs-Infos, null = Standard */
   lineLayout: LineLayout | null;
   ngos: Ngo[];
   /** 0.090: NGO-Vorlagen mit eigenem Namen */
@@ -68,7 +68,7 @@ function sorted(c: Catalog): Catalog {
 
 const sortLineFields = (l: LineFieldDef[]) => [...l].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label, 'de'));
 
-/** 0.084: nur die Linien-Felder abonnieren (Anlagenübersicht) */
+/** 0.084: nur die Verkaufs-Felder abonnieren (Anlagenübersicht) */
 export function watchLineFields(cb: (l: LineFieldDef[]) => void, onError?: (e: Error) => void): () => void {
   return onSnapshot(collection(getFirebase().db, COLLECTIONS.lineFields),
     (snap) => cb(sortLineFields(snap.docs.map((d) => d.data() as LineFieldDef))), (e) => onError?.(e));
@@ -123,7 +123,7 @@ export async function renameType(old: AssetType, next: AssetType, c: Catalog): P
 }
 export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.key), f);
 export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
-/** 0.085: Layout der Linien-Infos (null = Standard) */
+/** 0.085: Layout der Verkaufs-Infos (null = Standard) */
 export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e: Error) => void): () => void {
   return onSnapshot(doc(getFirebase().db, COLLECTIONS.settings, 'lineLayout'),
     (snap) => cb(snap.exists() ? (snap.data() as LineLayout) : null), (e) => onError?.(e));

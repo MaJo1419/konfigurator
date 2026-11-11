@@ -14,7 +14,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'groups', label: 'Maschinengruppen' },
   { id: 'ngo', label: 'NGO-Vorlagen' },
   { id: 'fields', label: 'Infofelder' },
-  { id: 'lineFields', label: 'Linien-Infos (Layout)' },
+  { id: 'lineFields', label: 'Verkaufs-Infos (Layout)' },
   { id: 'categories', label: 'Kategorien & Maschinenarten' },
 ];
 const TAB_KEY = 'konfigurator.adminTab';

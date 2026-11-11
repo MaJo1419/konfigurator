@@ -1,7 +1,7 @@
 import { FIXED_LINE_FIELDS, type LineFieldDef, type LineFieldType } from './catalog';
 
 /**
- * 0.085 Linien-Info Layout-Designer: Aufbau des Linien-Infos-Dialogs.
+ * 0.085 Verkaufs-Info Layout-Designer: Aufbau des Verkaufs-Infos-Dialogs.
  * Reihenfolge der Felder (feste und eigene), Trennlinien und Bereichsüberschriften.
  * Gespeichert als ein Dokument (settings/lineLayout). Fehlt es, gilt der Standard wie bis 0.084.
  */
@@ -15,6 +15,8 @@ export interface LineLayoutItem {
   label?: string;
   /** ganze Breite statt halber Spalte */
   wide?: boolean;
+  /** 0.099: nur bei festen Textfeldern – automatisch aus {Variablen} zusammensetzen (leer = von Hand) */
+  template?: string;
 }
 export interface LineLayout { items: LineLayoutItem[]; updatedAt?: number }
 
@@ -30,6 +32,8 @@ export interface LineFieldView {
   unit?: string;
   options?: string[];
   fixed: boolean;
+  /** 0.099: Vorlage mit {Variablen} – das Feld wird automatisch gefüllt und ist im Dialog schreibgeschützt */
+  template?: string;
 }
 export type LineLayoutEntry =
   | { item: LineLayoutItem; kind: 'field'; field: LineFieldView }
@@ -66,11 +70,14 @@ function view(ref: string, item: LineLayoutItem, fields: LineFieldDef[]): LineFi
   const fx = FIXED_LINE_FIELDS.find((x) => x.key === ref);
   if (fx) {
     const label = item.label?.trim() || fx.label;
-    return { key: ref, label, base: fx.label, short: item.label?.trim() || fx.short, type: fx.type, unit: fx.unit, fixed: true };
+    const template = fx.type === 'text' && item.template?.trim() ? item.template.trim() : undefined;
+    return { key: ref, label, base: fx.label, short: item.label?.trim() || fx.short, type: fx.type, unit: fx.unit, fixed: true, ...(template ? { template } : {}) };
   }
   const own = fields.find((x) => x.key === ref);
   if (!own) return null;
-  return { key: ref, label: own.label, base: own.label, short: own.label, type: own.type, unit: own.unit, options: own.options, fixed: false };
+  const template = own.type === 'auto' ? own.template?.trim() ?? '' : undefined;
+  return { key: ref, label: own.label, base: own.label, short: own.label, type: own.type, unit: own.unit, options: own.options, fixed: false,
+    ...(template !== undefined ? { template } : {}) };
 }
 
 /**
@@ -115,6 +122,7 @@ export function cleanLineLayout(entries: LineLayoutItem[], fields: LineFieldDef[
     if (e.item.ref) it.ref = e.item.ref;
     if (e.item.label?.trim()) it.label = e.item.label.trim();
     if (e.item.wide) it.wide = true;
+    if (e.item.template?.trim()) it.template = e.item.template.trim();
     return it;
   });
   return { items, updatedAt: Date.now() };

@@ -24,3 +24,14 @@ export const saveProject = (p: Project) =>
   setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), { ...p, updatedAt: Date.now() });
 
 export const deleteProject = (id: string) => deleteDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
+
+/**
+ * 0.099 „Neue Version anlegen“: Kopie einer Anlage mit allen Positionen und Bereichen,
+ * neuem Namen und neuen Verkaufs-Infos. Das Original bleibt unverändert.
+ */
+export async function copyProject(src: Project, name: string, line: LineInfo): Promise<Project> {
+  const now = Date.now();
+  const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
+  await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
+  return p;
+}
