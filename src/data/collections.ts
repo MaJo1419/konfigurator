@@ -9,6 +9,8 @@ export const COLLECTIONS = {
   assetTypes: 'assetTypes',
   fieldDefs: 'fieldDefs',
   ngos: 'ngos',
+  /** 0.090: NGO-Vorlagen mit eigenem Namen (z. B. VZO) */
+  ngoTemplates: 'ngoTemplates',
   /** 0.084: Felder der Linien-Infos (Linien-Info Designer) */
   lineFields: 'lineFields',
   /** 0.085: Einstellungen, z. B. Layout der Linien-Infos (Dokument lineLayout) */

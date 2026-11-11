@@ -3,7 +3,7 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
-  type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo,
+  type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo, type NgoTemplate,
 } from '@/domain/catalog';
 import type { LineLayout } from '@/domain/line-layout';
 import { migrateNgosToTypes } from '@/domain/ngo-migration';
@@ -20,6 +20,8 @@ export interface Catalog {
   /** 0.085: Layout der Linien-Infos, null = Standard */
   lineLayout: LineLayout | null;
   ngos: Ngo[];
+  /** 0.090: NGO-Vorlagen mit eigenem Namen */
+  ngoTemplates: NgoTemplate[];
   assets: Asset[];
 }
 
@@ -30,13 +32,14 @@ const SOURCES: [Key, string, string][] = [
   ['fields', COLLECTIONS.fieldDefs, 'key'],
   ['lineFields', COLLECTIONS.lineFields, 'key'],
   ['ngos', COLLECTIONS.ngos, 'id'],
+  ['ngoTemplates', COLLECTIONS.ngoTemplates, 'id'],
   ['assets', COLLECTIONS.assets, 'id'],
 ];
 
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], assets: [] };
+  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [] };
   const loaded = new Set<Key | 'lineLayout'>();
   const ready = () => { if (loaded.size === SOURCES.length + 1) cb(sorted(state)); };
   const unsubs = SOURCES.map(([key, name]) =>
@@ -58,6 +61,7 @@ function sorted(c: Catalog): Catalog {
     lineFields: sortLineFields(c.lineFields),
     lineLayout: c.lineLayout,
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
+    ngoTemplates: [...c.ngoTemplates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
   };
 }
@@ -130,6 +134,35 @@ export const deleteLineField = (key: string) => deleteDoc(ref(COLLECTIONS.lineFi
 /** 0.087: NGO-Vorlage einer Maschinenart speichern (nur dieses Feld) */
 export const saveTypeNgos = (typeId: string, ngos: Ngo[]) =>
   updateDoc(ref(COLLECTIONS.assetTypes, typeId), { ngos: JSON.parse(JSON.stringify(ngos)) as Ngo[] });
+
+/** 0.090: NGO-Vorlage (mit eigenem Namen) speichern / löschen */
+export const saveNgoTemplate = (t: NgoTemplate) =>
+  setDoc(ref(COLLECTIONS.ngoTemplates, t.id), JSON.parse(JSON.stringify(t)) as NgoTemplate);
+export const deleteNgoTemplate = (id: string) => deleteDoc(ref(COLLECTIONS.ngoTemplates, id));
+
+/**
+ * 0.090: einmalig die Vorlagen je Maschinenart (0.087–0.089) in Vorlagen mit eigenem Namen umwandeln.
+ * Name = Kürzel der Maschinenart; Maschinen dieser Art mit NGO bekommen die neue Vorlage zugeordnet.
+ */
+export async function migrateTypeTemplatesOnce(c: Catalog): Promise<boolean> {
+  const { db } = getFirebase();
+  const flag = doc(db, COLLECTIONS.counters, 'ngoTemplatesMigration');
+  if ((await getDoc(flag)).exists()) return false;
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  const now = Date.now();
+  for (const t of c.types.filter((x) => x.ngos?.length)) {
+    const tpl: NgoTemplate = { id: `tpl-${t.id}`, name: t.code, ngos: JSON.parse(JSON.stringify(t.ngos)) as Ngo[] };
+    ops.push((b) => b.set(ref(COLLECTIONS.ngoTemplates, tpl.id), tpl));
+    ops.push((b) => b.update(ref(COLLECTIONS.assetTypes, t.id), { ngos: [] }));
+    for (const a of c.assets.filter((x) => `${x.category}-${x.type}` === t.id && !x.ngoTemplate && x.ngoIds?.length)) {
+      ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoTemplate: tpl.id, updatedAt: now }));
+    }
+  }
+  const n = ops.length;
+  ops.push((b) => b.set(flag, { done: now, ops: n }));
+  await commitOps(ops);
+  return true;
+}
 
 /** Mehrere Maschinen auf einmal ändern (z. B. NGO-Vorlage übertragen), je Maschine frisch gelesen */
 export async function patchAssets(ids: string[], patch: (a: Asset) => Asset): Promise<void> {
@@ -216,18 +249,19 @@ export async function seedLineFieldsOnce(): Promise<void> {
  * Gelöscht: alte globale Liste, alle Vorlagen, alle Zuweisungen der Maschinen,
  * in den Anlagen die NGO-Kopien und gewählten Optionen.
  */
-export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => void): Promise<{ counts: { global: number; types: number; assets: number; projects: number } }> {
+export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => void): Promise<{ counts: { global: number; templates: number; types: number; assets: number; projects: number } }> {
   const { db } = getFirebase();
   const projSnap = await getDocs(collection(db, COLLECTIONS.projects));
   const projects = projSnap.docs.map((d) => d.data() as { id: string; items?: { uid: string; selections?: unknown; ngo?: unknown }[] });
   const types = c.types.filter((t) => t.ngos?.length);
-  const assets = c.assets.filter((a) => a.ngoIds?.length || a.ngoChoices || a.ngoDefaults);
+  const assets = c.assets.filter((a) => a.ngoIds?.length || a.ngoChoices || a.ngoDefaults || a.ngoTemplate);
   const projs = projects.filter((p) => p.items?.some((it) => it.ngo || (it.selections && Object.keys(it.selections).length)));
   const backup = {
     at: new Date().toISOString(),
     globalNgos: c.ngos,
     typeNgos: types.map((t) => ({ id: t.id, ngos: t.ngos })),
-    assets: assets.map((a) => ({ id: a.id, ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? null, ngoDefaults: a.ngoDefaults ?? null })),
+    ngoTemplates: c.ngoTemplates,
+    assets: assets.map((a) => ({ id: a.id, ngoTemplate: a.ngoTemplate ?? null, ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? null, ngoDefaults: a.ngoDefaults ?? null })),
     projects: projs.map((p) => ({ id: p.id, items: (p.items ?? []).map((it) => ({ uid: it.uid, selections: it.selections ?? null, ngo: it.ngo ?? null })) })),
   };
   // Sicherung zuerst: als Datei beim Admin und zusätzlich in der Datenbank (settings/ngoBackup)
@@ -236,14 +270,15 @@ export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => 
   if (json.length < 900_000) await setDoc(ref(COLLECTIONS.settings, 'ngoBackup'), { at: backup.at, json });
   const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
   c.ngos.forEach((n) => ops.push((b) => b.delete(ref(COLLECTIONS.ngos, n.id))));
+  c.ngoTemplates.forEach((t) => ops.push((b) => b.delete(ref(COLLECTIONS.ngoTemplates, t.id))));
   types.forEach((t) => ops.push((b) => b.update(ref(COLLECTIONS.assetTypes, t.id), { ngos: [] })));
   const now = Date.now();
-  assets.forEach((a) => ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoIds: [], ngoChoices: fsDeleteField(), ngoDefaults: fsDeleteField(), updatedAt: now })));
+  assets.forEach((a) => ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoIds: [], ngoChoices: fsDeleteField(), ngoDefaults: fsDeleteField(), ngoTemplate: fsDeleteField(), updatedAt: now })));
   projs.forEach((p) => ops.push((b) => b.update(ref(COLLECTIONS.projects, p.id), {
     items: JSON.parse(JSON.stringify((p.items ?? []).map(({ ngo: _n, ...it }) => ({ ...it, selections: {} })))) as unknown[],
   })));
   await commitOps(ops);
-  return { counts: { global: c.ngos.length, types: types.length, assets: assets.length, projects: projs.length } };
+  return { counts: { global: c.ngos.length, templates: c.ngoTemplates.length, types: types.length, assets: assets.length, projects: projs.length } };
 }
 
 export function newId(prefix: string): string {

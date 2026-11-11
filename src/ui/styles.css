@@ -968,3 +968,4 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .entry-std input[type=checkbox] { width: 20px; height: 20px; }
 .tpl-foot { margin-top: 10px; gap: 8px; }
 .tpl-row.dragging { opacity: .6; }
+.ngo-tpl > .row h2 { flex: 1 1 100%; }

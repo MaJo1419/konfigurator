@@ -22,9 +22,9 @@ service cloud.firestore {
     // alle mit Zugang lesen, nur Admin schreibt
     match /{col}/{docId} {
       allow read: if hasAccess()
-        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates', 'lineFields', 'settings'];
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'ngoTemplates', 'assets', 'counters', 'templates', 'lineFields', 'settings'];
       allow write: if isAdmin()
-        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'assets', 'counters', 'templates', 'lineFields', 'settings'];
+        && col in ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'ngoTemplates', 'assets', 'counters', 'templates', 'lineFields', 'settings'];
     }
     // 3D-Modelle: komprimierte Dateien in Stücken < 1 MB (siehe src/data/model-storage.ts)
     match /modelFiles/{fileId} {

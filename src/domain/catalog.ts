@@ -32,6 +32,26 @@ export interface AssetType {
   ngos?: Ngo[];
 }
 
+/**
+ * 0.090: NGO-Vorlage mit eigenem Namen, z. B. „VZO“ (Basti: nicht an die Maschinenart gebunden).
+ * Passende Maschinen = Maschinenname enthält den Vorlagennamen; zugeordnet wird per Sammelansicht
+ * (Asset.ngoTemplate).
+ */
+export interface NgoTemplate {
+  id: string;
+  name: string;
+  ngos: Ngo[];
+}
+
+/** Maschinen, deren Name den Vorlagennamen enthält (Groß-/Kleinschreibung egal) */
+export const nameMatches = (tplName: string, machineName: string): boolean =>
+  !!tplName.trim() && machineName.toLowerCase().includes(tplName.trim().toLowerCase());
+
+/** Vorlage, die am besten zum Maschinennamen passt (längster passender Vorlagenname) */
+export function bestTemplate(machineName: string, templates: NgoTemplate[]): NgoTemplate | undefined {
+  return templates.filter((t) => nameMatches(t.name, machineName)).sort((x, y) => y.name.trim().length - x.name.trim().length)[0];
+}
+
 /** Zusätzliches Infofeld (Gewicht, Schmierstellen …). Im Admin erweiterbar. */
 export interface FieldDef {
   key: string;
@@ -150,6 +170,8 @@ export interface Asset {
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;
   ngoIds: string[];
+  /** 0.090: zugeordnete NGO-Vorlage (NgoTemplate.id); ngoIds/ngoChoices beziehen sich auf deren NGO */
+  ngoTemplate?: string;
   /**
    * Je Auswahllisten-NGO die bei diesem Asset angebotenen Einträge (Schlüssel, siehe choiceKey).
    * Fehlt der Eintrag, sind alle Einträge der NGO erlaubt.
@@ -298,11 +320,15 @@ export interface NgoSet { ngos: Map<string, Ngo>; owner: NgoOwner }
 export const typeOf = (a: Pick<Asset, 'category' | 'type'>, types: AssetType[]): AssetType | undefined =>
   types.find((t) => t.id === `${a.category}-${a.type}`);
 
+/** Katalogteile, aus denen die NGO einer Maschine kommen */
+export interface NgoSource { types: AssetType[]; ngos?: Ngo[]; ngoTemplates?: NgoTemplate[] }
+
 /**
- * NGO-Vorlage der Maschinenart eines Assets (0.087). Solange noch keine Maschinenart eine Vorlage hat
- * (alter Stand vor der Umstellung), gilt die frühere globale Liste.
+ * NGO einer Maschine: aus ihrer NGO-Vorlage (0.090). Ältere Stände: Vorlage der Maschinenart (0.087–0.089),
+ * davor die globale Liste.
  */
-export function typeNgos(a: Pick<Asset, 'category' | 'type'>, c: { types: AssetType[]; ngos?: Ngo[] }): Ngo[] {
+export function assetNgos(a: Pick<Asset, 'category' | 'type' | 'ngoTemplate'>, c: NgoSource): Ngo[] {
+  if (a.ngoTemplate) return c.ngoTemplates?.find((t) => t.id === a.ngoTemplate)?.ngos ?? [];
   if (!c.types.some((t) => t.ngos)) return c.ngos ?? [];
   return typeOf(a, c.types)?.ngos ?? [];
 }
@@ -321,8 +347,8 @@ export function templateAssignment(ngos: Ngo[]): Required<NgoOwner> {
 }
 
 /** NGO eines Assets laut Katalog */
-export const catalogNgoSet = (a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): NgoSet =>
-  ({ ngos: new Map(typeNgos(a, c).map((n) => [n.id, n])), owner: a });
+export const catalogNgoSet = (a: Asset, c: NgoSource): NgoSet =>
+  ({ ngos: new Map(assetNgos(a, c).map((n) => [n.id, n])), owner: a });
 
 /**
  * 0.087: Kopie der NGO einer Maschine für eine platzierte Position.
@@ -336,7 +362,7 @@ export interface ItemNgo {
   at: number;
 }
 
-export function snapshotNgos(a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): ItemNgo {
+export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
   const set = catalogNgoSet(a, c);
   const ngos: Ngo[] = [];
   const defaults: Record<string, string> = {};
@@ -355,7 +381,7 @@ export function snapshotNgos(a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }):
 }
 
 /** NGO einer Position: eigene Kopie (0.087), sonst wie die Maschine im Katalog (ältere Positionen) */
-export function itemNgoSet(it: Pick<ProjectItem, 'ngo'>, a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): NgoSet {
+export function itemNgoSet(it: Pick<ProjectItem, 'ngo'>, a: Asset, c: NgoSource): NgoSet {
   if (!it.ngo) return catalogNgoSet(a, c);
   return {
     ngos: new Map(it.ngo.ngos.map((n) => [n.id, n])),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogNgoSet, defaultChoice, defaultNgoValue, firstLine, itemNgoSet, itemPrice, ngoSurcharge, snapshotNgos, type Ngo } from './catalog';
+import { assetNgos, bestTemplate, nameMatches, catalogNgoSet, defaultChoice, defaultNgoValue, firstLine, itemNgoSet, itemPrice, ngoSurcharge, snapshotNgos, type Ngo } from './catalog';
 
 const motoren: Extract<Ngo, { kind: 'choice' }> = {
   id: 'ngo-mot', name: 'Motoren', kind: 'choice',
@@ -47,5 +47,18 @@ describe('NGO-Vorlage je Maschinenart (0.087)', () => {
     const set = itemNgoSet({ ngo: snap }, a, c);
     expect(itemPrice(a, {}, new Map(), set)).toBe(1100);
     expect(itemPrice(a, {}, new Map(), catalogNgoSet(a, c))).toBe(1999);
+  });
+});
+
+describe('NGO-Vorlage mit eigenem Namen (0.090)', () => {
+  const tpls = [{ id: 't1', name: 'VZO', ngos: [motoren] }, { id: 't2', name: 'VZO-L', ngos: [] }];
+  it('passt über den Maschinennamen, längster Name gewinnt', () => {
+    expect(nameMatches('vzo', 'CSMK VZO 2000')).toBe(true);
+    expect(bestTemplate('VZO-L 3000', tpls)?.id).toBe('t2');
+    expect(bestTemplate('Se 1500', tpls)).toBeUndefined();
+  });
+  it('NGO kommen aus der zugeordneten Vorlage', () => {
+    const a = { category: 'FT', type: 'X', ngoTemplate: 't1' };
+    expect(assetNgos(a, { types: [], ngoTemplates: tpls })[0].id).toBe('ngo-mot');
   });
 });

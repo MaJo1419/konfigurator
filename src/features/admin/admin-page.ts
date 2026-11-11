@@ -1,5 +1,5 @@
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
-import { migrateNgosOnce, seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { migrateNgosOnce, migrateTypeTemplatesOnce, seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAssetsTab } from './assets-tab';
@@ -69,7 +69,11 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
       // 0.087: einmalig NGO von der globalen Liste auf Vorlagen je Maschinenart umstellen
       if (!migrating) {
         migrating = true;
-        void migrateNgosOnce(c).then((done) => { if (done) toast('NGO auf Vorlagen je Maschinenart umgestellt'); })
+        // 0.090: danach die Vorlagen je Maschinenart in Vorlagen mit eigenem Namen umwandeln (nächster Katalogstand)
+        void migrateNgosOnce(c).then(async (done) => {
+          if (done) return; // Erst-Umstellung lief gerade; die zweite Stufe beim nächsten Öffnen
+          if (await migrateTypeTemplatesOnce(c)) toast('NGO-Vorlagen haben jetzt eigene Namen (z. B. VZO)');
+        })
           .catch((e) => toast(`NGO-Umstellung fehlgeschlagen: ${(e as Error).message}`, 'err'));
       }
       draw();
