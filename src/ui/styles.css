@@ -961,7 +961,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.089: NGO-Vorlage mit Überschriften und Bausteinen */
 .tpl-editor { display: grid; gap: 4px; margin-top: 8px; }
 .tpl-rows { display: grid; }
-.tpl-head { display: grid; grid-template-columns: 24px minmax(180px, 1fr) auto auto; gap: 8px; align-items: center; padding: 14px 0 6px; border-bottom: 2px solid var(--accent); }
+.tpl-head { display: grid; grid-template-columns: 28px 24px minmax(180px, 1fr) auto auto; gap: 8px; align-items: center; padding: 14px 0 6px; border-bottom: 2px solid var(--accent); }
 .tpl-head input[data-f=name] { font-weight: 700; font-size: 1.05rem; }
 .tpl-head .drag-handle { margin-top: 0; }
 .tpl-rows .entry-row { padding-left: 12px; }
@@ -1001,3 +1001,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .mx-title h3 { margin: 0; }
 .mx-tools { margin: 0; display: flex; gap: 6px; }
 .ngo-matrix .tpl-foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 12px; }
+/* 0.093: Überschriften ein-/ausklappen */
+.tpl-row.is-folded { display: none !important; }
+.tpl-fold { width: 28px; height: 28px; min-height: 0; padding: 0; font-size: 1rem; color: var(--muted); }
+.tpl-fold:hover { color: var(--accent); }
+.tpl-head.folded { border-bottom-style: dashed; }
+.mx-group { margin: 0; }
+.mx-group > summary { cursor: pointer; list-style: none; }
+.mx-group > summary::-webkit-details-marker { display: none; }
+.mx-group > summary h3::before { content: '▾'; display: inline-block; width: 1.2em; color: var(--muted); }
+.mx-group:not([open]) > summary h3::before { content: '▸'; }
+.mx-group > summary h3 .small { text-transform: none; letter-spacing: 0; font-weight: 400; }
