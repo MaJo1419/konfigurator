@@ -1,4 +1,5 @@
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
+import { resolveLineLayout, type LineFieldView, type LineLayout } from '@/domain/line-layout';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -13,8 +14,45 @@ const num = (v: FormDataEntryValue | null): number | undefined => {
 };
 const txt = (v: FormDataEntryValue | null) => String(v ?? '').trim() || undefined;
 
+/** feste Felder, die als Zahl gespeichert werden (Fehlertext bei falscher Eingabe) */
+const NUM_FIXED: Record<string, string> = {
+  speed: 'als Zahl eingeben (m/min)', woodMax: 'als Zahl in mm eingeben', woodMin: 'als Zahl in mm eingeben',
+  diaMax: 'als Zahl in mm eingeben', z: 'als Zahl in mm eingeben',
+};
+/** alle festen Schlüssel, die in project.line stehen (Name steht in project.name) */
+const LINE_KEYS = ['ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'z'] as const;
+
+/** Eingabefeld eines Linien-Felds im Dialog (auch für die Vorschau im Layout-Designer) */
+export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [], name = f.fixed ? f.key : `x_${f.key}`): string {
+  const n = esc(name);
+  if (f.fixed && f.key === 'ww') {
+    const ww = (val: string, text: string) =>
+      `<label class="seg-opt"><input type="radio" name="${n}" value="${val}" ${(v ?? '') === val ? 'checked' : ''} /><span>${text}</span></label>`;
+    return `<div class="line-ww"><span>${esc(f.label)}</span><div class="seg-radio">${ww('WWR', 'WWR · rechts')}${ww('WWL', 'WWL · links')}${ww('', 'noch offen')}</div></div>`;
+  }
+  if (f.fixed && f.key === 'kind') {
+    return `<label>${esc(f.label)} <input name="${n}" list="line-kinds" value="${esc(v ?? '')}" autocomplete="off" />
+      <datalist id="line-kinds">${kinds.map((k) => `<option value="${esc(k)}"></option>`).join('')}</datalist></label>`;
+  }
+  if (f.type === 'select') {
+    const opts = f.options ?? [];
+    const cur = v === undefined || v === null ? '' : String(v);
+    const gone = cur && !opts.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (nicht mehr in der Liste)</option>` : '';
+    return `<label>${esc(f.label)} <select name="${n}">
+      <option value="">${opts.length ? '– bitte wählen –' : '– noch keine Werte im Admin –'}</option>${gone}
+      ${opts.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
+  }
+  const req = f.fixed && f.key === 'name' ? ' required' : '';
+  if (f.type === 'number') {
+    const unit = f.fixed && f.key === 'z' ? 'mm (Z ab Nullpunkt)' : f.unit;
+    return `<label>${esc(f.label)} <span class="unit-in"><input name="${n}" inputmode="decimal" value="${v ?? ''}" autocomplete="off" />${unit ? `<em>${esc(unit)}</em>` : ''}</span></label>`;
+  }
+  return `<label>${esc(f.label)} <input name="${n}" value="${esc(v ?? '')}"${req} autocomplete="off" /></label>`;
+}
+
 /**
- * Linien-Infos eingeben oder ändern: WW-Seite, Name, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Max/Min Holz, Max Durchmesser (0.079), Höhe erstes Element.
+ * Linien-Infos eingeben oder ändern. Aufbau (Reihenfolge, Trennlinien, Überschriften) legt der Admin
+ * im Layout-Designer fest (0.085). Werte von Feldern, die nicht im Layout stehen, bleiben erhalten.
  * `kinds` = Linienarten aus anderen Anlagen (zum Auswählen vorgeschlagen).
  */
 export function openLineDialog(o: {
@@ -24,28 +62,21 @@ export function openLineDialog(o: {
   kinds?: string[];
   /** 0.084: eigene Linien-Felder aus dem Admin (TSM, TPM, TSE …) */
   fields?: LineFieldDef[];
+  /** 0.085: Layout aus dem Admin (null = Standard) */
+  layout?: LineLayout | null;
   onSave: (v: LineForm) => Promise<void> | void;
 }) {
   const l = o.value.line;
-  const ww = (v: string, text: string) =>
-    `<label class="seg-opt"><input type="radio" name="ww" value="${v}" ${(l.ww ?? '') === v ? 'checked' : ''} /><span>${text}</span></label>`;
   const fields = o.fields ?? [];
   const extra = l.extra ?? {};
-  const extraHtml = fields.map((f) => {
-    const name = `x_${esc(f.key)}`;
-    const v = extra[f.key];
-    if (f.type === 'select') {
-      const opts = f.options ?? [];
-      const cur = v === undefined ? '' : String(v);
-      const gone = cur && !opts.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (nicht mehr in der Liste)</option>` : '';
-      return `<label>${esc(f.label)} <select name="${name}">
-        <option value="">${opts.length ? '– bitte wählen –' : '– noch keine Werte im Admin –'}</option>${gone}
-        ${opts.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
-    }
-    if (f.type === 'number') {
-      return `<label>${esc(f.label)} <span class="unit-in"><input name="${name}" inputmode="decimal" value="${v ?? ''}" autocomplete="off" />${f.unit ? `<em>${esc(f.unit)}</em>` : ''}</span></label>`;
-    }
-    return `<label>${esc(f.label)} <input name="${name}" value="${esc(v ?? '')}" autocomplete="off" /></label>`;
+  const entries = resolveLineLayout(o.layout, fields);
+  const shown = entries.flatMap((e) => (e.kind === 'field' ? [e.field] : []));
+  const valueOf = (f: LineFieldView) => (f.fixed ? (f.key === 'name' ? o.value.name : (l as Record<string, unknown>)[f.key] ?? (f.key === 'z' ? 0 : undefined)) : extra[f.key]);
+  const body = entries.map((e) => {
+    if (e.kind === 'divider') return '<hr class="span2 line-sep" />';
+    if (e.kind === 'heading') return `<h3 class="span2 line-head">${esc(e.text)}</h3>`;
+    const wide = e.item.wide ? ' span2' : '';
+    return `<div class="line-cell${wide}">${lineFieldInput(e.field, valueOf(e.field), o.kinds)}</div>`;
   }).join('');
   const dlg = openDialog({
     title: o.title,
@@ -53,49 +84,40 @@ export function openLineDialog(o: {
     wide: true,
     body: `
       <div class="line-form">
-        <label class="span2">Name der Anlage <input name="name" value="${esc(o.value.name)}" required autocomplete="off" /></label>
-        <div class="span2 line-ww"><span>Werkzeugwechselseite</span>
-          <div class="seg-radio">${ww('WWR', 'WWR · rechts')}${ww('WWL', 'WWL · links')}${ww('', 'noch offen')}</div></div>
-        <label>Layoutnummer <input name="layout" value="${esc(l.layout ?? '')}" autocomplete="off" /></label>
-        <label>Kunde <input name="customer" value="${esc(l.customer ?? '')}" autocomplete="off" /></label>
-        <label>Geschwindigkeit <span class="unit-in"><input name="speed" inputmode="decimal" value="${l.speed ?? ''}" autocomplete="off" /><em>m/min</em></span></label>
-        <label>Linienart <input name="kind" list="line-kinds" value="${esc(l.kind ?? '')}" autocomplete="off" />
-          <datalist id="line-kinds">${(o.kinds ?? []).map((k) => `<option value="${esc(k)}"></option>`).join('')}</datalist></label>
-        <label>Max Holz <span class="unit-in"><input name="woodMax" inputmode="decimal" value="${l.woodMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
-        <label>Min Holz <span class="unit-in"><input name="woodMin" inputmode="decimal" value="${l.woodMin ?? ''}" autocomplete="off" /><em>mm</em></span></label>
-        <label>Max Durchmesser <span class="unit-in"><input name="diaMax" inputmode="decimal" value="${l.diaMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
-        ${extraHtml}
-        <label class="span2">Höhe erstes Element <span class="unit-in"><input name="z" inputmode="decimal" value="${l.z ?? 0}" autocomplete="off" /><em>mm (Z ab Nullpunkt)</em></span></label>
+        ${body}
         <p class="muted small span2">Alles lässt sich später über den Knopf <b>ℹ Linien-Infos</b> oben in der Anlage ändern.</p>
       </div>`,
     onSubmit: async (form) => {
       const f = new FormData(form);
       const name = String(f.get('name') ?? '').trim();
       if (!name) fail('Bitte einen Namen für die Anlage eingeben.');
-      const speed = num(f.get('speed'));
-      if (Number.isNaN(speed)) fail('Geschwindigkeit bitte als Zahl eingeben (m/min).');
-      const woodMax = num(f.get('woodMax')), woodMin = num(f.get('woodMin')), diaMax = num(f.get('diaMax'));
-      if (Number.isNaN(woodMax)) fail('Max Holz bitte als Zahl in mm eingeben.');
-      if (Number.isNaN(woodMin)) fail('Min Holz bitte als Zahl in mm eingeben.');
-      if (Number.isNaN(diaMax)) fail('Max Durchmesser bitte als Zahl in mm eingeben.');
+      // Werte von Feldern, die gerade nicht im Dialog stehen, bleiben erhalten
+      const line: LineInfo = { ...l };
+      const has = new Set(shown.map((x) => x.key));
+      for (const k of LINE_KEYS) if (has.has(k)) delete (line as Record<string, unknown>)[k];
+      const nums: Record<string, number> = {};
+      for (const fd of shown) {
+        if (!fd.fixed || fd.key === 'name') continue;
+        const raw = f.get(fd.key);
+        if (fd.key === 'ww') { const w = String(raw ?? ''); if (w === 'WWR' || w === 'WWL') line.ww = w; continue; }
+        if (NUM_FIXED[fd.key]) {
+          const n = num(raw);
+          if (Number.isNaN(n)) fail(`${fd.label} bitte ${NUM_FIXED[fd.key]}.`);
+          if (n !== undefined) nums[fd.key] = n;
+          continue;
+        }
+        const t = txt(raw);
+        if (t) (line as Record<string, unknown>)[fd.key] = t;
+      }
+      const woodMax = nums.woodMax ?? (has.has('woodMax') ? undefined : l.woodMax);
+      const woodMin = nums.woodMin ?? (has.has('woodMin') ? undefined : l.woodMin);
       if (woodMax !== undefined && woodMin !== undefined && woodMin > woodMax) fail('Min Holz ist größer als Max Holz.');
-      const z = num(f.get('z'));
-      if (Number.isNaN(z)) fail('Höhe bitte als Zahl in mm eingeben.');
-      const wwv = String(f.get('ww') ?? '');
-      const line: LineInfo = {};
-      if (wwv === 'WWR' || wwv === 'WWL') line.ww = wwv;
-      const layout = txt(f.get('layout')), customer = txt(f.get('customer')), kind = txt(f.get('kind'));
-      if (layout) line.layout = layout;
-      if (customer) line.customer = customer;
-      if (speed !== undefined) line.speed = speed;
-      if (kind) line.kind = kind;
-      if (woodMax !== undefined) line.woodMax = woodMax;
-      if (woodMin !== undefined) line.woodMin = woodMin;
-      if (diaMax !== undefined) line.diaMax = diaMax;
-      line.z = Math.round(z ?? 0);
-      // 0.084: eigene Felder; Werte gelöschter Felder bleiben erhalten
+      for (const [k, v] of Object.entries(nums)) (line as Record<string, unknown>)[k] = k === 'z' ? Math.round(v) : v;
+      line.z = Math.round(line.z ?? 0);
+      // 0.084: eigene Felder; Werte gelöschter oder ausgeblendeter Felder bleiben erhalten
       const nextExtra: Record<string, string | number> = { ...extra };
-      for (const fd of fields) {
+      for (const fd of shown) {
+        if (fd.fixed) continue;
         const raw = f.get(`x_${fd.key}`);
         delete nextExtra[fd.key];
         if (fd.type === 'number') {
@@ -107,7 +129,7 @@ export function openLineDialog(o: {
           if (t) nextExtra[fd.key] = t;
         }
       }
-      if (Object.keys(nextExtra).length) line.extra = nextExtra;
+      if (Object.keys(nextExtra).length) line.extra = nextExtra; else delete line.extra;
       await o.onSave({ name, line });
     },
   });

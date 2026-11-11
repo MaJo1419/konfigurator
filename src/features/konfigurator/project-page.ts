@@ -11,6 +11,7 @@ import { isDockFrame, nearestDir, type Port, type PortDir } from '@/domain/ports
 import { relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
+import { versionHtml } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
 import { lineKinds, openLineDialog } from './line-info';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
@@ -153,6 +154,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
+        ${versionHtml()}
       </header>
 
       <div class="plant-empty" data-empty hidden>
@@ -193,7 +195,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <div class="pos-list" data-items></div>
         </div>
       </section>
-      <span class="plant-ver">Version ${__APP_VERSION__}</span>
       <div class="area-pop" data-area-pop hidden role="dialog"></div>
     </div>`;
   bindThemeButton(root);
@@ -1397,6 +1398,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       value: { name: project.name, line: project.line ?? {} },
       kinds: lineKinds(others),
       fields: catalog?.lineFields,
+      layout: catalog?.lineLayout,
       onSave: ({ name, line }) => {
         if (!project) return;
         // Höhe geändert: die ganze Linie hebt/senkt sich mit

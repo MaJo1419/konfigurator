@@ -1,14 +1,14 @@
 import { isAdmin, logout } from '@/data/auth';
 import { bindThemeButton, themeButtonHtml } from './theme';
 
-/** Fußzeile mit Versionsnummer – auf jeder Seite. */
-export function footerHtml(): string {
-  return `<footer class="footer">Anlagen-Konfigurator · Version ${__APP_VERSION__}</footer>`;
+/** 0.085: Versionsnummer – immer oben rechts in der Kopfzeile, auf jeder Seite. */
+export function versionHtml(): string {
+  return `<span class="ver-tag" title="Anlagen-Konfigurator · Version ${__APP_VERSION__}">v${__APP_VERSION__}</span>`;
 }
 
 /**
  * Gemeinsamer Rahmen nach der Anmeldung:
- * Kopfzeile (Zurück, Titel, Admin-Hinweis, Hell/Dunkel, Abmelden), Inhalt, Fußzeile.
+ * Kopfzeile (Zurück, Titel, Admin-Hinweis, Hell/Dunkel, Abmelden, Version), Inhalt.
  */
 export function renderLayout(root: HTMLElement, opts: { title?: string; back?: boolean }): HTMLElement {
   root.innerHTML = `
@@ -20,22 +20,21 @@ export function renderLayout(root: HTMLElement, opts: { title?: string; back?: b
         ${isAdmin() ? '<span class="badge">Admin</span>' : ''}
         ${themeButtonHtml()}
         <button type="button" class="btn" data-logout>Abmelden</button>
+        ${versionHtml()}
       </header>
       <main class="content"></main>
-      ${footerHtml()}
     </div>`;
   root.querySelector('[data-logout]')!.addEventListener('click', () => logout());
   bindThemeButton(root);
   return root.querySelector('main')!;
 }
 
-/** Rahmen ohne Anmeldung (Passwortseite): nur Hell/Dunkel oben rechts und Fußzeile. */
+/** Rahmen ohne Anmeldung (Passwortseite): nur Hell/Dunkel und Version oben rechts. */
 export function renderPublicLayout(root: HTMLElement): HTMLElement {
   root.innerHTML = `
     <div class="app">
-      <header class="topbar plain"><span class="spacer"></span>${themeButtonHtml()}</header>
+      <header class="topbar plain"><span class="spacer"></span>${themeButtonHtml()}${versionHtml()}</header>
       <main class="content center"></main>
-      ${footerHtml()}
     </div>`;
   bindThemeButton(root);
   return root.querySelector('main')!;

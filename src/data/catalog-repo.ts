@@ -5,6 +5,7 @@ import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
   type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo,
 } from '@/domain/catalog';
+import type { LineLayout } from '@/domain/line-layout';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -15,11 +16,13 @@ export interface Catalog {
   fields: FieldDef[];
   /** 0.084: Felder der Linien-Infos */
   lineFields: LineFieldDef[];
+  /** 0.085: Layout der Linien-Infos, null = Standard */
+  lineLayout: LineLayout | null;
   ngos: Ngo[];
   assets: Asset[];
 }
 
-type Key = keyof Catalog;
+type Key = Exclude<keyof Catalog, 'lineLayout'>;
 const SOURCES: [Key, string, string][] = [
   ['categories', COLLECTIONS.categories, 'code'],
   ['types', COLLECTIONS.assetTypes, 'id'],
@@ -32,15 +35,17 @@ const SOURCES: [Key, string, string][] = [
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], ngos: [], assets: [] };
-  const loaded = new Set<Key>();
+  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], assets: [] };
+  const loaded = new Set<Key | 'lineLayout'>();
+  const ready = () => { if (loaded.size === SOURCES.length + 1) cb(sorted(state)); };
   const unsubs = SOURCES.map(([key, name]) =>
     onSnapshot(collection(db, name), (snap) => {
       (state[key] as unknown[]) = snap.docs.map((d) => d.data());
       loaded.add(key);
-      if (loaded.size === SOURCES.length) cb(sorted(state));
+      ready();
     }, (e) => onError?.(e)),
   );
+  unsubs.push(watchLineLayout((l) => { state.lineLayout = l; loaded.add('lineLayout'); ready(); }, onError));
   return () => unsubs.forEach((u) => u());
 }
 
@@ -50,6 +55,7 @@ function sorted(c: Catalog): Catalog {
     types: [...c.types].sort((a, b) => a.id.localeCompare(b.id)),
     fields: [...c.fields].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label)),
     lineFields: sortLineFields(c.lineFields),
+    lineLayout: c.lineLayout,
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
   };
@@ -112,6 +118,12 @@ export async function renameType(old: AssetType, next: AssetType, c: Catalog): P
 }
 export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.key), f);
 export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
+/** 0.085: Layout der Linien-Infos (null = Standard) */
+export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e: Error) => void): () => void {
+  return onSnapshot(doc(getFirebase().db, COLLECTIONS.settings, 'lineLayout'),
+    (snap) => cb(snap.exists() ? (snap.data() as LineLayout) : null), (e) => onError?.(e));
+}
+export const saveLineLayout = (l: LineLayout) => setDoc(ref(COLLECTIONS.settings, 'lineLayout'), l);
 export const saveLineField = (f: LineFieldDef) => setDoc(ref(COLLECTIONS.lineFields, f.key), f);
 export const deleteLineField = (key: string) => deleteDoc(ref(COLLECTIONS.lineFields, key));
 export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
