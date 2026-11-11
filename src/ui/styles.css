@@ -886,7 +886,7 @@ button.measure-val:hover { border-color: currentColor; }
 .sheet td.act, .sheet th.act { position: sticky; right: 0; background: var(--surface); padding: 0 4px; border-left: 1px solid var(--border); }
 .sheet thead th.act { background: var(--surface-2); z-index: 3; }
 .sheet td.act .icon-btn { min-height: 36px; min-width: 36px; }
-/* 0.096: Suchfeld + Excel-Filter */
+/* 0.097: Suchfeld + Excel-Filter */
 .sheet-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
 .sheet-tools input[type=search] { flex: 1 1 260px; max-width: 420px; margin: 0; }
 .sheet-tools .btn { margin: 0; }

@@ -17,7 +17,7 @@ interface Col {
 }
 
 const SORT_KEY = 'konfigurator.anlagen-sortierung';
-/** 0.096: Text für leere Zellen in der Filterliste */
+/** 0.097: Text für leere Zellen in der Filterliste */
 const EMPTY = '(Leer)';
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
@@ -67,7 +67,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   let layout: LineLayout | null = null;
   let cols: Col[] = columns([], null);
   let gotProjects = false;
-  /** 0.096: Excel-Filter je Spalte = Menge der angehakten Werte (fehlt = kein Filter) */
+  /** 0.097: Excel-Filter je Spalte = Menge der angehakten Werte (fehlt = kein Filter) */
   const filters: Record<string, Set<string>> = {};
   let query = '';
   let pop: HTMLElement | null = null;
@@ -120,7 +120,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
 
   const closeFilter = () => { popCleanup?.(); popCleanup = null; pop?.remove(); pop = null; };
 
-  /** 0.096: Filter-Menü wie in Excel: sortieren, Werte suchen, Werte an-/abhaken */
+  /** 0.097: Filter-Menü wie in Excel: sortieren, Werte suchen, Werte an-/abhaken */
   const openFilter = (btn: HTMLElement) => {
     const id = btn.dataset.col!;
     const wasOpen = pop?.dataset.col === id;
