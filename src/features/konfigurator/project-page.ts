@@ -118,7 +118,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
         <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
-        <div class="pill plant-title"><strong data-name>…</strong><button type="button" class="pill-btn round line-btn" data-action="line-info" title="Linien-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Linien-Infos">ℹ</button><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
+        <div class="pill plant-title"><strong data-name>…</strong><button type="button" class="pill-btn round line-btn" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button>
@@ -833,7 +833,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const last = project.items[project.items.length - 1]?.uid ?? null;
     // Bereich: wie die Maschine, an der sie hängt (sonst wie die letzte)
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
-    // 0.072: erstes Element steht auf der Höhe aus den Linien-Infos
+    // 0.072: erstes Element steht auf der Höhe aus den Verkaufs-Infos
     if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
@@ -1436,13 +1436,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
-  // ---------- Linien-Infos (0.072) ----------
+  // ---------- Verkaufs-Infos (0.072) ----------
   let others: Project[] = [];
   const stopOthers = watchProjects((ps) => { others = ps; });
   function lineInfo(first = false) {
     if (!project) return;
     openLineDialog({
-      title: first ? 'Linien-Infos zur neuen Anlage' : 'Linien-Infos',
+      title: first ? 'Verkaufs-Infos zur neuen Anlage' : 'Verkaufs-Infos',
       value: { name: project.name, line: project.line ?? {} },
       kinds: lineKinds(others),
       fields: catalog?.lineFields,
@@ -1472,7 +1472,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     project = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
-    // beim ersten Öffnen einer neuen, leeren Anlage ohne Linien-Infos gleich danach fragen
+    // beim ersten Öffnen einer neuen, leeren Anlage ohne Verkaufs-Infos gleich danach fragen
     if (!askedLine && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
     askedLine = true;
   });

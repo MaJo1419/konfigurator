@@ -11,9 +11,9 @@ export const COLLECTIONS = {
   ngos: 'ngos',
   /** 0.090: NGO-Vorlagen mit eigenem Namen (z. B. VZO) */
   ngoTemplates: 'ngoTemplates',
-  /** 0.084: Felder der Linien-Infos (Linien-Info Designer) */
+  /** 0.084: Felder der Verkaufs-Infos (Verkaufs-Info Designer) */
   lineFields: 'lineFields',
-  /** 0.085: Einstellungen, z. B. Layout der Linien-Infos (Dokument lineLayout) */
+  /** 0.085: Einstellungen, z. B. Layout der Verkaufs-Infos (Dokument lineLayout) */
   settings: 'settings',
   assets: 'assets',
   counters: 'counters',

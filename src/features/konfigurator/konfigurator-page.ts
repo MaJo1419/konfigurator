@@ -1,10 +1,12 @@
-import { createProject, deleteProject, saveProject, watchProjects } from '@/data/projects-repo';
+import { copyProject, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { navigate } from '@/core/router';
-import type { LineFieldDef, Project } from '@/domain/catalog';
+import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
+import { bumpVersion, versionField } from '@/domain/line-vars';
+import { openDialog } from '@/ui/dialog';
 import { layoutFields, type LineLayout } from '@/domain/line-layout';
 import { lineKinds, openLineDialog } from './line-info';
-import { esc, onAction } from '@/ui/dom';
+import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 
 /** Spalte der Anlagentabelle (0.084) */
@@ -21,7 +23,7 @@ const SORT_KEY = 'konfigurator.anlagen-sortierung';
 const EMPTY = '(Leer)';
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
-/** Spalten = Linien-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
+/** Spalten = Verkaufs-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
 function columns(fields: LineFieldDef[], layout: LineLayout | null): Col[] {
   const cols: Col[] = layoutFields(layout, fields).map((f) => (f.fixed
     ? { id: f.key, label: f.short, unit: f.unit, num: f.type === 'number',
@@ -56,7 +58,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
     </div>
     <div class="sheet-wrap" data-wrap><p class="muted">Wird geladen …</p></div>
-    <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Linien-Infos</b> fest.</p>`;
+    <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Verkaufs-Infos</b> fest.</p>`;
   const wrap = main.querySelector<HTMLElement>('[data-wrap]')!;
   const count = main.querySelector<HTMLElement>('[data-count]')!;
   const search = main.querySelector<HTMLInputElement>('[data-search]')!;
@@ -82,25 +84,24 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   try { const s = JSON.parse(localStorage.getItem(SORT_KEY) ?? 'null'); if (s?.id) sort = s; } catch { /* egal */ }
 
   onAction(main, {
-    // 0.072: neue Anlage = gleich die Linien-Infos ausfüllen
-    // 0.086: die Anlage wird angelegt, sobald ein Name da ist; danach speichert jede Eingabe automatisch
+    // 0.072: neue Anlage = gleich die Verkaufs-Infos ausfüllen
+    // 0.099: mit Fertig wird die Anlage angelegt und geöffnet; Abbrechen legt nichts an
     new: () => {
       let created: Project | null = null;
       openLineDialog({
-        title: 'Neue Anlage – Linien-Infos',
+        title: 'Neue Anlage – Verkaufs-Infos',
         value: { name: '', line: {} },
         kinds: lineKinds(all),
         fields,
         layout,
-        note: 'Die Anlage wird angelegt, sobald ein Name eingetragen ist. Mit <b>Fertig</b> geht es in die Anlage. Alles lässt sich später über <b>ℹ Linien-Infos</b> ändern.',
-        onSave: async ({ name, line }) => {
-          if (!created) created = await createProject(name, line);
-          else { created = { ...created, name, line }; await saveProject(created); }
-        },
+        cancel: true,
+        submitLabel: 'Anlage anlegen',
+        note: 'Mit <b>Anlage anlegen</b> wird alles gespeichert und die Anlage geöffnet. Alles lässt sich später über <b>ℹ Verkaufs-Infos</b> ändern.',
+        onSave: async ({ name, line }) => { created = await createProject(name, line); },
         onClose: () => { if (created) navigate(`/anlage?id=${created.id}`); },
       });
     },
-    open: (el) => navigate(`/anlage?id=${el.dataset.id}`),
+    open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
     sort: (el) => {
       const id = el.dataset.col!;
@@ -276,8 +277,53 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   // Tastatur: Enter auf einer Zeile öffnet die Anlage
   wrap.addEventListener('keydown', (e) => {
     const tr = (e.target as HTMLElement).closest<HTMLElement>('tr[data-id]');
-    if (e.key === 'Enter' && tr && e.target === tr) navigate(`/anlage?id=${tr.dataset.id}`);
+    const p = tr && all.find((x) => x.id === tr.dataset.id);
+    if (e.key === 'Enter' && p && e.target === tr) openChoice(p);
   });
+
+  /** 0.099 (Basti): beim Öffnen fragen – im aktuellen Stand weiterarbeiten oder gleich eine neue Version anlegen */
+  function openChoice(p: Project) {
+    const dlg = openDialog({
+      title: p.name,
+      closeLabel: 'Abbrechen',
+      body: `
+        <div class="open-choice">
+          <button type="button" class="choice-btn" data-choice="cont" autofocus>
+            <span class="choice-ic" aria-hidden="true">▶</span>
+            <span><b>Weiter arbeiten</b><small>Diese Anlage öffnen. Änderungen werden direkt hier gespeichert.</small></span>
+          </button>
+          <button type="button" class="choice-btn" data-choice="ver">
+            <span class="choice-ic" aria-hidden="true">⧉</span>
+            <span><b>Neue Version anlegen</b><small>Verkaufs-Infos vorausgefüllt prüfen (z. B. Version ändern), dann wird eine Kopie erzeugt und geöffnet. Diese Anlage bleibt wie sie ist.</small></span>
+          </button>
+        </div>`,
+    });
+    dlg.querySelector('[data-choice=cont]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); navigate(`/anlage?id=${p.id}`); });
+    dlg.querySelector('[data-choice=ver]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); newVersion(p); });
+  }
+
+  function newVersion(p: Project) {
+    // Version eins weiterzählen (Feld „Version“), die Felder mit {Variablen} rechnen sich danach selbst neu aus
+    const line: LineInfo = structuredClone(p.line ?? {});
+    const vf = versionField(layoutFields(layout, fields));
+    if (vf) {
+      if (vf.fixed) (line as Record<string, unknown>)[vf.key] = bumpVersion((line as Record<string, unknown>)[vf.key]);
+      else if (line.extra?.[vf.key] !== undefined) line.extra[vf.key] = bumpVersion(line.extra[vf.key]) as string | number;
+    }
+    let created: Project | null = null;
+    openLineDialog({
+      title: `Neue Version von „${p.name}“`,
+      value: { name: p.name, line },
+      kinds: lineKinds(all),
+      fields,
+      layout,
+      cancel: true,
+      submitLabel: 'Neue Version anlegen',
+      note: `Alles ist aus „${esc(p.name)}“ übernommen${vf ? ` und <b>${esc(vf.label)}</b> schon um eins weitergezählt` : ''}. Felder mit <b>⚙ automatisch</b> passen sich an. Mit <b>Neue Version anlegen</b> wird eine Kopie mit allen Positionen erzeugt und geöffnet – das Original bleibt unverändert.`,
+      onSave: async ({ name, line: l }) => { created = await copyProject(p, name, l); toast(`Neue Version „${name}“ angelegt`); },
+      onClose: () => { if (created) navigate(`/anlage?id=${created.id}`); },
+    });
+  }
 
   const stopFields = watchLineFields((f) => { fields = f; cols = columns(f, layout); drawHead(); drawBody(); });
   const stopLayout = watchLineLayout((l) => { layout = l; cols = columns(fields, l); drawHead(); drawBody(); });
