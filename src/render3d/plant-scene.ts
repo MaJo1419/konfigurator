@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { applySpaceMouse, spaceMouse } from './space-mouse';
 import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
@@ -1483,7 +1484,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; };
   let raf = 0;
+  let lastT = performance.now();
+  // 0.081: Taste an der 3D-Maus = alles zeigen
+  const offSpaceBtn = spaceMouse.onButton(() => { if (container.isConnected) fitAll(); });
   const loop = () => {
+    const now = performance.now();
+    // 0.081: 3D-Maus bewegt die Kamera (im Grundriss nur Schieben/Zoomen)
+    if (!drag?.active && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize, view === '3d')) anim = null;
+    lastT = now;
     if (anim) {
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
@@ -1595,6 +1603,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     dispose() {
       if (drag) endDrag(true);
       cancelAnimationFrame(raf);
+      offSpaceBtn();
       ro.disconnect();
       themeWatch.disconnect();
       controls.dispose();
