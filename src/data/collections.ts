@@ -11,6 +11,8 @@ export const COLLECTIONS = {
   ngos: 'ngos',
   /** 0.084: Felder der Linien-Infos (Linien-Info Designer) */
   lineFields: 'lineFields',
+  /** 0.085: Einstellungen, z. B. Layout der Linien-Infos (Dokument lineLayout) */
+  settings: 'settings',
   assets: 'assets',
   counters: 'counters',
   /** Vorlagen des entfernten Baukastens (0.021–0.027), nur noch zum Aufräumen */

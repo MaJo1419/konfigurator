@@ -1,7 +1,8 @@
 import { createProject, deleteProject, watchProjects } from '@/data/projects-repo';
-import { watchLineFields } from '@/data/catalog-repo';
+import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { navigate } from '@/core/router';
-import { FIXED_LINE_FIELDS, type LineFieldDef, type Project } from '@/domain/catalog';
+import type { LineFieldDef, Project } from '@/domain/catalog';
+import { layoutFields, type LineLayout } from '@/domain/line-layout';
 import { lineKinds, openLineDialog } from './line-info';
 import { esc, onAction } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
@@ -18,18 +19,14 @@ interface Col {
 const SORT_KEY = 'konfigurator.anlagen-sortierung';
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
-/** Spalten = feste Linien-Felder + eigene Linien-Felder aus dem Admin + Positionen + geändert */
-function columns(fields: LineFieldDef[]): Col[] {
-  const fixed: Col[] = FIXED_LINE_FIELDS.map((f) => ({
-    id: f.key, label: f.short, unit: f.unit, num: f.type === 'number',
-    get: (p) => (f.key === 'name' ? p.name : (p.line as Record<string, unknown> | undefined)?.[f.key] as string | number | undefined),
-  }));
-  const own: Col[] = fields.map((f) => ({
-    id: `x_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number',
-    get: (p) => p.line?.extra?.[f.key],
-  }));
+/** Spalten = Linien-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
+function columns(fields: LineFieldDef[], layout: LineLayout | null): Col[] {
+  const cols: Col[] = layoutFields(layout, fields).map((f) => (f.fixed
+    ? { id: f.key, label: f.short, unit: f.unit, num: f.type === 'number',
+      get: (p: Project) => (f.key === 'name' ? p.name : (p.line as Record<string, unknown> | undefined)?.[f.key] as string | number | undefined) }
+    : { id: `x_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number', get: (p: Project) => p.line?.extra?.[f.key] }));
   return [
-    ...fixed, ...own,
+    ...cols,
     { id: '_pos', label: 'Positionen', num: true, get: (p) => p.items.length },
     { id: '_upd', label: 'Geändert', num: true, get: (p) => p.updatedAt },
   ];
@@ -53,13 +50,14 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       <button type="button" class="btn accent" data-action="new">+ Neue Anlage</button>
     </div>
     <div class="sheet-wrap" data-wrap><p class="muted">Wird geladen …</p></div>
-    <p class="muted small">Spaltenkopf anklicken = sortieren (nochmal = umgekehrt). In der Zeile darunter filtern. Zeile anklicken = Anlage öffnen. Die Spalten legt der Admin unter <b>Linien-Felder</b> fest.</p>`;
+    <p class="muted small">Spaltenkopf anklicken = sortieren (nochmal = umgekehrt). In der Zeile darunter filtern. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Linien-Infos</b> fest.</p>`;
   const wrap = main.querySelector<HTMLElement>('[data-wrap]')!;
   const count = main.querySelector<HTMLElement>('[data-count]')!;
 
   let all: Project[] = [];
   let fields: LineFieldDef[] = [];
-  let cols: Col[] = columns([]);
+  let layout: LineLayout | null = null;
+  let cols: Col[] = columns([], null);
   let gotProjects = false;
   const filters: Record<string, string> = {};
   let sort: { id: string; dir: 1 | -1 } = { id: '_upd', dir: -1 };
@@ -73,6 +71,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       value: { name: '', line: {} },
       kinds: lineKinds(all),
       fields,
+      layout,
       onSave: async ({ name, line }) => {
         const p = await createProject(name, line);
         navigate(`/anlage?id=${p.id}`);
@@ -132,7 +131,8 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     if (e.key === 'Enter' && tr && e.target === tr) navigate(`/anlage?id=${tr.dataset.id}`);
   });
 
-  const stopFields = watchLineFields((f) => { fields = f; cols = columns(f); drawHead(); drawBody(); });
+  const stopFields = watchLineFields((f) => { fields = f; cols = columns(f, layout); drawHead(); drawBody(); });
+  const stopLayout = watchLineLayout((l) => { layout = l; cols = columns(fields, l); drawHead(); drawBody(); });
   const stopProjects = watchProjects((projects) => { all = projects; const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
-  return () => { stopFields(); stopProjects(); };
+  return () => { stopFields(); stopLayout(); stopProjects(); };
 }

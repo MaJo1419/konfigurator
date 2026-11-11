@@ -1,0 +1,121 @@
+import { FIXED_LINE_FIELDS, type LineFieldDef, type LineFieldType } from './catalog';
+
+/**
+ * 0.085 Linien-Info Layout-Designer: Aufbau des Linien-Infos-Dialogs.
+ * Reihenfolge der Felder (feste und eigene), Trennlinien und Bereichsüberschriften.
+ * Gespeichert als ein Dokument (settings/lineLayout). Fehlt es, gilt der Standard wie bis 0.084.
+ */
+export type LineLayoutKind = 'field' | 'divider' | 'heading';
+export interface LineLayoutItem {
+  id: string;
+  kind: LineLayoutKind;
+  /** nur bei Feld: Schlüssel des festen Felds (name, ww, layout …) oder des eigenen Felds (LineFieldDef.key) */
+  ref?: string;
+  /** Feld: eigene Bezeichnung für ein festes Feld (leer = Standard); Überschrift: der Text */
+  label?: string;
+  /** ganze Breite statt halber Spalte */
+  wide?: boolean;
+}
+export interface LineLayout { items: LineLayoutItem[]; updatedAt?: number }
+
+/** Feld, wie es im Dialog erscheint */
+export interface LineFieldView {
+  key: string;
+  label: string;
+  /** Standard-Bezeichnung (vor dem Umbenennen) */
+  base: string;
+  /** Kurzname für die Spalte der Anlagenübersicht */
+  short: string;
+  type: LineFieldType;
+  unit?: string;
+  options?: string[];
+  fixed: boolean;
+}
+export type LineLayoutEntry =
+  | { item: LineLayoutItem; kind: 'field'; field: LineFieldView }
+  | { item: LineLayoutItem; kind: 'divider' }
+  | { item: LineLayoutItem; kind: 'heading'; text: string };
+
+/** Felder, die standardmäßig über die ganze Breite gehen */
+const WIDE_DEFAULT = new Set(['name', 'ww', 'z']);
+/** Das Namensfeld kann nicht entfernt werden – jede Anlage braucht einen Namen */
+export const REQUIRED_LINE_FIELD = 'name';
+
+export const isFixedLineField = (key: string) => FIXED_LINE_FIELDS.some((f) => f.key === key);
+
+let seq = 0;
+export function newLayoutId(kind: LineLayoutKind): string {
+  seq = (seq + 1) % 1000;
+  return `${kind[0]}${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/** Standard-Aufbau: feste Felder wie bis 0.084, eigene Felder vor „Höhe erstes Element“ */
+export function defaultLineLayout(fields: LineFieldDef[]): LineLayout {
+  const f = (ref: string): LineLayoutItem => ({ id: `f-${ref}`, kind: 'field', ref, ...(WIDE_DEFAULT.has(ref) ? { wide: true } : {}) });
+  const fixed = FIXED_LINE_FIELDS.map((x) => x.key);
+  return {
+    items: [
+      ...fixed.filter((k) => k !== 'z').map(f),
+      ...fields.map((x) => f(x.key)),
+      f('z'),
+    ],
+  };
+}
+
+function view(ref: string, item: LineLayoutItem, fields: LineFieldDef[]): LineFieldView | null {
+  const fx = FIXED_LINE_FIELDS.find((x) => x.key === ref);
+  if (fx) {
+    const label = item.label?.trim() || fx.label;
+    return { key: ref, label, base: fx.label, short: item.label?.trim() || fx.short, type: fx.type, unit: fx.unit, fixed: true };
+  }
+  const own = fields.find((x) => x.key === ref);
+  if (!own) return null;
+  return { key: ref, label: own.label, base: own.label, short: own.label, type: own.type, unit: own.unit, options: own.options, fixed: false };
+}
+
+/**
+ * Layout auflösen: Verweise auf gelöschte Felder fallen weg, doppelte Felder zählen nur einmal,
+ * das Namensfeld ist immer dabei (fehlt es, steht es oben).
+ */
+export function resolveLineLayout(layout: LineLayout | null | undefined, fields: LineFieldDef[]): LineLayoutEntry[] {
+  const items = layout?.items ?? defaultLineLayout(fields).items;
+  const seen = new Set<string>();
+  const out: LineLayoutEntry[] = [];
+  for (const item of items) {
+    if (item.kind === 'divider') out.push({ item, kind: 'divider' });
+    else if (item.kind === 'heading') out.push({ item, kind: 'heading', text: item.label?.trim() || 'Überschrift' });
+    else if (item.ref && !seen.has(item.ref)) {
+      const field = view(item.ref, item, fields);
+      if (field) { seen.add(item.ref); out.push({ item, kind: 'field', field }); }
+    }
+  }
+  if (!seen.has(REQUIRED_LINE_FIELD)) {
+    const item: LineLayoutItem = { id: 'f-name', kind: 'field', ref: REQUIRED_LINE_FIELD, wide: true };
+    out.unshift({ item, kind: 'field', field: view(REQUIRED_LINE_FIELD, item, fields)! });
+  }
+  return out;
+}
+
+/** nur die Felder in Layout-Reihenfolge (Spalten der Anlagenübersicht) */
+export function layoutFields(layout: LineLayout | null | undefined, fields: LineFieldDef[]): LineFieldView[] {
+  return resolveLineLayout(layout, fields).flatMap((e) => (e.kind === 'field' ? [e.field] : []));
+}
+
+/** Felder, die (noch) nicht im Layout stehen – im Designer zum Hinzufügen */
+export function unusedLineFields(layout: LineLayout | null | undefined, fields: LineFieldDef[]): LineFieldView[] {
+  const used = new Set(layoutFields(layout, fields).map((f) => f.key));
+  const all = [...FIXED_LINE_FIELDS.map((f) => f.key), ...fields.map((f) => f.key)];
+  return all.filter((k) => !used.has(k)).map((k) => view(k, { id: '', kind: 'field', ref: k }, fields)!).filter(Boolean);
+}
+
+/** Layout fürs Speichern säubern: tote Verweise raus, keine leeren Felder */
+export function cleanLineLayout(entries: LineLayoutItem[], fields: LineFieldDef[]): LineLayout {
+  const items = resolveLineLayout({ items: entries }, fields).map((e) => {
+    const it: LineLayoutItem = { id: e.item.id, kind: e.item.kind };
+    if (e.item.ref) it.ref = e.item.ref;
+    if (e.item.label?.trim()) it.label = e.item.label.trim();
+    if (e.item.wide) it.wide = true;
+    return it;
+  });
+  return { items, updatedAt: Date.now() };
+}

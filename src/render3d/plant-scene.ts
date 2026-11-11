@@ -343,7 +343,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox, axes, coordLine].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -767,6 +767,51 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   selBox.renderOrder = 20;
   selBox.visible = false;
   scene.add(selBox);
+  // 0.085: gewählte Maschine deutlicher – leicht transparenter roter Schein auf der Maschine + roter Schatten am Boden
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.22, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.FrontSide });
+  let glowOn: { uid: string; obj: THREE.Object3D; meshes: THREE.Mesh[] } | null = null;
+  const shadowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    const r = g.createRadialGradient(64, 64, 8, 64, 64, 64);
+    r.addColorStop(0, 'rgba(239,68,68,0.55)');
+    r.addColorStop(0.6, 'rgba(239,68,68,0.28)');
+    r.addColorStop(1, 'rgba(239,68,68,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const selShadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
+  selShadow.renderOrder = 1;
+  selShadow.raycast = () => {};
+  selShadow.visible = false;
+  scene.add(selShadow);
+  function clearGlow() {
+    if (!glowOn) return;
+    for (const g of glowOn.meshes) g.parent?.remove(g);
+    glowOn = null;
+  }
+  function setGlow(n: Node | undefined) {
+    if (glowOn && n && glowOn.uid === n.uid && glowOn.obj === n.obj) return;
+    clearGlow();
+    if (!n?.obj) return;
+    const meshes: THREE.Mesh[] = [];
+    const list: THREE.Mesh[] = [];
+    n.obj.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh && !m.userData.glow && m.geometry) list.push(m); });
+    for (const m of list) {
+      const g = new THREE.Mesh(m.geometry, glowMat);
+      g.userData.glow = true;
+      g.userData.shared = true; // Geometrie gehört dem Modell, nicht dem Schein
+      g.raycast = () => {};
+      g.renderOrder = 2;
+      m.add(g);
+      meshes.push(g);
+    }
+    glowOn = { uid: n.uid, obj: n.obj, meshes };
+  }
 
   const plusLayer = document.createElement('div');
   overlay.append(plusLayer);
@@ -964,9 +1009,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const x of nodes.values()) x.tag.classList.toggle('on', x.uid === selected);
     const b = n && n.obj ? wbox(n) : null;
     drawPanels();
-    if (!n || !b) { selBox.visible = false; tools.hidden = true; dims.hidden = true; drawDimLine(null); drawPlus(); return; }
+    if (!n || !b) { selBox.visible = false; selShadow.visible = false; clearGlow(); tools.hidden = true; dims.hidden = true; drawDimLine(null); drawPlus(); return; }
     selBox.box.copy(box3(b));
     selBox.visible = true;
+    setGlow(n);
+    {
+      const pad = Math.max(300, 0.25 * Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]));
+      selShadow.scale.set(b.max[0] - b.min[0] + 2 * pad, b.max[1] - b.min[1] + 2 * pad, 1);
+      selShadow.position.set((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.min[2] + 2);
+      selShadow.visible = true;
+    }
     tools.hidden = !!drag?.active;
     dims.hidden = !!drag?.active;
     const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
