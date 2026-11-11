@@ -1,10 +1,9 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
-import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, templateAssignment, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
-import { bindNgoList, ngoAssignHtml, ngoToolbarHtml, readNgoAssign } from './assets-tab';
 const KIND_LABEL = { choice: 'Liste (z. B. Motoren)', bool: 'Ja / Nein', number: 'Zahl' } as const;
 
 function summary(n: Ngo): string {
@@ -15,46 +14,42 @@ function summary(n: Ngo): string {
   return `${formatEuro(n.unitPrice)} je ${n.unit || 'Stück'}`;
 }
 
-const TYPE_KEY = 'konfigurator.ngoTemplate';
+/** 0.092: welche Vorlage gerade offen ist (leer = Liste); gilt bis zum Neuladen */
+let openTplId = '';
 
-/** Maschinen einer Maschinenart */
 /** 0.090: Maschinen, deren Name den Vorlagennamen enthält, und die, denen die Vorlage schon zugeordnet ist */
 const membersOf = (c: Catalog, t: NgoTemplate): Asset[] =>
   c.assets.filter((a) => a.ngoTemplate === t.id || nameMatches(t.name, a.name)).sort((x, y) => x.id.localeCompare(y.id));
 const saveTypeNgos = (t: NgoTemplate, ngos: Ngo[]) => saveNgoTemplate({ ...t, ngos });
+const bausteine = (t: NgoTemplate) => (t.ngos ?? []).reduce((s, n) => s + (n.kind === 'choice' ? n.choices.length : 1), 0);
+
+/** neu zeichnen (frisches Element, damit sich Klick-Handler nicht stapeln) */
+function rerender(panel: HTMLElement, c: Catalog): void {
+  const host = document.createElement('div');
+  panel.replaceWith(host);
+  renderNgoTab(host, c);
+}
 
 /**
- * NGO-Vorlagen mit eigenem Namen, z. B. „VZO“ (0.090; 0.087–0.089 je Maschinenart).
- * Oben die Vorlage (Überschriften und Bausteine), darunter die Sammelansicht: alle Maschinen, deren Name
- * den Vorlagennamen enthält, auswählen, was sie bekommen, und mit einem Schritt übertragen.
+ * 0.092: Einstieg = Liste aller NGO-Vorlagen (anlegen, öffnen, löschen).
+ * Offene Vorlage: Bausteine mit Überschriften bearbeiten, darunter die Matrix zum Zuordnen.
  */
 export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
-  let tplId = '';
-  try { tplId = localStorage.getItem(TYPE_KEY) ?? ''; } catch { /* egal */ }
-  const t = c.ngoTemplates.find((x) => x.id === tplId) ?? c.ngoTemplates[0];
-  const purgeHtml = `<p class="muted small ngo-purge">Neu anfangen: <button type="button" class="btn small danger" data-action="purge">Alle NGO löschen…</button>
-      Löscht alle Vorlagen, alle Zuweisungen bei den Maschinen und die gewählten Optionen in den Anlagen. Vorher wird eine Sicherung als Datei heruntergeladen.</p>`;
-  const pickHtml = `<div class="toolbar">
-      ${c.ngoTemplates.length ? `<label class="grow">NGO-Vorlage <select data-type-pick>${c.ngoTemplates.map((x) => `<option value="${esc(x.id)}" ${x === t ? 'selected' : ''}>${esc(x.name)} (${membersOf(c, x).length} Masch., ${x.ngos.length} Überschr.)</option>`).join('')}</select></label>` : '<p class="muted grow">Noch keine NGO-Vorlage. Lege eine an, z. B. „VZO“: sie passt zu allen Maschinen, deren Name „VZO“ enthält.</p>'}
-      <button type="button" class="btn accent" data-action="new-tpl">+ Neue Vorlage</button>
-    </div>`;
-  const onTop = {
-    'new-tpl': () => tplNameDialog(c, null, panel),
-    purge: (el: HTMLElement) => void purge(c, el as HTMLButtonElement),
-  };
-  if (!t) { panel.innerHTML = pickHtml + purgeHtml; onAction(panel, onTop); return; }
+  const t = c.ngoTemplates.find((x) => x.id === openTplId);
+  if (!t) { openTplId = ''; renderList(panel, c); return; }
   const ngos = t.ngos ?? [];
   const members = membersOf(c, t);
   panel.innerHTML = `
-    ${pickHtml}
+    <div class="toolbar"><button type="button" class="btn" data-action="back">← Alle NGO-Vorlagen</button></div>
     <section class="card ngo-tpl">
       <div class="row wrap">
         <h2 class="grow">NGO-Vorlage „${esc(t.name)}“ <span class="muted small">passt zu ${members.length} Maschinen</span></h2>
-        <button type="button" class="btn" data-action="rename-tpl">✎ Umbenennen / Löschen</button>
+        <button type="button" class="btn" data-action="rename-tpl">✎ Umbenennen</button>
         <button type="button" class="btn" data-action="import">⧉ Von anderer Vorlage übernehmen…</button>
         <button type="button" class="btn" data-action="new" title="Option mit Ja/Nein oder Zahl (z. B. Meter)">+ Ja/Nein- oder Zahl-Option</button>
+        <button type="button" class="btn danger" data-action="delete-tpl">🗑 Vorlage löschen</button>
       </div>
-      <p class="muted small">Die Vorlage passt zu allen Maschinen, deren <strong>Name „${esc(t.name)}“ enthält</strong>. <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach unten in der Sammelansicht auf die Maschinen übertragen.</p>
+      <p class="muted small"><strong>1. Bausteine:</strong> <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach „Vorlage speichern“.</p>
       ${templateEditorHtml(ngos, members)}
       ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere Optionen (Ja/Nein, Zahl)</h3><div class="list">
         ${ngos.filter((n) => n.kind !== 'choice').map((n) => {
@@ -65,51 +60,74 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
           </button>`;
         }).join('')}</div>` : ''}
     </section>
-    ${ngos.length && members.length ? matrixHtml(t, ngos, members) : ''}
-    ${ngos.length && members.length ? `<section class="card ngo-bulk">
-      <h2>Sammelansicht: alle Maschinen mit „${esc(t.name)}“ im Namen (${members.length})</h2>
-      <p class="muted small">1. Oben anhaken, welche NGO und Einträge die Maschinen bekommen sollen, Punkt rechts = Standard. 2. Unten die Maschinen auswählen. 3. „Übertragen“: die ausgewählten Maschinen bekommen genau diese Auswahl (abgewählte NGO werden dort entfernt).</p>
-      <form data-bulk-form novalidate>
-        ${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, templateAssignment(ngos))).join('')}</div>
-        <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>
-        <h3>Maschinen</h3>
-        <div class="pick-tools">
-          <button type="button" class="btn small" data-bulk-all>☑ Alle</button>
-          <button type="button" class="btn small" data-bulk-none>☐ Keine</button>
-          <button type="button" class="btn small" data-bulk-load title="Auswahl oben von der ersten angehakten Maschine übernehmen">↥ Auswahl von erster angehakter laden</button>
-          <span class="muted small" data-bulk-count></span>
-        </div>
-        <div class="pick-list">
-          ${members.map((a) => `<label class="pick-row">
-            <input type="checkbox" data-bulk-machine value="${esc(a.id)}" checked />
-            <span class="pick-name">${esc(kennung(a))}${isGroup(a) ? ' <span class="muted small">(Gruppe)</span>' : ''}</span>
-            <span class="muted small">${esc(machineSummary(a, ngos))}</span>
-          </label>`).join('')}
-        </div>
-        <div class="row"><span class="spacer"></span><button type="submit" class="btn primary-inline" data-bulk-go>Übertragen</button></div>
-      </form>
-    </section>` : `<p class="muted">${ngos.length ? `Keine Maschine enthält „${esc(t.name)}“ im Namen.` : ''}</p>`}
-    ${purgeHtml}`;
+    ${ngos.length && members.length ? matrixHtml(t, ngos, members)
+      : `<p class="muted">${ngos.length ? `Keine Maschine enthält „${esc(t.name)}“ im Namen.` : 'Leg oben zuerst Bausteine an, dann erscheint hier die Tabelle zum Zuordnen.'}</p>`}`;
 
-  panel.querySelector<HTMLSelectElement>('[data-type-pick]')!.addEventListener('change', (e) => {
-    try { localStorage.setItem(TYPE_KEY, (e.target as HTMLSelectElement).value); } catch { /* egal */ }
-    // frisches Element, damit sich Klick-Handler nicht stapeln
-    const host = document.createElement('div');
-    panel.replaceWith(host);
-    renderNgoTab(host, c);
-  });
   onAction(panel, {
+    back: () => { openTplId = ''; rerender(panel, c); },
     new: () => ngoDialog(c, t, null),
     edit: (el) => ngoDialog(c, t, ngos.find((n) => n.id === el.dataset.id) ?? null),
     import: () => importDialog(c, t),
-    'rename-tpl': () => tplNameDialog(c, t, panel),
-    ...onTop,
+    'rename-tpl': () => tplNameDialog(c, t),
+    'delete-tpl': () => void deleteTpl(c, t),
   });
   bindTemplateEditor(panel.querySelector<HTMLFormElement>('[data-tpl]')!, t, members);
-  const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
-  if (form) bindBulk(form, t, ngos, members);
   const mx = panel.querySelector<HTMLFormElement>('[data-matrix]');
   if (mx) bindMatrix(mx, t, ngos, members);
+}
+
+/** 0.092: Übersicht aller NGO-Vorlagen */
+function renderList(panel: HTMLElement, c: Catalog): void {
+  const list = [...c.ngoTemplates].sort((x, y) => x.name.localeCompare(y.name, 'de'));
+  panel.innerHTML = `
+    <section class="card ngo-list">
+      <div class="row wrap">
+        <h2 class="grow">NGO-Vorlagen <span class="muted small">${list.length}</span></h2>
+        <button type="button" class="btn accent" data-action="new-tpl">+ Neue Vorlage</button>
+      </div>
+      <p class="muted small">Eine Vorlage (z. B. „VZO“) passt zu allen Maschinen, deren <strong>Maschinenname</strong> den Vorlagennamen enthält. Zeile anklicken zum Bearbeiten.</p>
+      ${list.length ? `<div class="mx-scroll"><table class="tpl-table">
+        <thead><tr><th>Name</th><th>Überschriften</th><th>Bausteine</th><th>Maschinen zugeordnet</th><th></th></tr></thead>
+        <tbody>${list.map((t) => {
+          const members = membersOf(c, t);
+          const assigned = members.filter((a) => a.ngoTemplate === t.id).length;
+          return `<tr data-action="open" data-id="${esc(t.id)}" tabindex="0">
+            <th scope="row">${esc(t.name)}</th>
+            <td>${(t.ngos ?? []).filter((n) => n.kind === 'choice').map((n) => esc(n.name)).join(', ') || '<span class="muted">–</span>'}</td>
+            <td>${bausteine(t)}</td>
+            <td>${assigned} von ${members.length}</td>
+            <td class="tpl-table-btns">
+              <button type="button" class="btn small" data-action="open" data-id="${esc(t.id)}">✎ Bearbeiten</button>
+              <button type="button" class="btn small danger" data-action="delete-tpl" data-id="${esc(t.id)}">🗑 Löschen</button>
+            </td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>` : '<p class="muted">Noch keine NGO-Vorlage. Leg eine an, z. B. „VZO“.</p>'}
+    </section>
+    <p class="muted small ngo-purge">Neu anfangen: <button type="button" class="btn small danger" data-action="purge">Alle NGO löschen…</button>
+      Löscht alle Vorlagen, alle Zuweisungen bei den Maschinen und die gewählten Optionen in den Anlagen. Vorher wird eine Sicherung als Datei heruntergeladen.</p>`;
+  const byId = (el: HTMLElement) => c.ngoTemplates.find((x) => x.id === el.dataset.id);
+  onAction(panel, {
+    'new-tpl': () => tplNameDialog(c, null),
+    open: (el) => { openTplId = el.dataset.id ?? ''; rerender(panel, c); },
+    'delete-tpl': (el) => { const t = byId(el); if (t) void deleteTpl(c, t); },
+    purge: (el: HTMLElement) => void purge(c, el as HTMLButtonElement),
+  });
+  panel.querySelectorAll<HTMLElement>('tr[data-action=open]').forEach((tr) => tr.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') tr.click();
+  }));
+}
+
+/** 0.092: Vorlage löschen; Maschinen mit dieser Vorlage verlieren ihre NGO */
+async function deleteTpl(c: Catalog, t: NgoTemplate): Promise<void> {
+  const used = c.assets.filter((a) => a.ngoTemplate === t.id);
+  if (!confirm(used.length ? `Vorlage „${t.name}“ löschen?\n\nBei ${used.length} Maschine(n) werden die zugeordneten Bausteine entfernt.` : `Vorlage „${t.name}“ löschen?`)) return;
+  try {
+    await deleteNgoTemplate(t.id);
+    if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: [], ngoChoices: {}, ngoDefaults: {}, ngoTemplate: undefined }));
+    if (openTplId === t.id) openTplId = '';
+    toast(`Vorlage „${t.name}“ gelöscht`);
+  } catch (e) { toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err'); }
 }
 
 // ---------- 0.089: Vorlagen-Editor mit Überschriften und Bausteinen ----------
@@ -254,9 +272,10 @@ const hasTpl = (a: Asset, t: NgoTemplate) => a.ngoTemplate === t.id;
 function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
   const choiceNgos = ngos.filter((n): n is Extract<Ngo, { kind: 'choice' }> => n.kind === 'choice');
   const otherNgos = ngos.filter((n) => n.kind !== 'choice');
-  const rowHead = (a: Asset) => `<th scope="row" class="mx-machine" title="${esc(kennung(a))}">${esc(a.name)}<small>${esc(a.id)}${hasTpl(a, t) ? '' : ' · noch ohne Vorlage'}</small></th>`;
+  const rowHead = (a: Asset) => `<th scope="row" class="mx-machine"><button type="button" class="mx-col mx-rowbtn" data-mx-rowtoggle title="${esc(kennung(a))}: alle Bausteine dieser Tabelle an- oder abhaken">${esc(a.name)}<small>${esc(a.id)}${hasTpl(a, t) ? '' : ' · noch ohne Vorlage'}${isGroup(a) ? ' · Gruppe' : ''}</small></button></th>`;
+  const tools = `<div class="pick-tools mx-tools"><button type="button" class="btn small" data-mx-all="1">☑ Alle an</button><button type="button" class="btn small" data-mx-all="0">☐ Alle ab</button></div>`;
   const table = (n: Extract<Ngo, { kind: 'choice' }>) => `
-    <h3>${esc(n.name)}</h3>
+    <div class="row mx-title"><h3 class="grow">${esc(n.name)}</h3>${tools}</div>
     <div class="mx-scroll"><table class="mx" data-mx-ngo="${esc(n.id)}">
       <thead><tr><th></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${formatEuro(ch.surcharge || 0)}</small></button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => {
@@ -273,17 +292,17 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
       }).join('')}</tbody>
     </table></div>`;
   const others = otherNgos.length ? `
-    <h3>Weitere Optionen</h3>
+    <div class="row mx-title"><h3 class="grow">Weitere Optionen</h3>${tools}</div>
     <div class="mx-scroll"><table class="mx" data-mx-other>
       <thead><tr><th></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${otherNgos.map((n) => `<td><label class="mx-cell"><input type="checkbox" data-mx-has value="${esc(n.id)}" ${hasTpl(a, t) && a.ngoIds.includes(n.id) ? 'checked' : ''} /></label></td>`).join('')}</tr>`).join('')}</tbody>
     </table></div>` : '';
   return `<section class="card ngo-matrix">
-    <h2>Je Maschine: welche Bausteine? (${members.length} Maschinen)</h2>
-    <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. Spaltenüberschrift anklicken = bei allen an-/abhaken. Danach „Speichern“.</p>
+    <h2>2. Zuordnen: welche Maschine bekommt welche Bausteine? (${members.length} Maschinen)</h2>
+    <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. <strong>Baustein</strong> (Spaltenkopf) anklicken = bei allen Maschinen an-/abhaken. <strong>Maschinenname</strong> anklicken = alle Bausteine dieser Maschine an-/abhaken. Danach „Übernehmen“.</p>
     <form data-matrix novalidate>
       ${choiceNgos.map(table).join('')}${others}
-      <div class="row tpl-foot"><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht gespeichert</span><button type="submit" class="btn primary-inline">Speichern</button></div>
+      <div class="row tpl-foot"><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht übernommen</span><button type="submit" class="btn primary-inline">Übernehmen</button></div>
     </form>
   </section>`;
 }
@@ -310,15 +329,30 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
     const tr = (e.target as HTMLElement).closest<HTMLElement>('tr');
     if (tr) syncRow(tr);
   });
-  form.addEventListener('click', (e) => {
-    const col = (e.target as HTMLElement).closest<HTMLElement>('[data-mx-col]');
-    if (!col) return;
-    const table = col.closest('table')!;
-    const boxes = [...table.querySelectorAll<HTMLInputElement>(`[data-mx-has][value="${CSS.escape(col.dataset.mxCol!)}"]`)];
-    const target = !boxes.every((b) => b.checked);
+  /** Haken setzen: ohne Ziel umschalten (alle an, wenn nicht schon alle an sind) */
+  const setAll = (boxes: HTMLInputElement[], table: Element, target = !boxes.every((b) => b.checked)) => {
     boxes.forEach((b) => { b.checked = target; });
     table.querySelectorAll<HTMLElement>('tbody tr').forEach(syncRow);
     dirty.hidden = false;
+  };
+  form.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    const all = el.closest<HTMLElement>('[data-mx-all]');
+    if (all) {
+      const table = all.closest('.mx-title')!.nextElementSibling!.querySelector('table')!;
+      setAll([...table.querySelectorAll<HTMLInputElement>('[data-mx-has]')], table, all.dataset.mxAll === '1');
+      return;
+    }
+    const row = el.closest<HTMLElement>('[data-mx-rowtoggle]');
+    if (row) {
+      const tr = row.closest('tr')!;
+      setAll([...tr.querySelectorAll<HTMLInputElement>('[data-mx-has]')], tr.closest('table')!);
+      return;
+    }
+    const col = el.closest<HTMLElement>('[data-mx-col]');
+    if (!col) return;
+    const table = col.closest('table')!;
+    setAll([...table.querySelectorAll<HTMLInputElement>(`[data-mx-has][value="${CSS.escape(col.dataset.mxCol!)}"]`)], table);
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -350,37 +384,26 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
     btn.disabled = true;
     try {
       await patchAssets([...next.keys()], (a) => ({ ...a, ...next.get(a.id)! }));
-      toast(`${next.size} Maschine${next.size === 1 ? '' : 'n'} gespeichert`);
+      toast(`Zuordnung übernommen: ${next.size} Maschine${next.size === 1 ? '' : 'n'} geändert`);
       dirty.hidden = true;
     } catch (err) { toast(`Speichern fehlgeschlagen: ${(err as Error).message}`, 'err'); }
     finally { btn.disabled = false; }
   });
 }
 
-/** 0.090: Vorlage anlegen, umbenennen oder löschen */
-function tplNameDialog(c: Catalog, t: NgoTemplate | null, panel: HTMLElement): void {
-  const used = t ? c.assets.filter((a) => a.ngoTemplate === t.id) : [];
+/** 0.090: Vorlage anlegen oder umbenennen (0.092: Löschen über eigenen Knopf) */
+function tplNameDialog(c: Catalog, t: NgoTemplate | null): void {
   openDialog({
-    title: t ? `NGO-Vorlage „${t.name}“` : 'Neue NGO-Vorlage',
+    title: t ? `NGO-Vorlage „${t.name}“ umbenennen` : 'Neue NGO-Vorlage',
     body: `<label>Name der Vorlage <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. VZO" required /></label>
-      <p class="muted small">Die Vorlage passt zu allen Maschinen, deren <strong>Maschinenname</strong> diesen Text enthält (Groß-/Kleinschreibung egal). Zugeordnet wird in der Sammelansicht.</p>
-      ${t && used.length ? `<p class="muted small">${used.length} Maschine(n) haben diese Vorlage.</p>` : ''}`,
-    danger: t ? {
-      label: 'Vorlage löschen',
-      onClick: async () => {
-        if (!confirm(used.length ? `Vorlage „${t.name}“ löschen? Bei ${used.length} Maschine(n) werden die NGO entfernt.` : `Vorlage „${t.name}“ löschen?`)) fail('Löschen abgebrochen.');
-        await deleteNgoTemplate(t.id);
-        if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: [], ngoChoices: {}, ngoDefaults: {}, ngoTemplate: undefined }));
-      },
-    } : undefined,
+      <p class="muted small">Die Vorlage passt zu allen Maschinen, deren <strong>Maschinenname</strong> diesen Text enthält (Groß-/Kleinschreibung egal).</p>`,
     onSubmit: async (form) => {
       const name = String(new FormData(form).get('name') ?? '').trim();
       if (!name) fail('Bitte einen Namen eingeben, z. B. VZO.');
       if (c.ngoTemplates.some((x) => x.id !== t?.id && x.name.trim().toLowerCase() === name.toLowerCase())) fail(`Eine Vorlage „${name}“ gibt es schon.`);
       const next: NgoTemplate = t ? { ...t, name } : { id: newId('tpl'), name, ngos: [] };
-      try { localStorage.setItem(TYPE_KEY, next.id); } catch { /* egal */ }
+      openTplId = next.id; // neue Vorlage gleich öffnen
       await saveNgoTemplate(next);
-      void panel;
     },
   });
 }
@@ -403,69 +426,6 @@ async function purge(c: Catalog, btn: HTMLButtonElement): Promise<void> {
     toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err');
     btn.disabled = false;
   }
-}
-
-/** Kurzinfo je Maschine: welche NGO sie hat */
-function machineSummary(a: Asset, ngos: Ngo[]): string {
-  const parts = ngos.filter((n) => a.ngoIds.includes(n.id)).map((n) =>
-    n.kind === 'choice' ? `${n.name} ${allowedChoices(n, a).length}/${n.choices.length}` : n.name);
-  return parts.length ? parts.join(' · ') : 'keine NGO';
-}
-
-function bindBulk(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members: Asset[]): void {
-  bindNgoList(form, form);
-  form.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
-    const boxes = [...form.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
-    const target = !boxes.every((x) => x.checked);
-    boxes.forEach((x) => { x.checked = target; });
-    form.dispatchEvent(new Event('input', { bubbles: true }));
-  }));
-  const boxes = [...form.querySelectorAll<HTMLInputElement>('[data-bulk-machine]')];
-  const count = form.querySelector<HTMLElement>('[data-bulk-count]')!;
-  const go = form.querySelector<HTMLButtonElement>('[data-bulk-go]')!;
-  const update = () => {
-    const n = boxes.filter((b) => b.checked).length;
-    count.textContent = `${n} von ${boxes.length} angehakt`;
-    go.textContent = `Auf ${n} Maschine${n === 1 ? '' : 'n'} übertragen`;
-    go.disabled = !n;
-  };
-  boxes.forEach((b) => b.addEventListener('change', update));
-  form.querySelector('[data-bulk-all]')!.addEventListener('click', () => { boxes.forEach((b) => { b.checked = true; }); update(); });
-  form.querySelector('[data-bulk-none]')!.addEventListener('click', () => { boxes.forEach((b) => { b.checked = false; }); update(); });
-  // Auswahl oben von einer Maschine übernehmen (z. B. eine fertig eingestellte als Muster)
-  form.querySelector('[data-bulk-load]')!.addEventListener('click', () => {
-    const a = members.find((m) => m.id === boxes.find((b) => b.checked)?.value);
-    if (!a) { toast('Bitte zuerst eine Maschine anhaken.', 'err'); return; }
-    for (const n of ngos) {
-      const on = a.ngoIds.includes(n.id);
-      const head = form.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(n.id)}"]`);
-      if (head) head.checked = on;
-      if (n.kind !== 'choice') continue;
-      const allowed = new Set(allowedChoices(n, a).map(choiceKey));
-      const std = a.ngoDefaults?.[n.id];
-      form.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(n.id)}"]`).forEach((x) => { x.checked = on && allowed.has(x.value); });
-      form.querySelectorAll<HTMLInputElement>(`input[name="ngodef-${CSS.escape(n.id)}"]`).forEach((x) => { x.checked = x.value === std; });
-    }
-    form.querySelectorAll<HTMLInputElement>('[data-ngo-list] input').forEach((x) => x.dispatchEvent(new Event('change', { bubbles: true })));
-    toast(`Auswahl von ${kennung(a)} geladen`);
-  });
-  update();
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const ids = boxes.filter((b) => b.checked).map((b) => b.value);
-    if (!ids.length) return;
-    let pick: ReturnType<typeof readNgoAssign>;
-    try { pick = readNgoAssign(new FormData(form), ngos); } catch (err) { toast((err as Error).message, 'err'); return; }
-    if (!confirm(`${ids.length} Maschinen bekommen die Vorlage „${t.name}“ mit genau diese NGO-Auswahl (${pick.ngoIds.length} NGO-Arten). Bisherige Auswahl dieser Maschinen wird ersetzt. Übertragen?`)) return;
-    go.disabled = true;
-    try {
-      await patchAssets(ids, (a) => ({ ...a, ...JSON.parse(JSON.stringify(pick)) as typeof pick, ngoTemplate: t.id }));
-      toast(`NGO auf ${ids.length} Maschine${ids.length === 1 ? '' : 'n'} übertragen`);
-    } catch (err) {
-      toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
-      go.disabled = false;
-    }
-  });
 }
 
 /** NGO-Arten aus der Vorlage einer anderen Maschinenart kopieren (mit neuen ids) */
