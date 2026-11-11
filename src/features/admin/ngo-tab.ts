@@ -312,8 +312,17 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     const empty = groups.filter((g) => !g.choices.length);
     if (empty.length) { toast(`Unter „${empty[0].name}“ steht noch kein Baustein.`, 'err'); return; }
     const others = (t.ngos ?? []).filter((n) => n.kind !== 'choice');
+    // 0.094: Standard in der Vorlage geändert → gilt wieder für alle Maschinen dieser Vorlage (deren eigener Standard fällt weg)
+    const stdOf = (n?: Ngo) => (n?.kind === 'choice' ? n.choices.find((ch) => ch.isDefault)?.id : undefined);
+    const changed = groups.filter((g) => stdOf(g) !== stdOf(old.get(g.id))).map((g) => g.id);
+    const reset = changed.length ? members.filter((a) => hasTpl(a, t) && changed.some((id) => a.ngoDefaults?.[id] !== undefined)) : [];
     try {
       await saveTypeNgos(t, [...groups, ...others]);
+      if (reset.length) await patchAssets(reset.map((a) => a.id), (a) => {
+        const ngoDefaults = { ...(a.ngoDefaults ?? {}) };
+        changed.forEach((id) => delete ngoDefaults[id]);
+        return { ...a, ngoDefaults };
+      });
       dirty.hidden = true;
       toast('Vorlage gespeichert');
     } catch (ex) { toast(`Speichern fehlgeschlagen: ${(ex as Error).message}`, 'err'); }
@@ -344,7 +353,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
           const k = choiceKey(ch);
           return `<td><label class="mx-cell">
             <input type="checkbox" data-mx-has value="${esc(k)}" ${allowed.has(k) ? 'checked' : ''} aria-label="${esc(firstLine(ch.label))} bei ${esc(a.name)}" />
-            <input type="radio" name="std-${esc(n.id)}-${esc(a.id)}" data-mx-std value="${esc(k)}" ${std && choiceKey(std) === k ? 'checked' : ''} ${allowed.has(k) ? '' : 'disabled'} title="Standard bei dieser Maschine" aria-label="Standard" />
+            <input type="radio" name="std-${esc(n.id)}-${esc(a.id)}" data-mx-std ${ch.isDefault ? 'data-tpl-std' : ''} value="${esc(k)}" ${std && choiceKey(std) === k ? 'checked' : ''} ${allowed.has(k) ? '' : 'disabled'} title="Standard bei dieser Maschine" aria-label="Standard" />
           </label></td>`;
         }).join('')}</tr>`;
       }).join('')}</tbody>
@@ -360,7 +369,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
     <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. <strong>Baustein</strong> (Spaltenkopf) anklicken = bei allen Maschinen an-/abhaken. <strong>Maschinenname</strong> anklicken = alle Bausteine dieser Maschine an-/abhaken. Danach „Übernehmen“.</p>
     <form data-matrix novalidate>
       ${choiceNgos.map(table).join('')}${others}
-      <div class="row tpl-foot"><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht übernommen</span><button type="submit" class="btn primary-inline">Übernehmen</button></div>
+      <div class="row tpl-foot"><button type="button" class="btn small" data-mx-tplstd title="Bei allen Maschinen den Standard aus der Vorlage (Bausteine) setzen, wo der Baustein angehakt ist">★ Standards aus Vorlage</button><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht übernommen</span><button type="submit" class="btn primary-inline">Übernehmen</button></div>
     </form>
   </section>`;
 }
@@ -374,7 +383,7 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
   /** Standard folgt den Haken: nur angehakte, fehlt er, wird der erste angehakte Standard */
   const syncRow = (tr: HTMLElement) => {
     const cells = [...tr.querySelectorAll<HTMLElement>('.mx-cell')];
-    let first: HTMLInputElement | undefined; let any = false;
+    let first: HTMLInputElement | undefined; let tpl: HTMLInputElement | undefined; let any = false;
     for (const c of cells) {
       const box = c.querySelector<HTMLInputElement>('[data-mx-has]')!;
       const r = c.querySelector<HTMLInputElement>('[data-mx-std]');
@@ -382,9 +391,11 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
       r.disabled = !box.checked;
       if (!box.checked) r.checked = false;
       if (box.checked && !first) first = r;
+      if (box.checked && r.hasAttribute('data-tpl-std')) tpl = r;
       if (r.checked) any = true;
     }
-    if (!any && first) first.checked = true;
+    // 0.094: fehlt der Standard, gilt der Standard aus der Vorlage (sonst der erste angehakte)
+    if (!any && (tpl ?? first)) (tpl ?? first)!.checked = true;
   };
   form.addEventListener('change', (e) => {
     dirty.hidden = false;
@@ -404,6 +415,14 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
       e.preventDefault(); // Knopf in der Überschrift: nicht ein-/ausklappen
       const table = all.closest('details')!.querySelector('table')!;
       setAll([...table.querySelectorAll<HTMLInputElement>('[data-mx-has]')], table, all.dataset.mxAll === '1');
+      return;
+    }
+    if (el.closest('[data-mx-tplstd]')) {
+      form.querySelectorAll<HTMLInputElement>('[data-mx-std][data-tpl-std]').forEach((r) => {
+        if (r.closest('.mx-cell')!.querySelector<HTMLInputElement>('[data-mx-has]')!.checked) r.checked = true;
+      });
+      dirty.hidden = false;
+      toast('Standards aus der Vorlage gesetzt – bitte „Übernehmen“');
       return;
     }
     const row = el.closest<HTMLElement>('[data-mx-rowtoggle]');
@@ -430,7 +449,9 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
           if (!keys.length) continue;
           ngoIds.push(n.id); ngoChoices[n.id] = keys;
           const std = tr!.querySelector<HTMLInputElement>('[data-mx-std]:checked')?.value;
-          if (std && keys.includes(std)) ngoDefaults[n.id] = std;
+          // 0.094: nur eigener Standard wird gespeichert; gleich wie in der Vorlage = Vorlage gilt
+          const tplStd = n.choices.find((ch) => ch.isDefault);
+          if (std && keys.includes(std) && std !== (tplStd && choiceKey(tplStd))) ngoDefaults[n.id] = std;
         } else {
           const box = form.querySelector<HTMLInputElement>(`table[data-mx-other] tr[data-mx-row="${CSS.escape(a.id)}"] [data-mx-has][value="${CSS.escape(n.id)}"]`);
           if (box?.checked) ngoIds.push(n.id);
