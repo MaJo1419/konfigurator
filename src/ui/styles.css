@@ -550,10 +550,10 @@ button.measure-val:hover { border-color: currentColor; }
 /* in der 3D-Szene */
 .ps-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .ps-overlay [hidden] { display: none !important; }
-.ps-tag { position: absolute; left: 0; top: 0; margin: -30px 0 0 -22px; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+.ps-tag { position: absolute; left: 0; top: 0; margin: -30px 0 0 -22px; transform-origin: 22px 30px; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
   background: var(--surface); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; }
 .ps-tag.on, .ps-tag.new { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.ps-plus { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 3; width: 50px; height: 50px; min-height: 0; margin: -25px 0 0 -25px; padding: 0;
+.ps-plus { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 3; width: 50px; height: 50px; min-height: 0; margin: -25px 0 0 -25px; padding: 0; transform-origin: 25px 25px;
   border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-fg); font-size: 2rem; line-height: 1; font-weight: 400; cursor: pointer;
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent), 0 6px 18px rgba(0,0,0,.25); transition: box-shadow .15s; }
 /* Farben je Punkt-Art wie im Admin (0.044): grau automatisch, lila Solid Edge, grün von Hand, orange YE */
@@ -569,11 +569,11 @@ button.measure-val:hover { border-color: currentColor; }
 /* 0.054: mehrere freie Punkte an einem Element – EIN Symbol, Antippen klappt die Liste auf; gewählt = ⊕ mit ▾ daneben */
 .ps-plus.multi { background: #16a34a; box-shadow: 0 0 0 8px rgba(22,163,74,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.multi:hover, .ps-plus.multi.on { box-shadow: 0 0 0 12px rgba(22,163,74,.35), 0 6px 18px rgba(0,0,0,.3); }
-.ps-plus.group { width: auto; min-width: 50px; padding: 0 8px 0 14px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
+.ps-plus.group { transform-origin: 30px 25px; width: auto; min-width: 50px; padding: 0 8px 0 14px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
 .ps-plus.group.picked { font-size: 2rem; font-weight: 400; padding-left: 12px; }
 .ps-plus.group .ps-more { padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.92); color: #0f172a; font-size: .75rem; font-weight: 700; line-height: 1.2; }
 .ps-plus.group.picked .ps-more:hover { outline: 2px solid #fff; }
-.ps-tools { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 10px; }
+.ps-tools { pointer-events: auto; position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 4; display: flex; gap: 10px; }
 .ps-tool { display: grid; justify-items: center; gap: 4px; min-height: 0; padding: 0; border: 0; background: transparent; color: var(--fg); cursor: pointer; font: inherit; }
 .ps-tool span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent); font-size: 1.3rem;
   background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 4px 14px rgba(0,0,0,.2); }
@@ -581,7 +581,7 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tool.danger span { border-color: var(--err); color: var(--err); }
 .ps-tool:hover span { background: var(--accent); color: var(--accent-fg); }
 .ps-tool.danger:hover span { background: var(--err); color: #fff; }
-.ps-dims { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 6px; flex-wrap: nowrap; }
+.ps-dims { pointer-events: auto; position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 4; display: flex; gap: 6px; flex-wrap: nowrap; }
 .ps-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 10px; border-radius: 12px; font-weight: 700; font-size: 0.85rem;
   background: color-mix(in srgb, var(--surface) 92%, transparent); border: 2px solid currentColor; box-shadow: 0 4px 12px rgba(0,0,0,.15); white-space: nowrap; }
 .ps-chip.x { color: #e5484d; } .ps-chip.y { color: #30a46c; } .ps-chip.z { color: #3e63dd; }

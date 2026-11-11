@@ -1481,7 +1481,26 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
-  const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; };
+  const place = (el: HTMLElement, x: number, y: number, k = 1) => {
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)${k < 0.999 ? ` scale(${k.toFixed(3)})` : ''}`;
+  };
+  // 0.082: Symbole wachsen/schrumpfen mit der Bildschirmgröße der Maschine – weit herausgezoomt (50–70 m)
+  // werden ⊕, „N Punkte ▾“, Werkzeuge usw. kleiner, damit sie die Anlage nicht überdecken; nie kleiner als
+  // SYM_MIN (bleibt erkennbar/antippbar), nie größer als normal.
+  const SYM_FULL_PX = 260; // ab dieser Bildschirmgröße der Maschine volle Symbolgröße
+  const SYM_MIN = 0.5;
+  const symK = new Map<string, number>();
+  const kOf = (uid: string | undefined, min = SYM_MIN) => Math.max(min, uid ? symK.get(uid) ?? 1 : 1);
+  function screenK(b: WBox) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const v = new THREE.Vector3();
+    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
+      const q = toScreen(v.set(x, y, z));
+      x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    const ext = Math.max(x1 - x0, y1 - y0);
+    return Number.isFinite(ext) ? Math.min(1, Math.max(SYM_MIN, ext / SYM_FULL_PX)) : 1;
+  }
   let raf = 0;
   const loop = () => {
     if (anim) {
@@ -1498,6 +1517,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const w = container.clientWidth, h = container.clientHeight;
     const all = [...nodes.values()];
     if (drag?.isNew) all.push(drag.node);
+    symK.clear();
     for (const n of all) {
       // weich zum Ziel gleiten (Einrasten sieht man so)
       const to = n.group.userData.to as THREE.Vector3 | undefined;
@@ -1507,9 +1527,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       } else if (to) n.group.position.copy(to);
       const b = wbox(n);
       if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
+      symK.set(n.uid, screenK(b));
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
-      place(n.tag, s.x, s.y);
+      const kt = kOf(n.uid, 0.75); // Kurzzeichen bleibt lesbar
+      place(n.tag, s.x, s.y, kt);
     }
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
     if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y); }
@@ -1523,7 +1545,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       let dx = q2.x - q.x, dy = q2.y - q.y;
       const len = Math.hypot(dx, dy);
       if (len < 0.5) { dx = 0; dy = -1; } else { dx /= len; dy /= len; }
-      place(el, q.x + dx * 38, q.y + dy * 38);
+      const k = kOf(t.uid);
+      place(el, q.x + dx * 38 * k, q.y + dy * 38 * k, k);
     });
     const n = selected ? nodes.get(selected) : undefined;
     const b = n ? wbox(n) : null;
@@ -1532,15 +1555,17 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) corners.push(toScreen(new THREE.Vector3(x, y, z)));
       const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
       const cx = corners.reduce((s, c) => s + c.x, 0) / corners.length;
-      const tw = tools.offsetWidth, dw = dims.offsetWidth;
+      // Werkzeuge/Lage schrumpfen mit, aber weniger (Beschriftung und Eingabefelder bleiben bedienbar)
+      const k = kOf(n!.uid, 0.7);
+      const tw = tools.offsetWidth * k, dw = dims.offsetWidth * k;
       const clampX = (x: number, wd: number) => Math.min(Math.max(x, wd / 2 + 8), w - wd / 2 - 8);
-      place(tools, clampX(cx, tw) - tw / 2, Math.max(70, minY - tools.offsetHeight - 26));
-      place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22));
+      place(tools, clampX(cx, tw) - tw / 2, Math.max(70, minY - tools.offsetHeight * k - 26 * k), k);
+      place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22 * k), k);
     }
     if (drag?.active) {
       ghostLayer.querySelectorAll<HTMLElement>('[data-dot]').forEach((el) => {
         const t = drag!.cands[Number(el.dataset.dot)];
-        if (t) { const q = toScreen(t.show); place(el, q.x, q.y); }
+        if (t) { const q = toScreen(t.show); place(el, q.x, q.y, kOf(t.uid)); }
       });
       if (drag.snap && !snapTag.hidden) {
         const q = toScreen(drag.snap.t.show);
