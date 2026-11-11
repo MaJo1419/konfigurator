@@ -838,3 +838,19 @@ button.measure-val:hover { border-color: currentColor; }
 .unit-in em { font-style: normal; color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .plant-title .line-btn { margin-left: 4px; }
 @media (max-width: 600px) { .line-form { grid-template-columns: 1fr; } }
+
+/* 0.081: 3D-Maus (SpaceMouse) im 👁-Menü */
+.sm-box { display: grid; gap: 4px; }
+.sm-status { display: flex; align-items: center; gap: 10px; min-height: 38px; font-size: .95rem; }
+.sm-status .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-status .link-btn { background: none; border: 0; padding: 4px 6px; color: var(--accent); font: inherit; font-size: .85rem; cursor: pointer; min-height: 0; }
+.view-pop .sm-speed { justify-content: space-between; }
+.view-pop .sm-speed select { min-height: 0; height: 32px; }
+.sm-connect { justify-self: start; }
+.sm-box .note { margin: 2px 0 0; }
+
+/* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
+.ps-tag { transform-origin: 22px 30px; }
+.ps-plus.group { transform-origin: 30px 50%; }
+.ps-tools { transform-origin: 50% 100%; }
+.ps-dims { transform-origin: 50% 0; }

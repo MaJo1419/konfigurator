@@ -13,6 +13,7 @@ import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { openNgoPopup } from './ngo-popup';
 import { lineKinds, openLineDialog } from './line-info';
+import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -144,6 +145,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
+            ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -271,6 +273,33 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
   const popEl = $('[data-area-pop]');
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
+  // 0.081: 3D-Maus verbinden (nur Chrome/Edge – sonst fehlt der Abschnitt ganz)
+  const smBox = viewPop.querySelector<HTMLElement>('[data-sm]');
+  const drawSm = () => {
+    if (!smBox) return;
+    const inv = spaceMouse.invert;
+    smBox.innerHTML = spaceMouse.connected
+      ? `<div class="sm-status"><span class="dot" style="background:#22c55e"></span><span class="grow">${esc(spaceMouse.name)} verbunden</span><button type="button" class="link-btn" data-sm-off>Trennen</button></div>
+        <label class="sm-speed">Tempo <select data-sm-speed>${([[0.5, 'langsam'], [1, 'normal'], [2, 'schnell']] as const).map(([v, t]) => `<option value="${v}"${spaceMouse.speed === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label><input type="checkbox" data-sm-inv="move"${inv.move ? ' checked' : ''} />Schieben/Zoomen umkehren</label>
+        <label><input type="checkbox" data-sm-inv="turn"${inv.turn ? ' checked' : ''} />Drehen/Kippen umkehren</label>`
+      : `<button type="button" class="pill-btn sm-connect" data-sm-on>🎮 3D-Maus verbinden</button>
+        <span class="note">Einmal verbinden und im Fenster des Browsers die SpaceMouse wählen. Danach verbindet sie sich von selbst.</span>`;
+  };
+  drawSm();
+  const offSm = spaceMouse.onChange(drawSm);
+  smBox?.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-sm-on]')) void spaceMouse.connect();
+    else if (t.closest('[data-sm-off]')) void spaceMouse.disconnect();
+  });
+  smBox?.addEventListener('change', (e) => {
+    e.stopPropagation();
+    const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.matches('[data-sm-speed]')) spaceMouse.setSpeed(Number(el.value) as SpaceSpeed);
+    const k = (el as HTMLElement).dataset.smInv as 'move' | 'turn' | undefined;
+    if (k) spaceMouse.setInvert(k, (el as HTMLInputElement).checked);
+  });
   viewPop.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
     const pk = el.dataset.panelDefault as keyof ScenePanels | undefined;
@@ -1389,6 +1418,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     clearTimeout(saveTimer);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
+    offSm();
     wideMq.removeEventListener('change', onWide);
     clearTimeout(posTimer);
     stopCatalog(); stopProject(); stopOthers();

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { applySpaceMouse, spaceMouse } from './space-mouse';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { Dims } from '@/domain/catalog';
@@ -203,7 +204,14 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   container.append(bar);
 
   let raf = 0;
+  let lastT = performance.now();
+  // 0.081: 3D-Maus – Taste = alles zeigen
+  const shown = () => container.isConnected && container.getClientRects().length > 0;
+  const offSpaceBtn = spaceMouse.onButton(() => { if (shown()) fit(true); });
   const loop = () => {
+    const now = performance.now();
+    if (shown() && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize)) anim = null;
+    lastT = now;
     if (anim) {
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
@@ -346,6 +354,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     },
     dispose() {
       cancelAnimationFrame(raf);
+      offSpaceBtn();
       ro.disconnect();
       controls.dispose();
       cube.dispose();
