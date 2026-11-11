@@ -1,5 +1,5 @@
 import type { Catalog } from '@/data/catalog-repo';
-import { deleteCategory, deleteType, saveCategory, saveType } from '@/data/catalog-repo';
+import { deleteCategory, deleteType, renameCategory, renameType, saveCategory, saveType } from '@/data/catalog-repo';
 import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, type AssetType, type Category } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
@@ -63,11 +63,11 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
     title: cat ? `Kategorie ${cat.code}` : 'Neue Kategorie',
     body: `
       <label>Kürzel (1–6 Zeichen, Teil der ID)
-        <input name="code" value="${esc(cat?.code ?? '')}" ${cat ? 'readonly' : ''} maxlength="6" placeholder="z. B. MT" required />
+        <input name="code" value="${esc(cat?.code ?? '')}" ${isMg ? 'readonly' : ''} maxlength="6" placeholder="z. B. MT" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(cat?.name ?? '')}" required /></label>
       <label>Reihenfolge <input name="sort" type="number" inputmode="numeric" value="${cat?.sort ?? (c.categories.length + 1) * 10}" /></label>
-      ${cat ? '<p class="muted small">Das Kürzel lässt sich nachträglich nicht ändern, weil es in den IDs steckt.</p>' : ''}`,
+      ${isMg ? '<p class="muted small">Das Kürzel MG der Maschinengruppen ist fest.</p>' : cat ? '<p class="muted small">Wird das Kürzel geändert, werden alle Maschinenarten und Maschinen dieser Kategorie automatisch mit umgestellt.</p>' : ''}`,
     danger: cat && !isMg ? {
       label: 'Löschen',
       onClick: async () => {
@@ -77,12 +77,16 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
     } : undefined,
     onSubmit: async (form) => {
       const d = new FormData(form);
-      const code = cat?.code ?? normalizeCode(String(d.get('code')));
+      const code = isMg ? GROUP_CATEGORY : normalizeCode(String(d.get('code')));
       const name = String(d.get('name')).trim();
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
-      if (!cat && c.categories.some((x) => x.code === code)) fail(`Kürzel ${code} gibt es schon.`);
-      await saveCategory({ code, name, sort: num(d.get('sort')) });
+      if (code !== cat?.code && (code === GROUP_CATEGORY || c.categories.some((x) => x.code === code))) fail(`Kürzel ${code} gibt es schon.`);
+      const next = { code, name, sort: num(d.get('sort')) };
+      if (cat && code !== cat.code) {
+        await renameCategory(cat.code, next, c);
+        toast(`Kürzel ${cat.code} → ${code} geändert`);
+      } else await saveCategory(next);
     },
   });
 }
@@ -93,10 +97,10 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
     title: t ? `Maschinenart ${t.id}` : `Neue Maschinenart in ${category}`,
     body: `
       <label>Kürzel (1–6 Zeichen)
-        <input name="code" value="${esc(t?.code ?? '')}" ${t ? 'readonly' : ''} maxlength="6" placeholder="z. B. PS" required />
+        <input name="code" value="${esc(t?.code ?? '')}" maxlength="6" placeholder="z. B. PS" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Profilspaner" required /></label>
-      ${t ? `<p class="muted small">${used} Maschine(n) gehören zu dieser Maschinenart.</p>` : ''}`,
+      ${t ? `<p class="muted small">${used} Maschine(n) gehören zu dieser Maschinenart. Wird das Kürzel geändert, werden sie automatisch mit umgestellt.</p>` : ''}`,
     danger: t ? {
       label: 'Löschen',
       onClick: async () => {
@@ -106,13 +110,17 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
     } : undefined,
     onSubmit: async (form) => {
       const d = new FormData(form);
-      const code = t?.code ?? normalizeCode(String(d.get('code')));
+      const code = normalizeCode(String(d.get('code')));
       const name = String(d.get('name')).trim();
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       const id = `${category}-${code}`;
-      if (!t && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
-      await saveType({ id, category, code, name });
+      if (id !== t?.id && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
+      const next = { id, category, code, name };
+      if (t && code !== t.code) {
+        await renameType(t, next, c);
+        toast(`Kürzel ${t.code} → ${code} geändert`);
+      } else await saveType(next);
     },
   });
 }
