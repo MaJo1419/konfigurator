@@ -1,5 +1,5 @@
 import type { Catalog } from '@/data/catalog-repo';
-import { newId, patchAssets, saveTypeNgos } from '@/data/catalog-repo';
+import { newId, patchAssets, purgeAllNgos, saveTypeNgos } from '@/data/catalog-repo';
 import { allowedChoices, choiceKey, formatEuro, isGroup, kennung, templateAssignment, type Asset, type AssetType, type Ngo, type NgoChoice } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
@@ -82,7 +82,9 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         </div>
         <div class="row"><span class="spacer"></span><button type="submit" class="btn primary-inline" data-bulk-go>Übertragen</button></div>
       </form>
-    </section>` : ''}`;
+    </section>` : ''}
+    <p class="muted small ngo-purge">Neu anfangen: <button type="button" class="btn small danger" data-action="purge">Alle NGO löschen…</button>
+      Löscht alle Vorlagen, alle Zuweisungen bei den Maschinen und die gewählten Optionen in den Anlagen. Vorher wird eine Sicherung als Datei heruntergeladen.</p>`;
 
   panel.querySelector<HTMLSelectElement>('[data-type-pick]')!.addEventListener('change', (e) => {
     try { localStorage.setItem(TYPE_KEY, (e.target as HTMLSelectElement).value); } catch { /* egal */ }
@@ -95,9 +97,30 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
     new: () => ngoDialog(c, t, null),
     edit: (el) => ngoDialog(c, t, ngos.find((n) => n.id === el.dataset.id) ?? null),
     import: () => importDialog(c, t),
+    purge: (el) => void purge(c, el as HTMLButtonElement),
   });
   const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
   if (form) bindBulk(form, t, ngos, members);
+}
+
+/** 0.088: alle NGO löschen (mit Sicherungsdatei) */
+async function purge(c: Catalog, btn: HTMLButtonElement): Promise<void> {
+  if (!confirm('Wirklich ALLE NGO löschen?\n\nGelöscht werden alle NGO-Vorlagen, die alte NGO-Liste, alle NGO-Zuweisungen bei den Maschinen und die gewählten Optionen in allen Anlagen.\n\nVorher wird eine Sicherung als Datei heruntergeladen.')) return;
+  btn.disabled = true;
+  try {
+    const { counts } = await purgeAllNgos(c, (backup) => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ngo-sicherung-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    });
+    toast(`NGO gelöscht: ${counts.types} Vorlagen, ${counts.global} alte Listen, ${counts.assets} Maschinen, ${counts.projects} Anlagen. Sicherung heruntergeladen.`);
+  } catch (e) {
+    toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err');
+    btn.disabled = false;
+  }
 }
 
 /** Kurzinfo je Maschine: welche NGO sie hat */

@@ -956,3 +956,4 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .ngo-tpl, .ngo-bulk { margin-bottom: 16px; }
 .ngo-tpl h2, .ngo-bulk h2 { font-size: 1.1rem; margin: 0; }
 .ngo-bulk h3 { font-size: 1rem; margin: 16px 0 6px; }
+.ngo-purge { margin-top: 24px; }
