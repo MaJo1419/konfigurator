@@ -561,13 +561,14 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-plus.cad { background: #8b5cf6; box-shadow: 0 0 0 8px rgba(139,92,246,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.hand { background: #16a34a; box-shadow: 0 0 0 8px rgba(22,163,74,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.auto.ax-x { background: #dc2626; box-shadow: 0 0 0 8px rgba(220,38,38,.25), 0 6px 18px rgba(0,0,0,.25); }
-.ps-plus.auto.ax-y { background: #0891b2; box-shadow: 0 0 0 8px rgba(8,145,178,.25), 0 6px 18px rgba(0,0,0,.25); }
-.ps-plus.auto.ax-z { background: #db2777; box-shadow: 0 0 0 8px rgba(219,39,119,.25), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.auto.ax-y { color: #422006; background: #eab308; box-shadow: 0 0 0 8px rgba(234,179,8,.3), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.auto.ax-z { background: #94a3b8; box-shadow: 0 0 0 8px rgba(148,163,184,.3), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus.ins { background: #f97316; box-shadow: 0 0 0 8px rgba(249,115,22,.25), 0 6px 18px rgba(0,0,0,.25); }
 .ps-plus:hover, .ps-plus.on { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 18px rgba(0,0,0,.3); }
 .ps-plus.on { outline: 3px solid var(--surface); }
 /* 0.054: mehrere freie Punkte an einem Element – EIN Symbol, Antippen klappt die Liste auf; gewählt = ⊕ mit ▾ daneben */
-.ps-plus.multi { background: var(--accent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.multi { background: #16a34a; box-shadow: 0 0 0 8px rgba(22,163,74,.25), 0 6px 18px rgba(0,0,0,.25); }
+.ps-plus.multi:hover, .ps-plus.multi.on { box-shadow: 0 0 0 12px rgba(22,163,74,.35), 0 6px 18px rgba(0,0,0,.3); }
 .ps-plus.group { width: auto; min-width: 50px; padding: 0 8px 0 14px; margin-left: -30px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 700; white-space: nowrap; }
 .ps-plus.group.picked { font-size: 2rem; font-weight: 400; padding-left: 12px; }
 .ps-plus.group .ps-more { padding: 2px 7px; border-radius: 99px; background: rgba(255,255,255,.92); color: #0f172a; font-size: .75rem; font-weight: 700; line-height: 1.2; }
@@ -674,7 +675,7 @@ button.measure-val:hover { border-color: currentColor; }
 .port-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .port-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 .port-dot.auto, .port-key.auto { background: #94a3b8; }
-.port-dot.auto.ax-x, .port-key.auto.ax-x { background: #dc2626; } .port-dot.auto.ax-y, .port-key.auto.ax-y { background: #0891b2; } .port-dot.auto.ax-z, .port-key.auto.ax-z { background: #db2777; }
+.port-dot.auto.ax-x, .port-key.auto.ax-x { background: #dc2626; } .port-dot.auto.ax-y, .port-key.auto.ax-y { background: #eab308; } .port-dot.auto.ax-z, .port-key.auto.ax-z { background: #94a3b8; }
 .port-dot.cad, .port-key.cad { background: #8b5cf6; }
 .port-dot.hand, .port-key.hand { background: #16a34a; }
 .port-dot.ins, .port-key.ins { background: #f97316; }

@@ -116,6 +116,8 @@ export interface PlantScene {
   setGrid(step: number): void;
   /** Anzeige-Einstellungen (Punkt-Arten, Kurzzeichen) für die ganze Anlage */
   setDisplay(d: SceneDisplay): void;
+  /** 0.078: Werkzeuge/Lage am gewählten Element auf-/zuklappen */
+  setPanels(p: ScenePanels): void;
   setView(v: '3d' | 'plan'): void;
   /** Bereiche (0.046) */
   setAreas(list: SceneArea[]): void;
@@ -1560,6 +1562,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     select(uid) { setSelected(uid, true); },
     setGrid(step) { gridStep = step; },
     setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); gridLabels.visible = display.gridLabels; updateSelection(); drawGhostPorts(); drawAxes(); },
+    setPanels(p) { Object.assign(panels, p); updateSelection(); },
     setView(v) { setView(v); },
     setAreas,
     fitAll,

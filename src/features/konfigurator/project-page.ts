@@ -30,6 +30,7 @@ const WWS_KEY = 'konfigurator.wws';
 const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
+/** 0.078 (Basti): ob Werkzeuge und Lage-Menü beim Start aufgeklappt sind – Einstellung im 👁-Menü */
 const PANELS_KEY = 'konfigurator.aufgeklappt';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
@@ -37,7 +38,7 @@ const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
 const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
-  { k: 'auto', color: 'linear-gradient(90deg,#dc2626 33%,#0891b2 33% 66%,#db2777 66%)', text: 'automatisch (Flächenmitten): rot rechts/links · türkis vorne/hinten · pink oben/unten' },
+  { k: 'auto', color: 'linear-gradient(90deg,#dc2626 33%,#eab308 33% 66%,#94a3b8 66%)', text: 'automatisch (Flächenmitten): rot rechts/links · gelb vorne/hinten · grau oben/unten' },
   { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
   { k: 'hand', color: '#16a34a', text: 'grün · von Hand gesetzt' },
 ];
@@ -95,7 +96,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let onlyAllowed = false;
   try { onlyAllowed = localStorage.getItem(ONLY_KEY) === '1'; } catch { /* egal */ }
   let display = loadJson(DISPLAY_KEY, DISPLAY_DEFAULT);
-  const panels = loadJson<ScenePanels>(PANELS_KEY, { tools: false, dims: false });
+  /** Standard beim Start (👁); Auf-/Zuklappen am Element gilt nur bis zum Neuladen */
+  const panelsDefault = loadJson<ScenePanels>(PANELS_KEY, { tools: false, dims: false });
+  const panels: ScenePanels = { ...panelsDefault };
   let posSide: 'left' | 'right' = 'right';
   let posPinned = true;
   try {
@@ -138,6 +141,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="coords" ${display.coords ? 'checked' : ''} />Werte: Lage des ersten Elements ab Nullpunkt</label>
             <h4>Raster</h4>
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
+            <h4>Menüs am gewählten Element</h4>
+            <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
+            <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -267,6 +273,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
   viewPop.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
+    const pk = el.dataset.panelDefault as keyof ScenePanels | undefined;
+    if (pk) {
+      panelsDefault[pk] = el.checked;
+      saveJson(PANELS_KEY, panelsDefault);
+      panels[pk] = el.checked;
+      scene?.setPanels({ ...panels });
+      return;
+    }
     const k = el.dataset.show;
     if (!k) return;
     display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
@@ -1064,7 +1078,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       relate,
       display,
       panels,
-      onPanels: (p) => saveJson(PANELS_KEY, p),
+      onPanels: (p) => Object.assign(panels, p),
       onLock: (uid, locked) => {
         updateItem(uid, { free: locked ? undefined : true });
         toast(locked ? 'Erstes Element fixiert 🔒' : 'Erstes Element entsperrt 🔓 – jetzt ziehen oder Werte eingeben, danach wieder fixieren.', locked ? 'ok' : undefined);
