@@ -71,7 +71,7 @@ export function offerDocument({ plantName, offer, overview, images, pictures, se
       headerRows: 1,
       widths: [30, 34, '*', 70, 64, 72],
       body: [
-        [head('Pos.'), head('Kurzz.'), head('Maschine'), head('Maschine', true), head('Zubehör', true), head('Gesamt', true)],
+        [head('Pos.'), head('Kurzz.'), head('Maschine'), head('Maschine', true), head('Optionen', true), head('Gesamt', true)],
         ...summaryRows,
       ],
     },
@@ -148,16 +148,25 @@ function sumLine(offer: Offer): Content {
 
 /** `withPicture`: Bildspalte zeigen – mit Bild oder, wenn keins da ist, mit Platzhalter */
 function positionBox(p: OfferPosition, image: string | undefined, withPicture: boolean): Content {
-  const acc: Content = p.accessories.length
+  // 0.094: je Options-Überschrift eine Zeile (ohne Umbruch), darunter die Einträge der Gruppe je Zeile
+  const groups: { art: string; lines: string[] }[] = [];
+  for (const a of p.accessories) {
+    let g = groups.find((x) => x.art === a.art);
+    if (!g) groups.push((g = { art: a.art, lines: [] }));
+    for (const line of a.text.split('\n')) if (line.trim()) g.lines.push(line.trim());
+  }
+  const acc: Content = groups.length
     ? {
-      table: {
-        widths: [70, '*'],
-        body: p.accessories.map((a) => [{ text: a.art, style: 'muted' }, { text: a.text }]),
-      },
-      layout: { hLineWidth: (i: number, node: { table: { body: unknown[] } }) => (i === 0 || i === node.table.body.length ? 0 : 0.5), vLineWidth: () => 0, hLineColor: () => '#eaeef2', paddingLeft: () => 0, paddingTop: () => 2, paddingBottom: () => 2 },
+      stack: groups.map((g, i) => ({
+        margin: [0, i ? 4 : 0, 0, 0],
+        stack: [
+          { text: g.art, bold: true, noWrap: true },
+          ...g.lines.map((l) => ({ text: l, margin: [8, 1, 0, 0] })),
+        ],
+      })),
       fontSize: 9,
     } as Content
-    : { text: 'kein Zubehör gewählt', style: 'muted', fontSize: 9 };
+    : { text: 'keine Optionen gewählt', style: 'muted', fontSize: 9 };
 
   const prices: Content = {
     margin: [0, 8, 0, 0],
@@ -165,7 +174,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
       widths: ['*', 'auto'],
       body: [
         ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right' }],
-        ['Zubehör', { text: formatEuro(p.accessoryPrice), alignment: 'right' }],
+        ['Optionen', { text: formatEuro(p.accessoryPrice), alignment: 'right' }],
         [{ text: `Gesamtpreis Pos. ${p.pos}`, bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right' }],
       ],
     },
@@ -201,7 +210,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
               width: '*',
               stack: [
                 ...(p.subtitle ? [{ text: p.subtitle, style: 'muted', fontSize: 9, margin: [0, 0, 0, 5] }] : []),
-                { text: 'Zubehör / Optionen', bold: true, fontSize: 9.5, margin: [0, 0, 0, 2] },
+                { text: 'Optionen', bold: true, fontSize: 9.5, color: ACCENT, margin: [0, 0, 0, 3] },
                 acc,
                 prices,
               ],
