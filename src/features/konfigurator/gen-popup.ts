@@ -1,5 +1,5 @@
 import { basePrice, formatEuro, kennung, type Asset, type ProjectItem } from '@/domain/catalog';
-import { cleanValue, genDerive, genFamily, genOf, paramLimits, type GenValues } from '@/domain/generators';
+import { cleanValue, genDerive, genFamily, genOf, paramLimits, partsText, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -51,6 +51,7 @@ export function openGenPopup(opts: {
       </div>
       <div class="grid2 gen-fields">${editable.map(field).join('')}</div>
       ${fixed.length ? `<p class="muted small">Fest: ${fixed.map(fixedText).join(' · ')}</p>` : ''}
+      ${partsText(g.cfg, true) ? `<p class="muted small">Aufbau: ${esc(partsText(g.cfg, true))}</p>` : ''}
       <p class="small" data-gen-summary></p>
       <p class="small warn-text" data-gen-warn role="status"></p>
       <div class="price-box" data-gen-prices></div>

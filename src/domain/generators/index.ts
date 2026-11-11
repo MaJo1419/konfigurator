@@ -4,7 +4,7 @@
  * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
  */
 import { AR_FAMILY } from './ar';
-import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenValue, GenValues, ItemGen } from './types';
+import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenPartDef, GenValue, GenValues, ItemGen } from './types';
 
 export * from './types';
 
@@ -43,7 +43,16 @@ export function paramDefault(p: GenParamDef, cfg?: GenParamCfg): GenValue {
   return Math.min(max, Math.max(min, d));
 }
 
-/** Alle Werte einer Maschine/Position: eingestellt, sonst Standard; nicht einstellbare immer Standard */
+/** 0.103: gewählter Aufbau eines Bausteins (ungültig/fehlt = Standard der Familie) */
+export function partValue(p: GenPartDef, cfg?: AssetGen): string {
+  const v = cfg?.parts?.[p.key];
+  return v && p.options.some((o) => o.id === v) ? v : p.default;
+}
+
+/**
+ * Alle Werte einer Maschine/Position: eingestellt, sonst Standard; nicht einstellbare immer Standard.
+ * Dazu der Aufbau (0.103) – immer aus der Einstellung, nie aus den Werten der Position.
+ */
 export function genValues(cfg: AssetGen, values?: GenValues): GenValues {
   const fam = genFamily(cfg.family);
   if (!fam) return {};
@@ -52,7 +61,15 @@ export function genValues(cfg: AssetGen, values?: GenValues): GenValues {
     const c = cfg.params?.[p.key];
     out[p.key] = c?.editable === false || values?.[p.key] === undefined ? paramDefault(p, c) : cleanValue(p, values[p.key], c);
   }
+  for (const p of fam.parts ?? []) out[p.key] = partValue(p, cfg);
   return out;
+}
+
+/** 0.103: Aufbau als Text, z. B. „Rollen doppelkonisch · Kastenrahmen“ (nur was vom Standard abweicht, `all` = alles) */
+export function partsText(cfg: AssetGen, all = false): string {
+  const fam = genFamily(cfg.family);
+  return (fam?.parts ?? []).filter((p) => all || partValue(p, cfg) !== p.default)
+    .map((p) => `${p.label}: ${p.options.find((o) => o.id === partValue(p, cfg))?.label ?? ''}`).join(' · ');
 }
 
 /** Was an Generator-Daten für eine Position gilt: eigene Kopie, sonst wie im Katalog */
@@ -84,7 +101,7 @@ export function snapshotGen(asset: { gen?: AssetGen }): ItemGen | undefined {
 
 /** Leere Einstellung für eine Familie (alles wie in der Familie, Preise 0) */
 export function newAssetGen(family: GenFamily): AssetGen {
-  return { family: family.id, params: {}, prices: Object.fromEntries(family.prices.map((p) => [p.key, 0])) };
+  return { family: family.id, params: {}, parts: {}, prices: Object.fromEntries(family.prices.map((p) => [p.key, 0])) };
 }
 
 /** Schlüssel, der sich ändert, sobald sich die Form ändert (3D neu aufbauen) */

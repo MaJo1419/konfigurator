@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
-import { cleanValue, FAMILIES, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
+import { cleanValue, FAMILIES, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -70,5 +70,33 @@ describe('Werte, Grenzen, Preis', () => {
     a.gen!.prices.rolle = 999;
     expect(genOf(a, { gen: copy })!.cfg.prices.rolle).toBe(100);
     expect(copy.values.rollen).toBe(7);
+  });
+});
+
+describe('Aufbau-Bausteine (0.103)', () => {
+  it('Aufbau kommt aus der Maschine, nicht aus den Werten der Position', () => {
+    const c = cfg({ parts: { rolle: 'doppelkonisch', fuesse: 'keine' } });
+    const v = genValues(c, { rolle: 'zylindrisch', rollen: 4 });
+    expect(v).toMatchObject({ rolle: 'doppelkonisch', fuesse: 'keine', rahmen: 'wangen', antriebLage: 'seitlich', rollen: 4 });
+  });
+  it('unbekannte Auswahl = Standard', () => {
+    expect(genValues(cfg({ parts: { rahmen: 'gibt-es-nicht' } })).rahmen).toBe('wangen');
+  });
+  it('Text zeigt nur Abweichungen vom Standard', () => {
+    expect(partsText(cfg())).toBe('');
+    expect(partsText(cfg({ parts: { rolle: 'doppelkonisch' } }))).toContain('Doppelkonisch');
+    expect(partsText(cfg(), true).split(' · ').length).toBe(ar.parts!.length);
+  });
+  it('Bausteine ändern Länge und Preis nicht', () => {
+    const a = genDerive(cfg(), {}, {})!;
+    const b = genDerive(cfg({ parts: { rahmen: 'kasten', antriebLage: 'unten' } }), {}, {})!;
+    expect(b.dims).toEqual(a.dims);
+    expect(b.counts).toEqual(a.counts);
+  });
+  it('Schlüssel von Bausteinen und Werten überschneiden sich nicht', () => {
+    for (const f of FAMILIES) {
+      const keys = [...f.params.map((p) => p.key), ...(f.parts ?? []).map((p) => p.key)];
+      expect(new Set(keys).size).toBe(keys.length);
+    }
   });
 });

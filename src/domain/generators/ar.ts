@@ -6,6 +6,7 @@
  *  - Länge L = (Rollen − 1) × Teilung + Anfang + Ende
  *  - Antrieb Kette = 1 Antrieb; Zahnriemen = 1 Antrieb je 3 Rollen (an der letzten, dann der 4.-letzten …)
  *  - Antrieb gegenüber der Werkzeugwechselseite
+ * Aufbau-Bausteine (0.103, je Variante im Admin): Rollenform, Rahmen, Füße, Lage des Antriebs.
  * Generator-Koordinaten: Y = Förderrichtung ab Einlaufkante (0), X = quer (Mitte Rolle = 0), Z = oben ab Boden.
  */
 import type { GenContext, GenDerived, GenFamily, GenValues } from './types';
@@ -22,6 +23,11 @@ export interface ArShape {
   laenge: number;
   /** Rollen-Nummern (0 = erste), an denen ein Antrieb sitzt */
   drives: number[];
+  /** 0.103 Aufbau */
+  rolle: 'zylindrisch' | 'doppelkonisch';
+  rahmen: 'wangen' | 'kasten';
+  fuesse: 'stuetzen' | 'verstellbar' | 'keine';
+  antriebLage: 'seitlich' | 'unten';
 }
 
 const n = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -41,7 +47,13 @@ export function arShape(v: GenValues, ctx: GenContext): ArShape {
   const drives: number[] = [];
   if (antrieb === 'kette') drives.push(rollen - 1);
   else for (let i = rollen - 1; i >= 0; i -= 3) drives.push(i);
-  return { rollen, teilung, d, breite, hoehe, anfang, ende, antrieb, side, laenge: (rollen - 1) * teilung + anfang + ende, drives };
+  return {
+    rollen, teilung, d, breite, hoehe, anfang, ende, antrieb, side, laenge: (rollen - 1) * teilung + anfang + ende, drives,
+    rolle: v.rolle === 'doppelkonisch' ? 'doppelkonisch' : 'zylindrisch',
+    rahmen: v.rahmen === 'kasten' ? 'kasten' : 'wangen',
+    fuesse: v.fuesse === 'verstellbar' ? 'verstellbar' : v.fuesse === 'keine' ? 'keine' : 'stuetzen',
+    antriebLage: v.antriebLage === 'unten' ? 'unten' : 'seitlich',
+  };
 }
 
 const fmt = (x: number) => (Math.round(x * 10) / 10).toLocaleString('de-DE');
@@ -61,6 +73,12 @@ export const AR_FAMILY: GenFamily = {
     { key: 'antrieb', label: 'Antrieb', kind: 'choice', default: 'kette', options: [{ id: 'kette', label: 'Kette (1 Antrieb)' }, { id: 'zahnriemen', label: 'Zahnriemen (1 Antrieb je 3 Rollen)' }] },
     { key: 'seite', label: 'Antriebsseite', kind: 'choice', default: 'auto', options: [{ id: 'auto', label: 'Gegenüber WW-Seite' }, { id: 'links', label: 'Links' }, { id: 'rechts', label: 'Rechts' }] },
   ],
+  parts: [
+    { key: 'rolle', label: 'Rollenform', default: 'zylindrisch', options: [{ id: 'zylindrisch', label: 'Zylindrisch' }, { id: 'doppelkonisch', label: 'Doppelkonisch (V-Rolle, z. B. für Rundholz)' }] },
+    { key: 'rahmen', label: 'Rahmen', default: 'wangen', options: [{ id: 'wangen', label: 'Offene Wangen auf Stützen' }, { id: 'kasten', label: 'Kastenrahmen bis zum Boden (verkleidet)' }] },
+    { key: 'fuesse', label: 'Füße', default: 'stuetzen', options: [{ id: 'stuetzen', label: 'Stützen mit Fußplatte' }, { id: 'verstellbar', label: 'Stützen höhenverstellbar (Spindelfüße)' }, { id: 'keine', label: 'Keine (steht auf Unterbau)' }] },
+    { key: 'antriebLage', label: 'Lage des Antriebs', default: 'seitlich', options: [{ id: 'seitlich', label: 'Seitlich außen' }, { id: 'unten', label: 'Unten unter dem Rahmen' }] },
+  ],
   prices: [
     { key: 'rolle', label: 'je Rolle' },
     { key: 'antrieb', label: 'je Antrieb' },
@@ -73,10 +91,11 @@ export const AR_FAMILY: GenFamily = {
     if (s.anfang < s.d / 2) warnings.push('Überstand Anfang ist kleiner als der halbe Rollen-Ø: die erste Rolle steht über.');
     if (s.ende < s.d / 2) warnings.push('Überstand Ende ist kleiner als der halbe Rollen-Ø: die letzte Rolle steht über.');
     if (s.hoehe < s.d) warnings.push('Die Höhe ist kleiner als der Rollen-Ø.');
+    if (s.antriebLage === 'unten' && s.hoehe - s.d < 450) warnings.push('Für den Antrieb unten ist unter dem Rahmen wenig Platz (Höhe erhöhen oder Antrieb seitlich).');
     return {
       dims: { laenge: s.laenge, breite: 2 * frame, hoehe: s.hoehe },
       counts: { rolle: s.rollen, antrieb: s.drives.length },
-      summary: `${s.rollen} ${s.rollen === 1 ? 'Rolle' : 'Rollen'} Ø ${fmt(s.d)} · Teilung ${fmt(s.teilung)} · L ${fmt(s.laenge)} × B ${fmt(s.breite)} mm · OK Rolle ${fmt(s.hoehe)} mm · ${s.antrieb === 'kette' ? 'Kettenantrieb' : `Zahnriemen, ${s.drives.length} ${s.drives.length === 1 ? 'Antrieb' : 'Antriebe'}`}`,
+      summary: `${s.rollen} ${s.rollen === 1 ? 'Rolle' : 'Rollen'}${s.rolle === 'doppelkonisch' ? ' doppelkonisch' : ''} Ø ${fmt(s.d)} · Teilung ${fmt(s.teilung)} · L ${fmt(s.laenge)} × B ${fmt(s.breite)} mm · OK Rolle ${fmt(s.hoehe)} mm · ${s.antrieb === 'kette' ? 'Kettenantrieb' : `Zahnriemen, ${s.drives.length} ${s.drives.length === 1 ? 'Antrieb' : 'Antriebe'}`}`,
       portBox: { min: [-frame, 0, 0], max: [frame, s.laenge, s.hoehe] },
       warnings,
     };
