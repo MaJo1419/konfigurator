@@ -118,7 +118,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
         <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
-        <div class="pill plant-title"><strong data-name>…</strong><button type="button" class="pill-btn round line-btn" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
+        <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button>
+        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
+        <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button>
@@ -156,7 +158,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
-        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
@@ -866,7 +867,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     const parents = chainParents(project.items);
-    $('[data-name]').textContent = project.name;
+    // 0.101: oben steht die Layoutnummer (Verkaufs-Infos); fehlt sie, der Name der Anlage
+    const layoutNr = project.line?.layout?.trim();
+    const nameEl = $('[data-name]');
+    nameEl.textContent = layoutNr || project.name;
+    nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     let sum = 0;
     const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);

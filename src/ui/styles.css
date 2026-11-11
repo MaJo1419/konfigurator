@@ -842,7 +842,6 @@ button.measure-val:hover { border-color: currentColor; }
 .unit-in { display: flex; align-items: center; gap: 8px; }
 .unit-in input { flex: 1; min-width: 0; }
 .unit-in em { font-style: normal; color: var(--muted); font-size: .85rem; white-space: nowrap; }
-.plant-title .line-btn { margin-left: 4px; }
 @media (max-width: 600px) { .line-form { grid-template-columns: 1fr; } }
 
 /* 0.081: 3D-Maus (SpaceMouse) im 👁-Menü */
@@ -1063,3 +1062,19 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .choice-btn small { display: block; color: var(--muted); line-height: 1.35; }
 .choice-ic { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 1.1rem;
   background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+
+/* 0.101: Hinzufügen-Leiste unten etwas flacher (weniger Höhe, gleiche Bedienung) */
+.plant-strip { padding: 6px 10px 8px; border-radius: 18px; }
+.strip-head { margin-bottom: 4px; gap: 8px; }
+.strip-head input { min-height: 32px; }
+.strip-head .chip, .strip-head .icon-btn { min-height: 32px; }
+.strip-head .icon-btn { min-height: 0; height: 32px; width: 36px; }
+.strip-chips { padding: 1px 0; }
+.type-chip { min-height: 30px; padding: 2px; }
+.type-chip b { height: 24px; }
+.strip-title { margin-bottom: 2px; font-size: .85rem; }
+.strip-cards { padding-bottom: 2px; }
+.pcard, .pcard.ok { padding: 5px 30px 5px 6px; row-gap: 0; }
+.pcard-thumb { height: 46px; }
+.pcard { grid-template-columns: 54px minmax(0, 1fr); }
+.pcard-info, .pcard > .muted, .pcard > .price { line-height: 1.2; }
