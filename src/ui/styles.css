@@ -1064,3 +1064,4 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .xf-list label[hidden] { display: none; }
 .xf-foot { display: flex; justify-content: flex-end; gap: 6px; }
 @media (max-width: 640px) { .sheet-search input { width: 120px; } }
+.toolbar .btn[hidden] { display: none; }
