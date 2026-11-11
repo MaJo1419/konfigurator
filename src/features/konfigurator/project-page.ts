@@ -1107,7 +1107,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         place: it.place,
         parent: parents.get(it.uid) ?? null,
         parentPort: it.parentPort,
-        // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.096)
+        // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
         locked: isItemFixed(it, (parents.get(it.uid) ?? null) === null),
         off: !!it.off,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
@@ -1228,7 +1228,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
   const isFirst = (it: ProjectItem) => (project ? (chainParents(project.items).get(it.uid) ?? null) === null : false);
   const isLocked = (it: ProjectItem) => isItemFixed(it, isFirst(it));
-  /** 0.096: jedes Element fixieren oder lösen (erstes Element über `free`, alle anderen über `fixed`) */
+  /** 0.098: jedes Element fixieren oder lösen (erstes Element über `free`, alle anderen über `fixed`) */
   function setFixed(uid: string, fix: boolean) {
     const it = project?.items.find((x) => x.uid === uid);
     if (!it) return;

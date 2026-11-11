@@ -443,7 +443,7 @@ export interface ProjectItem {
    */
   free?: boolean;
   /**
-   * 0.096 (Basti): alle anderen Elemente sind standardmäßig lose; true = fixiert (nicht ziehen, Werte gesperrt,
+   * 0.098 (Basti): alle anderen Elemente sind standardmäßig lose; true = fixiert (nicht ziehen, Werte gesperrt,
    * nicht drehen). Wandert mit, wenn sein Vorgänger verschoben wird. Beim ersten Element ohne Bedeutung (dort gilt `free`).
    */
   fixed?: boolean;
@@ -451,7 +451,7 @@ export interface ProjectItem {
   off?: boolean;
 }
 
-/** 0.096: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
+/** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
 export function isItemFixed(it: Pick<ProjectItem, 'free' | 'fixed'>, first: boolean): boolean {
   return first ? !it.free : !!it.fixed;
 }

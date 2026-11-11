@@ -39,7 +39,7 @@ export interface SceneItem {
   parent: string | null;
   /** Anschlusspunkt des Vorgängers, an dem es hängt */
   parentPort?: string;
-  /** fixiert (0.051 erstes Element, 0.096 jedes): nicht ziehen, Werte gesperrt */
+  /** fixiert (0.051 erstes Element, 0.098 jedes): nicht ziehen, Werte gesperrt */
   locked?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
   off?: boolean;
@@ -1046,7 +1046,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const x = dims.elements.namedItem('x') as HTMLInputElement;
       requestAnimationFrame(() => { x.focus(); x.select(); });
     }
-    // 0.096: jedes Element hat das Schloss; Standard lose, nur das erste ist fixiert
+    // 0.098: jedes Element hat das Schloss; Standard lose, nur das erste ist fixiert
     lockBtn.textContent = n.locked ? '🔒 Fixiert' : root ? '🔓 Frei' : '🔓 Lose';
     lockBtn.title = n.locked ? 'Element ist fixiert. Antippen löst es – dann per Werte oder Ziehen verschieben.' : 'Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es.';
     lockBtn.setAttribute('aria-pressed', String(n.locked));
