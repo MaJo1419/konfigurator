@@ -1482,7 +1482,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
-  const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`; };
+  const place = (el: HTMLElement, x: number, y: number, k = 1) => {
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)${k < 0.995 ? ` scale(${k.toFixed(3)})` : ''}`;
+  };
+  /**
+   * 0.082 (Basti): Symbole wachsen/schrumpfen mit der Maschine auf dem Bildschirm – weit herausgezoomt
+   * (50–70 m Anlage) überdecken ⊕, Werkzeuge und Schilder sonst alles. Nie größer als normal, nie kleiner als `min`.
+   */
+  const screenDiag = (b: WBox) => {
+    const a = toScreen(new THREE.Vector3(...b.min)), c = toScreen(new THREE.Vector3(...b.max));
+    const a2 = toScreen(new THREE.Vector3(b.min[0], b.max[1], b.min[2])), c2 = toScreen(new THREE.Vector3(b.max[0], b.min[1], b.max[2]));
+    return Math.max(Math.hypot(a.x - c.x, a.y - c.y), Math.hypot(a2.x - c2.x, a2.y - c2.y));
+  };
+  const fitScale = (diag: number, min: number) => Math.min(1, Math.max(min, diag / 260));
   let raf = 0;
   let lastT = performance.now();
   // 0.081: Taste an der 3D-Maus = alles zeigen
@@ -1517,11 +1529,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
-      place(n.tag, s.x, s.y);
+      place(n.tag, s.x, s.y, n.tag.hidden ? 1 : fitScale(screenDiag(b), 0.75));
     }
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
     if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y); }
-    // ⊕ und Werkzeuge am gewählten Element
+    // ⊕ und Werkzeuge am gewählten Element – Größe nach der Maschine auf dem Bildschirm (0.082)
+    const n = selected ? nodes.get(selected) : undefined;
+    const b = n ? wbox(n) : null;
+    const diag = b ? screenDiag(b) : 260;
+    const kPlus = fitScale(diag, 0.5), kTools = fitScale(diag, 0.7);
     plusLayer.querySelectorAll<HTMLElement>('[data-plus]').forEach((el) => {
       const t = plusItems[Number(el.dataset.plus)]?.t;
       if (!t) return;
@@ -1531,19 +1547,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       let dx = q2.x - q.x, dy = q2.y - q.y;
       const len = Math.hypot(dx, dy);
       if (len < 0.5) { dx = 0; dy = -1; } else { dx /= len; dy /= len; }
-      place(el, q.x + dx * 38, q.y + dy * 38);
+      place(el, q.x + dx * 38 * kPlus, q.y + dy * 38 * kPlus, kPlus);
     });
-    const n = selected ? nodes.get(selected) : undefined;
-    const b = n ? wbox(n) : null;
     if (b && (!tools.hidden || !dims.hidden)) {
       const corners: { x: number; y: number }[] = [];
       for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) corners.push(toScreen(new THREE.Vector3(x, y, z)));
       const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
       const cx = corners.reduce((s, c) => s + c.x, 0) / corners.length;
       const tw = tools.offsetWidth, dw = dims.offsetWidth;
-      const clampX = (x: number, wd: number) => Math.min(Math.max(x, wd / 2 + 8), w - wd / 2 - 8);
-      place(tools, clampX(cx, tw) - tw / 2, Math.max(70, minY - tools.offsetHeight - 26));
-      place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22));
+      // verkleinert: Werkzeuge wachsen von unten Mitte, Lage-Menü von oben Mitte (0.082)
+      const clampX = (x: number, wd: number) => Math.min(Math.max(x, wd * kTools / 2 + 8), w - wd * kTools / 2 - 8);
+      place(tools, clampX(cx, tw) - tw / 2, Math.max(70 - tools.offsetHeight * (1 - kTools), minY - tools.offsetHeight - 26 * kTools), kTools);
+      place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22 * kTools), kTools);
     }
     if (drag?.active) {
       ghostLayer.querySelectorAll<HTMLElement>('[data-dot]').forEach((el) => {

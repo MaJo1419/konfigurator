@@ -848,3 +848,9 @@ button.measure-val:hover { border-color: currentColor; }
 .view-pop .sm-speed select { min-height: 0; height: 32px; }
 .sm-connect { justify-self: start; }
 .sm-box .note { margin: 2px 0 0; }
+
+/* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
+.ps-tag { transform-origin: 22px 30px; }
+.ps-plus.group { transform-origin: 30px 50%; }
+.ps-tools { transform-origin: 50% 100%; }
+.ps-dims { transform-origin: 50% 0; }
