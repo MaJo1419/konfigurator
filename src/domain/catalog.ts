@@ -442,11 +442,13 @@ export interface ProjectItem {
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
    */
   free?: boolean;
+  /** 0.096: alle anderen Elemente: true = fixiert (nicht ziehen, Maße gesperrt); fehlt = lose */
+  fixed?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – in 3D ausgeblendet, bleibt aber in der Anlage (und im Angebot) */
   off?: boolean;
 }
 
-/** Linien-Infos einer Anlage (0.072) – alles frei, nichts Pflicht außer dem Namen der Anlage */
+/** Verkaufs-Infos einer Anlage (0.072) – alles frei, nichts Pflicht außer dem Namen der Anlage */
 export interface LineInfo {
   /** Werkzeugwechselseite der Linie */
   ww?: 'WWR' | 'WWL';
@@ -463,13 +465,16 @@ export interface LineInfo {
   diaMax?: number;
   /** Höhe des ersten Elements (Z in mm ab Nullpunkt der Anlage) */
   z?: number;
-  /** 0.084: Werte der im Admin angelegten Linien-Felder (TSM, TPM, TSE …), Schlüssel = LineFieldDef.key */
+  /** 0.084: Werte der im Admin angelegten Verkaufs-Felder (TSM, TPM, TSE …), Schlüssel = LineFieldDef.key */
   extra?: Record<string, string | number>;
 }
 
-/** 0.084 Linien-Info Designer: Art eines Linien-Felds */
-export type LineFieldType = 'text' | 'number' | 'select';
-/** 0.084: zusätzliches Feld der Linien-Infos, im Admin gepflegt (Reiter „Linien-Felder“) */
+/**
+ * 0.084 Verkaufs-Info Designer: Art eines Felds.
+ * 0.096: 'auto' = wird automatisch aus anderen Feldern zusammengesetzt (Vorlage mit {Variablen}), nicht zum Ausfüllen.
+ */
+export type LineFieldType = 'text' | 'number' | 'select' | 'auto';
+/** 0.084: zusätzliches Feld der Verkaufs-Infos, im Admin gepflegt (Reiter „Verkaufs-Felder“) */
 export interface LineFieldDef {
   key: string;
   label: string;
@@ -478,9 +483,11 @@ export interface LineFieldDef {
   unit?: string;
   /** nur bei Dropdown: Auswahlwerte in dieser Reihenfolge */
   options?: string[];
+  /** 0.096 nur bei 'auto': Vorlage, z. B. „{Layoutnummer}-V{Version}“ */
+  template?: string;
   sort: number;
 }
-/** 0.084: feste Felder der Linien-Infos (immer da, Reihenfolge wie im Dialog) */
+/** 0.084: feste Felder der Verkaufs-Infos (immer da, Reihenfolge wie im Dialog) */
 export const FIXED_LINE_FIELDS: { key: string; label: string; short: string; type: LineFieldType; unit?: string }[] = [
   { key: 'name', label: 'Name der Anlage', short: 'Name', type: 'text' },
   { key: 'ww', label: 'Werkzeugwechselseite', short: 'WW-Seite', type: 'select' },
@@ -510,7 +517,7 @@ export interface Project {
   areas?: Area[];
   /** eigene Bereichsfarben dieser Anlage (0.076), z. B. ['#ff00aa'] – kommen zur Farbauswahl dazu */
   areaColors?: string[];
-  /** Linien-Infos (0.072); fehlt = noch nicht ausgefüllt */
+  /** Verkaufs-Infos (0.072); fehlt = noch nicht ausgefüllt */
   line?: LineInfo;
   createdAt: number;
   updatedAt: number;

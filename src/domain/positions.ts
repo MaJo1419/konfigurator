@@ -63,3 +63,16 @@ export function positionNumbers(items: ProjectItem[], counts: (it: ProjectItem) 
   for (const p of out.values()) p.dup = (seen.get(p.pos) ?? 0) > 1;
   return out;
 }
+
+/**
+ * 0.096 (Basti): welches Element nach dem Löschen aktiv wird – das davor in der Positionsliste
+ * (090 gelöscht → 080, 040 gelöscht → 030); ausgeschaltete werden übersprungen.
+ * War es das erste, wird das nächste aktiv; null = nichts mehr übrig.
+ */
+export function neighbourAfterDelete(items: ProjectItem[], uid: string): string | null {
+  const i = items.findIndex((x) => x.uid === uid);
+  if (i < 0) return null;
+  for (let k = i - 1; k >= 0; k--) if (!items[k].off) return items[k].uid;
+  for (let k = i + 1; k < items.length; k++) if (!items[k].off) return items[k].uid;
+  return null;
+}

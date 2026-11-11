@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectItem } from './catalog';
-import { normalizePos, positionNumbers } from './positions';
+import { neighbourAfterDelete, normalizePos, positionNumbers } from './positions';
 
 const items = (...pos: (string | undefined)[]): ProjectItem[] =>
   pos.map((p, i) => ({ uid: `u${i}`, assetId: 'a', selections: {}, ...(p !== undefined ? { pos: p } : {}) }));
@@ -34,5 +34,19 @@ describe('Positionsnummern', () => {
     expect(normalizePos('1000')).toBe('1000');
     expect(normalizePos('120.1')).toBe('120.1');
     expect(normalizePos('')).toBe('');
+  });
+});
+
+describe('Nach dem Löschen aktiv (0.096)', () => {
+  const it3 = (uid: string, off = false) => ({ uid, assetId: 'a', selections: {}, ...(off ? { off: true } : {}) }) as unknown as ProjectItem;
+  const items = ['p1', 'p2', 'p3', 'p4'].map((u) => it3(u));
+  it('das davor wird aktiv, beim ersten das nächste', () => {
+    expect(neighbourAfterDelete(items, 'p4')).toBe('p3');
+    expect(neighbourAfterDelete(items, 'p2')).toBe('p1');
+    expect(neighbourAfterDelete(items, 'p1')).toBe('p2');
+    expect(neighbourAfterDelete([it3('x')], 'x')).toBeNull();
+  });
+  it('ausgeschaltete werden übersprungen', () => {
+    expect(neighbourAfterDelete([it3('a'), it3('b', true), it3('c')], 'c')).toBe('a');
   });
 });

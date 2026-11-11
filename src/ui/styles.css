@@ -623,6 +623,9 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tag.root.locked::after { content: ' 🔒'; }
 .ps-tag.root:not(.locked)::after { content: ' 🔓'; }
 .ps-tag.root:not(.locked) { border: 2px solid #f97316; }
+/* 0.096: fixiertes weiteres Element */
+.ps-tag:not(.root).locked::after { content: ' 🔒'; }
+.ps-dims:not(.is-root):not(.locked) .ps-chip.lock { border-color: var(--border); border-width: 1px; }
 .ps-chip.lock { cursor: pointer; font: inherit; font-weight: 700; font-size: 0.85rem; color: var(--fg); border-color: #f97316; }
 .ps-dims.locked .ps-chip.lock { border-color: var(--border); border-width: 1px; }
 .ps-chip.lock:hover { background: var(--surface-2); }
@@ -821,7 +824,7 @@ button.measure-val:hover { border-color: currentColor; }
 .pos-row.off .pos-main .grow { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .area-head.off .area-name, .area-head.off .area-range { opacity: .5; }
 
-/* 0.072: Linien-Infos */
+/* 0.072: Verkaufs-Infos */
 .line-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .line-form .span2 { grid-column: 1 / -1; }
 .line-form label { display: grid; gap: 4px; }
@@ -892,7 +895,7 @@ button.measure-val:hover { border-color: currentColor; }
   padding: 2px 8px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); white-space: nowrap; user-select: all; }
 .plant-top .ver-tag { order: 99; }
 
-/* 0.085: Linien-Infos – Trennlinien und Bereichsüberschriften */
+/* 0.085: Verkaufs-Infos – Trennlinien und Bereichsüberschriften */
 .line-form .line-sep { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 .line-form .line-head, .ld .line-head, .ld-ghost .line-head { margin: 6px 0 -4px; font-size: 0.95rem; color: var(--accent); letter-spacing: .01em; text-transform: none; }
 .line-cell > label, .line-cell > .line-ww { display: grid; gap: 4px; }
@@ -936,7 +939,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 }
 @media (max-width: 520px) { .ld-canvas { grid-template-columns: 1fr; } }
 
-/* 0.086: Linien-Infos – Anzeige „automatisch gespeichert“ */
+/* 0.086: Verkaufs-Infos – Anzeige „automatisch gespeichert“ */
 .line-save { align-self: center; font-size: 0.85rem; color: var(--muted); min-height: 1.3em; }
 .line-save[data-kind="ok"] { color: var(--ok, var(--accent)); }
 .line-save[data-kind="err"] { color: var(--err); }
@@ -1012,3 +1015,52 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .mx-group > summary h3::before { content: '▾'; display: inline-block; width: 1.2em; color: var(--muted); }
 .mx-group:not([open]) > summary h3::before { content: '▸'; }
 .mx-group > summary h3 .small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+/* 0.096: Schloss je Position */
+.pos-lock { opacity: .4; }
+.pos-lock.on { opacity: 1; }
+.pos-lock:hover, .pos-lock:focus-visible { opacity: 1; }
+
+/* 0.096: Verkaufs-Infos – Felder mit {Variablen} (automatisch) */
+.auto-in { display: flex; align-items: center; gap: 8px; }
+.auto-in input { flex: 1; min-width: 0; background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); border-style: dashed; color: var(--fg); cursor: default; }
+.auto-in em { font-style: normal; color: var(--accent); font-size: .8rem; white-space: nowrap; font-weight: 600; }
+.tpl-box { display: grid; gap: 6px; }
+.tpl-box input[name=template] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tpl-vars { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tpl-var { font: inherit; font-size: .8rem; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); cursor: pointer;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tpl-var:hover, .tpl-var:focus-visible { border-color: var(--accent); color: var(--accent); }
+[data-tpl-msg].err { color: var(--err); }
+
+/* 0.096: Anlage öffnen – weiter arbeiten oder neue Version */
+.open-choice { display: grid; gap: 10px; }
+.choice-btn { all: unset; box-sizing: border-box; display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); cursor: pointer; }
+.choice-btn:hover, .choice-btn:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.choice-btn b { display: block; font-size: 1rem; margin-bottom: 2px; }
+.choice-btn small { display: block; color: var(--muted); line-height: 1.35; }
+.choice-ic { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 1.1rem;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+
+/* 0.096: Anlagenübersicht – Suche und Filter wie in Excel */
+.sheet-search { display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); min-height: 38px; }
+.sheet-search input { border: 0; background: transparent; min-width: 0; width: 220px; padding: 6px 0; outline: none; color: var(--fg); font: inherit; }
+.sheet-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sheet thead .th-in { display: flex; align-items: stretch; }
+.sheet thead th .th-sort { flex: 1; width: auto; }
+.sheet thead th .th-filter { flex: none; width: 30px; padding: 0; display: grid; place-items: center; color: var(--muted); border-left: 1px solid transparent; font-size: .85rem; }
+.sheet thead th .th-filter:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sheet thead th .th-filter.on { color: var(--accent-fg, #fff); background: var(--accent); }
+.xf-pop { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.22); font-size: .9rem; }
+.xf-sort { display: grid; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.xf-sort button, .xf-clear { all: unset; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.xf-sort button:hover, .xf-clear:not(:disabled):hover, .xf-sort button:focus-visible, .xf-clear:focus-visible { background: var(--surface-2); }
+.xf-clear:disabled { color: var(--muted); cursor: default; opacity: .6; }
+.xf-find { width: 100%; min-height: 32px; padding: 4px 8px; border-radius: 6px; }
+.xf-list { overflow: auto; min-height: 80px; max-height: 280px; flex: 1 1 auto; border: 1px solid var(--border); border-radius: 6px; padding: 4px 0; }
+.xf-list label { display: flex; align-items: center; gap: 8px; padding: 4px 8px; cursor: pointer; }
+.xf-list label:hover { background: var(--surface-2); }
+.xf-list label[hidden] { display: none; }
+.xf-foot { display: flex; justify-content: flex-end; gap: 6px; }
+@media (max-width: 640px) { .sheet-search input { width: 120px; } }

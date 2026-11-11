@@ -2,20 +2,21 @@ import type { Catalog } from '@/data/catalog-repo';
 import { deleteLineField, saveLineField, saveLineLayout } from '@/data/catalog-repo';
 import { FIXED_LINE_FIELDS, type LineFieldDef, type LineFieldType } from '@/domain/catalog';
 import {
-  REQUIRED_LINE_FIELD, cleanLineLayout, defaultLineLayout, newLayoutId, resolveLineLayout, unusedLineFields,
+  REQUIRED_LINE_FIELD, cleanLineLayout, defaultLineLayout, layoutFields, newLayoutId, resolveLineLayout, unusedLineFields,
   type LineFieldView, type LineLayoutEntry, type LineLayoutItem, type LineLayoutKind,
 } from '@/domain/line-layout';
+import { unknownVars } from '@/domain/line-vars';
 import { lineFieldInput } from '@/features/konfigurator/line-info';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
 
-const TYPE_TEXT: Record<LineFieldType, string> = { text: 'Freitext', number: 'Zahl', select: 'Dropdown' };
+const TYPE_TEXT: Record<LineFieldType, string> = { text: 'Freitext', number: 'Zahl', select: 'Dropdown', auto: 'Automatisch aus Variablen' };
 
 /** Baustein aus der Leiste links */
 type Pal = { kind: 'heading' | 'divider' | 'new' } | { kind: 'field'; ref: string };
 
 /**
- * 0.085 Linien-Info Layout-Designer (Admin): So sieht der Dialog „ℹ Linien-Infos“ aus.
+ * 0.085 Verkaufs-Info Layout-Designer (Admin): So sieht der Dialog „ℹ Verkaufs-Infos“ aus.
  * Felder (feste und eigene), Bereichsüberschriften und Trennlinien per Ziehen anordnen,
  * umbenennen, halbe/ganze Breite, ausblenden. Jede Änderung wird sofort gespeichert.
  */
@@ -25,7 +26,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
 
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted grow">So sieht <b>ℹ Linien-Infos</b> bei jeder Anlage aus. Bausteine links ins Layout ziehen (oder antippen = unten anfügen).
+      <p class="muted grow">So sieht <b>ℹ Verkaufs-Infos</b> bei jeder Anlage aus. Bausteine links ins Layout ziehen (oder antippen = unten anfügen).
         Im Layout am Griff <b>⠿</b> ziehen zum Verschieben. Die Felder sind auch die Spalten der Anlagenübersicht. Alles wird sofort gespeichert.</p>
       <button type="button" class="btn" data-ld="reset" title="Aufbau wie bis Version 0.084">Standard</button>
       <button type="button" class="btn" data-ld="clear" title="Alles aus dem Layout nehmen und neu aufbauen (nur der Name bleibt)">Leeren</button>
@@ -38,7 +39,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
         <div class="ld-chips" data-chips-unused></div>
       </aside>
       <section class="ld-canvas-wrap">
-        <div class="ld-canvas-head"><strong>Linien-Infos</strong><span class="muted small">Vorschau · so erscheint es im Dialog</span></div>
+        <div class="ld-canvas-head"><strong>Verkaufs-Infos</strong><span class="muted small">Vorschau · so erscheint es im Dialog</span></div>
         <div class="ld-canvas" data-canvas></div>
       </section>
     </div>`;
@@ -49,7 +50,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
   const chip = (p: Pal, icon: string, text: string, sub = '') =>
     `<button type="button" class="ld-chip${p.kind === 'new' ? ' accent' : ''}" data-pal="${p.kind}"${p.kind === 'field' ? ` data-ref="${esc(p.ref)}"` : ''}>
       <span class="ld-ic" aria-hidden="true">${icon}</span><span class="grow">${text}</span>${sub ? `<span class="muted small">${sub}</span>` : ''}</button>`;
-  const typeText = (f: LineFieldView) => (f.fixed && f.key === 'ww' ? 'WWR / WWL' : f.type === 'select' ? 'Dropdown' : TYPE_TEXT[f.type]) + (f.unit ? ` · ${esc(f.unit)}` : '');
+  const typeText = (f: LineFieldView) => (f.template !== undefined ? `⚙ ${esc(f.template || 'Vorlage leer')}` : f.fixed && f.key === 'ww' ? 'WWR / WWL' : f.type === 'select' ? 'Dropdown' : TYPE_TEXT[f.type]) + (f.unit ? ` · ${esc(f.unit)}` : '');
 
   function draw() {
     const entries = resolveLineLayout({ items }, fields);
@@ -98,7 +99,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
     if (p.kind === 'divider') void commit(ins(block('divider')));
     else if (p.kind === 'field') void commit(ins(field(p.ref)));
     else if (p.kind === 'heading') headingDialog(null, (text) => commit(ins(block('heading', text))));
-    else lineFieldDialog(c, null, (def) => commit(ins(field(def.key))));
+    else lineFieldDialog(c, null, (def) => commit(ins(field(def.key))), varFields());
   }
 
   function headingDialog(it: LineLayoutItem | null, onSave: (text: string) => Promise<void> | void) {
@@ -116,20 +117,28 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
     dlg.querySelector<HTMLInputElement>('input[name=text]')?.focus();
   }
 
+  /** alle Felder, die als {Variable} verwendet werden können (im Layout zuerst) */
+  const varFields = () => [...layoutFields({ items }, fields), ...unusedLineFields({ items }, fields)];
+
   function fixedDialog(it: LineLayoutItem, f: LineFieldView) {
+    // 0.096: feste Textfelder (Name, Layoutnummer, Kunde, Linienart) können sich aus Variablen zusammensetzen
+    const canTpl = f.type === 'text';
     const dlg = openDialog({
       title: `Festes Feld „${f.base}“`,
       body: `<label>Bezeichnung im Dialog <input name="label" value="${esc(it.label ?? '')}" placeholder="${esc(f.base)}" autocomplete="off" /></label>
-        <p class="muted small">Leer lassen = „${esc(f.base)}“. Die Bedeutung bleibt gleich (${typeText(f)}), nur der angezeigte Name ändert sich – auch als Spaltenkopf in der Anlagenübersicht.</p>
+        <p class="muted small">Leer lassen = „${esc(f.base)}“. Die Bedeutung bleibt gleich, nur der angezeigte Name ändert sich – auch als Spaltenkopf in der Anlagenübersicht.</p>
+        ${canTpl ? templateField(it.template ?? '', varFields().filter((x) => x.key !== f.key), 'Leer lassen = von Hand ausfüllen. Mit Vorlage wird das Feld automatisch gefüllt und ist im Dialog gesperrt.') : ''}
         <label class="check"><input type="checkbox" name="wide" ${it.wide ? 'checked' : ''} /> über die ganze Breite</label>
         ${f.key === REQUIRED_LINE_FIELD ? '<p class="muted small">Der Name kann nicht entfernt werden – jede Anlage braucht einen.</p>' : '<p class="muted small">Ausblenden: Schon eingetragene Werte bleiben in den Anlagen gespeichert.</p>'}`,
       danger: f.key === REQUIRED_LINE_FIELD ? undefined : { label: 'Aus dem Layout nehmen', onClick: () => commit(items.filter((x) => x.id !== it.id), 'Feld ausgeblendet') },
       onSubmit: async (form) => {
         const d = new FormData(form);
         const label = String(d.get('label') ?? '').trim();
-        await commit(items.map((x) => (x.id === it.id ? { ...x, label: label || undefined, wide: d.get('wide') ? true : undefined } : x)));
+        const template = canTpl ? String(d.get('template') ?? '').trim() : '';
+        await commit(items.map((x) => (x.id === it.id ? { ...x, label: label || undefined, wide: d.get('wide') ? true : undefined, template: template || undefined } : x)));
       },
     });
+    if (canTpl) bindTemplate(dlg, varFields().filter((x) => x.key !== f.key));
     dlg.querySelector<HTMLInputElement>('input[name=label]')?.focus();
   }
 
@@ -164,7 +173,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
       if (it.kind === 'heading') headingDialog(it, (text) => commit(items.map((x) => (x.id === it.id ? { ...x, label: text } : x))));
       else if (it.kind === 'field' && it.ref) {
         const own = fields.find((x) => x.key === it.ref);
-        if (own) lineFieldDialog(c, own);
+        if (own) lineFieldDialog(c, own, undefined, varFields());
         else {
           const e = resolveLineLayout({ items }, fields).find((x) => x.item.id === it.id);
           if (e?.kind === 'field') fixedDialog(it, e.field);
@@ -295,16 +304,47 @@ function slug(s: string): string {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
-function lineFieldDialog(c: Catalog, f: LineFieldDef | null, onSaved?: (f: LineFieldDef) => Promise<void> | void): void {
+/** Eingabe einer Vorlage mit {Variablen} + Knöpfe zum Einfügen (0.096) */
+function templateField(value: string, vars: LineFieldView[], hint: string): string {
+  return `<div class="tpl-box" data-tpl-box>
+    <label>Vorlage (Variablen in geschwungenen Klammern) <input name="template" value="${esc(value)}" autocomplete="off" spellcheck="false" placeholder="{Layoutnummer}-V{Version}" /></label>
+    <div class="tpl-vars" aria-label="Variable einfügen"><span class="muted small">Einfügen:</span>${vars.map((v) => `<button type="button" class="tpl-var" data-var="${esc(v.label)}">{${esc(v.label)}}</button>`).join('')}</div>
+    <p class="muted small" data-tpl-msg>${esc(hint)}</p>
+  </div>`;
+}
+function bindTemplate(dlg: HTMLElement, vars: LineFieldView[]): void {
+  const inp = dlg.querySelector<HTMLInputElement>('input[name=template]');
+  const msg = dlg.querySelector<HTMLElement>('[data-tpl-msg]');
+  if (!inp || !msg) return;
+  const hint = msg.textContent ?? '';
+  const check = () => {
+    const bad = unknownVars(inp.value, vars);
+    msg.textContent = bad.length ? `Unbekannt: ${bad.map((b) => `{${b}}`).join(', ')} – so heißt kein Feld.` : hint;
+    msg.classList.toggle('err', bad.length > 0);
+  };
+  dlg.querySelectorAll<HTMLElement>('[data-var]').forEach((b) => b.addEventListener('click', () => {
+    const t = `{${b.dataset.var}}`;
+    const a = inp.selectionStart ?? inp.value.length, z = inp.selectionEnd ?? a;
+    inp.value = inp.value.slice(0, a) + t + inp.value.slice(z);
+    inp.focus();
+    inp.setSelectionRange(a + t.length, a + t.length);
+    check();
+  }));
+  inp.addEventListener('input', check);
+  check();
+}
+
+function lineFieldDialog(c: Catalog, f: LineFieldDef | null, onSaved?: (f: LineFieldDef) => Promise<void> | void, vars: LineFieldView[] = []): void {
   const type = f?.type ?? 'select';
   const opt = (v: LineFieldType) => `<option value="${v}" ${type === v ? 'selected' : ''}>${TYPE_TEXT[v]}</option>`;
   const dlg = openDialog({
-    title: f ? `Linien-Feld „${f.label}“` : 'Neues Linien-Feld',
+    title: f ? `Verkaufs-Feld „${f.label}“` : 'Neues Feld (Verkaufs-Infos)',
     body: `
       <label>Bezeichnung <input name="label" value="${esc(f?.label ?? '')}" required autocomplete="off" /></label>
       <label>Was wird eingetragen?
-        <select name="type">${opt('select')}${opt('text')}${opt('number')}</select>
+        <select name="type">${opt('select')}${opt('text')}${opt('number')}${opt('auto')}</select>
       </label>
+      <div data-for="auto">${templateField(f?.template ?? '', vars.filter((x) => x.key !== f?.key), 'Das Feld setzt sich automatisch zusammen, z. B. Layoutnummer + Version. Im Dialog muss man es nicht ausfüllen.')}</div>
       <label data-for="number">Einheit (optional) <input name="unit" value="${esc(f?.unit ?? '')}" autocomplete="off" /></label>
       <label data-for="select">Auswahlwerte – ein Wert pro Zeile
         <textarea name="options" rows="8">${esc((f?.options ?? []).join('\n'))}</textarea>
@@ -319,12 +359,17 @@ function lineFieldDialog(c: Catalog, f: LineFieldDef | null, onSaved?: (f: LineF
       const t = String(d.get('type')) as LineFieldType;
       const key = f?.key ?? slug(label);
       if (!key) fail('Bezeichnung ungültig.');
-      if (!f && c.lineFields.some((x) => x.key === key)) fail('Ein Linien-Feld mit dieser Bezeichnung gibt es schon.');
+      if (!f && c.lineFields.some((x) => x.key === key)) fail('Ein Verkaufs-Feld mit dieser Bezeichnung gibt es schon.');
       if (!f && FIXED_LINE_FIELDS.some((x) => slug(x.label) === key || slug(x.short) === key)) fail('Dieses Feld gibt es schon als festes Feld.');
       const next: LineFieldDef = { key, label, type: t, sort: f?.sort ?? ((c.lineFields.at(-1)?.sort ?? 0) + 10) };
       if (t === 'number') {
         const unit = String(d.get('unit') ?? '').trim();
         if (unit) next.unit = unit;
+      }
+      if (t === 'auto') {
+        const template = String(d.get('template') ?? '').trim();
+        if (!template) fail('Bitte eine Vorlage eingeben, z. B. mit {Layoutnummer}.');
+        next.template = template;
       }
       if (t === 'select') {
         const seen = new Set<string>();
@@ -333,12 +378,13 @@ function lineFieldDialog(c: Catalog, f: LineFieldDef | null, onSaved?: (f: LineF
       }
       await saveLineField(next);
       await onSaved?.(next);
-      toast('Linien-Feld gespeichert');
+      toast('Verkaufs-Feld gespeichert');
     },
   });
   const sel = dlg.querySelector<HTMLSelectElement>('select[name=type]')!;
   const sync = () => dlg.querySelectorAll<HTMLElement>('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== sel.value; });
   sel.addEventListener('change', sync);
   sync();
+  bindTemplate(dlg, vars.filter((x) => x.key !== f?.key));
   dlg.querySelector<HTMLInputElement>('input[name=label]')?.focus();
 }

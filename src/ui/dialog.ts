@@ -16,6 +16,11 @@ export function openDialog(opts: {
   closeLabel?: string;
   /** 0.086: wird beim Schließen aufgerufen (✕, Knopf, Esc oder nach dem Speichern) */
   onClose?: () => void;
+  /**
+   * 0.096: ✕ und Esc speichern (wie der Speichern-Knopf), kein „Abbrechen“.
+   * Klappt das Speichern nicht, bleibt das Fenster offen; ✕ ein zweites Mal schließt dann ohne Speichern.
+   */
+  closeSubmits?: boolean;
 }): HTMLDialogElement {
   const dlg = document.createElement('dialog');
   dlg.className = `dlg${opts.wide ? ' wide' : ''}`;
@@ -30,7 +35,7 @@ export function openDialog(opts: {
       <footer class="dlg-foot">
         ${opts.danger ? `<button type="button" class="btn danger" data-danger>${esc(opts.danger.label)}</button>` : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" data-close>${opts.onSubmit ? 'Abbrechen' : esc(opts.closeLabel ?? 'Schließen')}</button>
+        ${opts.onSubmit && opts.closeSubmits ? '' : `<button type="button" class="btn" data-close>${opts.onSubmit ? 'Abbrechen' : esc(opts.closeLabel ?? 'Schließen')}</button>`}
         ${opts.onSubmit ? `<button type="submit" class="btn primary-inline">${esc(opts.submitLabel ?? 'Speichern')}</button>` : ''}
       </footer>
     </form>`;
@@ -45,14 +50,22 @@ export function openDialog(opts: {
     dlg.close();
     dlg.remove();
   };
-  dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
-  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  let failedOnce = false;
+  const tryClose = () => {
+    if (!(opts.closeSubmits && opts.onSubmit) || failedOnce) { close(); return; }
+    form.requestSubmit();
+  };
+  dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', tryClose));
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); tryClose(); });
 
   const run = async (fn: () => Promise<void> | void, btn: HTMLButtonElement | null) => {
     msg.textContent = '';
     if (btn) btn.disabled = true;
     try { await fn(); close(); }
-    catch (e) { msg.textContent = e instanceof Error ? e.message : String(e); }
+    catch (e) {
+      msg.textContent = e instanceof Error ? e.message : String(e);
+      if (opts.closeSubmits) { failedOnce = true; msg.textContent += ' (✕ noch einmal = ohne Speichern schließen)'; }
+    }
     finally { if (btn) btn.disabled = false; }
   };
   form.addEventListener('submit', (e) => {

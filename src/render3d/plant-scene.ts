@@ -39,7 +39,7 @@ export interface SceneItem {
   parent: string | null;
   /** Anschlusspunkt des Vorgängers, an dem es hängt */
   parentPort?: string;
-  /** erstes Element (ohne Vorgänger) ist fixiert (0.051): nicht ziehen, Werte gesperrt */
+  /** fixiert (0.051 erstes Element, 0.096 jedes Element): nicht ziehen, Werte gesperrt */
   locked?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
   off?: boolean;
@@ -740,13 +740,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.asset = it.asset;
       n.parent = it.parent;
       n.parentPort = it.parentPort;
-      n.locked = !it.parent && !!it.locked;
+      n.locked = !!it.locked;
       n.off = !!it.off;
       if (n.off && selected === it.uid) setSelected(null, true);
       n.tag.textContent = it.label;
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
       n.tag.classList.toggle('root', !it.parent);
       n.tag.classList.toggle('locked', n.locked);
+      n.tag.title = n.locked ? `${it.label} ist fixiert 🔒` : '';
       if (drag?.node !== n) { n.place = it.place ? { ...it.place } : undefined; applyPlace(n); }
       if (n.key !== it.key) { n.key = it.key; void build(n, it); }
     }
@@ -876,7 +877,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dims.addEventListener('click', (e) => {
     if (!(e.target as HTMLElement).closest('[data-lock]')) return;
     const n = selected ? nodes.get(selected) : undefined;
-    if (!n || n.parent) return;
+    if (!n) return;
     // nach dem Entsperren gleich ins Feld X springen
     focusX = n.locked;
     opts.onLock?.(n.uid, !n.locked);
@@ -1037,8 +1038,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const root = !n.parent;
     const lockBtn = dims.querySelector<HTMLButtonElement>('[data-lock]')!;
     const rotChip = dims.querySelector<HTMLElement>('[data-rot-chip]')!;
-    lockBtn.hidden = !root;
+    // 0.096: jedes Element lässt sich fixieren (Standard: nur das erste)
+    lockBtn.hidden = false;
     rotChip.hidden = !root;
+    dims.classList.toggle('is-root', root);
     dims.classList.toggle('locked', n.locked);
     // 0.055: entsperrtes erstes Element zeigt X/Y/Z und Drehung immer als Eingabefelder (auch wenn „Lage“ zugeklappt ist)
     dims.classList.toggle('root-free', root && !n.locked);
@@ -1047,10 +1050,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const x = dims.elements.namedItem('x') as HTMLInputElement;
       requestAnimationFrame(() => { x.focus(); x.select(); });
     }
+    lockBtn.textContent = n.locked ? '🔒 Fixiert' : root ? '🔓 Frei' : '🔓 Lose';
+    lockBtn.title = root
+      ? (n.locked ? 'Erstes Element ist fixiert. Antippen entsperrt es – dann per Werte oder Ziehen verschieben.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.')
+      : (n.locked ? `${n.label} ist fixiert: nicht ziehen, Maße gesperrt. Antippen löst es wieder.` : `${n.label} ist lose (ziehen und Maße ändern geht). Antippen fixiert es.`);
+    lockBtn.setAttribute('aria-pressed', String(n.locked));
     if (root) {
-      lockBtn.textContent = n.locked ? '🔒 Fixiert' : '🔓 Frei';
-      lockBtn.title = n.locked ? 'Erstes Element ist fixiert. Antippen entsperrt es – dann per Werte oder Ziehen verschieben.' : 'Erstes Element ist frei beweglich (Werte oder Ziehen). Antippen fixiert es wieder.';
-      lockBtn.setAttribute('aria-pressed', String(n.locked));
       const sel = dims.elements.namedItem('rot') as HTMLSelectElement;
       if (document.activeElement !== sel) sel.value = String(normRot(n.place!.rot));
       sel.disabled = n.locked;

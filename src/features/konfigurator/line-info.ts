@@ -1,9 +1,10 @@
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { resolveLineLayout, type LineFieldView, type LineLayout } from '@/domain/line-layout';
+import { computeAutoValues, isAutoField } from '@/domain/line-vars';
 import { fail, openDialog } from '@/ui/dialog';
-import { esc, toast } from '@/ui/dom';
+import { esc } from '@/ui/dom';
 
-/** Felder des Linien-Infos-Dialogs (0.072) */
+/** Felder des Verkaufs-Infos-Dialogs (0.072, bis 0.095 „Verkaufs-Infos“) */
 export interface LineForm { name: string; line: LineInfo }
 
 const num = (v: FormDataEntryValue | null): number | undefined => {
@@ -22,7 +23,7 @@ const NUM_FIXED: Record<string, string> = {
 /** alle festen Schlüssel, die in project.line stehen (Name steht in project.name) */
 const LINE_KEYS = ['ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'z'] as const;
 
-/** Eingabefeld eines Linien-Felds im Dialog (auch für die Vorschau im Layout-Designer) */
+/** Eingabefeld eines Verkaufs-Felds im Dialog (auch für die Vorschau im Layout-Designer) */
 export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [], name = f.fixed ? f.key : `x_${f.key}`): string {
   const n = esc(name);
   if (f.fixed && f.key === 'ww') {
@@ -42,6 +43,11 @@ export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [
       <option value="">${opts.length ? '– bitte wählen –' : '– noch keine Werte im Admin –'}</option>${gone}
       ${opts.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
   }
+  // 0.096: Feld mit Vorlage – wird automatisch zusammengesetzt, nicht zum Ausfüllen
+  if (isAutoField(f)) {
+    return `<label>${esc(f.label)} <span class="auto-in" title="Automatisch: ${esc(f.template || '(Vorlage noch leer)')}">
+      <input name="${n}" value="${esc(v ?? '')}" readonly tabindex="-1" placeholder="${esc(f.template || 'automatisch')}" /><em>⚙ automatisch</em></span></label>`;
+  }
   const req = f.fixed && f.key === 'name' ? ' required' : '';
   if (f.type === 'number') {
     const unit = f.fixed && f.key === 'z' ? 'mm (Z ab Nullpunkt)' : f.unit;
@@ -51,25 +57,31 @@ export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [
 }
 
 /**
- * Linien-Infos eingeben oder ändern. Aufbau (Reihenfolge, Trennlinien, Überschriften) legt der Admin
- * im Layout-Designer fest (0.085). Werte von Feldern, die nicht im Layout stehen, bleiben erhalten.
+ * Verkaufs-Infos (bis 0.095 „Verkaufs-Infos“) eingeben oder ändern. Aufbau (Reihenfolge, Trennlinien, Überschriften)
+ * legt der Admin im Layout-Designer fest (0.085). Werte von Feldern, die nicht im Layout stehen, bleiben erhalten.
  * `kinds` = Linienarten aus anderen Anlagen (zum Auswählen vorgeschlagen).
- * 0.086: Kein Speichern-Knopf mehr – alles wird automatisch gespeichert, sobald man ein Feld verlässt,
- * eine Auswahl trifft oder beim Tippen kurz (0,5 s) innehält; beim Schließen wird der letzte Stand gespeichert.
+ * 0.096 (Basti): Felder ausfüllen, mit **Fertig** wird alles auf einmal zentral gespeichert und der Dialog geschlossen
+ * (✕ oder Esc speichern genauso). Felder mit Vorlage ({Variablen}) rechnen sich beim Tippen selbst aus.
+ * `cancel` = es gibt „Abbrechen“ (✕/Esc verwerfen dann) – für neue Anlage und neue Version.
  */
 export function openLineDialog(o: {
   title: string;
   value: LineForm;
   kinds?: string[];
-  /** 0.084: eigene Linien-Felder aus dem Admin (TSM, TPM, TSE …) */
+  /** 0.084: eigene Felder aus dem Admin (TSM, TPM, TSE …) */
   fields?: LineFieldDef[];
   /** 0.085: Layout aus dem Admin (null = Standard) */
   layout?: LineLayout | null;
   /** Hinweis unter den Feldern */
   note?: string;
+  /** Beschriftung des Speichern-Knopfs (Standard „Fertig“) */
+  submitLabel?: string;
+  /** mit „Abbrechen“ (nichts speichern) */
+  cancel?: boolean;
+  /** beim Klick auf Fertig; wirft es einen Fehler, bleibt der Dialog offen */
   onSave: (v: LineForm) => Promise<void> | void;
-  /** nach dem letzten Speichern beim Schließen */
-  onClose?: () => void;
+  /** nach dem Schließen; `saved` = es wurde gespeichert */
+  onClose?: (saved: boolean) => void;
 }) {
   const l = o.value.line;
   const fields = o.fields ?? [];
@@ -83,12 +95,13 @@ export function openLineDialog(o: {
     const wide = e.item.wide ? ' span2' : '';
     return `<div class="line-cell${wide}">${lineFieldInput(e.field, valueOf(e.field), o.kinds)}</div>`;
   }).join('');
+  const inputName = (f: LineFieldView) => (f.fixed ? f.key : `x_${f.key}`);
 
   /** Formular lesen und prüfen – wirft bei falscher Eingabe einen Fehler mit Text */
   const read = (form: HTMLFormElement): LineForm => {
     const f = new FormData(form);
     const name = String(f.get('name') ?? '').trim();
-    if (!name) fail('Bitte einen Namen für die Anlage eingeben.');
+    if (!name) fail(shown.find((x) => x.key === 'name' && isAutoField(x)) ? 'Der Name wird aus Variablen gebildet, ist aber leer – bitte die Felder dafür ausfüllen.' : 'Bitte einen Namen für die Anlage eingeben.');
     // Werte von Feldern, die gerade nicht im Dialog stehen, bleiben erhalten
     const line: LineInfo = { ...l };
     const has = new Set(shown.map((x) => x.key));
@@ -131,75 +144,51 @@ export function openLineDialog(o: {
     return { name, line };
   };
 
-  // ---------- automatisch speichern (0.086) ----------
-  let form: HTMLFormElement;
-  let msg: HTMLElement;
-  let state: HTMLElement;
-  let timer = 0;
-  let dirty = false;
-  let lastSaved = '';
-  let chain: Promise<void> = Promise.resolve();
-  const setState = (text: string, kind = '') => { state.textContent = text; state.dataset.kind = kind; };
-  const save = (final = false): Promise<void> => {
-    clearTimeout(timer);
-    if (!dirty) return chain;
-    let v: LineForm;
-    try { v = read(form); msg.textContent = ''; }
-    catch (e) {
-      const text = e instanceof Error ? e.message : String(e);
-      msg.textContent = text;
-      setState('Nicht gespeichert – bitte Eingabe prüfen', 'err');
-      if (final) toast(`Nicht gespeichert: ${text}`, 'err');
-      return chain;
-    }
-    dirty = false;
-    const key = JSON.stringify(v);
-    if (key === lastSaved) return chain;
-    lastSaved = key;
-    setState('Wird gespeichert …', 'busy');
-    chain = chain
-      .then(() => o.onSave(v))
-      .then(() => { if (lastSaved === key) setState('✓ Automatisch gespeichert', 'ok'); })
-      .catch((e: unknown) => {
-        const text = `Speichern fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`;
-        lastSaved = '';
-        dirty = true;
-        msg.textContent = text;
-        setState('Nicht gespeichert', 'err');
-        if (final) toast(text, 'err');
-      });
-    return chain;
-  };
-
+  let saved = false;
   const dlg = openDialog({
     title: o.title,
     wide: true,
-    closeLabel: 'Fertig',
+    submitLabel: o.submitLabel ?? 'Fertig',
+    closeSubmits: !o.cancel,
     body: `
       <div class="line-form">
         ${body}
-        <p class="muted small span2">${o.note ?? 'Alles lässt sich später über den Knopf <b>ℹ Linien-Infos</b> oben in der Anlage ändern.'}</p>
+        <p class="muted small span2">${o.note ?? 'Mit <b>Fertig</b> wird alles gespeichert. Felder mit <b>⚙ automatisch</b> setzen sich aus anderen Feldern zusammen.'}</p>
       </div>`,
-    onClose: () => { void save(true).then(() => o.onClose?.()); },
+    onSubmit: async (form) => {
+      refreshAuto();
+      const v = read(form);
+      await o.onSave(v);
+      saved = true;
+    },
+    onClose: () => o.onClose?.(saved),
   });
-  form = dlg.querySelector('form')!;
-  msg = dlg.querySelector<HTMLElement>('.msg')!;
-  // Speicher-Anzeige unten neben „Fertig“, damit sie immer sichtbar ist
-  state = document.createElement('span');
-  state.className = 'line-save';
-  state.setAttribute('aria-live', 'polite');
-  state.textContent = 'Änderungen werden automatisch gespeichert.';
-  dlg.querySelector('.dlg-foot')?.prepend(state);
-  // Tippen: kurz nach der letzten Taste speichern; Feld verlassen, Auswahl, Enter: sofort
-  form.addEventListener('input', () => {
-    dirty = true;
-    clearTimeout(timer);
-    timer = window.setTimeout(() => { void save(); }, 500);
-  });
-  form.addEventListener('change', () => { dirty = true; void save(); });
-  form.addEventListener('focusout', () => { void save(); });
-  form.addEventListener('submit', () => { void save(); });
-  dlg.querySelector<HTMLInputElement>('input[name=name]')?.focus();
+  const form = dlg.querySelector('form')!;
+
+  // ---------- Variablen (0.096): Felder mit Vorlage beim Tippen neu ausrechnen ----------
+  const autos = shown.filter(isAutoField);
+  function refreshAuto() {
+    if (!autos.length) return;
+    const f = new FormData(form);
+    const raw: Record<string, unknown> = {};
+    for (const fd of shown) {
+      if (isAutoField(fd)) continue;
+      const v = f.get(inputName(fd));
+      const t = String(v ?? '').trim();
+      const n = fd.type === 'number' ? num(v) : undefined;
+      raw[fd.key] = n !== undefined && !Number.isNaN(n) ? n : t;
+    }
+    const vals = computeAutoValues(shown, raw);
+    for (const fd of autos) {
+      const inp = form.elements.namedItem(inputName(fd)) as HTMLInputElement | null;
+      if (inp) inp.value = vals[fd.key] ?? '';
+    }
+  }
+  form.addEventListener('input', refreshAuto);
+  form.addEventListener('change', refreshAuto);
+  refreshAuto();
+  const first = [...form.querySelectorAll<HTMLInputElement>('.line-form input:not([readonly]):not([type=radio]), .line-form select')][0];
+  first?.focus();
   return dlg;
 }
 
