@@ -13,7 +13,7 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
-      <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto ax-x">rot = automatisch rechts/links</span> <span class="port-key auto ax-y">türkis = vorne/hinten</span> <span class="port-key auto ax-z">pink = oben/unten</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
+      <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto ax-x">rot = automatisch rechts/links</span> <span class="port-key auto ax-y">gelb = vorne/hinten</span> <span class="port-key auto ax-z">grau = oben/unten</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
     <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
       Automatisch sitzt er in der Mitte der Einlaufkante unten; eine Verschiebung ab dort passt bei jeder Baulänge.

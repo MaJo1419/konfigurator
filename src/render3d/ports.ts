@@ -41,9 +41,9 @@ export const PORT_COLORS: Record<Port['source'], number> = { auto: 0x94a3b8, cad
 
 /**
  * 0.075 (Basti): automatische Punkte je Richtung eigene Farbe –
- * rechts/links (X) rot, vorne/hinten (Y) türkis, oben/unten (Z) pink. lila/grün/orange bleiben für Solid Edge/Hand/YE.
+ * rechts/links (X) rot, vorne/hinten (Y) gelb, oben/unten (Z) grau (0.078 Basti). lila/grün/orange bleiben für Solid Edge/Hand/YE.
  */
-export const AXIS_COLORS: Record<PortAxis, number> = { x: 0xdc2626, y: 0x0891b2, z: 0xdb2777 };
+export const AXIS_COLORS: Record<PortAxis, number> = { x: 0xdc2626, y: 0xeab308, z: 0x94a3b8 };
 /** Farbe eines Punkts (automatische nach Richtung) */
 export const portColor = (p: Pick<Port, 'dir' | 'source'>) => (p.source === 'auto' ? AXIS_COLORS[portAxis(p)] : PORT_COLORS[p.source]);
 export { portClass };

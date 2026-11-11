@@ -61,7 +61,7 @@ describe('Angebot nach Bereichen', () => {
     const areas = [{ id: 'a', name: 'Zuführung', color: '#0891b2' }, { id: 'b', color: '#7c3aed' }];
     const offer = buildOffer(items, cat);
     const s = offerSections(offer, items, areas);
-    expect(s.map((x) => [x.title, x.range, x.positions.length])).toEqual([['Bereich 1 · Zuführung', '010, 030', 2], ['Bereich 2', '020', 1]]);
+    expect(s.map((x) => [x.title, x.range, x.positions.length])).toEqual([['Zuführung', '010, 030', 2], ['Bereich 2', '020', 1]]);
     expect(s[0].total + s[1].total).toBe(offer.total);
   });
 });
