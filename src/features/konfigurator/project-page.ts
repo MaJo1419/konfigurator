@@ -13,6 +13,8 @@ import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
+import { openGenPopup } from './gen-popup';
+import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
@@ -406,6 +408,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const itemSetOf = (it: ProjectItem, a: Asset) => itemNgoSet(it, a, catalog ?? noCatalog);
   /** 0.087: beim Platzieren wird die NGO der Maschine (aus der Vorlage ihrer Maschinenart) kopiert */
   const ngoCopy = (a: Asset) => (catalog && a.ngoIds.length ? { ngo: snapshotNgos(a, catalog) } : {});
+  /** 0.102: parametrisches Bauteil – Kopie der Einstellungen (Preise, Grenzen) mit Standardmaßen */
+  const genCopy = (a: Asset) => { const gen = snapshotGen(a); return gen ? { gen } : {}; };
 
 
   // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.045, automatisch seit 0.050) ----------
@@ -758,7 +762,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'swap') {
       const uid = strip.uid;
       openStrip(null);
-      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, ...ngoCopy(a) });
+      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, gen: undefined, ...ngoCopy(a), ...genCopy(a) });
       toast(`Getauscht gegen ${displayName(a)}`);
       autoOptions(uid, a);
       return;
@@ -838,7 +842,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     // 0.072: erstes Element steht auf der Höhe aus den Verkaufs-Infos
     if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
-    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...(place ? { place } : {}),
+    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...genCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
@@ -892,7 +896,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
-          <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, opts].filter(Boolean).join(' · '))}">
+          <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
             <span class="kurz">${esc(labels.get(it.uid))}</span>
             <span class="grow one-line">${esc(displayName(a))}</span>
           </button>
@@ -903,7 +907,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
-      sum += itemPrice(a, it.selections, byId, itemSetOf(it, a));
+      sum += itemPrice(a, it.selections, byId, itemSetOf(it, a), it);
     }
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
@@ -1111,15 +1115,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
         uid: it.uid,
         assetId: a.id,
         label: labels.get(it.uid) ?? '',
-        key: `${a.id}|${a.updatedAt}`,
+        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}`,
         asset: a,
         place: it.place,
+        params: !!genOf(a, it),
         parent: parents.get(it.uid) ?? null,
         parentPort: it.parentPort,
         // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
         locked: isItemFixed(it, (parents.get(it.uid) ?? null) === null),
         off: !!it.off,
-        build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
+        build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a, it),
       });
     }
     scene.sync(items);
@@ -1141,6 +1146,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
       onSelect: (uid) => { selected = uid; if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
       onMove: (moves, link) => applyMoves(moves, link),
+      // 0.102: Nachrücken nach geänderten Maßen gehört zum selben Rückgängig-Schritt wie die Maße
+      onResize: (moves) => {
+        if (!project) return;
+        const by = new Map(moves.map((m) => [m.uid, m.place]));
+        persist({ ...project, items: project.items.map((x) => (by.has(x.uid) ? { ...x, place: by.get(x.uid)! } : x)) }, { history: false });
+      },
       onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
       onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
       // 0.053: Element mit mehreren freien Punkten (egal wie sie heißen) – Liste aufklappen, der gewählte öffnet die passenden Maschinen
@@ -1285,6 +1296,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
     } else if (action === 'options') openOptions(uid);
+    else if (action === 'params') openParams(uid);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId);
       openStrip({ kind: 'swap', uid, label: labels.get(uid) ?? '' });
@@ -1439,11 +1451,46 @@ export function renderProjectPage(root: HTMLElement): () => void {
     openNgoPopup({
       asset, selections: it.selections, byId, set,
       copy: it.ngo,
+      item: it,
       onSave: async (selections, copy) => updateItem(uid, { selections, ...(copy ? { ngo: copy } : {}) }),
       // 0.087: Kopie dieser Position neu aus dem Katalog holen (Auswahl bleibt, soweit es den Eintrag noch gibt)
       onRefresh: () => { updateItem(uid, { ngo: snapshotNgos(asset, cat) }); openOptions(uid); },
     });
   }
+
+  /** 0.102: Maße eines parametrischen Bauteils einstellen; Nachfolger rücken nach */
+  function openParams(uid: string) {
+    if (!project) return;
+    const it = project.items.find((x) => x.uid === uid);
+    const { byId } = maps();
+    const asset = it && byId.get(it.assetId);
+    if (!it || !asset) return;
+    const g = genOf(asset, it);
+    if (!g) { toast('Diese Maschine hat keine einstellbaren Maße.'); return; }
+    openGenPopup({
+      asset, item: it, byId,
+      onSave: (values) => {
+        const cur = project?.items.find((x) => x.uid === uid);
+        if (!cur) return;
+        const gen = cur.gen ?? snapshotGen(asset);
+        if (!gen) return;
+        scene?.resizing(uid);
+        updateItem(uid, { gen: { ...gen, values } });
+      },
+      onRefresh: () => {
+        const fresh = snapshotGen(asset);
+        if (!fresh) return;
+        scene?.resizing(uid);
+        // Maße bleiben, soweit sie in die neuen Grenzen passen
+        updateItem(uid, { gen: { ...fresh, values: { ...fresh.values, ...(it.gen?.values ?? {}) } } });
+        openParams(uid);
+      },
+    });
+  }
+  const specsOf = (it: ProjectItem, a: Asset): string => {
+    const g = genOf(a, it);
+    return (g && genDerive(g.cfg, g.values, { wwSeite: a.wwSeite })?.summary) || '';
+  };
 
   // ---------- Verkaufs-Infos (0.072) ----------
   let others: Project[] = [];

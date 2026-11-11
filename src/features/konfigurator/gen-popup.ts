@@ -1,0 +1,117 @@
+import { basePrice, formatEuro, kennung, type Asset, type ProjectItem } from '@/domain/catalog';
+import { cleanValue, genDerive, genFamily, genOf, paramLimits, type GenValues } from '@/domain/generators';
+import { openDialog } from '@/ui/dialog';
+import { esc } from '@/ui/dom';
+
+/**
+ * 0.102: Maße eines parametrischen Bauteils (z. B. Rollentransporteur Ar) für eine Position einstellen.
+ * Zeigt live Länge, Preis und eine kleine 3D-Ansicht. Die Grenzen und Preise kommen aus der Kopie der Position
+ * (beim Platzieren aus dem Katalog übernommen); ↻ holt den aktuellen Stand.
+ */
+export function openGenPopup(opts: {
+  asset: Asset;
+  item: ProjectItem;
+  byId: Map<string, Asset>;
+  onSave: (values: GenValues) => void;
+  onRefresh: () => void;
+}): void {
+  const { asset, item } = opts;
+  const g = genOf(asset, item)!;
+  const fam = genFamily(g.cfg.family)!;
+  const ctx = { wwSeite: asset.wwSeite };
+  const editable = fam.params.filter((p) => g.cfg.params?.[p.key]?.editable !== false);
+  const fixed = fam.params.filter((p) => g.cfg.params?.[p.key]?.editable === false);
+
+  const field = (p: (typeof fam.params)[number]) => {
+    const v = g.values[p.key];
+    const hint = p.hint ? ` title="${esc(p.hint)}"` : '';
+    if (p.kind === 'choice') {
+      return `<label${hint}>${esc(p.label)}<select name="${esc(p.key)}">${p.options.map((o) => `<option value="${esc(o.id)}" ${o.id === v ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+    }
+    const l = paramLimits(p, g.cfg.params?.[p.key]);
+    const range = l.min === l.max ? '' : `${l.min.toLocaleString('de-DE')} – ${l.max.toLocaleString('de-DE')}`;
+    return `<label${hint}>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}
+      <input name="${esc(p.key)}" type="number" inputmode="decimal" min="${l.min}" max="${l.max}" step="${l.step}" value="${esc(v)}" />
+      ${range ? `<span class="muted small">${range}</span>` : ''}</label>`;
+  };
+  const fixedText = (p: (typeof fam.params)[number]) => {
+    const v = g.values[p.key];
+    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}`;
+    return `${esc(p.label)}: ${esc(shown)}`;
+  };
+
+  const dlg = openDialog({
+    title: `${kennung(asset)} · Maße`,
+    submitLabel: 'Übernehmen',
+    body: `
+      <div class="viewer compact" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
+      <div class="ngo-copy-bar">
+        <span class="muted small grow">${item.gen ? `Einstellungen dieser Position, übernommen am ${new Date(item.gen.at).toLocaleDateString('de-DE')}. Änderungen im Katalog wirken hier erst nach ↻.` : 'Einstellungen wie im Katalog.'}</span>
+        <button type="button" class="btn small" data-gen-refresh title="Grenzen und Preise neu aus dem Katalog übernehmen (die Maße bleiben, soweit sie passen)">↻ Aus Katalog</button>
+      </div>
+      <div class="grid2 gen-fields">${editable.map(field).join('')}</div>
+      ${fixed.length ? `<p class="muted small">Fest: ${fixed.map(fixedText).join(' · ')}</p>` : ''}
+      <p class="small" data-gen-summary></p>
+      <p class="small warn-text" data-gen-warn role="status"></p>
+      <div class="price-box" data-gen-prices></div>
+      <p class="muted small">Die nachfolgenden Maschinen rücken beim Übernehmen automatisch nach.</p>`,
+    onSubmit: (form) => opts.onSave(read(form)),
+  });
+  const form = dlg.querySelector('form')!;
+  form.classList.add('ngo-popup');
+
+  const read = (f: HTMLFormElement): GenValues => {
+    const out: GenValues = { ...g.values };
+    for (const p of editable) {
+      const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
+      if (el) out[p.key] = cleanValue(p, p.kind === 'number' ? el.value : el.value, g.cfg.params?.[p.key]);
+    }
+    return out;
+  };
+
+  let preview: ((v: GenValues) => void) | null = null;
+  const update = () => {
+    const values = read(form);
+    const d = genDerive(g.cfg, values, ctx);
+    if (!d) return;
+    dlg.querySelector('[data-gen-summary]')!.textContent = d.summary;
+    dlg.querySelector('[data-gen-warn]')!.textContent = d.warnings.join(' ');
+    const base = basePrice(asset, opts.byId);
+    let total = base;
+    const rows = fam.prices.map((pr) => {
+      const qty = d.counts[pr.key] ?? 0;
+      const each = Number(g.cfg.prices?.[pr.key]) || 0;
+      total += qty * each;
+      return `<span>${qty.toLocaleString('de-DE')} × ${esc(pr.label.replace(/^je\s+/i, ''))} à ${formatEuro(each)}</span><span>${formatEuro(qty * each)}</span>`;
+    }).join('');
+    dlg.querySelector('[data-gen-prices]')!.innerHTML = `<span>Grundpreis</span><span>${formatEuro(base)}</span>${rows}<strong>Maschine</strong><strong>${formatEuro(total)}</strong>`;
+    preview?.(values);
+  };
+  dlg.querySelector('[data-gen-refresh]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); opts.onRefresh(); });
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  // Eingaben beim Verlassen auf Grenzen und Raster bringen, damit man sieht, was gilt
+  form.addEventListener('focusout', (e) => {
+    const el = e.target as HTMLInputElement;
+    const p = editable.find((x) => x.key === el.name && x.kind === 'number');
+    if (p) el.value = String(cleanValue(p, el.value, g.cfg.params?.[p.key]));
+  });
+
+  // kleine 3D-Ansicht, wird bei jeder Änderung neu aufgebaut
+  const el = dlg.querySelector<HTMLElement>('[data-viewer]')!;
+  let dispose = () => {};
+  dlg.addEventListener('close', () => dispose());
+  void Promise.all([import('@/render3d/viewer'), import('@/render3d/generators')]).then(([m, gens]) => {
+    if (!dlg.isConnected) return;
+    el.innerHTML = '';
+    const v = m.createViewer(el);
+    dispose = () => v.dispose();
+    let timer = 0;
+    preview = (values) => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg.family, values, ctx); if (o) v.showObject(o); }, 80);
+    };
+    preview(read(form));
+  });
+  update();
+}

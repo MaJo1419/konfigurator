@@ -1,0 +1,128 @@
+import { formatEuro, type Asset } from '@/domain/catalog';
+import { FAMILIES, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
+import { esc, num } from '@/ui/dom';
+
+/**
+ * 0.102 Asset-Seite, Reiter „Bauart“: 3D-Modell (wie bisher) oder Generator (parametrisches Bauteil).
+ * Beim Generator: je Wert Standard, Grenzen, Raster und ob er im Konfigurator einstellbar ist; Preise je Baustein.
+ * Der Grundpreis ist der Preis im Reiter „Allgemein“.
+ */
+export function genTabHtml(a: Asset): string {
+  return `<fieldset>
+    <legend>Bauart</legend>
+    <label>Wie entsteht das 3D?
+      <select name="gen-family" data-gen-family>
+        <option value="">3D-Modell (hochgeladen) bzw. Quader</option>
+        ${FAMILIES.map((f) => `<option value="${esc(f.id)}" ${a.gen?.family === f.id ? 'selected' : ''}>Generator: ${esc(f.code)} – ${esc(f.name)}</option>`).join('')}
+      </select></label>
+    <p class="muted small">Beim Generator baut die App das 3D aus den Maßen, die man im Konfigurator je Position einstellt. Die nachfolgenden Maschinen rücken bei Längenänderung automatisch nach. Nullpunkt, Einfügepunkt und Anschlusspunkte legst du wie gewohnt fest; die automatischen Punkte und der Einfügepunkt wandern mit den Maßen mit.</p>
+  </fieldset>
+  <div data-gen-body>${a.gen && genFamily(a.gen.family) ? bodyHtml(a.gen) : ''}</div>`;
+}
+
+function bodyHtml(cfg: AssetGen): string {
+  const fam = genFamily(cfg.family)!;
+  const row = (p: GenParamDef) => {
+    const c = cfg.params?.[p.key];
+    const on = c?.editable !== false;
+    const k = esc(p.key);
+    const edit = `<td class="c"><input type="checkbox" name="gp-${k}-edit" ${on ? 'checked' : ''} aria-label="${esc(p.label)} im Konfigurator einstellbar" /></td>`;
+    if (p.kind === 'choice') {
+      const d = paramDefault(p, c);
+      return `<tr${on ? '' : ' class="off"'} data-gp="${k}"><td>${esc(p.label)}</td>
+        <td colspan="4"><select name="gp-${k}-default" aria-label="Standard ${esc(p.label)}">${p.options.map((o) => `<option value="${esc(o.id)}" ${o.id === d ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></td>${edit}</tr>`;
+    }
+    const l = paramLimits(p, c);
+    const inp = (f: string, v: number, label: string) => `<td><input name="gp-${k}-${f}" type="number" inputmode="decimal" step="any" value="${v}" aria-label="${label} ${esc(p.label)}" /></td>`;
+    return `<tr${on ? '' : ' class="off"'} data-gp="${k}" title="${esc(p.hint ?? '')}"><td>${esc(p.label)}${p.unit ? ` <span class="muted">(${esc(p.unit)})</span>` : ''}</td>
+      ${inp('default', Number(paramDefault(p, c)), 'Standard')}${inp('min', l.min, 'Kleinster Wert')}${inp('max', l.max, 'Größter Wert')}${inp('step', l.step, 'Raster')}${edit}</tr>`;
+  };
+  return `<fieldset>
+    <legend>Maße – ${esc(fam.code)} ${esc(fam.name)}</legend>
+    <p class="muted small">Standard = Wert beim Platzieren. Ohne Haken „einstellbar“ gilt immer der Standard.</p>
+    <div class="table-scroll"><table class="gen-table">
+      <thead><tr><th>Wert</th><th>Standard</th><th>Min</th><th>Max</th><th>Raster</th><th>einstellbar</th></tr></thead>
+      <tbody>${fam.params.map(row).join('')}</tbody>
+    </table></div>
+    <p class="small" data-gen-summary></p>
+    <p class="small warn-text" data-gen-warn role="status"></p>
+  </fieldset>
+  <fieldset>
+    <legend>Preis</legend>
+    <p class="muted small">Grundpreis = Preis im Reiter „Allgemein“. Dazu kommen diese Bausteine, gezählt nach den Maßen der Position.</p>
+    <div class="grid2">${fam.prices.map((pr) => `<label>Preis ${esc(pr.label)} (€)<input name="gpr-${esc(pr.key)}" type="number" inputmode="decimal" step="any" value="${Number(cfg.prices?.[pr.key]) || 0}" /></label>`).join('')}</div>
+    <p class="small" data-gen-price></p>
+  </fieldset>`;
+}
+
+/** Einstellung aus dem Formular; null = Bauart 3D-Modell */
+export function readGen(form: HTMLFormElement): AssetGen | null {
+  const d = new FormData(form);
+  const fam = genFamily(String(d.get('gen-family') ?? ''));
+  if (!fam) return null;
+  const cfg = newAssetGen(fam);
+  for (const p of fam.params) {
+    const k = p.key;
+    if (d.get(`gp-${k}-default`) === null) continue; // Tabelle noch nicht gezeigt
+    const c: GenParamCfg = { editable: d.get(`gp-${k}-edit`) !== null };
+    if (p.kind === 'choice') c.default = String(d.get(`gp-${k}-default`));
+    else {
+      const v = (f: string) => { const raw = String(d.get(`gp-${k}-${f}`) ?? '').trim(); return raw === '' ? undefined : num(raw); };
+      const min = v('min'), max = v('max'), step = v('step'), def = v('default');
+      if (min !== undefined) c.min = min;
+      if (max !== undefined) c.max = max;
+      if (step !== undefined && step > 0) c.step = step;
+      if (def !== undefined) c.default = def;
+    }
+    cfg.params[k] = c;
+  }
+  for (const pr of fam.prices) cfg.prices[pr.key] = num(d.get(`gpr-${pr.key}`));
+  return cfg;
+}
+
+/**
+ * Verhalten: Familie wechseln zeigt deren Tabelle, jede Änderung aktualisiert Beschreibung, Preis und 3D (onChange).
+ */
+export function bindGen(form: HTMLFormElement, asset: Asset, onChange: () => void): void {
+  const sel = form.querySelector<HTMLSelectElement>('[data-gen-family]');
+  const body = form.querySelector<HTMLElement>('[data-gen-body]');
+  if (!sel || !body) return;
+  const info = () => {
+    const cfg = readGen(form);
+    const d = cfg ? genDerive(cfg, genValues(cfg), { wwSeite: asset.wwSeite }) : null;
+    const sum = body.querySelector('[data-gen-summary]');
+    if (!cfg || !d || !sum) return;
+    sum.textContent = `Standard: ${d.summary}`;
+    body.querySelector('[data-gen-warn]')!.textContent = d.warnings.join(' ');
+    const fam = genFamily(cfg.family)!;
+    const base = num(form.querySelector<HTMLInputElement>('[name="price"]')?.value ?? '');
+    const extra = fam.prices.reduce((s, pr) => s + (d.counts[pr.key] ?? 0) * (cfg.prices[pr.key] || 0), 0);
+    body.querySelector('[data-gen-price]')!.textContent = `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map((pr) => `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`).join(' + ')} = ${formatEuro(base + extra)}`;
+  };
+  sel.addEventListener('change', () => {
+    const fam = genFamily(sel.value);
+    body.innerHTML = fam ? bodyHtml(asset.gen?.family === fam.id ? asset.gen : newAssetGen(fam)) : '';
+    // Nullpunkt: beim Generator dessen Ursprung (Einlaufkante, Mitte, Boden), solange keiner gespeichert ist
+    const origin = form.querySelector<HTMLSelectElement>('[name="origin-preset"]');
+    const cad = origin?.querySelector<HTMLOptionElement>('option[value="cad"]');
+    if (cad) cad.textContent = fam ? 'Ursprung des Generators (Einlaufkante, Mitte, Boden)' : 'Ursprung aus Solid Edge';
+    if (origin && !asset.origin) {
+      origin.value = fam ? 'cad' : asset.model?.frames?.some((f) => f.name.trim().toLowerCase() === 'basis') ? 'ins' : 'unten-mitte';
+      origin.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    info();
+    onChange();
+  });
+  let t = 0;
+  form.addEventListener('input', (e) => {
+    const el = e.target as HTMLElement;
+    if (el.closest('[data-gen-body]')) { clearTimeout(t); t = window.setTimeout(onChange, 150); }
+    if (el.closest('[data-gen-body]') || el.getAttribute('name') === 'price') info();
+  });
+  body.addEventListener('change', (e) => {
+    const cb = e.target as HTMLInputElement;
+    if (cb.name?.endsWith('-edit')) cb.closest('tr')?.classList.toggle('off', !cb.checked);
+    if (cb.tagName === 'SELECT') onChange();
+  });
+  info();
+}

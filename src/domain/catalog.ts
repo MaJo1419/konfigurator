@@ -9,6 +9,7 @@ import type { Area } from './areas';
 
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
+import { genExtraPrice, genOf, type AssetGen, type ItemGen } from './generators';
 
 export const GROUP_CATEGORY = 'MG';
 
@@ -201,6 +202,8 @@ export interface Asset {
   insertOffset?: V3;
   /** Regelwerk: was darf in welcher Richtung an diese Maschine (Umkehrung gilt automatisch) */
   rules?: Rule[];
+  /** 0.102: parametrisches Bauteil – das 3D baut ein Generator (Familie, Grenzen, Preise); fehlt = 3D-Modell bzw. Quader */
+  gen?: AssetGen;
   createdAt: number;
   updatedAt: number;
 }
@@ -389,9 +392,18 @@ export function itemNgoSet(it: Pick<ProjectItem, 'ngo'>, a: Asset, c: NgoSource)
   };
 }
 
-/** Preis einer Position im Konfigurator: Grundpreis + gewählte NGO-Aufpreise. */
-export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, set: NgoSet): number {
-  let sum = basePrice(asset, byId);
+/**
+ * 0.102: Preis der Maschine selbst: Grundpreis, bei parametrischen Bauteilen dazu die Preisbausteine
+ * (z. B. je Rolle, je Antrieb) mit den Maßen der Position (ohne Position: Standardmaße).
+ */
+export function machinePrice(asset: Asset, byId: Map<string, Asset>, item?: Pick<ProjectItem, 'gen'>): number {
+  const g = genOf(asset, item);
+  return basePrice(asset, byId) + (g ? genExtraPrice(g.cfg, g.values, { wwSeite: asset.wwSeite }) : 0);
+}
+
+/** Preis einer Position im Konfigurator: Maschinenpreis (siehe machinePrice) + gewählte NGO-Aufpreise. */
+export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, set: NgoSet, item?: Pick<ProjectItem, 'gen'>): number {
+  let sum = machinePrice(asset, byId, item);
   for (const id of set.owner.ngoIds) {
     const ngo = set.ngos.get(id);
     if (ngo) sum += ngoSurcharge(ngo, selections[id], set.owner);
@@ -449,6 +461,8 @@ export interface ProjectItem {
   fixed?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – in 3D ausgeblendet, bleibt aber in der Anlage (und im Angebot) */
   off?: boolean;
+  /** 0.102: parametrisches Bauteil – Kopie der Einstellungen beim Platzieren und die eingestellten Maße */
+  gen?: ItemGen;
 }
 
 /** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */

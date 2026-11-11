@@ -7,10 +7,11 @@
  *  - Zubehör = gewählte NGO; aufgeführt wird nur die Bezeichnung (mehrzeilig), ohne Einzelpreis
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
-import { basePrice, defaultNgoValue, itemNgoSet, itemPrice, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
+import { defaultNgoValue, itemNgoSet, itemPrice, machinePrice as machineOnly, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { positionNumbers } from './positions';
 import { areaGroups, rangeText, type Area } from './areas';
+import { genDerive, genOf } from './generators';
 
 export interface OfferAccessory {
   /** NGO-Art, z. B. „Motoren“ */
@@ -29,6 +30,8 @@ export interface OfferPosition {
   /** z. B. „Hauptmaschinen · Profilspaner · Werkzeugwechsel rechts“ */
   subtitle: string;
   accessories: OfferAccessory[];
+  /** 0.102: parametrisches Bauteil – Maße in einer Zeile, z. B. „7 Rollen Ø 265 · Teilung 800 · L 5.100 × B 1.000 mm …“ */
+  specs?: string;
   machinePrice: number;
   accessoryPrice: number;
   total: number;
@@ -79,9 +82,11 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
   for (const it of items) {
     const a = byId.get(it.assetId);
     if (!a) { missing++; continue; }
-    const machinePrice = basePrice(a, byId);
+    const machinePrice = machineOnly(a, byId, it);
     const set = itemNgoSet(it, a, c);
-    const total = itemPrice(a, it.selections, byId, set);
+    const total = itemPrice(a, it.selections, byId, set, it);
+    const g = genOf(a, it);
+    const specs = g ? genDerive(g.cfg, g.values, { wwSeite: a.wwSeite })?.summary : undefined;
     positions.push({
       uid: it.uid,
       pos: nums.get(it.uid)?.pos ?? posNumber(positions.length),
@@ -89,6 +94,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
       asset: a,
       subtitle: [catName.get(a.category), typeName.get(`${a.category}-${a.type}`) ?? a.type, a.wwSeite && WW_TEXT[a.wwSeite]].filter(Boolean).join(' · '),
       accessories: accessories(it.selections, set),
+      ...(specs ? { specs } : {}),
       machinePrice,
       accessoryPrice: total - machinePrice,
       total,

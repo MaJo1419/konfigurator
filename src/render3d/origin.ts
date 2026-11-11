@@ -4,9 +4,12 @@ import { isBasisFrame, type ModelFrame, type OriginDef, type OriginPreset } from
 /** Koordinatensystem „Basis“ suchen (Groß-/Kleinschreibung egal) */
 export const findIns = (frames?: ModelFrame[]) => frames?.find((f) => isBasisFrame(f.name));
 
-/** Standard, wenn nichts eingestellt ist: Koordinatensystem „Basis“, sonst unten Mitte */
-export function defaultOrigin(frames?: ModelFrame[]): OriginDef {
-  return { preset: findIns(frames) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
+/**
+ * Standard, wenn nichts eingestellt ist: Koordinatensystem „Basis“, sonst unten Mitte.
+ * 0.102: parametrische Bauteile: Ursprung des Generators (Einlaufkante, Mitte, Boden).
+ */
+export function defaultOrigin(frames?: ModelFrame[], generated = false): OriginDef {
+  return { preset: generated ? 'cad' : findIns(frames) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 }
 
 /** Tatsächlich verwendete Vorgabe („Basis“ fällt auf „unten Mitte“ zurück, wenn es fehlt) */
