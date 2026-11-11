@@ -1,4 +1,4 @@
-import type { LineInfo, Project } from '@/domain/catalog';
+import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -22,11 +22,31 @@ export function openLineDialog(o: {
   submitLabel: string;
   value: LineForm;
   kinds?: string[];
+  /** 0.084: eigene Linien-Felder aus dem Admin (TSM, TPM, TSE …) */
+  fields?: LineFieldDef[];
   onSave: (v: LineForm) => Promise<void> | void;
 }) {
   const l = o.value.line;
   const ww = (v: string, text: string) =>
     `<label class="seg-opt"><input type="radio" name="ww" value="${v}" ${(l.ww ?? '') === v ? 'checked' : ''} /><span>${text}</span></label>`;
+  const fields = o.fields ?? [];
+  const extra = l.extra ?? {};
+  const extraHtml = fields.map((f) => {
+    const name = `x_${esc(f.key)}`;
+    const v = extra[f.key];
+    if (f.type === 'select') {
+      const opts = f.options ?? [];
+      const cur = v === undefined ? '' : String(v);
+      const gone = cur && !opts.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (nicht mehr in der Liste)</option>` : '';
+      return `<label>${esc(f.label)} <select name="${name}">
+        <option value="">${opts.length ? '– bitte wählen –' : '– noch keine Werte im Admin –'}</option>${gone}
+        ${opts.map((x) => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
+    }
+    if (f.type === 'number') {
+      return `<label>${esc(f.label)} <span class="unit-in"><input name="${name}" inputmode="decimal" value="${v ?? ''}" autocomplete="off" />${f.unit ? `<em>${esc(f.unit)}</em>` : ''}</span></label>`;
+    }
+    return `<label>${esc(f.label)} <input name="${name}" value="${esc(v ?? '')}" autocomplete="off" /></label>`;
+  }).join('');
   const dlg = openDialog({
     title: o.title,
     submitLabel: o.submitLabel,
@@ -44,6 +64,7 @@ export function openLineDialog(o: {
         <label>Max Holz <span class="unit-in"><input name="woodMax" inputmode="decimal" value="${l.woodMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
         <label>Min Holz <span class="unit-in"><input name="woodMin" inputmode="decimal" value="${l.woodMin ?? ''}" autocomplete="off" /><em>mm</em></span></label>
         <label>Max Durchmesser <span class="unit-in"><input name="diaMax" inputmode="decimal" value="${l.diaMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
+        ${extraHtml}
         <label class="span2">Höhe erstes Element <span class="unit-in"><input name="z" inputmode="decimal" value="${l.z ?? 0}" autocomplete="off" /><em>mm (Z ab Nullpunkt)</em></span></label>
         <p class="muted small span2">Alles lässt sich später über den Knopf <b>ℹ Linien-Infos</b> oben in der Anlage ändern.</p>
       </div>`,
@@ -72,6 +93,21 @@ export function openLineDialog(o: {
       if (woodMin !== undefined) line.woodMin = woodMin;
       if (diaMax !== undefined) line.diaMax = diaMax;
       line.z = Math.round(z ?? 0);
+      // 0.084: eigene Felder; Werte gelöschter Felder bleiben erhalten
+      const nextExtra: Record<string, string | number> = { ...extra };
+      for (const fd of fields) {
+        const raw = f.get(`x_${fd.key}`);
+        delete nextExtra[fd.key];
+        if (fd.type === 'number') {
+          const n = num(raw);
+          if (Number.isNaN(n)) fail(`${fd.label} bitte als Zahl eingeben.`);
+          if (n !== undefined) nextExtra[fd.key] = n;
+        } else {
+          const t = txt(raw);
+          if (t) nextExtra[fd.key] = t;
+        }
+      }
+      if (Object.keys(nextExtra).length) line.extra = nextExtra;
       await o.onSave({ name, line });
     },
   });

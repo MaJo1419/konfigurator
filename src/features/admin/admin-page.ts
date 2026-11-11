@@ -1,18 +1,20 @@
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
-import { seedDefaultsIfEmpty, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { esc } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAssetsTab } from './assets-tab';
 import { renderCategoriesTab } from './categories-tab';
 import { renderFieldsTab } from './fields-tab';
+import { renderLineFieldsTab } from './line-fields-tab';
 import { renderNgoTab } from './ngo-tab';
 
-type TabId = 'assets' | 'groups' | 'ngo' | 'fields' | 'categories';
+type TabId = 'assets' | 'groups' | 'ngo' | 'fields' | 'lineFields' | 'categories';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'groups', label: 'Maschinengruppen' },
   { id: 'ngo', label: 'NGO' },
   { id: 'fields', label: 'Infofelder' },
+  { id: 'lineFields', label: 'Linien-Felder' },
   { id: 'categories', label: 'Kategorien & Maschinenarten' },
 ];
 const TAB_KEY = 'konfigurator.adminTab';
@@ -46,6 +48,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (tab === 'groups') renderAssetsTab(host, c, true);
     if (tab === 'ngo') renderNgoTab(host, c);
     if (tab === 'fields') renderFieldsTab(host, c);
+    if (tab === 'lineFields') renderLineFieldsTab(host, c);
     if (tab === 'categories') renderCategoriesTab(host, c);
   };
   main.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
@@ -58,6 +61,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   draw();
 
   void seedDefaultsIfEmpty().catch(() => { /* Fehler zeigt watchCatalog */ });
+  void seedLineFieldsOnce().catch(() => { /* egal, dann beim nächsten Mal */ });
   return watchCatalog(
     (c) => { catalog = c; draw(); },
     (e) => { panel.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },

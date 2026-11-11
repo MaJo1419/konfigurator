@@ -859,3 +859,31 @@ button.measure-val:hover { border-color: currentColor; }
 .sm-box .sm-warn { margin: 2px 0 4px; padding: 6px 9px; border-radius: 8px; font-size: .78rem; line-height: 1.4;
   background: color-mix(in srgb, #ef4444 12%, transparent); color: var(--fg); }
 .sm-status .grow { white-space: normal; }
+
+/* ---------- 0.084 Anlagenübersicht als Tabelle (wie Excel) ---------- */
+.sheet-wrap { overflow: auto; max-height: calc(100vh - 220px); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+.sheet { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: .9rem; }
+.sheet th, .sheet td { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 6px 10px; white-space: nowrap; text-align: left; }
+.sheet th.num, .sheet td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); font-weight: 600; padding: 0; }
+.sheet thead tr.filters th { top: 37px; padding: 3px; background: var(--surface); }
+.sheet thead th button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 10px; cursor: pointer; min-height: 36px; }
+.sheet thead th.num button { text-align: right; }
+.sheet thead th button:focus-visible { box-shadow: var(--focus); }
+.sheet thead th .unit { color: var(--muted); font-weight: 400; font-size: .8rem; }
+.sheet thead th[aria-sort="ascending"], .sheet thead th[aria-sort="descending"] { color: var(--accent); }
+.content.sheet-page { max-width: none; min-width: 0; }
+.sheet .filters input { width: 100%; min-width: 60px; min-height: 30px; padding: 2px 6px; font-size: .85rem; border-radius: 6px; }
+.sheet .first { position: sticky; left: 0; z-index: 1; background: var(--surface); font-weight: 600; }
+.sheet thead .first { z-index: 3; background: var(--surface-2); }
+.sheet thead tr.filters .first { background: var(--surface); }
+.sheet tbody tr { cursor: pointer; }
+.sheet tbody tr:nth-child(even) td { background: var(--surface-2); }
+.sheet tbody tr:hover td, .sheet tbody tr:focus-visible td { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.sheet tbody tr:focus-visible { outline: none; }
+.sheet td.act, .sheet th.act { position: sticky; right: 0; background: var(--surface); padding: 0 4px; border-left: 1px solid var(--border); }
+.sheet thead th.act { background: var(--surface-2); z-index: 3; }
+.sheet td.act .icon-btn { min-height: 36px; min-width: 36px; }
+.sheet td.empty { color: var(--muted); text-align: center; padding: 24px; cursor: default; }
+.fixed-row { opacity: .75; min-height: 44px; }
+[data-for][hidden] { display: none; }

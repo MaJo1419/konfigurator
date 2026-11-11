@@ -1396,6 +1396,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       submitLabel: 'Speichern',
       value: { name: project.name, line: project.line ?? {} },
       kinds: lineKinds(others),
+      fields: catalog?.lineFields,
       onSave: ({ name, line }) => {
         if (!project) return;
         // Höhe geändert: die ganze Linie hebt/senkt sich mit

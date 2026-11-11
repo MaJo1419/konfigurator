@@ -347,7 +347,42 @@ export interface LineInfo {
   diaMax?: number;
   /** Höhe des ersten Elements (Z in mm ab Nullpunkt der Anlage) */
   z?: number;
+  /** 0.084: Werte der im Admin angelegten Linien-Felder (TSM, TPM, TSE …), Schlüssel = LineFieldDef.key */
+  extra?: Record<string, string | number>;
 }
+
+/** 0.084 Linien-Info Designer: Art eines Linien-Felds */
+export type LineFieldType = 'text' | 'number' | 'select';
+/** 0.084: zusätzliches Feld der Linien-Infos, im Admin gepflegt (Reiter „Linien-Felder“) */
+export interface LineFieldDef {
+  key: string;
+  label: string;
+  type: LineFieldType;
+  /** nur bei Zahl, z. B. „mm“ */
+  unit?: string;
+  /** nur bei Dropdown: Auswahlwerte in dieser Reihenfolge */
+  options?: string[];
+  sort: number;
+}
+/** 0.084: feste Felder der Linien-Infos (immer da, Reihenfolge wie im Dialog) */
+export const FIXED_LINE_FIELDS: { key: string; label: string; short: string; type: LineFieldType; unit?: string }[] = [
+  { key: 'name', label: 'Name der Anlage', short: 'Name', type: 'text' },
+  { key: 'ww', label: 'Werkzeugwechselseite', short: 'WW-Seite', type: 'select' },
+  { key: 'layout', label: 'Layoutnummer', short: 'Layoutnr.', type: 'text' },
+  { key: 'customer', label: 'Kunde', short: 'Kunde', type: 'text' },
+  { key: 'speed', label: 'Geschwindigkeit', short: 'Geschw.', type: 'number', unit: 'm/min' },
+  { key: 'kind', label: 'Linienart', short: 'Linienart', type: 'text' },
+  { key: 'woodMax', label: 'Max Holz', short: 'Max Holz', type: 'number', unit: 'mm' },
+  { key: 'woodMin', label: 'Min Holz', short: 'Min Holz', type: 'number', unit: 'mm' },
+  { key: 'diaMax', label: 'Max Durchmesser', short: 'Max Ø', type: 'number', unit: 'mm' },
+  { key: 'z', label: 'Höhe erstes Element', short: 'Höhe', type: 'number', unit: 'mm' },
+];
+/** 0.084: einmalig angelegt (Basti): TSM, TPM, TSE als Dropdown, Werte pflegt der Admin */
+export const DEFAULT_LINE_FIELDS: LineFieldDef[] = [
+  { key: 'tsm', label: 'TSM', type: 'select', options: [], sort: 10 },
+  { key: 'tpm', label: 'TPM', type: 'select', options: [], sort: 20 },
+  { key: 'tse', label: 'TSE', type: 'select', options: [], sort: 30 },
+];
 
 /** Lage eines Elements in der Anlage: Nullpunkt des Assets in mm, Drehung um Z (gegen den Uhrzeigersinn, von oben) */
 export interface Placement { x: number; y: number; z: number; rot: number }
