@@ -340,6 +340,11 @@ export interface LineInfo {
   speed?: number;
   /** Linienart, frei als Text */
   kind?: string;
+  /** 0.079: größtes / kleinstes Holz in mm */
+  woodMax?: number;
+  woodMin?: number;
+  /** 0.079: größter Durchmesser in mm */
+  diaMax?: number;
   /** Höhe des ersten Elements (Z in mm ab Nullpunkt der Anlage) */
   z?: number;
 }

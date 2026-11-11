@@ -14,7 +14,7 @@ const num = (v: FormDataEntryValue | null): number | undefined => {
 const txt = (v: FormDataEntryValue | null) => String(v ?? '').trim() || undefined;
 
 /**
- * Linien-Infos eingeben oder ändern: WW-Seite, Name, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe erstes Element.
+ * Linien-Infos eingeben oder ändern: WW-Seite, Name, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Max/Min Holz, Max Durchmesser (0.079), Höhe erstes Element.
  * `kinds` = Linienarten aus anderen Anlagen (zum Auswählen vorgeschlagen).
  */
 export function openLineDialog(o: {
@@ -41,6 +41,9 @@ export function openLineDialog(o: {
         <label>Geschwindigkeit <span class="unit-in"><input name="speed" inputmode="decimal" value="${l.speed ?? ''}" autocomplete="off" /><em>m/min</em></span></label>
         <label>Linienart <input name="kind" list="line-kinds" value="${esc(l.kind ?? '')}" autocomplete="off" />
           <datalist id="line-kinds">${(o.kinds ?? []).map((k) => `<option value="${esc(k)}"></option>`).join('')}</datalist></label>
+        <label>Max Holz <span class="unit-in"><input name="woodMax" inputmode="decimal" value="${l.woodMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
+        <label>Min Holz <span class="unit-in"><input name="woodMin" inputmode="decimal" value="${l.woodMin ?? ''}" autocomplete="off" /><em>mm</em></span></label>
+        <label>Max Durchmesser <span class="unit-in"><input name="diaMax" inputmode="decimal" value="${l.diaMax ?? ''}" autocomplete="off" /><em>mm</em></span></label>
         <label class="span2">Höhe erstes Element <span class="unit-in"><input name="z" inputmode="decimal" value="${l.z ?? 0}" autocomplete="off" /><em>mm (Z ab Nullpunkt)</em></span></label>
         <p class="muted small span2">Alles lässt sich später über den Knopf <b>ℹ Linien-Infos</b> oben in der Anlage ändern.</p>
       </div>`,
@@ -50,6 +53,11 @@ export function openLineDialog(o: {
       if (!name) fail('Bitte einen Namen für die Anlage eingeben.');
       const speed = num(f.get('speed'));
       if (Number.isNaN(speed)) fail('Geschwindigkeit bitte als Zahl eingeben (m/min).');
+      const woodMax = num(f.get('woodMax')), woodMin = num(f.get('woodMin')), diaMax = num(f.get('diaMax'));
+      if (Number.isNaN(woodMax)) fail('Max Holz bitte als Zahl in mm eingeben.');
+      if (Number.isNaN(woodMin)) fail('Min Holz bitte als Zahl in mm eingeben.');
+      if (Number.isNaN(diaMax)) fail('Max Durchmesser bitte als Zahl in mm eingeben.');
+      if (woodMax !== undefined && woodMin !== undefined && woodMin > woodMax) fail('Min Holz ist größer als Max Holz.');
       const z = num(f.get('z'));
       if (Number.isNaN(z)) fail('Höhe bitte als Zahl in mm eingeben.');
       const wwv = String(f.get('ww') ?? '');
@@ -60,6 +68,9 @@ export function openLineDialog(o: {
       if (customer) line.customer = customer;
       if (speed !== undefined) line.speed = speed;
       if (kind) line.kind = kind;
+      if (woodMax !== undefined) line.woodMax = woodMax;
+      if (woodMin !== undefined) line.woodMin = woodMin;
+      if (diaMax !== undefined) line.diaMax = diaMax;
       line.z = Math.round(z ?? 0);
       await o.onSave({ name, line });
     },
