@@ -100,7 +100,8 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
         <input name="code" value="${esc(t?.code ?? '')}" maxlength="6" placeholder="z. B. PS" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(t?.name ?? '')}" placeholder="z. B. Profilspaner" required /></label>
-      ${t ? `<p class="muted small">${used} Maschine(n) gehören zu dieser Maschinenart. Wird das Kürzel geändert, werden sie automatisch mit umgestellt.</p>` : ''}`,
+      ${t ? `<p class="muted small">${used} Maschine(n) gehören zu dieser Maschinenart. Wird das Kürzel geändert, werden sie automatisch mit umgestellt.</p>
+        <p class="muted small">NGO-Vorlage: ${t.ngos?.length ?? 0} NGO-Art(en). Bearbeiten im Reiter „NGO-Vorlagen“.</p>` : ''}`,
     danger: t ? {
       label: 'Löschen',
       onClick: async () => {
@@ -116,7 +117,7 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       const id = `${category}-${code}`;
       if (id !== t?.id && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
-      const next = { id, category, code, name };
+      const next: AssetType = { ...(t ?? {}), id, category, code, name, ...(t ? {} : { ngos: [] }) };
       if (t && code !== t.code) {
         await renameType(t, next, c);
         toast(`Kürzel ${t.code} → ${code} geändert`);

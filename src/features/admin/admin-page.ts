@@ -1,6 +1,6 @@
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
-import { seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
-import { esc } from '@/ui/dom';
+import { migrateNgosOnce, seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAssetsTab } from './assets-tab';
 import { renderCategoriesTab } from './categories-tab';
@@ -12,7 +12,7 @@ type TabId = 'assets' | 'groups' | 'ngo' | 'fields' | 'lineFields' | 'categories
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'groups', label: 'Maschinengruppen' },
-  { id: 'ngo', label: 'NGO' },
+  { id: 'ngo', label: 'NGO-Vorlagen' },
   { id: 'fields', label: 'Infofelder' },
   { id: 'lineFields', label: 'Linien-Infos (Layout)' },
   { id: 'categories', label: 'Kategorien & Maschinenarten' },
@@ -28,6 +28,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'assets'; } catch { /* egal */ }
   if (!TABS.some((t) => t.id === tab)) tab = 'assets';
   let catalog: Catalog | null = null;
+  let migrating = false;
 
   main.innerHTML = `
     <h1>Katalog</h1>
@@ -63,7 +64,16 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   void seedDefaultsIfEmpty().catch(() => { /* Fehler zeigt watchCatalog */ });
   void seedLineFieldsOnce().catch(() => { /* egal, dann beim nächsten Mal */ });
   return watchCatalog(
-    (c) => { catalog = c; draw(); },
+    (c) => {
+      catalog = c;
+      // 0.087: einmalig NGO von der globalen Liste auf Vorlagen je Maschinenart umstellen
+      if (!migrating) {
+        migrating = true;
+        void migrateNgosOnce(c).then((done) => { if (done) toast('NGO auf Vorlagen je Maschinenart umgestellt'); })
+          .catch((e) => toast(`NGO-Umstellung fehlgeschlagen: ${(e as Error).message}`, 'err'));
+      }
+      draw();
+    },
     (e) => { panel.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },
   );
 }

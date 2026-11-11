@@ -5,7 +5,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, type NgoChoice, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, typeNgos, type NgoChoice, type NgoOwner, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -129,14 +129,21 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
           <input name="f-${esc(f.key)}" ${f.type === 'number' ? 'type="number" inputmode="decimal" step="any"' : ''} value="${esc(a?.fields?.[f.key] ?? '')}" /></label>`).join('')}
       </div></fieldset>` : '',
     dims: dimsFieldsHtml(a),
-    ngo: `
+    ngo: !a ? `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        <p class="muted small">Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du im Reiter „NGO“.</p>
-        ${c.ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${c.ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
+        <p class="muted small">Die Maschine bekommt beim Anlegen die ganze <strong>NGO-Vorlage ihrer Maschinenart</strong> (Admin → Reiter „NGO-Vorlagen“). Danach kannst du im Reiter „Optionen (NGO)“ einzelne Einträge abwählen.</p>
+      </fieldset>` : (() => {
+      const ngos = typeNgos(a, c);
+      return `
+      <fieldset>
+        <legend>NGO (wählbar im Konfigurator)</legend>
+        <p class="muted small">Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du in der <strong>NGO-Vorlage der Maschinenart</strong> (Reiter „NGO-Vorlagen“).</p>
+        ${ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
           <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
-          : '<p class="muted small">Noch keine NGO angelegt (Reiter „NGO“).</p>'}
-      </fieldset>`,
+          : '<p class="muted small">Die Maschinenart hat noch keine NGO-Vorlage (Admin → Reiter „NGO-Vorlagen“).</p>'}
+      </fieldset>`;
+    })(),
     used: usedIn.length ? `<p class="muted small">Verwendet in: ${usedIn.map(esc).join(', ')}</p>` : '',
   };
 }
@@ -164,20 +171,8 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     components = ids.map((assetId, i) => ({ assetId, qty: Math.max(1, Math.round(qtys[i] || 1)) })).filter((x) => x.assetId);
     if (!components.length) fail('Eine Maschinengruppe braucht mindestens einen Bestandteil.');
   }
-  const ngoIds = d.getAll('ngo').map(String);
-  // Je Auswahllisten-NGO: welche Einträge dieses Asset anbietet (alle angehakt = keine Einschränkung)
-  const ngoChoices: Record<string, string[]> = {};
-  const ngoDefaults: Record<string, string> = {};
-  for (const id of ngoIds) {
-    const n = c.ngos.find((x) => x.id === id);
-    if (n?.kind !== 'choice') continue;
-    const keys = d.getAll(`ngoch-${id}`).map(String);
-    if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
-    // Immer ausdrücklich speichern: neue Einträge der globalen Liste kommen nicht automatisch dazu
-    ngoChoices[id] = keys;
-    const def = String(d.get(`ngodef-${id}`) ?? '');
-    if (def && keys.includes(def)) ngoDefaults[id] = def;
-  }
+  // 0.087: neue Maschine = ganze NGO-Vorlage ihrer Maschinenart, sonst wie im Formular angehakt
+  const { ngoIds, ngoChoices, ngoDefaults } = a ? readNgoAssign(d, typeNgos(a, c)) : templateAssignment(typeNgos({ category, type }, c));
   const wwSeite = group ? undefined : asWwSeite(d.get('wwSeite'));
   const description = String(d.get('description') ?? '').trim();
   return {
@@ -276,8 +271,27 @@ function newAssetDialog(c: Catalog, group: boolean): void {
   bindAssetForm(dlg, dlg.querySelector('form')!, c, null, parts);
 }
 
+/** Angehakte NGO aus dem Formular (Haken „ngo“, Einträge „ngoch-…“, Standard „ngodef-…“) */
+export function readNgoAssign(d: FormData, ngos: Ngo[]): Required<NgoOwner> {
+  const ngoIds = d.getAll('ngo').map(String).filter((id) => ngos.some((n) => n.id === id));
+  // Je Auswahllisten-NGO: welche Einträge angeboten werden
+  const ngoChoices: Record<string, string[]> = {};
+  const ngoDefaults: Record<string, string> = {};
+  for (const id of ngoIds) {
+    const n = ngos.find((x) => x.id === id);
+    if (n?.kind !== 'choice') continue;
+    const keys = d.getAll(`ngoch-${id}`).map(String);
+    if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
+    // Immer ausdrücklich speichern: neue Einträge der Vorlage kommen nicht automatisch dazu
+    ngoChoices[id] = keys;
+    const def = String(d.get(`ngodef-${id}`) ?? '');
+    if (def && keys.includes(def)) ngoDefaults[id] = def;
+  }
+  return { ngoIds, ngoChoices, ngoDefaults };
+}
+
 /** Suche, Filter und Sortierung über der NGO-Liste */
-function ngoToolbarHtml(): string {
+export function ngoToolbarHtml(): string {
   return `<div class="ngo-tools">
     <input type="search" class="grow" placeholder="Suchen in Optionen und Einträgen" aria-label="Optionen durchsuchen" data-ngo-search />
     <select data-ngo-filter aria-label="Filter">
@@ -298,7 +312,7 @@ function ngoToolbarHtml(): string {
 }
 
 /** Zuordnung einer NGO zum Asset; bei Auswahllisten zusätzlich die angebotenen Einträge (ein-/ausklappbar). */
-function ngoAssignHtml(n: Ngo, a: Asset | null): string {
+export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
   const on = !!a?.ngoIds.includes(n.id);
   const price = n.kind === 'bool' ? n.surcharge : n.kind === 'number' ? n.unitPrice : 0;
   const info = n.kind === 'bool' ? `Ja/Nein${n.surcharge ? ` · + ${formatEuro(n.surcharge)}` : ''}`
@@ -331,7 +345,7 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
         <span class="ngo-col right">Standard</span>
       </div>
       <div class="ngo-rows" data-ngo-rows>
-        ${n.choices.map((ch, i) => `<div class="ngo-row" data-choice data-name="${esc(firstLine(ch.label))}" data-search="${esc(`${ch.label} ${ch.info ?? ''}`)}" data-price="${ch.surcharge || 0}" data-idx="${i}">
+        ${n.choices.map((ch, i) => `<div class="ngo-row" data-choice ${ch.isDefault ? 'data-tpl-std' : ''} data-name="${esc(firstLine(ch.label))}" data-search="${esc(`${ch.label} ${ch.info ?? ''}`)}" data-price="${ch.surcharge || 0}" data-idx="${i}">
           <label class="ngo-row-main">
             <input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(ch) ? 'checked' : ''} aria-label="bei dieser Maschine anbieten" />
             <span class="grow"><span class="ngo-label">${esc(ch.label)}</span>${ch.info ? `<span class="ngo-info muted small">${esc(ch.info)}</span>` : ''}</span>
@@ -347,7 +361,7 @@ function ngoAssignHtml(n: Ngo, a: Asset | null): string {
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 
 /** Auf-/Zuklappen, Suche, Filter und Sortierung der NGO-Liste */
-function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
+export function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
   const list = scope.querySelector<HTMLElement>('[data-ngo-list]');
   if (!list) return;
   const search = scope.querySelector<HTMLInputElement>('[data-ngo-search]')!;
@@ -378,7 +392,7 @@ function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
       if (!radio) continue;
       radio.disabled = !box.checked;
       if (!box.checked) radio.checked = false;
-      if (box.checked && !first) first = radio;
+      if (box.checked && (!first || (r.hasAttribute('data-tpl-std') && !first.closest('[data-tpl-std]')))) first = radio;
       if (radio.checked) checked = radio;
     }
     if (!checked && first) first.checked = true;

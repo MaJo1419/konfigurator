@@ -1,10 +1,10 @@
 import type { Catalog } from '@/data/catalog-repo';
-import { deleteNgo, newId, saveNgo } from '@/data/catalog-repo';
-import { choiceKey, formatEuro, kennung, type Ngo, type NgoChoice } from '@/domain/catalog';
+import { newId, patchAssets, saveTypeNgos } from '@/data/catalog-repo';
+import { allowedChoices, choiceKey, formatEuro, isGroup, kennung, templateAssignment, type Asset, type AssetType, type Ngo, type NgoChoice } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
-import { esc, num, onAction } from '@/ui/dom';
+import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
-
+import { bindNgoList, ngoAssignHtml, ngoToolbarHtml, readNgoAssign } from './assets-tab';
 const KIND_LABEL = { choice: 'Liste (z. B. Motoren)', bool: 'Ja / Nein', number: 'Zahl' } as const;
 
 function summary(n: Ngo): string {
@@ -15,44 +15,199 @@ function summary(n: Ngo): string {
   return `${formatEuro(n.unitPrice)} je ${n.unit || 'Stück'}`;
 }
 
-/** NGO = nicht grafische Optionen. Je NGO-Art eine globale Liste; zugewiesen wird beim jeweiligen Asset. */
+const TYPE_KEY = 'konfigurator.ngoType';
+
+/** Maschinen einer Maschinenart */
+const membersOf = (c: Catalog, t: AssetType): Asset[] =>
+  c.assets.filter((a) => `${a.category}-${a.type}` === t.id).sort((x, y) => x.id.localeCompare(y.id));
+
+/**
+ * 0.087: NGO-Vorlagen je Maschinenart (z. B. alle VZO).
+ * Oben die Vorlage (NGO-Arten mit Einträgen, Preis, Info, Standard-Haken), darunter die Sammelansicht:
+ * alle Maschinen der Art, auswählen, was sie bekommen, und mit einem Schritt übertragen.
+ */
 export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
+  const types = c.types.filter((t) => membersOf(c, t).length || t.ngos?.length);
+  let typeId = '';
+  try { typeId = localStorage.getItem(TYPE_KEY) ?? ''; } catch { /* egal */ }
+  const t = types.find((x) => x.id === typeId) ?? types[0];
+  const catName = new Map(c.categories.map((x) => [x.code, x.name]));
+  const options = c.categories.map((cat) => {
+    const ts = types.filter((x) => x.category === cat.code);
+    return ts.length ? `<optgroup label="${esc(cat.name)}">${ts.map((x) => `<option value="${esc(x.id)}" ${x === t ? 'selected' : ''}>${esc(x.code)} – ${esc(x.name)} (${membersOf(c, x).length} Masch., ${x.ngos?.length ?? 0} NGO)</option>`).join('')}</optgroup>` : '';
+  }).join('');
+  if (!t) { panel.innerHTML = '<p class="muted">Noch keine Maschinenarten mit Maschinen (Reiter „Kategorien & Maschinenarten“).</p>'; return; }
+  const ngos = t.ngos ?? [];
+  const members = membersOf(c, t);
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted grow">NGO-Arten, z. B. „Motoren“, mit einer gemeinsamen Liste für alle Maschinen. Welche Einträge eine Maschine bekommt, legst du bei der Maschine im Reiter „Optionen (NGO)“ fest.</p>
-      <button type="button" class="btn accent" data-action="new">+ NGO-Art</button>
+      <label class="grow">Maschinenart <select data-type-pick>${options}</select></label>
     </div>
-    <div class="list">
-      ${c.ngos.map((n) => {
-        const used = c.assets.filter((a) => a.ngoIds.includes(n.id)).length;
-        return `
-        <button type="button" class="list-row" data-action="edit" data-id="${esc(n.id)}">
-          <strong class="grow">${esc(n.name)}</strong>
-          <span class="muted">${KIND_LABEL[n.kind]} · ${esc(summary(n))} · bei ${used} Maschine(n)</span>
-        </button>`;
-      }).join('') || '<p class="muted">Noch keine NGO-Art angelegt.</p>'}
-    </div>`;
+    <section class="card ngo-tpl">
+      <div class="row wrap">
+        <h2 class="grow">NGO-Vorlage ${esc(t.code)} – ${esc(t.name)} <span class="muted small">${esc(catName.get(t.category) ?? t.category)}</span></h2>
+        <button type="button" class="btn" data-action="import">⧉ Von anderer Maschinenart übernehmen…</button>
+        <button type="button" class="btn accent" data-action="new">+ NGO-Art</button>
+      </div>
+      <p class="muted small">Die Vorlage gilt für alle ${esc(t.name)}. Jede Maschine bekommt daraus ihre Einträge; was eine einzelne Maschine anbietet, legst du unten in der Sammelansicht fest (oder bei der Maschine im Reiter „Optionen (NGO)“). Neue Maschinen dieser Art bekommen beim Anlegen die ganze Vorlage.</p>
+      <div class="list">
+        ${ngos.map((n) => {
+          const used = members.filter((a) => a.ngoIds.includes(n.id)).length;
+          return `<button type="button" class="list-row" data-action="edit" data-id="${esc(n.id)}">
+            <strong class="grow">${esc(n.name)}</strong>
+            <span class="muted">${KIND_LABEL[n.kind]} · ${esc(summary(n))} · bei ${used} von ${members.length} Maschinen</span>
+          </button>`;
+        }).join('') || '<p class="muted">Diese Maschinenart hat noch keine NGO. Lege mit „+ NGO-Art“ die erste an, z. B. „Motoren“.</p>'}
+      </div>
+    </section>
+    ${ngos.length && members.length ? `<section class="card ngo-bulk">
+      <h2>Sammelansicht: alle ${esc(t.name)} (${members.length})</h2>
+      <p class="muted small">1. Oben anhaken, welche NGO und Einträge die Maschinen bekommen sollen, Punkt rechts = Standard. 2. Unten die Maschinen auswählen. 3. „Übertragen“: die ausgewählten Maschinen bekommen genau diese Auswahl (abgewählte NGO werden dort entfernt).</p>
+      <form data-bulk-form novalidate>
+        ${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, templateAssignment(ngos))).join('')}</div>
+        <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>
+        <h3>Maschinen</h3>
+        <div class="pick-tools">
+          <button type="button" class="btn small" data-bulk-all>☑ Alle</button>
+          <button type="button" class="btn small" data-bulk-none>☐ Keine</button>
+          <button type="button" class="btn small" data-bulk-load title="Auswahl oben von der ersten angehakten Maschine übernehmen">↥ Auswahl von erster angehakter laden</button>
+          <span class="muted small" data-bulk-count></span>
+        </div>
+        <div class="pick-list">
+          ${members.map((a) => `<label class="pick-row">
+            <input type="checkbox" data-bulk-machine value="${esc(a.id)}" checked />
+            <span class="pick-name">${esc(kennung(a))}${isGroup(a) ? ' <span class="muted small">(Gruppe)</span>' : ''}</span>
+            <span class="muted small">${esc(machineSummary(a, ngos))}</span>
+          </label>`).join('')}
+        </div>
+        <div class="row"><span class="spacer"></span><button type="submit" class="btn primary-inline" data-bulk-go>Übertragen</button></div>
+      </form>
+    </section>` : ''}`;
+
+  panel.querySelector<HTMLSelectElement>('[data-type-pick]')!.addEventListener('change', (e) => {
+    try { localStorage.setItem(TYPE_KEY, (e.target as HTMLSelectElement).value); } catch { /* egal */ }
+    // frisches Element, damit sich Klick-Handler nicht stapeln
+    const host = document.createElement('div');
+    panel.replaceWith(host);
+    renderNgoTab(host, c);
+  });
   onAction(panel, {
-    new: () => ngoDialog(c, null),
-    edit: (el) => ngoDialog(c, c.ngos.find((n) => n.id === el.dataset.id) ?? null),
+    new: () => ngoDialog(c, t, null),
+    edit: (el) => ngoDialog(c, t, ngos.find((n) => n.id === el.dataset.id) ?? null),
+    import: () => importDialog(c, t),
+  });
+  const form = panel.querySelector<HTMLFormElement>('[data-bulk-form]');
+  if (form) bindBulk(form, t, ngos, members);
+}
+
+/** Kurzinfo je Maschine: welche NGO sie hat */
+function machineSummary(a: Asset, ngos: Ngo[]): string {
+  const parts = ngos.filter((n) => a.ngoIds.includes(n.id)).map((n) =>
+    n.kind === 'choice' ? `${n.name} ${allowedChoices(n, a).length}/${n.choices.length}` : n.name);
+  return parts.length ? parts.join(' · ') : 'keine NGO';
+}
+
+function bindBulk(form: HTMLFormElement, t: AssetType, ngos: Ngo[], members: Asset[]): void {
+  bindNgoList(form, form);
+  form.querySelectorAll<HTMLButtonElement>('[data-all]').forEach((b) => b.addEventListener('click', () => {
+    const boxes = [...form.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(b.dataset.all!)}"]`)];
+    const target = !boxes.every((x) => x.checked);
+    boxes.forEach((x) => { x.checked = target; });
+    form.dispatchEvent(new Event('input', { bubbles: true }));
+  }));
+  const boxes = [...form.querySelectorAll<HTMLInputElement>('[data-bulk-machine]')];
+  const count = form.querySelector<HTMLElement>('[data-bulk-count]')!;
+  const go = form.querySelector<HTMLButtonElement>('[data-bulk-go]')!;
+  const update = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    count.textContent = `${n} von ${boxes.length} angehakt`;
+    go.textContent = `Auf ${n} Maschine${n === 1 ? '' : 'n'} übertragen`;
+    go.disabled = !n;
+  };
+  boxes.forEach((b) => b.addEventListener('change', update));
+  form.querySelector('[data-bulk-all]')!.addEventListener('click', () => { boxes.forEach((b) => { b.checked = true; }); update(); });
+  form.querySelector('[data-bulk-none]')!.addEventListener('click', () => { boxes.forEach((b) => { b.checked = false; }); update(); });
+  // Auswahl oben von einer Maschine übernehmen (z. B. eine fertig eingestellte als Muster)
+  form.querySelector('[data-bulk-load]')!.addEventListener('click', () => {
+    const a = members.find((m) => m.id === boxes.find((b) => b.checked)?.value);
+    if (!a) { toast('Bitte zuerst eine Maschine anhaken.', 'err'); return; }
+    for (const n of ngos) {
+      const on = a.ngoIds.includes(n.id);
+      const head = form.querySelector<HTMLInputElement>(`input[name=ngo][value="${CSS.escape(n.id)}"]`);
+      if (head) head.checked = on;
+      if (n.kind !== 'choice') continue;
+      const allowed = new Set(allowedChoices(n, a).map(choiceKey));
+      const std = a.ngoDefaults?.[n.id];
+      form.querySelectorAll<HTMLInputElement>(`input[name="ngoch-${CSS.escape(n.id)}"]`).forEach((x) => { x.checked = on && allowed.has(x.value); });
+      form.querySelectorAll<HTMLInputElement>(`input[name="ngodef-${CSS.escape(n.id)}"]`).forEach((x) => { x.checked = x.value === std; });
+    }
+    form.querySelectorAll<HTMLInputElement>('[data-ngo-list] input').forEach((x) => x.dispatchEvent(new Event('change', { bubbles: true })));
+    toast(`Auswahl von ${kennung(a)} geladen`);
+  });
+  update();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+    if (!ids.length) return;
+    let pick: ReturnType<typeof readNgoAssign>;
+    try { pick = readNgoAssign(new FormData(form), ngos); } catch (err) { toast((err as Error).message, 'err'); return; }
+    if (!confirm(`${ids.length} ${t.name} bekommen genau diese NGO-Auswahl (${pick.ngoIds.length} NGO-Arten). Bisherige Auswahl dieser Maschinen wird ersetzt. Übertragen?`)) return;
+    go.disabled = true;
+    try {
+      await patchAssets(ids, (a) => ({ ...a, ...JSON.parse(JSON.stringify(pick)) as typeof pick }));
+      toast(`NGO auf ${ids.length} Maschine${ids.length === 1 ? '' : 'n'} übertragen`);
+    } catch (err) {
+      toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
+      go.disabled = false;
+    }
   });
 }
 
-/** Wie viele Maschinen bieten diesen Eintrag an? */
-function usage(c: Catalog, ngoId: string, key: string): string[] {
-  return c.assets
+/** NGO-Arten aus der Vorlage einer anderen Maschinenart kopieren (mit neuen ids) */
+function importDialog(c: Catalog, t: AssetType): void {
+  const others = c.types.filter((x) => x.id !== t.id && x.ngos?.length);
+  if (!others.length) { toast('Keine andere Maschinenart hat eine NGO-Vorlage.', 'err'); return; }
+  openDialog({
+    title: `NGO-Arten nach ${t.code} übernehmen`,
+    wide: true,
+    submitLabel: 'Übernehmen',
+    body: `<p class="muted small">Haken = diese NGO-Art (mit allen Einträgen, Preisen und Standard) wird als Kopie in die Vorlage von ${esc(t.name)} übernommen. Danach unabhängig änderbar.</p>
+      ${others.map((o) => `<fieldset><legend>${esc(o.code)} – ${esc(o.name)}</legend>
+        ${(o.ngos ?? []).map((n) => `<label class="check"><input type="checkbox" name="imp" value="${esc(`${o.id}|${n.id}`)}" /> ${esc(n.name)} <span class="muted small">${esc(summary(n))}</span></label>`).join('')}
+      </fieldset>`).join('')}`,
+    onSubmit: async (form) => {
+      const keys = new FormData(form).getAll('imp').map(String);
+      if (!keys.length) fail('Bitte mindestens eine NGO-Art anhaken.');
+      const copies = keys.map((k) => {
+        const [oid, nid] = k.split('|');
+        const n = c.types.find((x) => x.id === oid)!.ngos!.find((x) => x.id === nid)!;
+        const copy = JSON.parse(JSON.stringify(n)) as Ngo;
+        copy.id = newId('ngo');
+        if (copy.kind === 'choice') copy.choices = copy.choices.map((ch) => ({ ...ch, id: newId('opt') }));
+        return copy;
+      });
+      await saveTypeNgos(t.id, [...(t.ngos ?? []), ...copies]);
+      toast(`${copies.length} NGO-Art(en) übernommen`);
+    },
+  });
+}
+
+/** Welche Maschinen der Art bieten diesen Eintrag an? */
+function usage(members: Asset[], ngoId: string, key: string): string[] {
+  return members
     .filter((a) => a.ngoIds.includes(ngoId) && (!a.ngoChoices?.[ngoId] || a.ngoChoices[ngoId].includes(key)))
     .map((a) => kennung(a));
 }
 
-function choiceRow(c: Catalog, ngoId: string | null, ch?: NgoChoice): string {
+function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): string {
   const key = ch ? choiceKey(ch) : '';
-  const used = ngoId && key ? usage(c, ngoId, key) : [];
+  const used = ngoId && key ? usage(members, ngoId, key) : [];
   return `<div class="entry-row sortable" data-entry>
     ${dragHandleHtml('Eintrag verschieben')}
     <input type="hidden" data-f="id" value="${esc(ch?.id ?? (ch && ngoId ? key : ''))}" />
     <textarea data-f="label" rows="2" placeholder="Text fürs Angebot (Enter = neue Zeile)" aria-label="Bezeichnung (kommt ins Angebot)">${esc(ch?.label ?? '')}</textarea>
     <textarea data-f="info" rows="2" placeholder="Nur zur Info, kommt nicht ins Angebot" aria-label="Info (intern)">${esc(ch?.info ?? '')}</textarea>
+    <label class="entry-std" title="Standard in der Vorlage (gilt, wenn die Maschine keinen eigenen Standard hat)"><input type="radio" name="tpl-std" data-f="std" ${ch?.isDefault ? 'checked' : ''} aria-label="Standard" /></label>
     <label class="entry-price"><input data-f="price" type="number" inputmode="decimal" step="any" value="${ch?.surcharge ?? 0}" aria-label="Preis in €" /><span>€</span></label>
     <span class="entry-used muted small" title="${esc(used.join('\n'))}" data-used="${used.length}">${used.length ? `bei ${used.length} Masch.` : 'nicht zugewiesen'}</span>
     <span class="entry-btns">
@@ -62,10 +217,11 @@ function choiceRow(c: Catalog, ngoId: string | null, ch?: NgoChoice): string {
   </div>`;
 }
 
-function ngoDialog(c: Catalog, n: Ngo | null): void {
+function ngoDialog(c: Catalog, t: AssetType, n: Ngo | null): void {
+  const members = membersOf(c, t);
   const kind = n?.kind ?? 'choice';
   const dlg = openDialog({
-    title: n ? `NGO-Art „${n.name}“` : 'Neue NGO-Art',
+    title: n ? `NGO-Art „${n.name}“ · ${t.code}` : `Neue NGO-Art für ${t.code} – ${t.name}`,
     wide: true,
     body: `
       <label>Name der NGO-Art <input name="name" value="${esc(n?.name ?? '')}" placeholder="z. B. Motoren" required /></label>
@@ -75,16 +231,16 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
         </select>
       </label>
       <fieldset data-kind="choice">
-        <legend>Einträge (gilt für alle Maschinen)</legend>
+        <legend>Einträge (Vorlage für alle ${esc(t.name)})</legend>
         <p class="muted small"><strong>Bezeichnung</strong> kommt ins Angebot, Enter macht eine neue Zeile. <strong>Info</strong> ist nur für dich und kommt nie ins Angebot.
           Gleiche Bezeichnung mit anderem Preis: Eintrag mit ⧉ kopieren und Preis ändern.
-          Welcher Eintrag <strong>Standard</strong> ist, legst du bei jeder Maschine selbst fest (Reiter „Optionen (NGO)“).</p>
+          Punkt <strong>Std.</strong> = Standard der Vorlage; eine Maschine kann im Reiter „Optionen (NGO)“ einen eigenen Standard haben.</p>
         <div class="entry-tools">
           <input type="search" class="grow" placeholder="Einträge durchsuchen (Bezeichnung oder Info)" aria-label="Einträge durchsuchen" data-entry-search />
           <span class="muted small" data-entry-count></span>
         </div>
-        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Preis</span><span>Verwendet</span><span></span></div>
-        <div class="choices">${(n?.kind === 'choice' && n.choices.length ? n.choices : [undefined]).map((ch) => choiceRow(c, n?.id ?? null, ch)).join('')}</div>
+        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+        <div class="choices">${(n?.kind === 'choice' && n.choices.length ? n.choices : [undefined]).map((ch) => choiceRow(members, n?.id ?? null, ch)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Eintrag</button>
       </fieldset>
       <fieldset data-kind="bool">
@@ -104,9 +260,10 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
     danger: n ? {
       label: 'Löschen',
       onClick: async () => {
-        const used = c.assets.filter((a) => a.ngoIds.includes(n.id)).map((a) => kennung(a));
-        if (used.length) fail(`Diese NGO-Art ist noch bei ${used.length} Maschine(n) zugewiesen: ${used.join(', ')}`);
-        await deleteNgo(n.id);
+        const used = members.filter((a) => a.ngoIds.includes(n.id));
+        if (!confirm(used.length ? `„${n.name}“ aus der Vorlage löschen? Sie wird auch bei ${used.length} Maschine(n) entfernt.` : `„${n.name}“ aus der Vorlage löschen?`)) fail('Löschen abgebrochen.');
+        await saveTypeNgos(t.id, (t.ngos ?? []).filter((x) => x.id !== n.id));
+        if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: a.ngoIds.filter((x) => x !== n.id) }));
       },
     } : undefined,
     onSubmit: async (form) => {
@@ -125,6 +282,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
           return {
             id: f('id').value || newId('opt'), label, surcharge: num(f('price').value),
             ...(info ? { info } : {}),
+            ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
           };
         }).filter((x) => x.label.trim());
         if (!choices.length) fail('Bitte mindestens einen Eintrag mit Bezeichnung eintragen.');
@@ -135,7 +293,8 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
         ngo = { id, name, kind: 'number', unit: String(d.get('unit')).trim() || undefined, unitPrice: num(d.get('unitPrice')),
           min: optNum('min'), max: optNum('max'), default: optNum('default') };
       }
-      await saveNgo(ngo);
+      const list = t.ngos ?? [];
+      await saveTypeNgos(t.id, n ? list.map((x) => (x.id === n.id ? ngo : x)) : [...list, ngo]);
     },
   });
 
@@ -167,7 +326,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
   };
   dlg.querySelector('[data-add-choice]')!.addEventListener('click', () => {
     search.value = '';
-    add(choiceRow(c, null)).querySelector<HTMLTextAreaElement>('[data-f="label"]')!.focus();
+    add(choiceRow(members, null)).querySelector<HTMLTextAreaElement>('[data-f="label"]')!.focus();
   });
   makeSortable(choices, { item: '.entry-row' });
   choices.addEventListener('input', (e) => { if (e.target instanceof HTMLTextAreaElement) grow(e.target); });
@@ -177,7 +336,7 @@ function ngoDialog(c: Catalog, n: Ngo | null): void {
     if (!row) return;
     if (t.closest('[data-copy]')) {
       const val = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
-      const copy = add(choiceRow(c, null, { label: val('label'), info: val('info'), surcharge: num(val('price')) }), row);
+      const copy = add(choiceRow(members, null, { label: val('label'), info: val('info'), surcharge: num(val('price')) }), row);
       copy.querySelector<HTMLInputElement>('[data-f="price"]')!.select();
       return;
     }

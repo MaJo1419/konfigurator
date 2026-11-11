@@ -25,6 +25,11 @@ export interface AssetType {
   category: string;
   code: string;        // 1–6 Großbuchstaben/Ziffern, Teil der Asset-ID
   name: string;
+  /**
+   * 0.087: NGO-Vorlage dieser Maschinenart (z. B. alle VZO). Jede Maschine der Art bekommt daraus
+   * ihre Einträge (Asset.ngoIds/ngoChoices/ngoDefaults); fehlt = noch keine Vorlage.
+   */
+  ngos?: Ngo[];
 }
 
 /** Zusätzliches Infofeld (Gewicht, Schmierstellen …). Im Admin erweiterbar. */
@@ -37,9 +42,10 @@ export interface FieldDef {
 }
 
 /**
- * NGO = nicht grafische Option. Eine NGO-Art (z. B. „Motoren“) hat EINE globale Liste von Einträgen.
- * Beim Asset wird festgelegt, welche Einträge dort angeboten werden und welcher Standard ist;
- * im Konfigurator wird daraus gewählt.
+ * NGO = nicht grafische Option, z. B. „Motoren“ mit ihren Einträgen.
+ * Seit 0.087 gehört jede NGO zur NGO-Vorlage einer Maschinenart (AssetType.ngos), vorher gab es
+ * eine globale Liste (Collection ngos, nur noch als Sicherung). Beim Asset wird festgelegt, welche
+ * Einträge dort angeboten werden und welcher Standard ist; im Konfigurator wird daraus gewählt.
  */
 export type Ngo =
   | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
@@ -59,6 +65,8 @@ export interface NgoChoice {
   surcharge: number;
   /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
   info?: string;
+  /** 0.087: Standard-Haken in der NGO-Vorlage der Maschinenart (gilt, wenn die Maschine keinen eigenen Standard hat) */
+  isDefault?: boolean;
 }
 
 /** Erste Zeile einer mehrzeiligen Bezeichnung (für kurze Anzeigen) */
@@ -232,6 +240,9 @@ export function createsCycle(groupId: string, candidateId: string, byId: Map<str
   return false;
 }
 
+/** Was eine Maschine (oder eine platzierte Kopie) an NGO anbietet */
+export type NgoOwner = Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults'>;
+
 /** Einträge einer Auswahlliste, die bei diesem Asset angeboten werden. */
 export function allowedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Pick<Asset, 'ngoChoices'>): NgoChoice[] {
   const allowed = asset?.ngoChoices?.[ngo.id];
@@ -247,11 +258,13 @@ export function findChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown
 
 type NgoAsset = Pick<Asset, 'ngoChoices' | 'ngoDefaults'>;
 
+
 /** Standard-Eintrag bei diesem Asset: beim Asset gewählt, sonst der erste angebotene. */
 export function defaultChoice(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: NgoAsset): NgoChoice | undefined {
   const allowed = allowedChoices(ngo, asset);
   const own = asset?.ngoDefaults?.[ngo.id];
   return (own !== undefined ? allowed.find((c) => choiceKey(c) === own) : undefined)
+    ?? allowed.find((c) => c.isDefault)
     ?? allowed[0];
 }
 
@@ -275,12 +288,87 @@ export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: NgoA
   return (Number(v) || 0) * ngo.unitPrice;
 }
 
+/**
+ * NGO, die eine Maschine bzw. eine Position anbietet: die Liste (nach id) und wer festlegt,
+ * welche Einträge angeboten werden und was Standard ist (Maschine im Katalog oder Kopie in der Anlage).
+ */
+export interface NgoSet { ngos: Map<string, Ngo>; owner: NgoOwner }
+
+/** Maschinenart eines Assets */
+export const typeOf = (a: Pick<Asset, 'category' | 'type'>, types: AssetType[]): AssetType | undefined =>
+  types.find((t) => t.id === `${a.category}-${a.type}`);
+
+/**
+ * NGO-Vorlage der Maschinenart eines Assets (0.087). Solange noch keine Maschinenart eine Vorlage hat
+ * (alter Stand vor der Umstellung), gilt die frühere globale Liste.
+ */
+export function typeNgos(a: Pick<Asset, 'category' | 'type'>, c: { types: AssetType[]; ngos?: Ngo[] }): Ngo[] {
+  if (!c.types.some((t) => t.ngos)) return c.ngos ?? [];
+  return typeOf(a, c.types)?.ngos ?? [];
+}
+
+/** 0.087: Zuweisung „ganze Vorlage“: alle NGO-Arten mit allen Einträgen, Standard = Standard-Haken der Vorlage */
+export function templateAssignment(ngos: Ngo[]): Required<NgoOwner> {
+  const ngoChoices: Record<string, string[]> = {};
+  const ngoDefaults: Record<string, string> = {};
+  for (const n of ngos) {
+    if (n.kind !== 'choice') continue;
+    ngoChoices[n.id] = n.choices.map(choiceKey);
+    const d = n.choices.find((c) => c.isDefault);
+    if (d) ngoDefaults[n.id] = choiceKey(d);
+  }
+  return { ngoIds: ngos.map((n) => n.id), ngoChoices, ngoDefaults };
+}
+
+/** NGO eines Assets laut Katalog */
+export const catalogNgoSet = (a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): NgoSet =>
+  ({ ngos: new Map(typeNgos(a, c).map((n) => [n.id, n])), owner: a });
+
+/**
+ * 0.087: Kopie der NGO einer Maschine für eine platzierte Position.
+ * Nur die bei der Maschine angebotenen Einträge, mit Preisen und Texten von jetzt; je Position änderbar.
+ */
+export interface ItemNgo {
+  ngos: Ngo[];
+  /** Standard je Auswahl-NGO (Schlüssel des Eintrags) */
+  defaults: Record<string, string>;
+  /** Zeitpunkt der Kopie */
+  at: number;
+}
+
+export function snapshotNgos(a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): ItemNgo {
+  const set = catalogNgoSet(a, c);
+  const ngos: Ngo[] = [];
+  const defaults: Record<string, string> = {};
+  for (const id of a.ngoIds) {
+    const n = set.ngos.get(id);
+    if (!n) continue;
+    if (n.kind === 'choice') {
+      const choices = allowedChoices(n, a).map((ch) => ({ ...ch, id: choiceKey(ch) }));
+      if (!choices.length) continue;
+      const std = defaultChoice(n, a);
+      if (std) defaults[id] = choiceKey(std);
+      ngos.push({ ...n, choices: choices.map(({ isDefault: _d, ...rest }) => rest) });
+    } else ngos.push({ ...n });
+  }
+  return JSON.parse(JSON.stringify({ ngos, defaults, at: Date.now() })) as ItemNgo;
+}
+
+/** NGO einer Position: eigene Kopie (0.087), sonst wie die Maschine im Katalog (ältere Positionen) */
+export function itemNgoSet(it: Pick<ProjectItem, 'ngo'>, a: Asset, c: { types: AssetType[]; ngos?: Ngo[] }): NgoSet {
+  if (!it.ngo) return catalogNgoSet(a, c);
+  return {
+    ngos: new Map(it.ngo.ngos.map((n) => [n.id, n])),
+    owner: { ngoIds: it.ngo.ngos.map((n) => n.id), ngoDefaults: it.ngo.defaults },
+  };
+}
+
 /** Preis einer Position im Konfigurator: Grundpreis + gewählte NGO-Aufpreise. */
-export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, ngos: Map<string, Ngo>): number {
+export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, set: NgoSet): number {
   let sum = basePrice(asset, byId);
-  for (const id of asset.ngoIds) {
-    const ngo = ngos.get(id);
-    if (ngo) sum += ngoSurcharge(ngo, selections[id], asset);
+  for (const id of set.owner.ngoIds) {
+    const ngo = set.ngos.get(id);
+    if (ngo) sum += ngoSurcharge(ngo, selections[id], set.owner);
   }
   return sum;
 }
@@ -308,6 +396,8 @@ export interface ProjectItem {
   uid: string;
   assetId: string;
   selections: Record<string, NgoValue>;
+  /** 0.087: Kopie der NGO beim Platzieren (Einträge, Preise, Standard), je Position änderbar; fehlt = wie im Katalog */
+  ngo?: ItemNgo;
   /** Lage in der Anlage (fehlt = wird beim ersten Anzeigen hinter das letzte Element gesetzt) */
   place?: Placement;
   /**

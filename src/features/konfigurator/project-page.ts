@@ -2,7 +2,7 @@ import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemPrice, type Asset, type Ngo, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
@@ -387,8 +387,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   const maps = () => ({
     byId: new Map((catalog?.assets ?? []).map((a) => [a.id, a])),
-    ngos: new Map((catalog?.ngos ?? []).map((n) => [n.id, n] as [string, Ngo])),
   });
+  const noCatalog = { types: [], ngos: [] };
+  /** 0.087: NGO einer Maschine laut Katalog bzw. einer Position (eigene Kopie) */
+  const ngoSetOf = (a: Asset) => catalogNgoSet(a, catalog ?? noCatalog);
+  const itemSetOf = (it: ProjectItem, a: Asset) => itemNgoSet(it, a, catalog ?? noCatalog);
+  /** 0.087: beim Platzieren wird die NGO der Maschine (aus der Vorlage ihrer Maschinenart) kopiert */
+  const ngoCopy = (a: Asset) => (catalog && a.ngoIds.length ? { ngo: snapshotNgos(a, catalog) } : {});
 
 
   // ---------- Punkt-Auswahl bei mehreren passenden Punkten (0.045, automatisch seit 0.050) ----------
@@ -606,7 +611,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     plant.classList.toggle('strip-open', !!strip);
     $('[data-action="expand-strip"]').hidden = !!strip;
     if (!strip || !catalog) return;
-    const { byId, ngos } = maps();
+    const { byId } = maps();
     let list = catalog.assets.slice();
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
@@ -676,7 +681,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <strong class="one-line">${esc(displayName(a))}</strong>
         ${desc ? `<span class="pcard-info small one-line">${esc(desc)}</span>` : ''}
         <span class="muted small one-line">${esc(info)}</span>
-        <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngos))}</span>
+        <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
       : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
@@ -739,7 +744,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'swap') {
       const uid = strip.uid;
       openStrip(null);
-      updateItem(uid, { assetId: a.id, selections: {} });
+      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, ...ngoCopy(a) });
       toast(`Getauscht gegen ${displayName(a)}`);
       return;
     }
@@ -818,7 +823,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     // 0.072: erstes Element steht auf der Höhe aus den Linien-Infos
     if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
-    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...(place ? { place } : {}),
+    const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
@@ -835,7 +840,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   function drawProject() {
     if (!project || !catalog) return;
-    const { byId, ngos } = maps();
+    const { byId } = maps();
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     $('[data-name]').textContent = project.name;
@@ -846,8 +851,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in einen anderen Bereich · Antippen: Menü (Bereich)" aria-label="Bereich wählen">⠿</span>`;
       if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${check}${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
-      const opts = a.ngoIds.map((nid) => ngos.get(nid)).filter((n): n is Ngo => !!n)
-        .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, a), a)}`).join(' · ');
+      const set = itemSetOf(it, a);
+      const opts = set.owner.ngoIds.map((nid) => set.ngos.get(nid)).filter((n): n is Ngo => !!n)
+        .map((n) => `${n.name}: ${fmtValue(n, it.selections[n.id] ?? defaultNgoValue(n, set.owner), set.owner)}`).join(' · ');
       const nr = nums.get(it.uid)!;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
@@ -865,7 +871,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
-      sum += itemPrice(a, it.selections, byId, ngos);
+      sum += itemPrice(a, it.selections, byId, itemSetOf(it, a));
     }
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
@@ -1376,13 +1382,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function openOptions(uid: string) {
     if (!project) return;
     const it = project.items.find((x) => x.uid === uid);
-    const { byId, ngos } = maps();
+    const { byId } = maps();
     const asset: Asset | undefined = it && byId.get(it.assetId);
-    if (!it || !asset) return;
-    if (!asset.ngoIds.length) { toast('Für diese Maschine gibt es keine Optionen.'); return; }
+    if (!it || !asset || !catalog) return;
+    const set = itemSetOf(it, asset);
+    if (!set.owner.ngoIds.length && !asset.ngoIds.length) { toast('Für diese Maschine gibt es keine Optionen.'); return; }
+    const cat = catalog;
     openNgoPopup({
-      asset, selections: it.selections, byId, ngos,
-      onSave: async (selections) => updateItem(uid, { selections }),
+      asset, selections: it.selections, byId, set,
+      copy: it.ngo,
+      onSave: async (selections, copy) => updateItem(uid, { selections, ...(copy ? { ngo: copy } : {}) }),
+      // 0.087: Kopie dieser Position neu aus dem Katalog holen (Auswahl bleibt, soweit es den Eintrag noch gibt)
+      onRefresh: () => { updateItem(uid, { ngo: snapshotNgos(asset, cat) }); openOptions(uid); },
     });
   }
 
@@ -1440,7 +1451,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
 }
 
-function fmtValue(n: Ngo, v: unknown, a: Asset): string {
+function fmtValue(n: Ngo, v: unknown, a: NgoOwner): string {
   if (n.kind === 'bool') return v ? 'ja' : 'nein';
   if (n.kind === 'number') return `${v}${n.unit ? ` ${n.unit}` : ''}`;
   return firstLine(selectedChoice(n, v, a)?.label ?? '');

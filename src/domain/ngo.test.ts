@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultChoice, defaultNgoValue, firstLine, ngoSurcharge, type Ngo } from './catalog';
+import { catalogNgoSet, defaultChoice, defaultNgoValue, firstLine, itemNgoSet, itemPrice, ngoSurcharge, snapshotNgos, type Ngo } from './catalog';
 
 const motoren: Extract<Ngo, { kind: 'choice' }> = {
   id: 'ngo-mot', name: 'Motoren', kind: 'choice',
@@ -28,4 +28,24 @@ describe('NGO mit globaler Liste', () => {
     expect(defaultChoice(motoren, { ngoChoices: { 'ngo-mot': [] } })).toBeUndefined();
   });
   it('erste Zeile', () => expect(firstLine('\nMotor 4 kW\nIE3')).toBe('Motor 4 kW'));
+});
+
+describe('NGO-Vorlage je Maschinenart (0.087)', () => {
+  const a = { id: '1', category: 'FT', type: 'VZO', name: 'x', description: '', price: 1000, fields: {}, ngoIds: ['ngo-mot'],
+    ngoChoices: { 'ngo-mot': ['a', 'b'] }, createdAt: 0, updatedAt: 0 };
+  const tpl = { ...motoren, choices: motoren.choices.map((c) => ({ ...c, isDefault: c.id === 'b' })) };
+  const c = { types: [{ id: 'FT-VZO', category: 'FT', code: 'VZO', name: 'Vorzone', ngos: [tpl] }] };
+  it('Standard-Haken der Vorlage gilt ohne eigenen Standard', () => {
+    expect(defaultChoice(tpl, a)?.id).toBe('b');
+  });
+  it('Kopie beim Platzieren: nur angebotene Einträge, Preise eingefroren', () => {
+    const snap = snapshotNgos(a, c);
+    const n = snap.ngos[0] as Extract<Ngo, { kind: 'choice' }>;
+    expect(n.choices.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(snap.defaults['ngo-mot']).toBe('b');
+    tpl.choices[1].surcharge = 999; // spätere Änderung im Katalog
+    const set = itemNgoSet({ ngo: snap }, a, c);
+    expect(itemPrice(a, {}, new Map(), set)).toBe(1100);
+    expect(itemPrice(a, {}, new Map(), catalogNgoSet(a, c))).toBe(1999);
+  });
 });

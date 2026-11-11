@@ -1,11 +1,12 @@
 import {
-  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch, getDocs, getDoc,
+  collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc,
 } from 'firebase/firestore';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
   type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo,
 } from '@/domain/catalog';
 import type { LineLayout } from '@/domain/line-layout';
+import { migrateNgosToTypes } from '@/domain/ngo-migration';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -126,8 +127,32 @@ export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e
 export const saveLineLayout = (l: LineLayout) => setDoc(ref(COLLECTIONS.settings, 'lineLayout'), l);
 export const saveLineField = (f: LineFieldDef) => setDoc(ref(COLLECTIONS.lineFields, f.key), f);
 export const deleteLineField = (key: string) => deleteDoc(ref(COLLECTIONS.lineFields, key));
-export const saveNgo = (n: Ngo) => setDoc(ref(COLLECTIONS.ngos, n.id), n);
-export const deleteNgo = (id: string) => deleteDoc(ref(COLLECTIONS.ngos, id));
+/** 0.087: NGO-Vorlage einer Maschinenart speichern (nur dieses Feld) */
+export const saveTypeNgos = (typeId: string, ngos: Ngo[]) =>
+  updateDoc(ref(COLLECTIONS.assetTypes, typeId), { ngos: JSON.parse(JSON.stringify(ngos)) as Ngo[] });
+
+/** Mehrere Maschinen auf einmal ändern (z. B. NGO-Vorlage übertragen), je Maschine frisch gelesen */
+export async function patchAssets(ids: string[], patch: (a: Asset) => Asset): Promise<void> {
+  for (let i = 0; i < ids.length; i += 20) await Promise.all(ids.slice(i, i + 20).map((id) => patchAsset(id, patch)));
+}
+
+/**
+ * 0.087: einmalig die globale NGO-Liste auf NGO-Vorlagen je Maschinenart umstellen (nur Admin).
+ * Die alte Collection ngos bleibt als Sicherung stehen. Ein Merker in counters verhindert ein zweites Mal.
+ */
+export async function migrateNgosOnce(c: Catalog): Promise<boolean> {
+  const { db } = getFirebase();
+  const flag = doc(db, COLLECTIONS.counters, 'ngoTypesMigration');
+  if ((await getDoc(flag)).exists()) return false;
+  const next = migrateNgosToTypes(c.types, c.assets, c.ngos);
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = next
+    .filter((t, i) => t !== c.types[i])
+    .map((t) => (b) => b.update(ref(COLLECTIONS.assetTypes, t.id), { ngos: JSON.parse(JSON.stringify(t.ngos ?? [])) as Ngo[] }));
+  const changed = ops.length;
+  ops.push((b) => b.set(flag, { done: Date.now(), types: changed, globalNgos: c.ngos.length }));
+  await commitOps(ops);
+  return true;
+}
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
