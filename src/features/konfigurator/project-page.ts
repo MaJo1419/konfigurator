@@ -34,6 +34,8 @@ const STRIP_KEY = 'konfigurator.leiste-zu';
 const DISPLAY_KEY = 'konfigurator.anzeige';
 /** 0.078 (Basti): ob Werkzeuge und Lage-Menü beim Start aufgeklappt sind – Einstellung im 👁-Menü */
 const PANELS_KEY = 'konfigurator.aufgeklappt';
+/** 0.095 (Basti): Optionen (NGO) nach dem Platzieren automatisch öffnen – Einstellung im 👁-Menü, Standard: ein */
+const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
@@ -101,6 +103,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** Standard beim Start (👁); Auf-/Zuklappen am Element gilt nur bis zum Neuladen */
   const panelsDefault = loadJson<ScenePanels>(PANELS_KEY, { tools: false, dims: false });
   const panels: ScenePanels = { ...panelsDefault };
+  let ngoAuto = true;
+  try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let posSide: 'left' | 'right' = 'right';
   let posPinned = true;
   try {
@@ -146,6 +150,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
+            <h4>Optionen (NGO)</h4>
+            <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Optionen beim Platzieren automatisch öffnen (wenn die Maschine NGO hat)</label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
@@ -316,6 +322,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   viewPop.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
+    if (el.matches('[data-ngo-auto]')) {
+      ngoAuto = el.checked;
+      try { localStorage.setItem(NGO_AUTO_KEY, ngoAuto ? '1' : '0'); } catch { /* egal */ }
+      return;
+    }
     const pk = el.dataset.panelDefault as keyof ScenePanels | undefined;
     if (pk) {
       panelsDefault[pk] = el.checked;
@@ -746,6 +757,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       openStrip(null);
       updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, ...ngoCopy(a) });
       toast(`Getauscht gegen ${displayName(a)}`);
+      autoOptions(uid, a);
       return;
     }
     let place: ProjectItem['place'];
@@ -828,7 +840,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
+    autoOptions(item.uid, a);
     return item.uid;
+  }
+
+  /** 0.095: hat die neu platzierte (oder getauschte) Maschine Optionen, geht das Optionen-Fenster gleich auf (abschaltbar im 👁-Menü) */
+  function autoOptions(uid: string, a: Asset) {
+    if (!ngoAuto || !a.ngoIds.length) return;
+    // kurz warten, damit Szene und Liste zuerst die neue Position zeigen
+    setTimeout(() => { if (project?.items.some((x) => x.uid === uid) && !document.querySelector('dialog[open]')) openOptions(uid); }, 50);
   }
 
   // ---------- Positionen ----------
