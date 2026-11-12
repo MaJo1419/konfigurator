@@ -5,6 +5,8 @@
  * 0.106 Ausschnitte: ein Körper, der aus anderen Elementen herausgeschnitten wird.
  * 0.106 Ketten: umlaufende Kette zwischen zwei Rädern.
  * 0.106 Optionen: Schalter-Variablen (ja/nein) blenden Elemente ein/aus; Preis je Stück eines Elements.
+ * 0.108 Drehung der ganzen PA um den Nullpunkt (X, dann Y, dann Z; Winkel aus Zahl/Variable/Formel),
+ *       Drehung der Elemente auch als Variable/Formel.
  * Koordinaten: Nullpunkt der PA = Ursprung (mm), Y = Förderrichtung, Z = oben. Position = Mittelpunkt des Elements.
  * Reine Daten und Rechenregeln, keine Grafik.
  */
@@ -30,6 +32,11 @@ export interface PaVar {
   editable?: boolean;
   /** 0.106: Schalter (Option ja/nein): Wert 1 = ja, 0 = nein */
   toggle?: boolean;
+  /**
+   * 0.108: Winkel in Grad, im Konfigurator auch als Höhenunterschied in mm einzugeben:
+   * Höhe = sin(Winkel) × Bezugslänge (z. B. Länge eines Steigbands = Abstand der Umlenkungen)
+   */
+  angle?: { len: PaExpr };
 }
 
 export type PaAxis = 'x' | 'y' | 'z';
@@ -55,8 +62,10 @@ export interface PaElement {
   axis?: PaAxis;
   /** Mittelpunkt */
   pos: { x: PaExpr; y: PaExpr; z: PaExpr };
-  /** Drehung in Grad um X, Y, Z (um den Mittelpunkt); nicht bei Ketten */
+  /** Drehung in Grad um X, Y, Z (um den Mittelpunkt); nicht bei Ketten. Ab 0.108 gilt `rotE`, wenn vorhanden */
   rot?: [number, number, number];
+  /** 0.108: Drehung um den Mittelpunkt als Zahl/Variable/Formel (Grad, Euler XYZ) */
+  rotE?: PaTurn;
   color: string;
   /** Wiederholen: Anzahl Stück insgesamt (1 = nur das Original), Abstand von Mitte zu Mitte, Achse */
   repeat?: PaRepeat;
@@ -77,7 +86,14 @@ export interface PaElement {
   price?: number;
 }
 
-export interface PaDef { vars: PaVar[]; elements: PaElement[] }
+/** Drei Winkel in Grad (um X, Y, Z) */
+export interface PaTurn { x: PaExpr; y: PaExpr; z: PaExpr }
+
+/** turn (0.108): Drehung der ganzen PA um den Nullpunkt – erst um X, dann um Y, dann um Z (feste Achsen) */
+export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn }
+
+/** 3×3-Matrix, Zeilen zuerst */
+export type Mat3 = number[][];
 
 export const PA_FAMILY_ID = 'pa';
 export const MAX_REPEAT = 200;
@@ -121,6 +137,22 @@ export function evalFormula(text: string, names: PaNames): number {
     const c = src[i];
     if (c === '(') { i++; const v = sum(); ws(); if (src[i] !== ')') fail(); i++; return v; }
     if (c === '-') { i++; return -atom(); }
+    // 0.108: Winkelfunktionen in Grad und Wurzel, z. B. sin(Neigung) * Länge
+    const fn = /^(asin|acos|atan|sin|cos|tan|wurzel|sqrt)\s*\(/.exec(src.slice(i));
+    if (fn) {
+      i += fn[0].length;
+      const x = sum(); ws(); if (src[i] !== ')') fail(); i++;
+      const rad = (x * Math.PI) / 180, deg = (y: number) => (y * 180) / Math.PI;
+      switch (fn[1]) {
+        case 'sin': return Math.sin(rad);
+        case 'cos': return Math.cos(rad);
+        case 'tan': return Math.tan(rad);
+        case 'asin': return deg(Math.asin(x));
+        case 'acos': return deg(Math.acos(x));
+        case 'atan': return deg(Math.atan(x));
+        default: return Math.sqrt(x);
+      }
+    }
     if (c === '+') { i++; return atom(); }
     const m = /^\d+(?:[.,]\d+)?/.exec(src.slice(i));
     if (m) { i += m[0].length; return Number(m[0].replace(',', '.')); }
@@ -176,8 +208,10 @@ export interface PaInstance {
   center: V3;
   /** Quader: [X, Y, Z]; Zylinder: [Durchmesser, Länge, –] */
   size: [number, number, number];
-  /** Drehung in Grad (Euler XYZ) */
+  /** Drehung in Grad (Euler XYZ) um den eigenen Mittelpunkt */
   rot: [number, number, number];
+  /** 0.108: danach Drehung der ganzen PA um den Nullpunkt (center ist schon gedreht) */
+  turn?: Mat3;
   /** Ausschnitt (wird herausgeschnitten, nicht gezeigt) */
   cut?: boolean;
   /** Kanten runden/fasen (Quader) */
@@ -218,8 +252,35 @@ export function paCount(el: PaElement, values: GenValues, names?: PaNames): numb
   return c1 * c2;
 }
 
-/** Alle Stücke mit ausgerechneten Maßen. withHidden = auch ausgeblendete (Editor) */
-export function paInstances(def: PaDef, values: GenValues, withHidden = false): PaInstance[] {
+/** 0.108: Drehmatrix der ganzen PA (null = keine Drehung) */
+export function paTurnMatrix(def: PaDef, values: GenValues, names?: PaNames): Mat3 | null {
+  if (!def.turn) return null;
+  const nm = names ?? paNames(def, values);
+  const deg = [def.turn.x, def.turn.y, def.turn.z].map((e) => { const v = evalExpr(e, values, nm); return Number.isFinite(v) ? v : 0; });
+  if (!deg.some((d) => Math.abs(d % 360) > 1e-9)) return null;
+  const [a, b, c] = deg.map((d) => (d * Math.PI) / 180);
+  const rx: Mat3 = [[1, 0, 0], [0, Math.cos(a), -Math.sin(a)], [0, Math.sin(a), Math.cos(a)]];
+  const ry: Mat3 = [[Math.cos(b), 0, Math.sin(b)], [0, 1, 0], [-Math.sin(b), 0, Math.cos(b)]];
+  const rz: Mat3 = [[Math.cos(c), -Math.sin(c), 0], [Math.sin(c), Math.cos(c), 0], [0, 0, 1]];
+  return mul3(rz, mul3(ry, rx));
+}
+
+export function mul3(a: Mat3, b: Mat3): Mat3 {
+  return [0, 1, 2].map((r) => [0, 1, 2].map((c) => a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]));
+}
+const apply3 = (m: Mat3, v: V3): V3 => [0, 1, 2].map((r) => m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2]) as V3;
+
+/** Winkel eines Elements in Grad (0.108: aus rotE, sonst die festen Zahlen) */
+function elementRot(el: PaElement, ev: (e: PaExpr | undefined) => number): [number, number, number] {
+  if (el.rotE) return [ev(el.rotE.x), ev(el.rotE.y), ev(el.rotE.z)];
+  return (el.rot ?? [0, 0, 0]).map((d) => Number(d) || 0) as [number, number, number];
+}
+
+/**
+ * Alle Stücke mit ausgerechneten Maßen. withHidden = auch ausgeblendete (Editor).
+ * noTurn = ohne Drehung der ganzen PA (Bezugskasten für die Anschlusspunkte, die werden danach mitgedreht).
+ */
+export function paInstances(def: PaDef, values: GenValues, withHidden = false, noTurn = false): PaInstance[] {
   const out: PaInstance[] = [];
   const names = paNames(def, values);
   const ev = (e: PaExpr | undefined) => { const v = evalExpr(e, values, names); return Number.isFinite(v) ? v : 0; };
@@ -227,7 +288,7 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false): 
     if (!withHidden && !paShown(el, values)) continue;
     const size = [ev(el.size.x), ev(el.size.y), ev(el.size.z)].map((v) => Math.max(0, v)) as [number, number, number];
     const c: V3 = [ev(el.pos.x), ev(el.pos.y), ev(el.pos.z)];
-    const rot = (el.rot ?? [0, 0, 0]).map((d) => Number(d) || 0) as [number, number, number];
+    const rot = elementRot(el, ev);
     const edge = el.edge && el.edge.kind !== 'keine' && (el.shape === 'quader' || (el.shape === 'ausschnitt' && el.cutForm !== 'zylinder'))
       ? { kind: el.edge.kind, r: Math.max(0, ev(el.edge.r)), axis: el.edge.axis } : undefined;
     for (const { k, d } of repeatOffsets(el, values, names)) {
@@ -237,6 +298,8 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false): 
       out.push({ el, k, form, axis: el.axis ?? 'z', center, size, rot, ...(el.shape === 'ausschnitt' ? { cut: true } : {}), ...(edge && edge.r > 0 ? { edge } : {}) });
     }
   }
+  const T = noTurn ? null : paTurnMatrix(def, values, names);
+  if (T) for (const i of out) { i.center = apply3(T, i.center); i.turn = T; }
   return out;
 }
 
@@ -273,9 +336,11 @@ function halfExtent(i: PaInstance): V3 {
     h = i.axis === 'x' ? [l, r, r] : i.axis === 'y' ? [r, l, r] : [r, r, l];
   } else h = [size[0] / 2, size[1] / 2, size[2] / 2];
   const rot = i.rot;
-  if (!rot.some((d) => d % 360)) return h;
+  const local = rot.some((d) => d % 360);
+  if (!local && !i.turn) return h;
   const [a, b, c] = rot.map((d) => (d * Math.PI) / 180);
-  const R = rotMatrix(a, b, c);
+  const R0 = rotMatrix(a, b, c);
+  const R = i.turn ? mul3(i.turn, R0) : R0;
   return [0, 1, 2].map((r) => Math.abs(R[r][0]) * h[0] + Math.abs(R[r][1]) * h[1] + Math.abs(R[r][2]) * h[2]) as V3;
 }
 
@@ -289,9 +354,9 @@ function rotMatrix(a: number, b: number, c: number): number[][] {
   ];
 }
 
-/** Umschließender Kasten aller sichtbaren Stücke (ohne Ausschnitte); leer = null */
-export function paBounds(def: PaDef, values: GenValues): { min: V3; max: V3 } | null {
-  const list = paInstances(def, values).filter((i) => !i.cut);
+/** Umschließender Kasten aller sichtbaren Stücke (ohne Ausschnitte); leer = null. noTurn = ohne Drehung der ganzen PA */
+export function paBounds(def: PaDef, values: GenValues, noTurn = false): { min: V3; max: V3 } | null {
+  const list = paInstances(def, values, false, noTurn).filter((i) => !i.cut);
   if (!list.length) return null;
   const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
   for (const i of list) {
@@ -316,8 +381,9 @@ export function paFamily(def: PaDef | undefined): GenFamily {
   const params: GenParamDef[] = d.vars.map((v) => (v.toggle
     ? { key: v.id, label: v.name || 'Option', kind: 'number', default: v.default >= 0.5 ? 1 : 0, min: 0, max: 1, step: 1, editable: v.editable !== false, toggle: true }
     : {
-      key: v.id, label: v.name || 'Variable', kind: 'number', unit: v.unit || undefined,
+      key: v.id, label: v.name || 'Variable', kind: 'number', unit: v.angle ? '°' : v.unit || undefined,
       default: v.default, min: Math.min(v.min, v.max), max: Math.max(v.min, v.max), step: v.step > 0 ? v.step : 1, editable: v.editable !== false,
+      ...(v.angle ? { angleLen: (values: GenValues) => paAngleLen(d, v, values) } : {}),
     }));
   const priced = d.elements.filter((e) => (Number(e.price) || 0) > 0);
   const prices: GenPriceDef[] = priced.map((e) => ({ key: paPriceKey(e), label: `je ${e.name || 'Element'}` }));
@@ -330,6 +396,9 @@ export function paFamily(def: PaDef | undefined): GenFamily {
     derive(values: GenValues): GenDerived {
       const b = paBounds(d, values);
       const box = b ?? { min: [-500, -500, 0] as V3, max: [500, 500, 1000] as V3 };
+      // 0.108: Punkte am ungedrehten Kasten, danach mit der Drehung der ganzen PA mitgedreht
+      const T = paTurnMatrix(d, values);
+      const pb = T ? paBounds(d, values, true) ?? box : box;
       const warnings: string[] = [];
       const names = paNames(d, values);
       if (!b) warnings.push('Noch keine sichtbaren Elemente.');
@@ -339,9 +408,9 @@ export function paFamily(def: PaDef | undefined): GenFamily {
           const n = Math.round(evalExpr(r.count, values, names));
           if (n > MAX_REPEAT) warnings.push(`${el.name}: höchstens ${MAX_REPEAT} Wiederholungen.`);
         }
-        const exprs = [el.size.x, el.size.y, el.size.z, el.pos.x, el.pos.y, el.pos.z, el.repeat?.count, el.repeat?.pitch, el.repeat2?.count, el.repeat2?.pitch, el.edge?.r, el.chain?.wheel];
-        if (exprs.some((e) => e?.f && !Number.isFinite(evalExpr(e, values, names)))) warnings.push(`${el.name}: eine Formel ist ungültig (zählt als 0).`);
+        if (allExprs(el).some((e) => e?.f && !Number.isFinite(evalExpr(e, values, names)))) warnings.push(`${el.name}: eine Formel ist ungültig (zählt als 0).`);
       }
+      if (d.turn && [d.turn.x, d.turn.y, d.turn.z].some((e) => e.f && !Number.isFinite(evalExpr(e, values, names)))) warnings.push('Drehung der ganzen PA: eine Formel ist ungültig (zählt als 0).');
       const counts: Record<string, number> = {};
       for (const e of priced) counts[paPriceKey(e)] = paShown(e, values) ? paCount(e, values, names) : 0;
       const vars = d.vars.map((v) => (v.toggle
@@ -351,11 +420,31 @@ export function paFamily(def: PaDef | undefined): GenFamily {
         dims: { laenge: box.max[1] - box.min[1], breite: box.max[0] - box.min[0], hoehe: box.max[2] - box.min[2] },
         counts,
         summary: [...vars, `L ${fmt(box.max[1] - box.min[1])} × B ${fmt(box.max[0] - box.min[0])} × H ${fmt(box.max[2] - box.min[2])} mm`].join(' · '),
-        portBox: box,
+        portBox: pb,
+        ...(T ? { turn: T.flat() } : {}),
         warnings: [...new Set(warnings)],
       };
     },
   };
+}
+
+/** 0.108: Bezugslänge eines Winkels (mm) bei diesen Werten; ungültig = 0 */
+export function paAngleLen(def: PaDef, v: PaVar, values: GenValues): number {
+  if (!v.angle) return 0;
+  const x = evalExpr(v.angle.len, values, paNames(def, values));
+  return Number.isFinite(x) ? Math.max(0, x) : 0;
+}
+
+/** 0.108: Winkel (Grad) → Höhenunterschied (mm) und zurück; Höhe über der Länge wird auf ±Länge begrenzt */
+export const angleToHeight = (deg: number, len: number): number => Math.sin((deg * Math.PI) / 180) * len;
+export function heightToAngle(mm: number, len: number): number {
+  if (!(len > 0)) return 0;
+  return (Math.asin(Math.max(-1, Math.min(1, mm / len))) * 180) / Math.PI;
+}
+
+/** 0.108: alle Ausdrücke außerhalb der Elemente (Drehung der ganzen PA, Bezugslängen der Winkel) */
+export function defExprs(def: PaDef): PaExpr[] {
+  return [...(def.turn ? [def.turn.x, def.turn.y, def.turn.z] : []), ...def.vars.flatMap((v) => (v.angle ? [v.angle.len] : []))];
 }
 
 /** Preise je Stück aus den Elementen (gespeichert in AssetGen.prices, damit Preisrechnung und Angebot sie finden) */
@@ -391,8 +480,14 @@ export function newToggle(name = 'Option'): PaVar {
 }
 
 /** Alle Ausdrücke eines Elements (z. B. zum Ersetzen einer gelöschten Variablen) */
+/** 0.108: neue Winkel-Variable (° oder Höhe in mm), Bezugslänge = erste normale Variable */
+export function newAngle(name: string, def: PaDef): PaVar {
+  const len = def.vars.find((v) => !v.toggle && !v.angle);
+  return { id: paId('v'), name, unit: '°', default: 0, min: -90, max: 90, step: 0.001, editable: true, angle: { len: len ? { ref: len.id, op: '*', n: 1 } : { n: 1000 } } };
+}
+
 export function allExprs(el: PaElement): PaExpr[] {
   return [el.size.x, el.size.y, el.size.z, el.pos.x, el.pos.y, el.pos.z,
     ...(el.repeat ? [el.repeat.count, el.repeat.pitch] : []), ...(el.repeat2 ? [el.repeat2.count, el.repeat2.pitch] : []),
-    ...(el.edge ? [el.edge.r] : []), ...(el.chain ? [el.chain.wheel] : [])];
+    ...(el.edge ? [el.edge.r] : []), ...(el.chain ? [el.chain.wheel] : []), ...(el.rotE ? [el.rotE.x, el.rotE.y, el.rotE.z] : [])];
 }

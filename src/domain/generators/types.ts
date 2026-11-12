@@ -12,7 +12,7 @@ export type GenValues = Record<string, GenValue>;
 
 /** Ein einstellbarer Wert einer Familie (Standard, Grenzen und Raster legt der Admin je Maschine fest) */
 export type GenParamDef =
-  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string; /** 0.105 PA: false = nicht im Konfigurator einstellbar */ editable?: boolean; /** 0.106 PA: Schalter ja/nein (1/0) */ toggle?: boolean }
+  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string; /** 0.105 PA: false = nicht im Konfigurator einstellbar */ editable?: boolean; /** 0.106 PA: Schalter ja/nein (1/0) */ toggle?: boolean; /** 0.108 PA: Winkel – Bezugslänge in mm für die Eingabe als Höhenunterschied */ angleLen?: (values: GenValues) => number }
   | { key: string; label: string; kind: 'choice'; default: string; options: { id: string; label: string }[]; hint?: string };
 
 /**
@@ -38,6 +38,11 @@ export interface GenDerived {
    * der eigentliche Förderer, ohne seitlich überstehenden Antrieb – sonst säßen die Punkte schief.
    */
   portBox: { min: V3; max: V3 };
+  /**
+   * 0.108: Drehung des ganzen Bauteils um den Nullpunkt (3×3, Zeilen zuerst). Die Punkte werden am ungedrehten
+   * portBox gebildet und danach damit gedreht; fehlt = keine Drehung.
+   */
+  turn?: number[];
   /** Hinweise, wenn Werte nicht zusammenpassen (z. B. Rollen berühren sich) */
   warnings: string[];
 }

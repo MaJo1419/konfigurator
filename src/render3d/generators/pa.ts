@@ -8,6 +8,7 @@ import type { GenValues } from '@/domain/generators';
  * 0.106 Quader mit gerundeten/gefasten Kanten, 0.106 Ausschnitte (CSG), 0.106 Kette als Schlaufe.
  * Jedes Mesh trägt userData.paEl = Kennung des Elements (Klick-Auswahl im Admin), das erste Stück des
  * gewählten Elements userData.paGizmo (Ziehen im 3D).
+ * 0.108: Drehung der ganzen PA um den Nullpunkt steckt in jedem Stück (PaInstance.turn).
  * `selected` hebt ein Element hervor, `editor` zeigt die Ausschnitte als rote, durchsichtige Körper.
  */
 export function buildPa(def: PaDef | undefined, values: GenValues, opts: { selected?: string; editor?: boolean } = {}): THREE.Object3D {
@@ -76,10 +77,15 @@ export function buildPa(def: PaDef | undefined, values: GenValues, opts: { selec
   return g;
 }
 
-/** Lage eines Stücks: Drehung um den Mittelpunkt, dann verschieben */
+/** Lage eines Stücks: Drehung um den Mittelpunkt, dann (0.108) Drehung der ganzen PA, dann verschieben (center ist schon gedreht) */
 function placeMatrix(i: PaInstance): THREE.Matrix4 {
   const e = new THREE.Euler(...(i.rot.map((d) => (d * Math.PI) / 180) as [number, number, number]), 'XYZ');
-  return new THREE.Matrix4().compose(new THREE.Vector3(...i.center), new THREE.Quaternion().setFromEuler(e), new THREE.Vector3(1, 1, 1));
+  const m = new THREE.Matrix4().makeRotationFromEuler(e);
+  if (i.turn) {
+    const t = i.turn;
+    m.premultiply(new THREE.Matrix4().set(t[0][0], t[0][1], t[0][2], 0, t[1][0], t[1][1], t[1][2], 0, t[2][0], t[2][1], t[2][2], 0, 0, 0, 0, 1));
+  }
+  return m.setPosition(...i.center);
 }
 
 /** Achsen-Umrechnung: Form in (u, v) gezeichnet, entlang w gezogen → Welt */

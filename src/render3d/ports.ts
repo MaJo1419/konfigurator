@@ -52,3 +52,27 @@ export const AXIS_COLORS: Record<PortAxis, number> = { x: 0xdc2626, y: 0xeab308,
 /** Farbe eines Punkts (automatische nach Richtung) */
 export const portColor = (p: Pick<Port, 'dir' | 'source'>) => (p.source === 'auto' ? AXIS_COLORS[portAxis(p)] : PORT_COLORS[p.source]);
 export { portClass };
+
+/**
+ * 0.108: Drehung eines Generator-Bauteils (GenDerived.turn, 3×3 in Generator-Koordinaten) als Matrix in Asset-Koordinaten:
+ * toAsset · Drehung · toAsset⁻¹ (toAsset = Generator → Asset). null = keine Drehung.
+ */
+export function genTurnMatrix(turn: number[] | undefined, toAsset: THREE.Matrix4 | null): THREE.Matrix4 | null {
+  if (!turn || turn.length !== 9) return null;
+  const t = turn;
+  const m = new THREE.Matrix4().set(t[0], t[1], t[2], 0, t[3], t[4], t[5], 0, t[6], t[7], t[8], 0, 0, 0, 0, 1);
+  if (!toAsset) return m;
+  return toAsset.clone().multiply(m).multiply(toAsset.clone().invert());
+}
+
+/** 0.108: Punkte mitdrehen (Lage und Richtung); m = null lässt sie, wie sie sind */
+export function turnPorts(ports: Port[], m: THREE.Matrix4 | null): Port[] {
+  if (!m) return ports;
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  const rd = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
+  return ports.map((p) => {
+    const pos = new THREE.Vector3(...p.pos).applyMatrix4(m);
+    const dir = new THREE.Vector3(...p.dir).transformDirection(m);
+    return { ...p, pos: [r(pos.x), r(pos.y), r(pos.z)] as V3, dir: [rd(dir.x), rd(dir.y), rd(dir.z)] as V3 };
+  });
+}
