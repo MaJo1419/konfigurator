@@ -5,6 +5,7 @@
  * 0.106 Ausschnitte: ein Körper, der aus anderen Elementen herausgeschnitten wird.
  * 0.106 Ketten: umlaufende Kette zwischen zwei Rädern.
  * 0.106 Optionen: Schalter-Variablen (ja/nein) blenden Elemente ein/aus; Preis je Stück eines Elements.
+ * 0.115 Extrusion: eine gezeichnete Skizze (Umriss) wird in die Tiefe gezogen; auch als Ausschnitt.
  * 0.108 Drehung der ganzen PA um den Nullpunkt (X, dann Y, dann Z; Winkel aus Zahl/Variable/Formel),
  *       Drehung der Elemente auch als Variable/Formel.
  * Koordinaten: Nullpunkt der PA = Ursprung (mm), Y = Förderrichtung, Z = oben. Position = Mittelpunkt des Elements.
@@ -40,10 +41,24 @@ export interface PaVar {
 }
 
 export type PaAxis = 'x' | 'y' | 'z';
-export type PaShape = 'quader' | 'zylinder' | 'ausschnitt' | 'kette' | 'baustein';
-export type PaForm = 'quader' | 'zylinder';
+export type PaShape = 'quader' | 'zylinder' | 'ausschnitt' | 'kette' | 'baustein' | 'extrusion';
+export type PaForm = 'quader' | 'zylinder' | 'extrusion';
 /** Form eines Stücks (0.106: „schlaufe“ = Kette/Riemen, 0.113: „baustein“ = 3D-Teil aus der Bibliothek) */
 export type PaPieceForm = PaForm | 'schlaufe' | 'baustein';
+
+/**
+ * 0.115 Skizzenebene: xy = Draufsicht (gezogen in Z), xz = Vorderansicht (Blick in Förderrichtung, gezogen in Y),
+ * yz = Seitenansicht (gezogen in X). In der Skizze ist u die Achse nach rechts, v die Achse nach oben.
+ */
+export type PaPlane = 'xy' | 'xz' | 'yz';
+/** 0.115 Richtung beim Ziehen: plus = in Richtung der Achse, minus = dagegen, sym = halb/halb */
+export type PaDir = 'plus' | 'minus' | 'sym';
+
+/**
+ * 0.115 Skizze einer Extrusion: geschlossener Umriss (Punkte in mm, Bezug = Position des Elements),
+ * r = Rundung je Ecke (mm, 0 = spitz). Löcher: eigenes Element „Ausschnitt“ mit Form Skizze.
+ */
+export interface PaSketch { plane: PaPlane; dir: PaDir; pts: [number, number][]; r?: number[] }
 
 export interface PaRepeat { count: PaExpr; pitch: PaExpr; axis: PaAxis }
 
@@ -89,6 +104,8 @@ export interface PaElement {
    * Position = Mittelpunkt des Modells, Größe fest.
    */
   part?: { id: string; dims: [number, number, number] };
+  /** 0.115 Extrusion (und Ausschnitt mit Form „extrusion“): Skizze; die Tiefe steht in size.z */
+  sketch?: PaSketch;
 }
 
 /** Drei Winkel in Grad (um X, Y, Z) */
@@ -227,6 +244,111 @@ export interface PaInstance {
   band?: { L: number; R: number; b: number; h: number };
   /** 0.113: Baustein aus der Bibliothek */
   partId?: string;
+  /** 0.115 Extrusion: Skizze, schon so verschoben, dass der Mittelpunkt des Körpers 0 ist; w0/w1 = Tiefe von/bis */
+  ext?: { sketch: PaSketch; du: number; dv: number; w0: number; w1: number };
+}
+
+/** 0.115 Achsen einer Skizzenebene: u nach rechts, v nach oben, n = u × v (rechtshändig) mit Vorzeichen */
+export const PLANE_AXES: Record<PaPlane, { u: PaAxis; v: PaAxis; n: PaAxis; nSign: 1 | -1 }> = {
+  xy: { u: 'x', v: 'y', n: 'z', nSign: 1 },
+  xz: { u: 'x', v: 'z', n: 'y', nSign: -1 },
+  yz: { u: 'y', v: 'z', n: 'x', nSign: 1 },
+};
+
+/** 0.115 Umriss mit Rundungen als Punktliste (Bögen in Stücke zerlegt), für Fläche, Prüfung und Vorschau */
+export function sketchOutline(pts: [number, number][], r?: number[], seg = 8): [number, number][] {
+  const n = pts.length;
+  if (n < 3 || !r?.some((x) => x > 0)) return pts.map((p) => [p[0], p[1]]);
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const rad = Math.max(0, Number(r[i]) || 0);
+    const f = filletOf(a, p, b, rad);
+    if (!f) { out.push([p[0], p[1]]); continue; }
+    for (let k = 0; k <= seg; k++) {
+      const t = f.a0 + ((f.a1 - f.a0) * k) / seg;
+      out.push([f.c[0] + f.r * Math.cos(t), f.c[1] + f.r * Math.sin(t)]);
+    }
+  }
+  return out;
+}
+
+/**
+ * 0.115 Rundung einer Ecke p zwischen a und b: Mittelpunkt, Radius (ggf. gekürzt, damit er auf die Kanten passt)
+ * und Bogen von a0 nach a1 (Bogenmaß, kürzester Weg). null = keine Rundung möglich.
+ */
+export function filletOf(a: [number, number], p: [number, number], b: [number, number], rIn: number): { c: [number, number]; r: number; a0: number; a1: number; t0: [number, number]; t1: [number, number] } | null {
+  if (!(rIn > 0)) return null;
+  const d1 = [a[0] - p[0], a[1] - p[1]], d2 = [b[0] - p[0], b[1] - p[1]];
+  const l1 = Math.hypot(d1[0], d1[1]), l2 = Math.hypot(d2[0], d2[1]);
+  if (l1 < 1e-6 || l2 < 1e-6) return null;
+  const u1 = [d1[0] / l1, d1[1] / l1], u2 = [d2[0] / l2, d2[1] / l2];
+  const cos = Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]));
+  const ang = Math.acos(cos);
+  if (ang < 1e-3 || Math.PI - ang < 1e-3) return null;
+  // Abstand Ecke → Berührpunkt; höchstens die halbe Kante, damit sich Nachbar-Rundungen nicht überlappen
+  let t = rIn / Math.tan(ang / 2);
+  const tMax = Math.min(l1, l2) / 2;
+  if (t > tMax) t = tMax;
+  const r = t * Math.tan(ang / 2);
+  const bis = [u1[0] + u2[0], u1[1] + u2[1]], bl = Math.hypot(bis[0], bis[1]);
+  const dc = r / Math.sin(ang / 2);
+  const c: [number, number] = [p[0] + (bis[0] / bl) * dc, p[1] + (bis[1] / bl) * dc];
+  const t0: [number, number] = [p[0] + u1[0] * t, p[1] + u1[1] * t], t1: [number, number] = [p[0] + u2[0] * t, p[1] + u2[1] * t];
+  const a0 = Math.atan2(t0[1] - c[1], t0[0] - c[0]);
+  let a1 = Math.atan2(t1[1] - c[1], t1[0] - c[0]);
+  while (a1 - a0 > Math.PI) a1 -= 2 * Math.PI;
+  while (a0 - a1 > Math.PI) a1 += 2 * Math.PI;
+  return { c, r, a0, a1, t0, t1 };
+}
+
+/** 0.115 Fläche eines Umrisses (positiv = gegen den Uhrzeigersinn) */
+export function polyArea(pts: [number, number][]): number {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; }
+  return a / 2;
+}
+
+/** 0.115 Kreuzen sich Kanten des Umrisses? (dann lässt er sich nicht sauber ziehen) */
+export function polySelfCrossing(pts: [number, number][]): boolean {
+  const n = pts.length;
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    for (let j = i + 1; j < n; j++) {
+      if (j === i || (j + 1) % n === i || (i + 1) % n === j) continue;
+      const c = pts[j], d = pts[(j + 1) % n];
+      const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
+      if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+    }
+  }
+  return false;
+}
+
+/** 0.115 Ist eine Skizze brauchbar (mind. 3 Punkte, Fläche > 0)? */
+export function sketchOk(s: PaSketch | undefined): s is PaSketch {
+  return !!s && Array.isArray(s.pts) && s.pts.length >= 3 && Math.abs(polyArea(s.pts)) > 0.01;
+}
+
+/**
+ * 0.115 Lage einer Extrusion: Mittelpunkt des umschließenden Kastens relativ zur Position (Welt-Achsen),
+ * Größe X/Y/Z und Tiefe von/bis entlang n (lokal).
+ */
+export function extrusionBox(s: PaSketch, depth: number): { off: V3; size: [number, number, number]; du: number; dv: number; w0: number; w1: number } {
+  const out = sketchOutline(s.pts, s.r);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const [u, v] of out) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  const ax = PLANE_AXES[s.plane] ?? PLANE_AXES.xy;
+  const d = Math.max(0, depth);
+  // Tiefe in Welt-Richtung (plus = in Richtung der Achse n), danach in lokales w umgerechnet
+  const [g0, g1] = s.dir === 'sym' ? [-d / 2, d / 2] : s.dir === 'minus' ? [-d, 0] : [0, d];
+  const [w0, w1] = ax.nSign === 1 ? [g0, g1] : [-g1, -g0];
+  const du = (u0 + u1) / 2, dv = (v0 + v1) / 2, dw = (g0 + g1) / 2;
+  const off: V3 = [0, 0, 0], size: [number, number, number] = [0, 0, 0];
+  const iu = 'xyz'.indexOf(ax.u), iv = 'xyz'.indexOf(ax.v), iN = 'xyz'.indexOf(ax.n);
+  off[iu] = du; off[iv] = dv; off[iN] = dw;
+  size[iu] = u1 - u0; size[iv] = v1 - v0; size[iN] = d;
+  return { off, size, du, dv, w0: w0 - ax.nSign * dw, w1: w1 - ax.nSign * dw };
 }
 
 /** Ist ein Element bei diesen Werten zu sehen (👁 und Option)? */
@@ -297,13 +419,27 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false, n
       : [ev(el.size.x), ev(el.size.y), ev(el.size.z)].map((v) => Math.max(0, v))) as [number, number, number];
     const c: V3 = [ev(el.pos.x), ev(el.pos.y), ev(el.pos.z)];
     const rot = elementRot(el, ev);
-    const edge = el.edge && el.edge.kind !== 'keine' && (el.shape === 'quader' || (el.shape === 'ausschnitt' && el.cutForm !== 'zylinder'))
+    const edge = el.edge && el.edge.kind !== 'keine' && (el.shape === 'quader' || (el.shape === 'ausschnitt' && (el.cutForm ?? 'quader') === 'quader'))
       ? { kind: el.edge.kind, r: Math.max(0, ev(el.edge.r)), axis: el.edge.axis } : undefined;
     for (const { k, d } of repeatOffsets(el, values, names)) {
       const center: V3 = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
       if (el.shape === 'kette') { out.push(...chainParts(el, k, center, size, ev(el.chain?.wheel))); continue; }
       if (el.shape === 'baustein') { out.push({ el, k, form: 'baustein', axis: 'z', center, size, rot, partId: el.part?.id }); continue; }
       const form: PaForm = el.shape === 'ausschnitt' ? el.cutForm ?? 'quader' : el.shape;
+      // 0.115 Extrusion: Mittelpunkt des Körpers = Position + Mitte der Skizze; ohne brauchbare Skizze nichts
+      if (form === 'extrusion') {
+        if (!sketchOk(el.sketch)) continue;
+        const b = extrusionBox(el.sketch, size[2]);
+        if (!(b.size[0] > 0 && b.size[1] > 0 && b.size[2] > 0)) continue;
+        // Versatz dreht sich mit dem Element um dessen Position
+        const R = rotMatrix(...(rot.map((x) => (x * Math.PI) / 180) as [number, number, number]));
+        const o = apply3(R, b.off);
+        out.push({
+          el, k, form, axis: 'z', center: [center[0] + o[0], center[1] + o[1], center[2] + o[2]], size: b.size, rot,
+          ext: { sketch: el.sketch, du: b.du, dv: b.dv, w0: b.w0, w1: b.w1 }, ...(el.shape === 'ausschnitt' ? { cut: true } : {}),
+        });
+        continue;
+      }
       out.push({ el, k, form, axis: el.axis ?? 'z', center, size, rot, ...(el.shape === 'ausschnitt' ? { cut: true } : {}), ...(edge && edge.r > 0 ? { edge } : {}) });
     }
   }
@@ -515,6 +651,15 @@ export function newAngle(name: string, def: PaDef): PaVar {
 }
 
 /** 0.113: Baustein aus der Bibliothek als Element (Mitte auf Höhe der halben Modellhöhe) */
+/** 0.115: Extrusion mit einer Start-Skizze (Rechteck 400 × 200 in der Draufsicht, 100 hoch) */
+export function newExtrusion(name = 'Extrusion', cut = false): PaElement {
+  return {
+    id: paId('e'), name, shape: cut ? 'ausschnitt' : 'extrusion', ...(cut ? { cutForm: 'extrusion' as const, cuts: [] } : {}), visible: true,
+    size: { x: num(0), y: num(0), z: num(100) }, pos: { x: num(0), y: num(0), z: num(0) }, rot: [0, 0, 0], color: cut ? '#ef4444' : '#0ea5e9',
+    sketch: { plane: 'xy', dir: 'plus', pts: [[-200, -100], [200, -100], [200, 100], [-200, 100]] },
+  };
+}
+
 export function newBaustein(name: string, part: { id: string; dims: [number, number, number] }): PaElement {
   return {
     id: paId('e'), name, shape: 'baustein', visible: true, size: { x: num(0), y: num(0), z: num(0) },

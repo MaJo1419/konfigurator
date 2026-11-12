@@ -1,7 +1,8 @@
 import {
-  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
-  type PaAxis, type PaDef, type PaElement, type PaExpr, type PaRepeat, type PaVar,
+  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
+  type PaAxis, type PaDef, type PaDir, type PaElement, type PaExpr, type PaPlane, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
+import { openSketchEditor, sketchThumb } from './sketch-editor';
 import type { GenValues } from '@/domain/generators';
 import { partDims as dimsOfPart, partPreview, type Part } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
@@ -13,6 +14,7 @@ import { esc } from '@/ui/dom';
  * 0.106 Formeln, Kanten runden/fasen, zweite Wiederhol-Richtung, Ziehen im 3D (Ereignis „pa-move“).
  * 0.106 Ausschnitte, 0.106 Ketten (Schlaufe), 0.106 Optionen (Schalter-Variablen, „nur wenn“) und Preis je Stück.
  * 0.113 Bausteine: 3D-Teile aus der Bibliothek (Admin „Bausteine“) als Element, Größe kommt aus dem Modell.
+ * 0.115 Extrusion: Skizze zeichnen (eigenes Fenster) und in die Tiefe ziehen; Ausschnitt auch mit Form „Skizze“.
  * 0.108 Winkel-Variablen (° oder Höhe in mm), Drehung der ganzen PA um den Nullpunkt, Drehung der Elemente als Ausdruck.
  * Der ganze Stand liegt als JSON im versteckten Feld „pa-json“ (gelesen von readGen), die Auswahl in data-selected.
  * Die Felder haben bewusst kein name-Attribut, damit sie nicht mit den übrigen Formularfeldern kollidieren.
@@ -20,8 +22,14 @@ import { esc } from '@/ui/dom';
 
 const AXES: PaAxis[] = ['x', 'y', 'z'];
 const AXIS_LABEL: Record<PaAxis, string> = { x: 'X (quer)', y: 'Y (Förderrichtung)', z: 'Z (hoch)' };
-const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zylinder: 'Zylinder', ausschnitt: 'Ausschnitt', kette: 'Kette', baustein: 'Baustein' };
-const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃', baustein: '⚙' };
+const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zylinder: 'Zylinder', ausschnitt: 'Ausschnitt', kette: 'Kette', baustein: 'Baustein', extrusion: 'Extrusion' };
+const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃', baustein: '⚙', extrusion: '⬠' };
+const PLANE_LABEL: Record<PaPlane, string> = { xy: 'Draufsicht (X/Y, gezogen nach oben in Z)', xz: 'Vorderansicht (X/Z, gezogen in Förderrichtung Y)', yz: 'Seitenansicht (Y/Z, gezogen quer in X)' };
+const DIR_LABEL: Record<PaPlane, Record<PaDir, string>> = {
+  xy: { plus: 'nach oben (+Z)', minus: 'nach unten (−Z)', sym: 'beidseitig (halb/halb)' },
+  xz: { plus: 'in Förderrichtung (+Y)', minus: 'gegen Förderrichtung (−Y)', sym: 'beidseitig (halb/halb)' },
+  yz: { plus: 'nach rechts (+X)', minus: 'nach links (−X)', sym: 'beidseitig (halb/halb)' },
+};
 const fmt = (x: number) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('de-DE') : '?');
 const FORMULA = '=f';
 
@@ -52,6 +60,7 @@ export function paEditorHtml(def: PaDef, fixed = false): string {
       <button type="button" class="btn small" data-pa="add-zylinder">＋ Zylinder</button>
       <button type="button" class="btn small" data-pa="add-ausschnitt" title="Körper, der aus anderen Elementen herausgeschnitten wird">＋ Ausschnitt</button>
       <button type="button" class="btn small" data-pa="add-kette" title="Kette oder Riemen als Schlaufe zwischen zwei Rädern">＋ Kette</button>
+      <button type="button" class="btn small" data-pa="add-extrusion" title="Umriss zeichnen und in die Tiefe ziehen (z. B. Blechwinkel, Konsole, Profil)">＋ Skizze (Extrusion)</button>
       <button type="button" class="btn small" data-pa="add-baustein" title="3D-Teil aus der Bibliothek (Admin → Bausteine), z. B. ein Motor">＋ Baustein</button>
     </div>
   </fieldset>
@@ -212,6 +221,22 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       </select></label>
       <p class="muted small">Größe aus dem Modell: ${fmt(d[0])} × ${fmt(d[1])} × ${fmt(d[2])} mm (X × Y × Z). Änderst du den Baustein in Admin → Bausteine, ändert er sich in allen PA.</p></div>`;
   };
+  /** 0.115 Skizze und Tiefe einer Extrusion */
+  const sketchHtml = (el: PaElement) => {
+    const s = el.sketch!;
+    return `<div class="sk-props">
+        <button type="button" class="sk-thumb-btn" data-pa="sketch" title="Skizze bearbeiten">${sketchThumb(s)}</button>
+        <div class="sk-props-side">
+          <button type="button" class="btn small primary-inline" data-pa="sketch">✏ Skizze zeichnen</button>
+          <span class="muted small">${s.pts.length} Punkte${s.r?.some((x) => x > 0) ? ', mit Rundungen' : ''}. Der Punkt in der Skizze ist ihr Nullpunkt = Position unten.</span>
+        </div>
+      </div>
+      <div class="grid2">
+        <label>Skizze liegt in<select data-f="sk-plane">${(Object.keys(PLANE_LABEL) as PaPlane[]).map((p) => `<option value="${p}" ${s.plane === p ? 'selected' : ''}>${PLANE_LABEL[p]}</option>`).join('')}</select></label>
+        <label>Ziehen<select data-f="sk-dir">${(['plus', 'minus', 'sym'] as PaDir[]).map((d) => `<option value="${d}" ${s.dir === d ? 'selected' : ''}>${DIR_LABEL[s.plane][d]}</option>`).join('')}</select></label>
+      </div>
+      ${exprHtml('size.z', el.size.z, 'Tiefe')}`;
+  };
   const drawProps = () => {
     const el = current();
     if (!el) { props.hidden = true; props.innerHTML = ''; return; }
@@ -220,7 +245,9 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     // 0.108: Drehung als Ausdruck (alte feste Zahlen werden übernommen)
     if (!el.rotE) { const r = el.rot ?? [0, 0, 0]; el.rotE = { x: num(r[0]), y: num(r[1]), z: num(r[2]) }; }
     const { shape } = el;
-    const boxLike = shape === 'quader' || (shape === 'ausschnitt' && el.cutForm !== 'zylinder');
+    const extLike = shape === 'extrusion' || (shape === 'ausschnitt' && el.cutForm === 'extrusion');
+    const boxLike = shape === 'quader' || (shape === 'ausschnitt' && (el.cutForm ?? 'quader') === 'quader');
+    if (extLike) el.sketch ??= newExtrusion().sketch;
     const cylLike = shape === 'zylinder' || (shape === 'ausschnitt' && el.cutForm === 'zylinder');
     if (boxLike) el.edge ??= { kind: 'keine', r: num(20), axis: 'y' };
     if (shape === 'kette') el.chain ??= { wheel: num(200), wheels: true };
@@ -233,13 +260,14 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         ${shape === 'ausschnitt' || shape === 'baustein' ? '' : `<label>Farbe<input type="color" data-f="color" value="${esc(el.color)}" /></label>`}
       </div>
       ${shape === 'ausschnitt' ? `<p class="muted small">Ein Ausschnitt ist ein Körper, der aus anderen Elementen herausgeschnitten wird. Im Admin siehst du ihn rot und durchsichtig, im Konfigurator nur das Loch. Im Loch kannst du ein anderes Element einblenden (z. B. mit derselben Option).</p>
-        <div class="grid2"><label>Form<select data-f="cutForm"><option value="quader" ${el.cutForm !== 'zylinder' ? 'selected' : ''}>Quader</option><option value="zylinder" ${el.cutForm === 'zylinder' ? 'selected' : ''}>Zylinder</option></select></label></div>` : ''}
+        <div class="grid2"><label>Form<select data-f="cutForm"><option value="quader" ${el.cutForm !== 'zylinder' ? 'selected' : ''}>Quader</option><option value="zylinder" ${el.cutForm === 'zylinder' ? 'selected' : ''}>Zylinder</option><option value="extrusion" ${el.cutForm === 'extrusion' ? 'selected' : ''}>Skizze (Extrusion)</option></select></label></div>` : ''}
       ${shape === 'baustein' ? bausteinHtml(el) : `<h4 class="pa-h">Maße</h4>
       ${shape === 'kette'
         ? `<p class="muted small">Vereinfacht als umlaufende Schlaufe (wie ein Riemen) zwischen zwei Rädern. Position = Mitte zwischen den Rädern.</p>
            ${exprHtml('size.y', el.size.y, 'Achsabstand')}${exprHtml('chain.wheel', el.chain!.wheel, 'Raddurchmesser')}${exprHtml('size.x', el.size.x, 'Breite')}${exprHtml('size.z', el.size.z, 'Dicke')}
            <div class="grid2">${axisSel('data-f="axis"', el.axis === 'x' ? 'x' : 'y', 'Laufrichtung', ['x', 'y'])}
            <label class="check"><input type="checkbox" data-f="wheels" ${el.chain!.wheels !== false ? 'checked' : ''} /> Räder zeigen</label></div>`
+        : extLike ? sketchHtml(el)
         : cylLike
           ? `${exprHtml('size.x', el.size.x, 'Durchmesser')}${exprHtml('size.y', el.size.y, 'Länge')}${axisSel('data-f="axis"', el.axis ?? 'z', 'Achse (Länge liegt in)')}`
           : `${exprHtml('size.x', el.size.x, 'Breite X')}${exprHtml('size.y', el.size.y, 'Länge Y')}${exprHtml('size.z', el.size.z, 'Höhe Z')}`}`}
@@ -247,7 +275,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         <div class="grid2"><label>Kanten<select data-f="edge-kind"><option value="keine" ${el.edge!.kind === 'keine' ? 'selected' : ''}>scharf</option><option value="rund" ${el.edge!.kind === 'rund' ? 'selected' : ''}>gerundet</option><option value="fase" ${el.edge!.kind === 'fase' ? 'selected' : ''}>gefast</option></select></label>
         ${axisSel('data-f="edge-axis"', el.edge!.axis, 'Kanten entlang')}</div>
         ${el.edge!.kind !== 'keine' ? exprHtml('edge.r', el.edge!.r, el.edge!.kind === 'rund' ? 'Radius' : 'Fase') : ''}` : ''}
-      <h4 class="pa-h">Position (Mittelpunkt, ab Nullpunkt)</h4>
+      <h4 class="pa-h">${extLike ? 'Position (Nullpunkt der Skizze, ab Nullpunkt)' : 'Position (Mittelpunkt, ab Nullpunkt)'}</h4>
       ${exprHtml('pos.x', el.pos.x, 'X')}${exprHtml('pos.y', el.pos.y, 'Y')}${exprHtml('pos.z', el.pos.z, 'Z')}
       <p class="small warn-text" data-move-note role="status"></p>
       ${shape === 'kette' ? '' : `<h4 class="pa-h">Drehung um den Mittelpunkt (Grad)</h4>
@@ -354,7 +382,9 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         case 'repeat2-axis': el.repeat2!.axis = t.value as PaAxis; break;
         case 'edge-kind': el.edge!.kind = t.value as 'keine' | 'rund' | 'fase'; redraw = true; break;
         case 'edge-axis': el.edge!.axis = t.value as PaAxis; break;
-        case 'cutForm': el.cutForm = t.value as 'quader' | 'zylinder'; if (el.cutForm === 'zylinder') el.axis ??= 'x'; redraw = true; break;
+        case 'cutForm': el.cutForm = t.value as 'quader' | 'zylinder' | 'extrusion'; if (el.cutForm === 'zylinder') el.axis ??= 'x'; redraw = true; break;
+        case 'sk-plane': el.sketch!.plane = t.value as PaPlane; redraw = true; break;
+        case 'sk-dir': el.sketch!.dir = t.value as PaDir; break;
         case 'wheels': el.chain!.wheels = (t as HTMLInputElement).checked; break;
         case 'when': {
           if (!t.value) { delete el.when; delete el.whenNot; } else { const [on, id] = [t.value.slice(0, 1), t.value.slice(2)]; el.when = id; el.whenNot = on === '0'; }
@@ -397,6 +427,20 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         const make = { 'add-quader': () => newQuader(name('Quader')), 'add-zylinder': () => newZylinder(name('Zylinder')), 'add-ausschnitt': () => newAusschnitt(name('Ausschnitt')), 'add-kette': () => newKette(name('Kette')) }[b.dataset.pa];
         const n = make();
         def.elements.push(n); sel = n.id; break;
+      }
+      case 'add-extrusion': {
+        const n = newExtrusion(name('Skizze'));
+        def.elements.push(n); sel = n.id;
+        drawList(); drawProps(); commit();
+        // gleich zum Zeichnen
+        openSketchEditor(n.sketch!, (s) => { n.sketch = s; drawList(); drawProps(); commit(); });
+        return;
+      }
+      case 'sketch': {
+        if (!el?.sketch) return;
+        const target = el;
+        openSketchEditor(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); });
+        return;
       }
       case 'add-baustein': pickPart((p) => {
         const n = newBaustein(name(p.name), { id: p.id, dims: partDims(p) });
