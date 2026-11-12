@@ -447,6 +447,25 @@ export function defExprs(def: PaDef): PaExpr[] {
   return [...(def.turn ? [def.turn.x, def.turn.y, def.turn.z] : []), ...def.vars.flatMap((v) => (v.angle ? [v.angle.len] : []))];
 }
 
+/**
+ * 0.109: Handpunkte mit Formeln (PortDef.f) mit den Werten einer Position ausrechnen.
+ * Ungültige Formel = die feste Zahl bleibt. Ergebnis auf 0,1 mm.
+ */
+export function paPortDefs<T extends { pos: V3; f?: [string, string, string] }>(defs: T[] | undefined, def: PaDef | undefined, values: GenValues): T[] | undefined {
+  if (!defs?.some((p) => p.f?.some(Boolean))) return defs;
+  const names = def ? paNames(def, values) : {};
+  return defs.map((p) => {
+    if (!p.f?.some(Boolean)) return p;
+    const pos = p.pos.map((n, k) => {
+      const t = p.f![k];
+      if (!t) return n;
+      const v = evalFormula(t, names);
+      return Number.isFinite(v) ? Math.round(v * 10) / 10 + 0 : n;
+    }) as V3;
+    return { ...p, pos };
+  });
+}
+
 /** Preise je Stück aus den Elementen (gespeichert in AssetGen.prices, damit Preisrechnung und Angebot sie finden) */
 export function paPrices(def: PaDef | undefined): Record<string, number> {
   return Object.fromEntries((def?.elements ?? []).filter((e) => (Number(e.price) || 0) > 0).map((e) => [paPriceKey(e), Number(e.price)]));

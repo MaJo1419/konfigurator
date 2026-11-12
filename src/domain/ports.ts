@@ -24,6 +24,11 @@ export interface PortDef {
   name: string; pos: V3; dir: PortDir;
   /** freie Info (0.045), z. B. „unten“ oder „baut nach links“ – hilft bei gleichnamigen Punkten */
   info?: string;
+  /**
+   * 0.109 (eigene PA): Formel je Achse X/Y/Z mit den Variablen der PA, z. B. „Länge“ oder „Länge / 2 + 50“.
+   * Leer = die feste Zahl in `pos` gilt. Ausgerechnet wird je Position mit ihren Maßen.
+   */
+  f?: [string, string, string];
 }
 
 /** Anschlusspunkt, wie er gilt (aus einer der drei Quellen) */
@@ -83,11 +88,12 @@ export function handPorts(defs: PortDef[] | undefined): Port[] {
 }
 
 /** Eingabe bereinigen: Name ohne Leerzeichen am Rand, Zahlen auf 0,1 mm */
-export function cleanPortDef(p: { name: string; pos: number[]; dir: string; info?: unknown }, i: number): PortDef {
+export function cleanPortDef(p: { name: string; pos: number[]; dir: string; info?: unknown; f?: unknown[] }, i: number): PortDef {
   const dir = PORT_DIRS.some((d) => d.id === p.dir) ? (p.dir as PortDir) : 'vorne';
   const pos = [0, 1, 2].map((k) => { const n = Number(p.pos[k]); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
   const info = cleanInfo(p.info);
-  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir, ...(info ? { info } : {}) };
+  const f = [0, 1, 2].map((k) => String(p.f?.[k] ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)) as [string, string, string];
+  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir, ...(info ? { info } : {}), ...(f.some(Boolean) ? { f } : {}) };
 }
 
 /** Liegen zwei Punkte an derselben Stelle (auf 1 mm genau)? */
