@@ -1139,3 +1139,6 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .part-card img, .part-card .part-noimg { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--bg); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .part-card strong { overflow-wrap: anywhere; }
 .pa-part-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+/* 0.114: Baustein selbst bauen – 3D bleibt beim Scrollen oben sichtbar */
+.viewer.part-build-viewer { position: sticky; top: -16px; z-index: 2; height: 260px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.08); }
+.part-build { display: grid; gap: 12px; }

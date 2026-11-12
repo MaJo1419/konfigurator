@@ -1,26 +1,44 @@
 import * as THREE from 'three';
-import type { PaDef } from '@/domain/generators/pa';
+import { paBounds, type PaDef } from '@/domain/generators/pa';
 
 /**
  * 0.113: 3D-Modelle der Bausteine (Bibliothek) für eigene PA.
  * Vor dem Aufbau einer PA lädt `preloadPaParts` die Modelle (je Baustein einmal je Modellstand);
  * `partObject` gibt danach sofort eine Kopie, mittig um den Ursprung (Position eines Elements = Mittelpunkt).
  * Fehlt ein Modell (noch nicht geladen, gelöscht), zeichnet die PA an seiner Stelle einen grauen Quader.
+ * 0.114: selbst gebaute Bausteine werden aus ihren Elementen aufgebaut (auch verschachtelt, höchstens 4 Ebenen).
  */
 const byPath = new Map<string, Promise<THREE.Object3D | null>>();
 const ready = new Map<string, THREE.Object3D>();
 /** Baustein → aktuelle GLB-Datei (vom letzten Laden) */
 const pathOf = new Map<string, string>();
 
-export async function preloadPaParts(def: PaDef | undefined): Promise<void> {
+export async function preloadPaParts(def: PaDef | undefined, depth = 0): Promise<void> {
   const ids = [...new Set((def?.elements ?? []).filter((e) => e.shape === 'baustein' && e.part?.id).map((e) => e.part!.id))];
-  if (!ids.length) return;
+  if (!ids.length || depth > 4) return;
   const [{ getPart }, { fileUrl }, { gltfLoader, gltfToApp }] = await Promise.all([
     import('@/data/catalog-repo'), import('@/data/model-storage'), import('../viewer'),
   ]);
   await Promise.all(ids.map(async (id) => {
     try {
       const part = await getPart(id);
+      if (part?.build) {
+        await preloadPaParts(part.build.def, depth + 1);
+        const key = `build:${id}:${part.updatedAt}`;
+        pathOf.set(id, key);
+        if (!ready.has(key)) {
+          const { buildPa } = await import('./pa');
+          const o = buildPa(part.build.def, {});
+          const b = paBounds(part.build.def, {});
+          if (b) o.position.set(...([0, 1, 2].map((a) => -(b.min[a] + b.max[a]) / 2) as [number, number, number]));
+          const holder = new THREE.Group();
+          holder.add(o);
+          holder.updateMatrixWorld(true);
+          holder.traverse((x) => { x.userData.shared = true; });
+          ready.set(key, holder);
+        }
+        return;
+      }
       const path = part?.model?.glbPath;
       if (!path) { pathOf.delete(id); return; }
       pathOf.set(id, path);

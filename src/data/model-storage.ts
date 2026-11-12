@@ -1,5 +1,5 @@
 import { collection, doc, getDoc, getDocs, writeBatch, Bytes } from 'firebase/firestore';
-import type { Asset, Dims, ModelFrame, ModelRef, Part } from '@/domain/catalog';
+import type { Asset, Dims, ModelFrame, ModelRef, Part, PartBuild } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { deletePartDoc, saveAsset, savePart } from './catalog-repo';
@@ -136,9 +136,31 @@ export async function uploadPartModel(part: Part, files: { glb: Blob; preview: B
   return updated;
 }
 
+/**
+ * 0.114: selbst gebauten Baustein speichern (Elemente + Vorschaubild). Ein vorher hochgeladenes Modell
+ * und das alte Vorschaubild werden gelöscht.
+ */
+export async function savePartBuild(part: Part, build: { def: PartBuild['def']; measured: Dims; preview: Blob | null }): Promise<Part> {
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+  let previewPath = part.build?.previewPath;
+  if (build.preview) {
+    previewPath = fileId(part.id, version, 'vorschau.png');
+    await putFile(previewPath, build.preview, build.preview.type || 'image/png');
+  }
+  const oldModel = part.model;
+  const oldPreview = part.build?.previewPath;
+  const updated: Part = { ...part, build: { def: build.def, measured: build.measured, ...(previewPath ? { previewPath } : {}) }, updatedAt: Date.now() };
+  delete updated.model;
+  await savePart(updated);
+  if (oldModel) for (const f of filesOf(oldModel)) await deleteFile(f).catch(() => {});
+  if (oldPreview && oldPreview !== previewPath) await deleteFile(oldPreview).catch(() => {});
+  return updated;
+}
+
 /** 0.113: Baustein samt Modell-Dateien löschen */
 export async function deletePart(part: Part): Promise<void> {
   if (part.model) for (const f of filesOf(part.model)) await deleteFile(f).catch(() => {});
+  if (part.build?.previewPath) await deleteFile(part.build.previewPath).catch(() => {});
   await deletePartDoc(part.id);
 }
 
@@ -202,7 +224,7 @@ export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Pr
   const heads = await getDocs(collection(db, COLLECTIONS.modelFiles));
   // 0.113: Modelle der Bausteine zählen als benutzt
   const referenced = new Set([...assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)),
-    ...parts.flatMap((p) => (p.model ? filesOf(p.model) : []))]);
+    ...parts.flatMap((p) => [...(p.model ? filesOf(p.model) : []), ...(p.build?.previewPath ? [p.build.previewPath] : [])])]);
   let used = 0;
   let unusedBytes = 0;
   const unused: string[] = [];

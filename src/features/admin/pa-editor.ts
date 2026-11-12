@@ -3,7 +3,7 @@ import {
   type PaAxis, type PaDef, type PaElement, type PaExpr, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
-import type { Part } from '@/domain/catalog';
+import { partDims as dimsOfPart, partPreview, type Part } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -25,9 +25,10 @@ const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder
 const fmt = (x: number) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('de-DE') : '?');
 const FORMULA = '=f';
 
-export function paEditorHtml(def: PaDef): string {
+/** fixed = 0.114 selbst gebauter Baustein: feste Maße, keine Variablen, keine Drehung der ganzen PA */
+export function paEditorHtml(def: PaDef, fixed = false): string {
   return `<input type="hidden" name="pa-json" value="${esc(JSON.stringify(def))}" data-pa-json data-selected="${esc(def.elements[0]?.id ?? '')}" />
-  <fieldset>
+  <fieldset${fixed ? ' hidden' : ''}>
     <legend>Variablen und Optionen</legend>
     <p class="muted small">Variablen sind Werte, die man im Konfigurator je Position einstellt (ohne Haken „einstellbar“ gilt immer der Standard). Optionen sind Schalter ja/nein: damit blendest du Elemente im Konfigurator ein oder aus. In den Elementen kannst du jedes Maß aus Variablen rechnen lassen.</p>
     <div data-pa-vars></div>
@@ -37,7 +38,7 @@ export function paEditorHtml(def: PaDef): string {
       <button type="button" class="btn small" data-pa="add-angle" title="Winkel in Grad, im Konfigurator auch als Höhenunterschied in mm einzugeben">＋ Winkel (° oder mm)</button>
     </div>
   </fieldset>
-  <fieldset>
+  <fieldset${fixed ? ' hidden' : ''}>
     <legend>Drehung der ganzen PA</legend>
     <p class="muted small">Dreht alle Elemente und die Anschlusspunkte um den Nullpunkt: erst um X, dann um Y, dann um Z (Grad). Für ein Steigband „um X“ = Winkel-Variable: positiv = steigt in Förderrichtung. Im Konfigurator bleibt der Einfügepunkt am Anschlusspunkt.</p>
     <div data-pa-turn></div>
@@ -58,14 +59,14 @@ export function paEditorHtml(def: PaDef): string {
 }
 
 /** Editor verdrahten. Jede Änderung löst „input“ am versteckten Feld aus; reine Auswahl ruft `selected()` */
-export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; values: (def: PaDef) => GenValues; parts?: () => Part[] }): void {
+export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; values: (def: PaDef) => GenValues; parts?: () => Part[]; fixed?: boolean }): void {
   const hidden = body.querySelector<HTMLInputElement>('[data-pa-json]');
   if (!hidden) return;
   let def: PaDef;
   try { def = JSON.parse(hidden.value) as PaDef; } catch { def = { vars: [], elements: [] }; }
   def.vars ??= []; def.elements ??= [];
   const parts = () => hooks.parts?.() ?? [];
-  const partDims = (p: Part): [number, number, number] => { const m = p.model?.measured; return m ? [m.breite, m.laenge, m.hoehe] : [100, 100, 100]; };
+  const partDims = (p: Part): [number, number, number] => { const m = dimsOfPart(p); return m ? [m.breite, m.laenge, m.hoehe] : [100, 100, 100]; };
   // 0.113: Maße der Bausteine aus der Bibliothek nachziehen (neues Modell hochgeladen)
   let partsChanged = false;
   for (const el of def.elements) {
@@ -207,9 +208,9 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     return `<h4 class="pa-h">3D-Teil</h4>
       <div class="grid2"><label>Baustein<select data-f="part">
         ${p ? '' : `<option value="" selected>${el.part ? '⚠ nicht mehr in der Bibliothek' : '– wählen –'}</option>`}
-        ${list.map((x) => `<option value="${esc(x.id)}" ${x.id === el.part?.id ? 'selected' : ''}>${esc(x.group ? `${x.group}: ${x.name}` : x.name)}${x.model ? '' : ' (ohne Modell)'}</option>`).join('')}
+        ${list.map((x) => `<option value="${esc(x.id)}" ${x.id === el.part?.id ? 'selected' : ''}>${esc(x.group ? `${x.group}: ${x.name}` : x.name)}${x.model || x.build ? '' : ' (ohne Modell)'}</option>`).join('')}
       </select></label>
-      <p class="muted small">Größe aus dem Modell: ${fmt(d[0])} × ${fmt(d[1])} × ${fmt(d[2])} mm (X × Y × Z). Ein neues Modell in Admin → Bausteine ändert alle PA.</p></div>`;
+      <p class="muted small">Größe aus dem Modell: ${fmt(d[0])} × ${fmt(d[1])} × ${fmt(d[2])} mm (X × Y × Z). Änderst du den Baustein in Admin → Bausteine, ändert er sich in allen PA.</p></div>`;
   };
   const drawProps = () => {
     const el = current();
@@ -260,7 +261,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       ${shape === 'ausschnitt' ? `<h4 class="pa-h">Schneidet aus</h4>
         <p class="muted small">Ohne Haken: aus allen Körpern (außer Ketten und Bausteinen).</p>
         <div class="pa-cuts">${targets.map((x) => `<label class="check"><input type="checkbox" data-cut="${esc(x.id)}" ${el.cuts?.includes(x.id) ? 'checked' : ''} /> ${esc(x.name)}</label>`).join('') || '<span class="muted small">Noch keine anderen Elemente.</span>'}</div>` : ''}
-      <h4 class="pa-h">Option und Preis</h4>
+      ${hooks.fixed ? '' : `<h4 class="pa-h">Option und Preis</h4>
       <div class="grid2">
         <label>Sichtbar
           <select data-f="when">
@@ -269,7 +270,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
           </select></label>
         ${shape === 'ausschnitt' ? '' : `<label>Preis je Stück (€)<input type="number" inputmode="decimal" step="any" min="0" data-f="price" value="${el.price ?? ''}" /></label>`}
       </div>
-      ${toggles.length ? '' : '<p class="muted small">Für „nur mit …“ zuerst oben eine Option (ja/nein) anlegen.</p>'}`;
+      ${toggles.length ? '' : '<p class="muted small">Für „nur mit …“ zuerst oben eine Option (ja/nein) anlegen.</p>'}`}`;
     refreshValues();
   };
   /** nur die „= …“-Werte und die Liste neu (Felder behalten den Fokus) */
@@ -449,10 +450,13 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       title: 'Baustein einsetzen',
       wide: true,
       body: list.length
-        ? `<div class="pa-part-pick">${list.map((p) => `<button type="button" class="card part-card" data-pick="${esc(p.id)}">
-            ${p.model ? `<img alt="" data-preview="${esc(p.model.previewPath)}" />` : '<span class="part-noimg">kein Modell</span>'}
-            <strong>${esc(p.name)}</strong><span class="muted small">${esc(p.group ?? '')}${p.model ? ` ${p.model.measured.laenge} × ${p.model.measured.breite} × ${p.model.measured.hoehe} mm` : ''}</span></button>`).join('')}</div>`
-        : '<p class="muted">Die Bibliothek ist leer. Lege zuerst unter Admin → Reiter „Bausteine“ einen Baustein an und lade ein 3D-Modell hoch.</p>',
+        ? `<div class="pa-part-pick">${list.map((p) => {
+            const img = partPreview(p), d = dimsOfPart(p);
+            return `<button type="button" class="card part-card" data-pick="${esc(p.id)}">
+            ${img ? `<img alt="" data-preview="${esc(img)}" />` : '<span class="part-noimg">kein Bild</span>'}
+            <strong>${esc(p.name)}</strong><span class="muted small">${esc(p.group ?? '')}${d ? ` ${d.laenge} × ${d.breite} × ${d.hoehe} mm` : ''}</span></button>`;
+          }).join('')}</div>`
+        : '<p class="muted">Die Bibliothek ist leer. Lege zuerst unter Admin → Reiter „Bausteine“ einen Baustein an (3D-Modell hochladen oder selbst bauen).</p>',
     });
     void import('@/data/model-storage').then(({ fileUrl }) => dlg.querySelectorAll<HTMLImageElement>('img[data-preview]').forEach((img) => {
       void fileUrl(img.dataset.preview!).then((u) => { img.src = u; }).catch(() => img.remove());
