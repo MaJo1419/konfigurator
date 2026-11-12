@@ -1,0 +1,390 @@
+import {
+  allExprs, evalExpr, newAusschnitt, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
+  type PaAxis, type PaDef, type PaElement, type PaExpr, type PaRepeat, type PaVar,
+} from '@/domain/generators/pa';
+import type { GenValues } from '@/domain/generators';
+import { esc } from '@/ui/dom';
+
+/**
+ * PA-Editor im Reiter „Bauart“ (Familie „Eigene PA“).
+ * 0.105 Variablen, Quader/Zylinder, Maße aus Zahl oder Variable, Wiederholen, 👁 ⧉ 🗑, Klick im 3D.
+ * 0.106 Formeln, Kanten runden/fasen, zweite Wiederhol-Richtung, Ziehen im 3D (Ereignis „pa-move“).
+ * 0.106 Ausschnitte, 0.106 Ketten (Schlaufe), 0.106 Optionen (Schalter-Variablen, „nur wenn“) und Preis je Stück.
+ * Der ganze Stand liegt als JSON im versteckten Feld „pa-json“ (gelesen von readGen), die Auswahl in data-selected.
+ * Die Felder haben bewusst kein name-Attribut, damit sie nicht mit den übrigen Formularfeldern kollidieren.
+ */
+
+const AXES: PaAxis[] = ['x', 'y', 'z'];
+const AXIS_LABEL: Record<PaAxis, string> = { x: 'X (quer)', y: 'Y (Förderrichtung)', z: 'Z (hoch)' };
+const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zylinder: 'Zylinder', ausschnitt: 'Ausschnitt', kette: 'Kette' };
+const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃' };
+const fmt = (x: number) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('de-DE') : '?');
+const FORMULA = '=f';
+
+export function paEditorHtml(def: PaDef): string {
+  return `<input type="hidden" name="pa-json" value="${esc(JSON.stringify(def))}" data-pa-json data-selected="${esc(def.elements[0]?.id ?? '')}" />
+  <fieldset>
+    <legend>Variablen und Optionen</legend>
+    <p class="muted small">Variablen sind Werte, die man im Konfigurator je Position einstellt (ohne Haken „einstellbar“ gilt immer der Standard). Optionen sind Schalter ja/nein: damit blendest du Elemente im Konfigurator ein oder aus. In den Elementen kannst du jedes Maß aus Variablen rechnen lassen.</p>
+    <div data-pa-vars></div>
+    <div class="row-btns">
+      <button type="button" class="btn small" data-pa="add-var">＋ Variable</button>
+      <button type="button" class="btn small" data-pa="add-toggle">＋ Option (ja/nein)</button>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Elemente</legend>
+    <p class="muted small">Klick auf ein Element (hier oder in der 3D-Ansicht) zeigt seine Einstellungen; in der 3D-Ansicht kannst du es an den Pfeilen verschieben (Raster 10 mm). 👁 blendet aus, ⧉ kopiert, 🗑 löscht.</p>
+    <div class="pa-list" data-pa-list></div>
+    <div class="row-btns">
+      <button type="button" class="btn small" data-pa="add-quader">＋ Quader</button>
+      <button type="button" class="btn small" data-pa="add-zylinder">＋ Zylinder</button>
+      <button type="button" class="btn small" data-pa="add-ausschnitt" title="Körper, der aus anderen Elementen herausgeschnitten wird">＋ Ausschnitt</button>
+      <button type="button" class="btn small" data-pa="add-kette" title="Kette oder Riemen als Schlaufe zwischen zwei Rädern">＋ Kette</button>
+    </div>
+  </fieldset>
+  <fieldset data-pa-props></fieldset>`;
+}
+
+/** Editor verdrahten. Jede Änderung löst „input“ am versteckten Feld aus; reine Auswahl ruft `selected()` */
+export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; values: (def: PaDef) => GenValues }): void {
+  const hidden = body.querySelector<HTMLInputElement>('[data-pa-json]');
+  if (!hidden) return;
+  let def: PaDef;
+  try { def = JSON.parse(hidden.value) as PaDef; } catch { def = { vars: [], elements: [] }; }
+  def.vars ??= []; def.elements ??= [];
+  let sel = hidden.dataset.selected ?? '';
+  const varsBox = body.querySelector<HTMLElement>('[data-pa-vars]')!;
+  const list = body.querySelector<HTMLElement>('[data-pa-list]')!;
+  const props = body.querySelector<HTMLElement>('[data-pa-props]')!;
+
+  const commit = (edit = true) => {
+    hidden.value = JSON.stringify(def);
+    hidden.dataset.selected = sel;
+    if (edit) hidden.dispatchEvent(new Event('input', { bubbles: true }));
+    else hooks.selected();
+  };
+  const current = () => def.elements.find((e) => e.id === sel);
+  const scope = () => { const v = hooks.values(def); return { v, names: paNames(def, v) }; };
+
+  // ---------- Variablen und Optionen ----------
+  const drawVars = () => {
+    if (!def.vars.length) { varsBox.innerHTML = '<p class="muted small">Noch keine Variablen.</p>'; return; }
+    const inp = (v: PaVar, f: keyof PaVar, label: string, type = 'number') =>
+      `<td><input type="${type}" ${type === 'number' ? 'inputmode="decimal" step="any"' : ''} data-var="${esc(v.id)}" data-f="${f}" value="${esc(v[f] ?? '')}" aria-label="${label} ${esc(v.name)}" /></td>`;
+    const edit = (v: PaVar) => `<td class="c"><input type="checkbox" data-var="${esc(v.id)}" data-f="editable" ${v.editable !== false ? 'checked' : ''} aria-label="${esc(v.name)} im Konfigurator einstellbar" /></td>`;
+    const del = (v: PaVar) => `<td class="c"><button type="button" class="icon-btn" data-pa="del-var" data-id="${esc(v.id)}" title="Löschen" aria-label="${esc(v.name)} löschen">🗑</button></td>`;
+    varsBox.innerHTML = `<div class="table-scroll"><table class="gen-table pa-vars">
+      <thead><tr><th>Name</th><th>Einheit</th><th>Standard</th><th>Min</th><th>Max</th><th>Raster</th><th>einstellbar</th><th></th></tr></thead>
+      <tbody>${def.vars.map((v) => (v.toggle
+        ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td class="muted small">Option</td>
+            <td colspan="4"><label class="check"><input type="checkbox" data-var="${esc(v.id)}" data-f="default" ${v.default >= 0.5 ? 'checked' : ''} /> Standard: ja</label></td>${edit(v)}${del(v)}</tr>`
+        : `<tr${v.editable === false ? ' class="off"' : ''}>
+            ${inp(v, 'name', 'Name', 'text')}${inp(v, 'unit', 'Einheit', 'text')}${inp(v, 'default', 'Standard')}${inp(v, 'min', 'Kleinster Wert')}${inp(v, 'max', 'Größter Wert')}${inp(v, 'step', 'Raster')}${edit(v)}${del(v)}</tr>`)).join('')}</tbody></table></div>`;
+  };
+  varsBox.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    const v = def.vars.find((x) => x.id === t.dataset.var);
+    if (!v) return;
+    const f = t.dataset.f as keyof PaVar;
+    if (f === 'editable') { v.editable = t.checked; t.closest('tr')?.classList.toggle('off', !t.checked); }
+    else if (f === 'name') {
+      // Formeln mit dem alten Namen mitziehen
+      const old = v.name.trim(), now = t.value.trim();
+      if (old && now && old.toLowerCase() !== now.toLowerCase()) {
+        const re = new RegExp(`(^|[^a-zäöüß0-9_])${old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zäöüß0-9_])`, 'gi');
+        for (const x of def.elements) for (const ex of allExprs(x)) if (ex.f) ex.f = ex.f.replace(re, (_m, pre: string) => `${pre}${now}`);
+      }
+      v.name = t.value;
+    } else if (f === 'unit') v.unit = t.value;
+    else if (t.type === 'checkbox') v.default = t.checked ? 1 : 0;
+    else { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n)) (v[f] as number) = n; }
+    commit();
+    if (f === 'name') { drawList(); drawProps(); } else { drawList(); refreshValues(); }
+  });
+
+  // ---------- Elementliste ----------
+  const label = (el: PaElement) => {
+    const { v, names } = scope();
+    const n = paCount(el, v, names);
+    const opt = el.when ? def.vars.find((x) => x.id === el.when) : undefined;
+    return `<span class="pa-icon" style="color:${esc(el.color)}">${SHAPE_ICON[el.shape]}</span> ${esc(el.name || 'Element')}${n !== 1 ? ` <span class="muted small">× ${n}</span>` : ''}${opt ? ` <span class="badge small">${el.whenNot ? 'ohne' : 'mit'} ${esc(opt.name)}</span>` : ''}${el.price ? ` <span class="muted small">${fmt(el.price)} €</span>` : ''}`;
+  };
+  const drawList = () => {
+    list.innerHTML = def.elements.map((el) => `<div class="pa-row${el.id === sel ? ' on' : ''}${el.visible ? '' : ' off'}" data-el="${esc(el.id)}">
+        <button type="button" class="pa-name" data-pa="select" aria-pressed="${el.id === sel}">${label(el)}</button>
+        <button type="button" class="icon-btn" data-pa="eye" aria-pressed="${!el.visible}" title="${el.visible ? 'Ausblenden' : 'Einblenden'}" aria-label="${esc(el.name)} ${el.visible ? 'ausblenden' : 'einblenden'}">${el.visible ? '👁' : '◌'}</button>
+        <button type="button" class="icon-btn" data-pa="dup" title="Kopieren" aria-label="${esc(el.name)} kopieren">⧉</button>
+        <button type="button" class="icon-btn" data-pa="del" title="Löschen" aria-label="${esc(el.name)} löschen">🗑</button>
+      </div>`).join('') || '<p class="muted small">Noch keine Elemente. Leg mit „＋ Quader“ oder „＋ Zylinder“ das erste an.</p>';
+  };
+
+  // ---------- Einstellungen des gewählten Elements ----------
+  const exprHtml = (path: string, e: PaExpr, text: string, unit = 'mm') => {
+    const isF = e.f !== undefined;
+    const opts = def.vars.map((v) => `<option value="${esc(v.id)}" ${!isF && e.ref === v.id ? 'selected' : ''}>${esc(v.name || 'Variable')}</option>`).join('');
+    const op = e.op ?? '*';
+    return `<div class="pa-expr${isF ? ' is-f' : ''}" data-path="${path}" data-unit="${esc(unit)}">
+      <span class="pa-label">${esc(text)}</span>
+      <select data-ref aria-label="${esc(text)}: Zahl, Formel oder Variable"><option value="">Zahl</option><option value="${FORMULA}" ${isF ? 'selected' : ''}>Formel</option>${opts}</select>
+      <select data-op aria-label="${esc(text)}: Rechenschritt" ${e.ref && !isF ? '' : 'hidden'}>
+        <option value="*" ${op === '*' ? 'selected' : ''}>×</option><option value="+" ${op === '+' ? 'selected' : ''}>+</option><option value="-" ${op === '-' ? 'selected' : ''}>−</option>
+      </select>
+      <input type="number" inputmode="decimal" step="any" data-n value="${e.n}" aria-label="${esc(text)}: Zahl" ${isF ? 'hidden' : ''} />
+      <input type="text" data-ftext value="${esc(e.f ?? '')}" placeholder="Variablennamen mit + − × ÷ ( )" aria-label="${esc(text)}: Formel" ${isF ? '' : 'hidden'} />
+      <span class="muted small pa-val" data-val></span>
+    </div>`;
+  };
+  const axisSel = (attr: string, v: PaAxis, text: string, axes = AXES) => `<label>${text}<select ${attr}>${axes.map((a) => `<option value="${a}" ${a === v ? 'selected' : ''}>${AXIS_LABEL[a]}</option>`).join('')}</select></label>`;
+  const repeatHtml = (r: PaRepeat, key: 'repeat' | 'repeat2') => `${exprHtml(`${key}.count`, r.count, 'Anzahl', 'Stück')}${exprHtml(`${key}.pitch`, r.pitch, 'Abstand')}
+      ${axisSel(`data-f="${key}-axis"`, r.axis, 'Richtung')}`;
+  const drawProps = () => {
+    const el = current();
+    if (!el) { props.hidden = true; props.innerHTML = ''; return; }
+    props.hidden = false;
+    el.repeat ??= { count: num(1), pitch: num(500), axis: 'y' };
+    el.rot ??= [0, 0, 0];
+    const { shape } = el;
+    const boxLike = shape === 'quader' || (shape === 'ausschnitt' && el.cutForm !== 'zylinder');
+    const cylLike = shape === 'zylinder' || (shape === 'ausschnitt' && el.cutForm === 'zylinder');
+    if (boxLike) el.edge ??= { kind: 'keine', r: num(20), axis: 'y' };
+    if (shape === 'kette') el.chain ??= { wheel: num(200), wheels: true };
+    const toggles = def.vars.filter((v) => v.toggle);
+    const targets = def.elements.filter((x) => x.shape !== 'ausschnitt' && x.id !== el.id);
+    const whenVal = el.when ? `${el.whenNot ? '0' : '1'}:${el.when}` : '';
+    props.innerHTML = `<legend>${SHAPE_LABEL[shape]}: ${esc(el.name)}</legend>
+      <div class="grid2">
+        <label>Name<input type="text" data-f="name" value="${esc(el.name)}" /></label>
+        ${shape === 'ausschnitt' ? '' : `<label>Farbe<input type="color" data-f="color" value="${esc(el.color)}" /></label>`}
+      </div>
+      ${shape === 'ausschnitt' ? `<p class="muted small">Ein Ausschnitt ist ein Körper, der aus anderen Elementen herausgeschnitten wird. Im Admin siehst du ihn rot und durchsichtig, im Konfigurator nur das Loch. Im Loch kannst du ein anderes Element einblenden (z. B. mit derselben Option).</p>
+        <div class="grid2"><label>Form<select data-f="cutForm"><option value="quader" ${el.cutForm !== 'zylinder' ? 'selected' : ''}>Quader</option><option value="zylinder" ${el.cutForm === 'zylinder' ? 'selected' : ''}>Zylinder</option></select></label></div>` : ''}
+      <h4 class="pa-h">Maße</h4>
+      ${shape === 'kette'
+        ? `<p class="muted small">Vereinfacht als umlaufende Schlaufe (wie ein Riemen) zwischen zwei Rädern. Position = Mitte zwischen den Rädern.</p>
+           ${exprHtml('size.y', el.size.y, 'Achsabstand')}${exprHtml('chain.wheel', el.chain!.wheel, 'Raddurchmesser')}${exprHtml('size.x', el.size.x, 'Breite')}${exprHtml('size.z', el.size.z, 'Dicke')}
+           <div class="grid2">${axisSel('data-f="axis"', el.axis === 'x' ? 'x' : 'y', 'Laufrichtung', ['x', 'y'])}
+           <label class="check"><input type="checkbox" data-f="wheels" ${el.chain!.wheels !== false ? 'checked' : ''} /> Räder zeigen</label></div>`
+        : cylLike
+          ? `${exprHtml('size.x', el.size.x, 'Durchmesser')}${exprHtml('size.y', el.size.y, 'Länge')}${axisSel('data-f="axis"', el.axis ?? 'z', 'Achse (Länge liegt in)')}`
+          : `${exprHtml('size.x', el.size.x, 'Breite X')}${exprHtml('size.y', el.size.y, 'Länge Y')}${exprHtml('size.z', el.size.z, 'Höhe Z')}`}
+      ${boxLike ? `<h4 class="pa-h">Kanten</h4>
+        <div class="grid2"><label>Kanten<select data-f="edge-kind"><option value="keine" ${el.edge!.kind === 'keine' ? 'selected' : ''}>scharf</option><option value="rund" ${el.edge!.kind === 'rund' ? 'selected' : ''}>gerundet</option><option value="fase" ${el.edge!.kind === 'fase' ? 'selected' : ''}>gefast</option></select></label>
+        ${axisSel('data-f="edge-axis"', el.edge!.axis, 'Kanten entlang')}</div>
+        ${el.edge!.kind !== 'keine' ? exprHtml('edge.r', el.edge!.r, el.edge!.kind === 'rund' ? 'Radius' : 'Fase') : ''}` : ''}
+      <h4 class="pa-h">Position (Mittelpunkt, ab Nullpunkt)</h4>
+      ${exprHtml('pos.x', el.pos.x, 'X')}${exprHtml('pos.y', el.pos.y, 'Y')}${exprHtml('pos.z', el.pos.z, 'Z')}
+      <p class="small warn-text" data-move-note role="status"></p>
+      ${shape === 'kette' ? '' : `<h4 class="pa-h">Drehung um den Mittelpunkt (Grad)</h4>
+      <div class="grid3">${AXES.map((a, i) => `<label>um ${a.toUpperCase()}<input type="number" inputmode="decimal" step="any" data-rot="${i}" value="${el.rot![i]}" /></label>`).join('')}</div>`}
+      <h4 class="pa-h">Wiederholen</h4>
+      <p class="muted small">Anzahl = Stück insgesamt (1 = nur dieses), Abstand von Mitte zu Mitte, höchstens ${MAX_REPEAT} Stück je Richtung.</p>
+      ${repeatHtml(el.repeat, 'repeat')}
+      ${el.repeat2 ? `<h4 class="pa-h">Zweite Richtung (Raster)</h4>${repeatHtml(el.repeat2, 'repeat2')}
+        <button type="button" class="btn small" data-pa="del-repeat2">Zweite Richtung entfernen</button>`
+        : '<button type="button" class="btn small" data-pa="add-repeat2">＋ Zweite Richtung (Raster)</button>'}
+      ${shape === 'ausschnitt' ? `<h4 class="pa-h">Schneidet aus</h4>
+        <p class="muted small">Ohne Haken: aus allen Körpern (außer Ketten).</p>
+        <div class="pa-cuts">${targets.map((x) => `<label class="check"><input type="checkbox" data-cut="${esc(x.id)}" ${el.cuts?.includes(x.id) ? 'checked' : ''} /> ${esc(x.name)}</label>`).join('') || '<span class="muted small">Noch keine anderen Elemente.</span>'}</div>` : ''}
+      <h4 class="pa-h">Option und Preis</h4>
+      <div class="grid2">
+        <label>Sichtbar
+          <select data-f="when">
+            <option value="">immer</option>
+            ${toggles.map((t) => `<option value="1:${esc(t.id)}" ${whenVal === `1:${t.id}` ? 'selected' : ''}>nur mit „${esc(t.name)}“</option><option value="0:${esc(t.id)}" ${whenVal === `0:${t.id}` ? 'selected' : ''}>nur ohne „${esc(t.name)}“</option>`).join('')}
+          </select></label>
+        ${shape === 'ausschnitt' ? '' : `<label>Preis je Stück (€)<input type="number" inputmode="decimal" step="any" min="0" data-f="price" value="${el.price ?? ''}" /></label>`}
+      </div>
+      ${toggles.length ? '' : '<p class="muted small">Für „nur mit …“ zuerst oben eine Option (ja/nein) anlegen.</p>'}`;
+    refreshValues();
+  };
+  /** nur die „= …“-Werte und die Liste neu (Felder behalten den Fokus) */
+  const refreshValues = () => {
+    const el = current();
+    const { v, names } = scope();
+    props.querySelectorAll<HTMLElement>('.pa-expr').forEach((row) => {
+      const e = el && exprAt(el, row.dataset.path!);
+      const out = row.querySelector<HTMLElement>('[data-val]')!;
+      const unit = row.dataset.unit ?? '';
+      if (!e) return;
+      const val = evalExpr(e, v, names);
+      out.textContent = e.f !== undefined ? (Number.isFinite(val) ? `= ${fmt(val)} ${unit}` : '⚠ ungültig') : e.ref ? `= ${fmt(val)} ${unit}` : unit;
+      out.classList.toggle('warn-text', e.f !== undefined && !Number.isFinite(val));
+    });
+    if (el) {
+      const btn = list.querySelector<HTMLElement>(`[data-el="${CSS.escape(el.id)}"] .pa-name`);
+      if (btn) btn.innerHTML = label(el);
+    }
+  };
+
+  const onProp = (e: Event) => {
+    const t = e.target as HTMLInputElement | HTMLSelectElement;
+    const el = current();
+    if (!el) return;
+    const row = t.closest<HTMLElement>('.pa-expr');
+    if (row) {
+      const ex = exprAt(el, row.dataset.path!);
+      if (!ex) return;
+      const nIn = row.querySelector<HTMLInputElement>('[data-n]')!, fIn = row.querySelector<HTMLInputElement>('[data-ftext]')!, opSel = row.querySelector<HTMLSelectElement>('[data-op]')!;
+      if (t.matches('[data-ref]')) {
+        const before = ex.ref;
+        if (t.value === FORMULA) {
+          // Formel: mit dem bisherigen Wert beginnen
+          if (ex.f === undefined) { const { v, names } = scope(); ex.f = ex.ref ? exprTextFor(ex, def.vars) : String(evalExpr(ex, v, names)).replace('.', ','); }
+          delete ex.ref; delete ex.op;
+          fIn.value = ex.f;
+        } else {
+          delete ex.f;
+          ex.ref = t.value || undefined;
+          if (!ex.ref) { delete ex.op; delete ex.ref; } else if (!before) { ex.op = '*'; ex.n = 1; nIn.value = '1'; }
+        }
+        const isF = ex.f !== undefined;
+        row.classList.toggle('is-f', isF);
+        opSel.hidden = !ex.ref; nIn.hidden = isF; fIn.hidden = !isF;
+        if (isF) fIn.focus();
+      } else if (t.matches('[data-op]')) ex.op = t.value as PaExpr['op'];
+      else if (t.matches('[data-ftext]')) ex.f = t.value;
+      else if (t.matches('[data-n]')) { const n = Number(t.value.replace(',', '.')); if (!Number.isFinite(n)) return; ex.n = n; }
+      commit(); refreshValues();
+      return;
+    }
+    let redraw = false;
+    if (t.dataset.rot !== undefined) {
+      const n = Number(t.value.replace(',', '.'));
+      if (!Number.isFinite(n)) return;
+      el.rot![Number(t.dataset.rot)] = n;
+    } else if (t.dataset.cut !== undefined) {
+      const ids = new Set(el.cuts ?? []);
+      if ((t as HTMLInputElement).checked) ids.add(t.dataset.cut); else ids.delete(t.dataset.cut);
+      el.cuts = [...ids];
+    } else {
+      switch (t.dataset.f) {
+        case 'name': el.name = t.value; props.querySelector('legend')!.textContent = `${SHAPE_LABEL[el.shape]}: ${el.name}`; break;
+        case 'color': el.color = t.value; break;
+        case 'axis': el.axis = t.value as PaAxis; break;
+        case 'repeat-axis': el.repeat!.axis = t.value as PaAxis; break;
+        case 'repeat2-axis': el.repeat2!.axis = t.value as PaAxis; break;
+        case 'edge-kind': el.edge!.kind = t.value as 'keine' | 'rund' | 'fase'; redraw = true; break;
+        case 'edge-axis': el.edge!.axis = t.value as PaAxis; break;
+        case 'cutForm': el.cutForm = t.value as 'quader' | 'zylinder'; if (el.cutForm === 'zylinder') el.axis ??= 'x'; redraw = true; break;
+        case 'wheels': el.chain!.wheels = (t as HTMLInputElement).checked; break;
+        case 'when': {
+          if (!t.value) { delete el.when; delete el.whenNot; } else { const [on, id] = [t.value.slice(0, 1), t.value.slice(2)]; el.when = id; el.whenNot = on === '0'; }
+          break;
+        }
+        case 'price': { const n = Number(t.value.replace(',', '.')); if (t.value.trim() === '') delete el.price; else if (Number.isFinite(n)) el.price = Math.max(0, n); break; }
+        default: return;
+      }
+    }
+    commit();
+    if (redraw) drawProps(); else refreshValues();
+  };
+  props.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT' && (e.target as HTMLInputElement).type !== 'checkbox') onProp(e); });
+  props.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.tagName === 'SELECT' || t.type === 'checkbox') onProp(e); });
+
+  // ---------- Knöpfe ----------
+  const select = (id: string) => { sel = id; drawList(); drawProps(); commit(false); };
+  body.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pa]');
+    if (!b || !body.contains(b)) return;
+    e.preventDefault();
+    const id = b.closest<HTMLElement>('[data-el]')?.dataset.el ?? '';
+    const el = def.elements.find((x) => x.id === id) ?? (b.closest('[data-pa-props]') ? current() : undefined);
+    const name = (base: string) => {
+      let i = 1;
+      while (def.elements.some((x) => x.name === `${base} ${i}`) || def.vars.some((x) => x.name === `${base} ${i}`)) i++;
+      return `${base} ${i}`;
+    };
+    switch (b.dataset.pa) {
+      case 'select': if (el) select(el.id); return;
+      case 'add-quader': case 'add-zylinder': case 'add-ausschnitt': case 'add-kette': {
+        const make = { 'add-quader': () => newQuader(name('Quader')), 'add-zylinder': () => newZylinder(name('Zylinder')), 'add-ausschnitt': () => newAusschnitt(name('Ausschnitt')), 'add-kette': () => newKette(name('Kette')) }[b.dataset.pa];
+        const n = make();
+        def.elements.push(n); sel = n.id; break;
+      }
+      case 'add-var': def.vars.push(newVar(name('Variable'))); break;
+      case 'add-toggle': def.vars.push(newToggle(name('Option'))); break;
+      case 'del-var': {
+        const v = def.vars.find((x) => x.id === b.dataset.id);
+        if (!v) return;
+        const used = def.elements.filter((x) => allExprs(x).some((ex) => ex.ref === v.id) || x.when === v.id);
+        if (used.length && !confirm(`„${v.name}“ wird in ${used.map((x) => x.name).join(', ')} benutzt. Dort wird stattdessen die feste Zahl mit dem Standardwert eingetragen${v.toggle ? ' bzw. das Element immer gezeigt' : ''}. Löschen?`)) return;
+        const { v: values, names } = scope();
+        for (const x of def.elements) {
+          for (const ex of allExprs(x)) if (ex.ref === v.id) { ex.n = Math.round(evalExpr(ex, values, names) * 1000) / 1000; delete ex.ref; delete ex.op; }
+          if (x.when === v.id) { delete x.when; delete x.whenNot; }
+        }
+        def.vars = def.vars.filter((x) => x !== v);
+        break;
+      }
+      case 'eye': if (!el) return; el.visible = !el.visible; break;
+      case 'dup': {
+        if (!el) return;
+        const copy: PaElement = { ...JSON.parse(JSON.stringify(el)) as PaElement, id: paId('e'), name: `${el.name} Kopie` };
+        def.elements.splice(def.elements.indexOf(el) + 1, 0, copy);
+        sel = copy.id;
+        break;
+      }
+      case 'del':
+        if (!el || !confirm(`„${el.name}“ löschen?`)) return;
+        def.elements = def.elements.filter((x) => x !== el);
+        for (const x of def.elements) if (x.cuts?.includes(el.id)) x.cuts = x.cuts.filter((c) => c !== el.id);
+        if (sel === el.id) sel = def.elements[0]?.id ?? '';
+        break;
+      case 'add-repeat2': if (!el) return; el.repeat2 = { count: num(1), pitch: num(500), axis: el.repeat?.axis === 'x' ? 'y' : 'x' }; break;
+      case 'del-repeat2': if (!el) return; delete el.repeat2; break;
+      default: return;
+    }
+    drawVars(); drawList(); drawProps();
+    commit();
+  });
+
+  const form = body.closest('form');
+  // Klick in der 3D-Ansicht (asset-page schickt „pa-pick“ mit der Kennung des Elements)
+  form?.addEventListener('pa-pick', (e) => {
+    const id = (e as CustomEvent<string | null>).detail;
+    if (id && def.elements.some((x) => x.id === id) && id !== sel) select(id);
+  });
+  // 0.106: mit den Pfeilen verschoben – Zahl bzw. Zuschlag der Variablen ändern; Formel / „× Zahl“ bleibt
+  form?.addEventListener('pa-move', (e) => {
+    const d = (e as CustomEvent<[number, number, number]>).detail;
+    const el = current();
+    if (!el) return;
+    const stuck: string[] = [];
+    AXES.forEach((a, i) => {
+      if (Math.abs(d[i]) < 0.05) return;
+      const ex = el.pos[a];
+      const r = (x: number) => Math.round(x * 10) / 10;
+      if (ex.f !== undefined || (ex.ref && ex.op === '*')) stuck.push(a.toUpperCase());
+      else if (ex.ref && ex.op === '-') ex.n = r(ex.n - d[i]);
+      else { ex.n = r(ex.n + d[i]); if (ex.ref) ex.op = '+'; }
+    });
+    commit();
+    drawProps();
+    const note = props.querySelector<HTMLElement>('[data-move-note]');
+    if (note) note.textContent = stuck.length ? `${stuck.join(', ')} hängt von einer Formel bzw. „Variable × Zahl“ ab und wurde nicht verschoben – bitte im Feld ändern.` : '';
+  });
+
+  drawVars(); drawList(); drawProps();
+}
+
+/** Text einer „Variable op Zahl“-Angabe als Formel, z. B. „Teilung * 2“ */
+function exprTextFor(e: PaExpr, vars: PaVar[]): string {
+  const name = vars.find((v) => v.id === e.ref)?.name ?? '0';
+  const n = String(e.n).replace('.', ',');
+  if (e.op === '*') return e.n === 1 ? name : `${name} * ${n}`;
+  return `${name} ${e.op === '-' ? '-' : '+'} ${n}`;
+}
+
+/** Ausdruck an einem Pfad wie „size.x“, „repeat2.count“, „edge.r“ oder „chain.wheel“ */
+function exprAt(el: PaElement, path: string): PaExpr | undefined {
+  const [a, b] = path.split('.');
+  switch (a) {
+    case 'repeat': return el.repeat?.[b as 'count' | 'pitch'];
+    case 'repeat2': return el.repeat2?.[b as 'count' | 'pitch'];
+    case 'edge': return el.edge?.r;
+    case 'chain': return el.chain?.wheel;
+    case 'size': case 'pos': return el[a][b as PaAxis];
+    default: return undefined;
+  }
+}

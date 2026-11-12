@@ -1,3 +1,4 @@
+import { PA_FAMILY_ID } from '@/domain/generators';
 import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
@@ -25,6 +26,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     <div class="toolbar">
       <input type="search" class="grow" placeholder="Suchen nach ID, Name, WWR/WWL oder Info" aria-label="Suchen" data-search />
       ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
+      ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
     ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}
@@ -54,6 +56,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
 
   onAction(panel, {
     new: () => newAssetDialog(c, groups),
+    'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
     window: (el) => openAssetWindow(el.dataset.id!),
   });
@@ -260,15 +263,20 @@ export async function removeAsset(a: Asset, usedIn: string[]): Promise<void> {
 }
 
 /** Fenster zum Anlegen. Danach öffnet sich die Seite des neuen Assets. */
-function newAssetDialog(c: Catalog, group: boolean): void {
+function newAssetDialog(c: Catalog, group: boolean, pa = false): void {
   const parts = assetFormParts(c, null, group);
   const dlg = openDialog({
-    title: group ? 'Neue Maschinengruppe' : 'Neue Maschine',
+    title: pa ? 'Neue PA (parametrisches Bauteil)' : group ? 'Neue Maschinengruppe' : 'Neue Maschine',
     wide: true,
     submitLabel: 'Anlegen',
-    body: `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
+    body: pa
+      ? `<p class="muted small">Die PA wird eine normale Maschine im Katalog. Variablen und Elemente legst du danach im Reiter „Bauart“ an.</p>${parts.ident}${parts.general}${parts.infos}`
+      : `${parts.ident}${parts.general}${parts.dims}${modelSectionHtml(null)}${parts.comps}${parts.infos}${parts.ngo}`,
     onSubmit: async (form) => {
-      const created = await createAsset(readAssetForm(c, null, group, form));
+      const data = readAssetForm(c, null, group, form);
+      // 0.105: leere eigene PA, Nullpunkt = Ursprung der PA
+      const created = await createAsset(pa ? { ...data, dims: undefined, origin: undefined, gen: { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: { vars: [], elements: [] } } } : data);
+      if (pa) try { localStorage.setItem('konfigurator.assetTab', 'bauart'); } catch { /* egal */ }
       navigate(assetHref(created.id).slice(1));
     },
   });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { applySpaceMouse, spaceMouse } from './space-mouse';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -18,7 +19,8 @@ import type { Drawing } from './drawing';
  */
 export interface Viewer {
   showBox(d: Dims): void;
-  showObject(obj: THREE.Object3D): void;
+  /** keepView = Kamera bleibt, wo sie ist (z. B. beim Bearbeiten im PA-Editor) */
+  showObject(obj: THREE.Object3D, keepView?: boolean): void;
   /**
    * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
    * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
@@ -60,6 +62,10 @@ export interface ViewerOptions {
   align?: { onChange: (align: THREE.Matrix4 | null) => void };
   /** nach jedem Einpassen (neues Modell, anderer Nullpunkt) */
   onFit?: () => void;
+  /** 0.105: Klick (ohne Ziehen) auf ein Teil – userData des getroffenen Meshs bzw. seiner Eltern, null = ins Leere */
+  onPick?: (hit: THREE.Object3D | null) => void;
+  /** 0.106: Teil mit userData.paGizmo bekommt Zieh-Pfeile; nach dem Loslassen die Verschiebung (mm, Koordinaten des Teils) */
+  onGizmo?: (delta: [number, number, number]) => void;
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -203,6 +209,23 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   }
   container.append(bar);
 
+  // 0.105: Klick-Auswahl (nur wenn kein Werkzeug aktiv ist und die Maus kaum bewegt wurde)
+  if (options.onPick) {
+    let down: { x: number; y: number } | null = null;
+    renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (!down || !content) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 5 || tool?.button.classList.contains('on') || aligner?.button.classList.contains('on')) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+      const hit = ray.intersectObject(content, true).find((h) => (h.object as THREE.Mesh).isMesh);
+      options.onPick!(hit ? hit.object : null);
+    });
+  }
+
   let raf = 0;
   let lastT = performance.now();
   // 0.081: 3D-Maus – Taste = alles zeigen
@@ -231,13 +254,48 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   };
   loop();
 
-  function setContent(obj: THREE.Object3D) {
+  // 0.106: Zieh-Pfeile (PA-Editor)
+  let gizmo: TransformControls | null = null;
+  let gizmoStart = new THREE.Vector3();
+  if (options.onGizmo) {
+    gizmo = new TransformControls(camera, renderer.domElement);
+    gizmo.setMode('translate');
+    gizmo.setTranslationSnap(10);
+    gizmo.setSpace('local');
+    gizmo.addEventListener('dragging-changed', (e) => {
+      controls.enabled = !(e as unknown as { value: boolean }).value;
+      const o = gizmo!.object;
+      if (!o) return;
+      if ((e as unknown as { value: boolean }).value) gizmoStart = o.position.clone();
+      else {
+        const d = o.position.clone().sub(gizmoStart);
+        if (d.lengthSq() > 0.01) options.onGizmo!([Math.round(d.x * 10) / 10, Math.round(d.y * 10) / 10, Math.round(d.z * 10) / 10]);
+      }
+    });
+    scene.add(gizmo.getHelper());
+  }
+  function attachGizmo() {
+    if (!gizmo) return;
+    gizmo.detach();
+    let target: THREE.Object3D | null = null;
+    content?.traverse((c) => { if (!target && c.userData.paGizmo) target = c; });
+    if (target) {
+      gizmo.attach(target);
+      // Pfeile in den Achsen der Anlage, nicht des gedrehten Teils
+      gizmo.setSpace('world');
+    }
+  }
+
+  function setContent(obj: THREE.Object3D, keepView = false) {
     drawing?.dispose();
     drawing = null;
+    // Kamera nur behalten, wenn vorher schon etwas zu sehen war (leere PA → erst beim ersten Element einpassen)
+    const had = !!content && !new THREE.Box3().setFromObject(content, true).isEmpty();
     if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
     holder.add(obj);
-    fit();
+    fit(!(keepView && had));
+    attachGizmo();
     if (drawingOn) void applyDrawing();
   }
 
@@ -271,6 +329,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
 
   function fit(moveCamera = true) {
     if (!content) return;
+    if (new THREE.Box3().setFromObject(content, true).isEmpty()) { if (grid) grid.visible = !drawingOn; return; }
     // bisherige Lage merken: bei geändertem Nullpunkt bleibt das Modell auf dem Bildschirm stehen
     const before = new THREE.Box3().setFromObject(content, true).getCenter(new THREE.Vector3());
     holder.matrix.copy(pre); // Außenmaße des ausgerichteten Modells
@@ -330,7 +389,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       g.position.z = (d.hoehe || 1000) / 2; // Einfügepunkt: Unterkante
       setContent(g);
     },
-    showObject: setContent,
+    showObject: (obj, keepView) => setContent(obj, keepView),
     setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },
     dims() { return content ? measure(holder) : null; },
     assetBox() { return content ? new THREE.Box3().setFromObject(holder, true) : null; },
@@ -358,6 +417,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       ro.disconnect();
       controls.dispose();
       cube.dispose();
+      gizmo?.dispose();
       tool?.dispose();
       aligner?.dispose();
       drawing?.dispose();

@@ -1090,3 +1090,40 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .gen-table td.c { text-align: center; }
 .gen-table tr.off td:not(:first-child):not(:last-child) { opacity: 0.45; }
 .table-scroll { overflow-x: auto; }
+
+/* 0.105 PA-Editor */
+.pa-list { display: grid; gap: 4px; margin-bottom: 8px; }
+.pa-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, var(--touch)); align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.pa-row.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pa-row.off .pa-name { opacity: 0.45; }
+.pa-name { text-align: left; border: 0; background: transparent; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa-icon { font-size: 1.1rem; margin-right: 4px; }
+.row-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.pa-h { margin: 14px 0 6px; font-size: 0.9rem; }
+.pa-expr { display: grid; grid-template-columns: 110px minmax(0, 1.3fr) 58px minmax(0, 1fr) 76px; align-items: center; gap: 6px; margin-bottom: 6px; }
+.pa-expr select[hidden] { visibility: hidden; display: block; }
+.pa-label { font-size: 0.9rem; }
+.pa-val { white-space: nowrap; }
+.pa-vars td:nth-child(1) { min-width: 110px; }
+.pa-vars td:nth-child(2) { width: 60px; }
+@media (max-width: 520px) {
+  .pa-expr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 52px; }
+  .pa-expr .pa-label { grid-column: 1 / -1; }
+  .pa-expr .pa-val { grid-column: 1 / -1; }
+}
+.pa-vars td:nth-child(n+3):nth-child(-n+6) { width: auto; }
+.pa-vars input { min-width: 64px; }
+.pa-vars td:nth-child(1) input { min-width: 120px; }
+.ap-side, .ap-side fieldset { min-width: 0; }
+/* 0.106 PA-Editor */
+.pa-expr input[hidden], .pa-expr select[data-op][hidden] { display: none; }
+.pa-expr.is-f [data-ftext] { grid-column: 3 / span 2; }
+.pa-expr:not(.is-f) [data-op][hidden] { display: block; visibility: hidden; }
+.pa-cuts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.pa-name .badge.small { font-size: 0.72rem; padding: 1px 6px; margin-left: 4px; }
+.gen-toggle { align-self: end; }
+@media (max-width: 520px) { .pa-expr.is-f [data-ftext] { grid-column: 1 / -1; } }
+.ap-side, .ap-panel { grid-template-columns: minmax(0, 1fr); }
+.pa-vars .check input { width: auto; }
+.pa-vars td[colspan] { white-space: nowrap; }
+.ap-side fieldset { grid-template-columns: minmax(0, 1fr); }

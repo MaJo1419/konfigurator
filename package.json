@@ -21,6 +21,7 @@
     "occt-import-js": "^0.0.23",
     "pdfmake": "^0.3.13",
     "three": "^0.181.2",
+    "three-bvh-csg": "^0.0.18",
     "three-mesh-bvh": "^0.9.18"
   },
   "devDependencies": {
@@ -30,5 +31,5 @@
     "vite-plugin-pwa": "^1.1.0",
     "vitest": "^4.0.0"
   },
-  "appVersion": "0.104"
+  "appVersion": "0.106"
 }
