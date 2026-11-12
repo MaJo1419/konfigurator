@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPorts, cleanPortDef, handPorts, isDockFrame, nearestDir, portLabel } from './ports';
+import { autoPorts, cleanPortDef, handPorts, insertPort, isDockFrame, nearestDir, portLabel } from './ports';
 
 describe('Anschlusspunkte', () => {
   it('automatisch: Mitte jeder Seite, seitlich auf dem Boden', () => {
@@ -39,5 +39,17 @@ describe('Info am Anschlusspunkt (0.045)', () => {
   it('Beschriftung mit Info', () => {
     expect(portLabel({ name: 'VZO', info: 'unten' })).toBe('VZO (unten)');
     expect(portLabel({ name: 'VZO' })).toBe('VZO');
+  });
+});
+
+describe('Eigene PA: YE am Nullpunkt (0.112)', () => {
+  it('YE sitzt am Nullpunkt, seitliche Punkte auf seiner Höhe', () => {
+    const ye = insertPort([-320, -50, -50], [320, 3050, 50], undefined, undefined, [0, 0, 0]);
+    expect(ye.pos).toEqual([0, 0, 0]);
+    const p = autoPorts([-320, -50, -50], [320, 3050, 50], 0);
+    expect(p.find((x) => x.name === 'Vorne')!.pos).toEqual([0, 3050, 0]);
+    expect(p.find((x) => x.name === 'Unten')!.pos[2]).toBe(-50);
+    // ohne Angabe wie bisher
+    expect(insertPort([-320, -50, -50], [320, 3050, 50]).pos).toEqual([0, -50, -50]);
   });
 });

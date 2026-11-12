@@ -1,8 +1,8 @@
 import { collection, doc, getDoc, getDocs, writeBatch, Bytes } from 'firebase/firestore';
-import type { Asset, Dims, ModelFrame, ModelRef } from '@/domain/catalog';
+import type { Asset, Dims, ModelFrame, ModelRef, Part } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
-import { saveAsset } from './catalog-repo';
+import { deletePartDoc, saveAsset, savePart } from './catalog-repo';
 
 /**
  * Dateiablage für 3D-Modelle – kostenlos in Firestore (kein Firebase Storage nötig).
@@ -112,6 +112,36 @@ export async function uploadModel(asset: Asset, files: {
   return updated;
 }
 
+/**
+ * 0.113: Modell eines Bausteins hochladen. Ersetzt das bisherige (dessen Dateien werden gelöscht –
+ * alle PA mit diesem Baustein zeigen danach das neue Modell).
+ */
+export async function uploadPartModel(part: Part, files: { glb: Blob; preview: Blob; fileName: string; measured: Dims; triangles?: number; ratio?: number }): Promise<Part> {
+  if (!files.measured.laenge && !files.measured.breite && !files.measured.hoehe) {
+    throw new Error('Das Modell ist leer (Maße 0 × 0 × 0) und wurde nicht gespeichert.');
+  }
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+  const glbPath = fileId(part.id, version, 'modell.glb');
+  const previewPath = fileId(part.id, version, 'vorschau.jpg');
+  const stored = await putFile(glbPath, files.glb, 'model/gltf-binary');
+  await putFile(previewPath, files.preview, files.preview.type || 'image/jpeg');
+  const model: ModelRef = {
+    version, glbPath, previewPath, fileName: files.fileName, sizeBytes: files.glb.size, storedBytes: stored, uploadedAt: Date.now(),
+    measured: files.measured, triangles: files.triangles, simplified: files.ratio !== undefined && files.ratio < 1 ? files.ratio : undefined,
+  };
+  const old = part.model;
+  const updated: Part = { ...part, model, updatedAt: Date.now() };
+  await savePart(updated);
+  if (old) for (const f of filesOf(old)) await deleteFile(f).catch(() => {});
+  return updated;
+}
+
+/** 0.113: Baustein samt Modell-Dateien löschen */
+export async function deletePart(part: Part): Promise<void> {
+  if (part.model) for (const f of filesOf(part.model)) await deleteFile(f).catch(() => {});
+  await deletePartDoc(part.id);
+}
+
 /** Eine frühere Version wieder zur aktuellen machen (die aktuelle wandert in die Historie). */
 export async function restoreModel(asset: Asset, version: string): Promise<Asset> {
   const old = asset.modelHistory?.find((m) => m.version === version);
@@ -167,10 +197,12 @@ export async function deleteAllModelFiles(asset: Asset): Promise<void> {
 }
 
 /** Speicherbelegung der 3D-Modelle und nicht mehr verwendete Dateien. */
-export async function modelStorageUsage(assets: Asset[]): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
+export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
   const { db } = getFirebase();
   const heads = await getDocs(collection(db, COLLECTIONS.modelFiles));
-  const referenced = new Set(assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)));
+  // 0.113: Modelle der Bausteine zählen als benutzt
+  const referenced = new Set([...assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)),
+    ...parts.flatMap((p) => (p.model ? filesOf(p.model) : []))]);
   let used = 0;
   let unusedBytes = 0;
   const unused: string[] = [];

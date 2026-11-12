@@ -13,13 +13,15 @@ export function assetPorts(
   hand?: PortDef[],
   insert: V3 | undefined | null = a.insert,
   insertOffset: V3 | undefined | null = a.insertOffset,
+  /** 0.112 eigene PA: Nullpunkt der PA in Asset-Koordinaten – YE sitzt dort, seitliche Punkte auf seiner Höhe */
+  pivot?: V3 | null,
 ): Port[] {
   const out: Port[] = [];
   if (box && !box.isEmpty()) {
     const min = box.min.toArray() as V3, max = box.max.toArray() as V3;
     // Einfügepunkt YE ersetzt den automatischen Punkt „Hinten“ (gleiche Seite)
-    out.push(insertPort(min, max, insert ?? undefined, insertOffset ?? undefined));
-    if (!a.noAutoPorts) out.push(...autoPorts(min, max).filter((p) => p.name !== 'Hinten'));
+    out.push(insertPort(min, max, insert ?? undefined, insertOffset ?? undefined, pivot ?? undefined));
+    if (!a.noAutoPorts) out.push(...autoPorts(min, max, pivot?.[2]).filter((p) => p.name !== 'Hinten'));
   }
   if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset, a.portInfo));
   out.push(...handPorts(hand ?? a.ports));
@@ -38,6 +40,12 @@ export function cadPorts(frames: ModelFrame[] | undefined, toAsset: THREE.Matrix
 }
 
 /** 0.102: Kasten (Generator-/Modell-Koordinaten) in Asset-Koordinaten umrechnen */
+/** 0.112: Punkt (Generator-Koordinaten) in Asset-Koordinaten, auf 0,1 mm */
+export function pointToAsset(p: V3, toAsset: THREE.Matrix4): V3 {
+  const v = new THREE.Vector3(...p).applyMatrix4(toAsset);
+  return [v.x, v.y, v.z].map((x) => Math.round(x * 10) / 10 + 0) as V3;
+}
+
 export function boxToAsset(min: V3, max: V3, toAsset: THREE.Matrix4): THREE.Box3 {
   return new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)).applyMatrix4(toAsset);
 }

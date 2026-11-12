@@ -64,10 +64,11 @@ export function nearestDir(v: V3): PortDir {
 /**
  * Automatische Punkte: Mitte jeder Seite der Außenmaße.
  * Seitliche Punkte liegen auf dem Boden (Unterkante), damit angedockte Maschinen auf dem Boden stehen.
+ * 0.112 eigene PA: zLevel = Höhe des Nullpunkts (z. B. Mitte Umlenkung eines Bands), passend zum YE.
  */
-export function autoPorts(min: V3, max: V3): Port[] {
+export function autoPorts(min: V3, max: V3, zLevel?: number): Port[] {
   const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
-  const z0 = min[2];
+  const z0 = zLevel !== undefined && Number.isFinite(zLevel) ? Math.min(max[2], Math.max(min[2], zLevel)) : min[2];
   const r = (v: number) => Math.round(v * 10) / 10 + 0;
   const at = (d: PortDir, p: V3): Port => ({ name: NAMES[d], source: 'auto', pos: p.map(r) as V3, dir: dirVector(d) });
   return [
@@ -76,7 +77,7 @@ export function autoPorts(min: V3, max: V3): Port[] {
     at('rechts', [max[0], c[1], z0]),
     at('links', [min[0], c[1], z0]),
     at('oben', [c[0], c[1], max[2]]),
-    at('unten', [c[0], c[1], z0]),
+    at('unten', [c[0], c[1], min[2]]),
   ];
 }
 
@@ -111,10 +112,12 @@ export function overlaps(p: Pick<Port, 'pos'>, all: Pick<Port, 'pos' | 'name'>[]
  * Einfügepunkt YE: genau einer je Maschine, auf der Einlaufseite, zeigt nach −Y.
  * Ohne Angabe: Mitte der Einlaufseite (hinten) auf dem Boden.
  */
-export function insertPort(min: V3, max: V3, pos?: V3, offset?: V3): Port {
+export function insertPort(min: V3, max: V3, pos?: V3, offset?: V3, base?: V3): Port {
   const r = (v: number) => Math.round(v * 10) / 10 + 0;
   const o = offset ?? [0, 0, 0];
-  const p: V3 = pos ? [...pos] as V3 : [(min[0] + max[0]) / 2 + o[0], min[1] + o[1], min[2] + o[2]];
+  // 0.112 eigene PA: automatisch am Nullpunkt der PA (base), sonst Mitte der Einlaufkante unten
+  const b: V3 = base ?? [(min[0] + max[0]) / 2, min[1], min[2]];
+  const p: V3 = pos ? [...pos] as V3 : [b[0] + o[0], b[1] + o[1], b[2] + o[2]];
   return { name: 'YE', source: 'ins', pos: p.map(r) as V3, dir: [0, -1, 0] };
 }
 

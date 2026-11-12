@@ -133,6 +133,21 @@ export const isBasisFrame = (name: string) => name.trim().toLowerCase() === BASI
 export interface ModelFrame { name: string; origin: [number, number, number]; z: [number, number, number]; x: [number, number, number] }
 
 /**
+ * 0.113 Baustein der Bibliothek (Admin „Bausteine“): ein hochgeladenes 3D-Teil, z. B. ein Motor,
+ * das in eigenen PA als Element eingesetzt wird. Ein neues Modell ersetzt das alte (alle PA nehmen das neue).
+ */
+export interface Part {
+  /** z. B. BS-mh3k2a */
+  id: string;
+  name: string;
+  /** frei, z. B. „Antriebe“ – zum Sortieren und Filtern */
+  group?: string;
+  model?: ModelRef;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
  * Verweis auf ein 3D-Modell in Firebase Storage.
  * Ablage: assets/<ASSET-ID>/<version>/modell.glb (+ original.step, vorschau.png)
  * Das GLB folgt der glTF-Norm (Meter, Y oben); die App rechnet in mm mit Z oben um.

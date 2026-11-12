@@ -19,7 +19,7 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
       Automatisch sitzt er in der Mitte der Einlaufkante unten; eine Verschiebung ab dort passt bei jeder Baulänge.
       Ganz frei setzen: Häkchen „Automatisch“ entfernen und X/Y/Z (mm vom Nullpunkt) eingeben – oder in der 3D-Ansicht „Messen“, Punkt anklicken und „als Einfügepunkt YE“.</p>
-    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> Automatisch: Mitte der Einlaufkante, unten</label>
+    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> ${pa ? 'Automatisch: am Nullpunkt der PA (die seitlichen Punkte liegen auf derselben Höhe)' : 'Automatisch: Mitte der Einlaufkante, unten'}</label>
     <div data-ins-offset ${a.insert ? 'hidden' : ''}>
       <p class="muted small">Verschiebung ab dieser Stelle (mm):</p>
       <div class="port-row ins-row">

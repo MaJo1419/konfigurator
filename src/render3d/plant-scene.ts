@@ -665,7 +665,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.102: parametrische Bauteile haben einen eigenen Bezugskasten für die Punkte (ohne seitlichen Antrieb)
     const pb = obj.userData.portBox as THREE.Box3 | null | undefined;
     n.ports = turnPorts(assetPorts(n.asset, pb && !pb.isEmpty() ? pb : n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null,
-      (obj.userData.handPorts as PortDef[] | null | undefined) ?? undefined),
+      (obj.userData.handPorts as PortDef[] | null | undefined) ?? undefined, undefined, undefined, (obj.userData.portPivot as V3 | null | undefined) ?? null),
       (obj.userData.portTurn as THREE.Matrix4 | null | undefined) ?? null);
     applyPlace(n, true);
     return true;

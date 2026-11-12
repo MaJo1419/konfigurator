@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { paInstances, type PaAxis, type PaDef, type PaInstance } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
+import { partObject } from './pa-parts';
 
 /**
  * 3D einer eigenen PA: je Stück ein Körper in seiner Farbe, gedreht um den Mittelpunkt.
@@ -47,6 +48,23 @@ export function buildPa(def: PaDef | undefined, values: GenValues, opts: { selec
       mesh.userData.paCut = true;
       if (sel && !gizmoDone.has(i.el.id)) { gizmoDone.add(i.el.id); mesh.userData.paGizmo = true; }
       g.add(mesh);
+      continue;
+    }
+    // 0.113: Baustein aus der Bibliothek (Modell vorher mit preloadPaParts geladen, sonst grauer Platzhalter)
+    if (i.form === 'baustein') {
+      const sel = opts.selected === i.el.id;
+      const model = partObject(i.partId);
+      const holder = new THREE.Group();
+      if (model) holder.add(model);
+      else holder.add(new THREE.Mesh(new THREE.BoxGeometry(...i.size.map((v) => Math.max(v, 1)) as [number, number, number]), matOf('#94a3b8', sel)));
+      if (sel && model) {
+        const helper = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...i.size.map((v) => -v / 2)), new THREE.Vector3(...i.size.map((v) => v / 2))), 0x2563eb);
+        holder.add(helper);
+      }
+      holder.applyMatrix4(placeMatrix(i));
+      holder.traverse((x) => { x.userData.paEl = i.el.id; });
+      if (sel && !gizmoDone.has(i.el.id)) { gizmoDone.add(i.el.id); holder.userData.paGizmo = true; }
+      g.add(holder);
       continue;
     }
     const geo = geometryOf(i);

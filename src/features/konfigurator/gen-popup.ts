@@ -175,7 +175,11 @@ export function openGenPopup(opts: {
     let timer = 0;
     preview = (values) => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg, values, ctx); if (o) v.showObject(o, true); }, 80);
+      timer = window.setTimeout(async () => {
+        await gens.preloadGenerated(g.cfg);
+        const o = gens.buildGenerated(g.cfg, values, ctx);
+        if (o && dlg.isConnected) v.showObject(o, true);
+      }, 80);
     };
     preview(read(form));
   });

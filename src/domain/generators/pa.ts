@@ -40,10 +40,10 @@ export interface PaVar {
 }
 
 export type PaAxis = 'x' | 'y' | 'z';
-export type PaShape = 'quader' | 'zylinder' | 'ausschnitt' | 'kette';
+export type PaShape = 'quader' | 'zylinder' | 'ausschnitt' | 'kette' | 'baustein';
 export type PaForm = 'quader' | 'zylinder';
-/** Form eines Stücks (0.106: „schlaufe“ = Kette/Riemen) */
-export type PaPieceForm = PaForm | 'schlaufe';
+/** Form eines Stücks (0.106: „schlaufe“ = Kette/Riemen, 0.113: „baustein“ = 3D-Teil aus der Bibliothek) */
+export type PaPieceForm = PaForm | 'schlaufe' | 'baustein';
 
 export interface PaRepeat { count: PaExpr; pitch: PaExpr; axis: PaAxis }
 
@@ -84,6 +84,11 @@ export interface PaElement {
   whenNot?: boolean;
   /** 0.106: Preis je Stück in € (Kette: je Kette) */
   price?: number;
+  /**
+   * 0.113 Baustein aus der Bibliothek: Kennung und Außenmaße X/Y/Z (mm, aus dem Modell, für Außenmaße und Platzhalter).
+   * Position = Mittelpunkt des Modells, Größe fest.
+   */
+  part?: { id: string; dims: [number, number, number] };
 }
 
 /** Drei Winkel in Grad (um X, Y, Z) */
@@ -220,6 +225,8 @@ export interface PaInstance {
   part?: 'kette' | 'rad';
   /** Schlaufe: Achsabstand, Radius (Mitte Band), Breite, Dicke */
   band?: { L: number; R: number; b: number; h: number };
+  /** 0.113: Baustein aus der Bibliothek */
+  partId?: string;
 }
 
 /** Ist ein Element bei diesen Werten zu sehen (👁 und Option)? */
@@ -286,7 +293,8 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false, n
   const ev = (e: PaExpr | undefined) => { const v = evalExpr(e, values, names); return Number.isFinite(v) ? v : 0; };
   for (const el of def.elements ?? []) {
     if (!withHidden && !paShown(el, values)) continue;
-    const size = [ev(el.size.x), ev(el.size.y), ev(el.size.z)].map((v) => Math.max(0, v)) as [number, number, number];
+    const size = (el.shape === 'baustein' ? (el.part?.dims ?? [100, 100, 100]).map((v) => Math.max(1, Number(v) || 0))
+      : [ev(el.size.x), ev(el.size.y), ev(el.size.z)].map((v) => Math.max(0, v))) as [number, number, number];
     const c: V3 = [ev(el.pos.x), ev(el.pos.y), ev(el.pos.z)];
     const rot = elementRot(el, ev);
     const edge = el.edge && el.edge.kind !== 'keine' && (el.shape === 'quader' || (el.shape === 'ausschnitt' && el.cutForm !== 'zylinder'))
@@ -294,6 +302,7 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false, n
     for (const { k, d } of repeatOffsets(el, values, names)) {
       const center: V3 = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
       if (el.shape === 'kette') { out.push(...chainParts(el, k, center, size, ev(el.chain?.wheel))); continue; }
+      if (el.shape === 'baustein') { out.push({ el, k, form: 'baustein', axis: 'z', center, size, rot, partId: el.part?.id }); continue; }
       const form: PaForm = el.shape === 'ausschnitt' ? el.cutForm ?? 'quader' : el.shape;
       out.push({ el, k, form, axis: el.axis ?? 'z', center, size, rot, ...(el.shape === 'ausschnitt' ? { cut: true } : {}), ...(edge && edge.r > 0 ? { edge } : {}) });
     }
@@ -503,6 +512,14 @@ export function newToggle(name = 'Option'): PaVar {
 export function newAngle(name: string, def: PaDef): PaVar {
   const len = def.vars.find((v) => !v.toggle && !v.angle);
   return { id: paId('v'), name, unit: '°', default: 0, min: -90, max: 90, step: 0.001, editable: true, angle: { len: len ? { ref: len.id, op: '*', n: 1 } : { n: 1000 } } };
+}
+
+/** 0.113: Baustein aus der Bibliothek als Element (Mitte auf Höhe der halben Modellhöhe) */
+export function newBaustein(name: string, part: { id: string; dims: [number, number, number] }): PaElement {
+  return {
+    id: paId('e'), name, shape: 'baustein', visible: true, size: { x: num(0), y: num(0), z: num(0) },
+    pos: { x: num(0), y: num(0), z: num(Math.round(part.dims[2] / 2)) }, rot: [0, 0, 0], color: '#94a3b8', part: { id: part.id, dims: [...part.dims] },
+  };
 }
 
 export function allExprs(el: PaElement): PaExpr[] {
