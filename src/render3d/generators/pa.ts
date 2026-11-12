@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
-import { filletOf, PLANE_AXES, paInstances, type PaAxis, type PaDef, type PaInstance, type PaSketch } from '@/domain/generators/pa';
+import { PLANE_AXES, paInstances, sketchProfile, type PaAxis, type PaDef, type PaInstance, type PaSketch } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
 import { partObject } from './pa-parts';
 
@@ -9,7 +9,7 @@ import { partObject } from './pa-parts';
  * 0.106 Quader mit gerundeten/gefasten Kanten, 0.106 Ausschnitte (CSG), 0.106 Kette als Schlaufe.
  * Jedes Mesh trägt userData.paEl = Kennung des Elements (Klick-Auswahl im Admin), das erste Stück des
  * gewählten Elements userData.paGizmo (Ziehen im 3D).
- * 0.115 Extrusion: Skizze (Umriss mit Rundungen) in die Tiefe gezogen, auch als Ausschnitt.
+ * 0.115 Extrusion: Skizze in die Tiefe gezogen, auch als Ausschnitt; 0.118 mehrere Bereiche und Löcher.
  * 0.108: Drehung der ganzen PA um den Nullpunkt steckt in jedem Stück (PaInstance.turn).
  * `selected` hebt ein Element hervor, `editor` zeigt die Ausschnitte als rote, durchsichtige Körper.
  */
@@ -185,30 +185,17 @@ function loopGeometry(band: { L: number; R: number; b: number; h: number }, alon
   return geo;
 }
 
-/** 0.115 Umriss als three.js-Pfad: gerade Kanten, Ecken mit Rundung als Bogen; um (du, dv) verschoben */
-function sketchPath<T extends THREE.Path>(path: T, pts: [number, number][], r: number[] | undefined, du: number, dv: number): T {
-  const n = pts.length;
-  const P = pts.map(([u, v]) => [u - du, v - dv] as [number, number]);
-  for (let k = 0; k < n; k++) {
-    const p = P[k], a = P[(k + n - 1) % n], b = P[(k + 1) % n];
-    const f = filletOf(a, p, b, Math.max(0, Number(r?.[k]) || 0));
-    if (!f) { if (k === 0) path.moveTo(p[0], p[1]); else path.lineTo(p[0], p[1]); continue; }
-    if (k === 0) path.moveTo(f.t0[0], f.t0[1]); else path.lineTo(f.t0[0], f.t0[1]);
-    path.absarc(f.c[0], f.c[1], f.r, f.a0, f.a1, f.a1 < f.a0);
-  }
-  path.closePath();
-  return path;
-}
-
-/** 0.115 Körper einer Extrusion um ihren Mittelpunkt */
+/** 0.118 Körper einer Extrusion um ihren Mittelpunkt: alle geschlossenen Bereiche der Skizze, mit Löchern */
 function extrusionGeometry(ext: { sketch: PaSketch; du: number; dv: number; w0: number; w1: number }): THREE.BufferGeometry {
   const { sketch: s, du, dv, w0, w1 } = ext;
-  // Umriss gegen den Uhrzeigersinn (Rundungen laufen mit)
-  const cw = THREE.ShapeUtils.isClockWise(s.pts.map(([x, y]) => new THREE.Vector2(x, y)));
-  const o = cw ? { pts: [...s.pts].reverse(), r: s.r ? [...s.r].reverse() : s.r } : { pts: s.pts, r: s.r };
-  const shape = sketchPath(new THREE.Shape(), o.pts, o.r, du, dv);
+  const v = (list: [number, number][]) => list.map(([x, y]) => new THREE.Vector2(x - du, y - dv));
+  const shapes = sketchProfile(s).regions.map((r) => {
+    const shape = new THREE.Shape(v(r.outer));
+    for (const h of r.holes) shape.holes.push(new THREE.Path(v(h)));
+    return shape;
+  });
   const depth = Math.max(0.1, w1 - w0);
-  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 12 });
+  const geo = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 1 });
   geo.translate(0, 0, w0);
   const ax = PLANE_AXES[s.plane] ?? PLANE_AXES.xy;
   const unit = (a: PaAxis, sign = 1) => new THREE.Vector3(a === 'x' ? sign : 0, a === 'y' ? sign : 0, a === 'z' ? sign : 0);

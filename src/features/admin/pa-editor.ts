@@ -2,7 +2,7 @@ import {
   allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
   type PaAxis, type PaDef, type PaDir, type PaElement, type PaExpr, type PaPlane, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
-import { openSketchEditor, sketchThumb } from './sketch-editor';
+import { openSketcher, sketchSummary, sketchThumb } from '../sketcher/sketcher';
 import type { GenValues } from '@/domain/generators';
 import { partDims as dimsOfPart, partPreview, type Part } from '@/domain/catalog';
 import { openDialog } from '@/ui/dialog';
@@ -15,6 +15,7 @@ import { esc } from '@/ui/dom';
  * 0.106 Ausschnitte, 0.106 Ketten (Schlaufe), 0.106 Optionen (Schalter-Variablen, „nur wenn“) und Preis je Stück.
  * 0.113 Bausteine: 3D-Teile aus der Bibliothek (Admin „Bausteine“) als Element, Größe kommt aus dem Modell.
  * 0.115 Extrusion: Skizze zeichnen (eigenes Fenster) und in die Tiefe ziehen; Ausschnitt auch mit Form „Skizze“.
+ * 0.118 neuer Skizzierer (Linie, Bogen, Kreis, Rechteck, Trimmen, Rundung, Löcher), beidseitig ziehen mit zwei Tiefen.
  * 0.108 Winkel-Variablen (° oder Höhe in mm), Drehung der ganzen PA um den Nullpunkt, Drehung der Elemente als Ausdruck.
  * Der ganze Stand liegt als JSON im versteckten Feld „pa-json“ (gelesen von readGen), die Auswahl in data-selected.
  * Die Felder haben bewusst kein name-Attribut, damit sie nicht mit den übrigen Formularfeldern kollidieren.
@@ -26,9 +27,9 @@ const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zyli
 const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃', baustein: '⚙', extrusion: '⬠' };
 const PLANE_LABEL: Record<PaPlane, string> = { xy: 'Draufsicht (X/Y, gezogen nach oben in Z)', xz: 'Vorderansicht (X/Z, gezogen in Förderrichtung Y)', yz: 'Seitenansicht (Y/Z, gezogen quer in X)' };
 const DIR_LABEL: Record<PaPlane, Record<PaDir, string>> = {
-  xy: { plus: 'nach oben (+Z)', minus: 'nach unten (−Z)', sym: 'beidseitig (halb/halb)' },
-  xz: { plus: 'in Förderrichtung (+Y)', minus: 'gegen Förderrichtung (−Y)', sym: 'beidseitig (halb/halb)' },
-  yz: { plus: 'nach rechts (+X)', minus: 'nach links (−X)', sym: 'beidseitig (halb/halb)' },
+  xy: { plus: 'nach oben (+Z)', minus: 'nach unten (−Z)', sym: 'symmetrisch (halb/halb)', both: 'beidseitig (zwei Tiefen)' },
+  xz: { plus: 'in Förderrichtung (+Y)', minus: 'gegen Förderrichtung (−Y)', sym: 'symmetrisch (halb/halb)', both: 'beidseitig (zwei Tiefen)' },
+  yz: { plus: 'nach rechts (+X)', minus: 'nach links (−X)', sym: 'symmetrisch (halb/halb)', both: 'beidseitig (zwei Tiefen)' },
 };
 const fmt = (x: number) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('de-DE') : '?');
 const FORMULA = '=f';
@@ -228,14 +229,16 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         <button type="button" class="sk-thumb-btn" data-pa="sketch" title="Skizze bearbeiten">${sketchThumb(s)}</button>
         <div class="sk-props-side">
           <button type="button" class="btn small primary-inline" data-pa="sketch">✏ Skizze zeichnen</button>
-          <span class="muted small">${s.pts.length} Punkte${s.r?.some((x) => x > 0) ? ', mit Rundungen' : ''}. Der Punkt in der Skizze ist ihr Nullpunkt = Position unten.</span>
+          <span class="muted small">${esc(sketchSummary(s))}. Der rote Punkt in der Skizze ist ihr Nullpunkt = Position unten.</span>
         </div>
       </div>
       <div class="grid2">
         <label>Skizze liegt in<select data-f="sk-plane">${(Object.keys(PLANE_LABEL) as PaPlane[]).map((p) => `<option value="${p}" ${s.plane === p ? 'selected' : ''}>${PLANE_LABEL[p]}</option>`).join('')}</select></label>
-        <label>Ziehen<select data-f="sk-dir">${(['plus', 'minus', 'sym'] as PaDir[]).map((d) => `<option value="${d}" ${s.dir === d ? 'selected' : ''}>${DIR_LABEL[s.plane][d]}</option>`).join('')}</select></label>
+        <label>Ziehen<select data-f="sk-dir">${(['plus', 'minus', 'sym', 'both'] as PaDir[]).map((d) => `<option value="${d}" ${s.dir === d ? 'selected' : ''}>${DIR_LABEL[s.plane][d]}</option>`).join('')}</select></label>
       </div>
-      ${exprHtml('size.z', el.size.z, 'Tiefe')}`;
+      ${s.dir === 'both'
+        ? `${exprHtml('size.z', el.size.z, `Tiefe ${DIR_LABEL[s.plane].plus}`)}${exprHtml('size.y', el.size.y, `Tiefe ${DIR_LABEL[s.plane].minus}`)}`
+        : exprHtml('size.z', el.size.z, 'Tiefe')}`;
   };
   const drawProps = () => {
     const el = current();
@@ -384,7 +387,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         case 'edge-axis': el.edge!.axis = t.value as PaAxis; break;
         case 'cutForm': el.cutForm = t.value as 'quader' | 'zylinder' | 'extrusion'; if (el.cutForm === 'zylinder') el.axis ??= 'x'; redraw = true; break;
         case 'sk-plane': el.sketch!.plane = t.value as PaPlane; redraw = true; break;
-        case 'sk-dir': el.sketch!.dir = t.value as PaDir; break;
+        case 'sk-dir': el.sketch!.dir = t.value as PaDir; if (el.sketch!.dir === 'both' && !(Number(el.size.y.n) > 0) && !el.size.y.ref && !el.size.y.f) el.size.y = num(50); redraw = true; break;
         case 'wheels': el.chain!.wheels = (t as HTMLInputElement).checked; break;
         case 'when': {
           if (!t.value) { delete el.when; delete el.whenNot; } else { const [on, id] = [t.value.slice(0, 1), t.value.slice(2)]; el.when = id; el.whenNot = on === '0'; }
@@ -433,13 +436,13 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         def.elements.push(n); sel = n.id;
         drawList(); drawProps(); commit();
         // gleich zum Zeichnen
-        openSketchEditor(n.sketch!, (s) => { n.sketch = s; drawList(); drawProps(); commit(); });
+        openSketcher(n.sketch!, (s) => { n.sketch = s; drawList(); drawProps(); commit(); });
         return;
       }
       case 'sketch': {
         if (!el?.sketch) return;
         const target = el;
-        openSketchEditor(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); });
+        openSketcher(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); });
         return;
       }
       case 'add-baustein': pickPart((p) => {
