@@ -15,7 +15,7 @@ import type { GenDerived, GenFamily, GenParamDef, GenPriceDef, GenValues } from 
  * Zahl, Variable mit Rechenschritt (z. B. { ref: 'teilung', op: '*', n: 2 } = Teilung × 2)
  * oder Formel (0.106, `f`, hat Vorrang), z. B. „Anzahl Rollen * Teilung + 50“.
  */
-export interface PaExpr { ref?: string; op?: '+' | '-' | '*'; n: number; f?: string }
+export interface PaExpr { ref?: string; op?: '+' | '-' | '*' | '/'; n: number; f?: string }
 
 export interface PaVar {
   /** stabile Kennung, bleibt beim Umbenennen gleich */
@@ -101,6 +101,7 @@ export function evalExpr(e: PaExpr | undefined, values: GenValues, names?: PaNam
   const v = Number(values[e.ref]);
   const base = Number.isFinite(v) ? v : 0;
   if (e.op === '*') return base * n;
+  if (e.op === '/') return n ? base / n : 0;
   if (e.op === '-') return base - n;
   return base + n;
 }
@@ -111,7 +112,7 @@ export function evalExpr(e: PaExpr | undefined, values: GenValues, names?: PaNam
  */
 export function evalFormula(text: string, names: PaNames): number {
   const keys = Object.keys(names).filter(Boolean).sort((a, b) => b.length - a.length);
-  const src = text.toLowerCase().replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+  const src = text.toLowerCase().replace(/×/g, '*').replace(/[÷:]/g, '/').replace(/−/g, '-');
   let i = 0;
   const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
   const fail = (): never => { throw new Error('Formel'); };
@@ -159,6 +160,7 @@ export function exprText(e: PaExpr, vars: PaVar[]): string {
   if (!e.ref) return fmt(e.n);
   const name = vars.find((v) => v.id === e.ref)?.name ?? '?';
   if (e.op === '*') return e.n === 1 ? name : `${name} × ${fmt(e.n)}`;
+  if (e.op === '/') return `${name} ÷ ${fmt(e.n)}`;
   if (!e.n) return name;
   return `${name} ${e.op === '-' ? '−' : '+'} ${fmt(e.n)}`;
 }

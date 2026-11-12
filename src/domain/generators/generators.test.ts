@@ -152,6 +152,7 @@ describe('Eigene PA – Schritte 2 bis 5', () => {
     { id: 't', name: 'Teilung', default: 100, min: 50, max: 300, step: 10 },
     { id: 'o', name: 'Antrieb', default: 0, min: 0, max: 1, step: 1, toggle: true },
   ];
+  it('Variable ÷ Zahl', () => { expect(evalExpr({ ref: 't', op: '/', n: 4 }, { t: 100 })).toBe(25); expect(evalFormula('(Teilung : 2) + 10', { teilung: 100 })).toBe(60); });
   it('rechnet Formeln mit mehreren Variablen', () => {
     const names = { 'anzahl rollen': 10, teilung: 100 };
     expect(evalFormula('Anzahl Rollen * Teilung + 50', names)).toBe(1050);
