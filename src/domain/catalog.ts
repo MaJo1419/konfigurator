@@ -231,11 +231,16 @@ export function kennung(a: Pick<Asset, 'id' | 'kurz' | 'type' | 'name' | 'wwSeit
 
 export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
 
-export const CODE_PATTERN = /^[A-Z0-9]{1,6}$/;
+/** Kürzel: 1–6 Buchstaben oder Ziffern, Groß-/Kleinschreibung frei (z. B. „Ar“, „ZV“). Ab 0.104. */
+export const CODE_PATTERN = /^[A-Za-z0-9]{1,6}$/;
 
+/** Entfernt nur Leer- und Sonderzeichen, die Schreibweise bleibt wie eingegeben. */
 export function normalizeCode(raw: string): string {
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return raw.replace(/[^A-Za-z0-9]/g, '');
 }
+
+/** Gleiches Kürzel ohne Rücksicht auf Groß-/Kleinschreibung („Ar“ = „AR“), damit keine Verwechslungen entstehen. */
+export const sameCode = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 
 /** Grundpreis inkl. aller enthaltenen Komponenten (rekursiv). */

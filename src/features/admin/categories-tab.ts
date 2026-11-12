@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteCategory, deleteType, renameCategory, renameType, saveCategory, saveType } from '@/data/catalog-repo';
-import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, type AssetType, type Category } from '@/domain/catalog';
+import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, sameCode, type AssetType, type Category } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -81,7 +81,7 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
       const name = String(d.get('name')).trim();
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
-      if (code !== cat?.code && (code === GROUP_CATEGORY || c.categories.some((x) => x.code === code))) fail(`Kürzel ${code} gibt es schon.`);
+      if (code !== cat?.code && (sameCode(code, GROUP_CATEGORY) || c.categories.some((x) => x.code !== cat?.code && sameCode(x.code, code)))) fail(`Kürzel ${code} gibt es schon.`);
       const next = { code, name, sort: num(d.get('sort')) };
       if (cat && code !== cat.code) {
         await renameCategory(cat.code, next, c);
@@ -116,7 +116,7 @@ function typeDialog(c: Catalog, category: string, t: AssetType | null): void {
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       const id = `${category}-${code}`;
-      if (id !== t?.id && c.types.some((x) => x.id === id)) fail(`Maschinenart ${id} gibt es schon.`);
+      if (id !== t?.id && c.types.some((x) => x.id !== t?.id && x.category === category && sameCode(x.code, code))) fail(`Maschinenart ${id} gibt es schon.`);
       const next: AssetType = { ...(t ?? {}), id, category, code, name, ...(t ? {} : { ngos: [] }) };
       if (t && code !== t.code) {
         await renameType(t, next, c);
