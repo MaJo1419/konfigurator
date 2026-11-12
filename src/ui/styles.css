@@ -1142,3 +1142,44 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.114: Baustein selbst bauen – 3D bleibt beim Scrollen oben sichtbar */
 .viewer.part-build-viewer { position: sticky; top: -16px; z-index: 2; height: 260px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.08); }
 .part-build { display: grid; gap: 12px; }
+
+/* ---------- 0.115 Skizzen-Zeichner (Extrusion) ---------- */
+.dlg.wide.sk-dlg { width: min(1180px, calc(100vw - 24px)); }
+.sk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sk-bar [aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.sk-sep { flex: 1; }
+.sk-grid { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+.sk-grid select { width: auto; }
+.sk-main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; margin-top: 6px; }
+@media (max-width: 760px) { .sk-main { grid-template-columns: 1fr; } }
+.sk-canvas { position: relative; height: min(56vh, 520px); min-height: 280px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden; touch-action: none; }
+.sk-canvas svg { width: 100%; height: 100%; display: block; user-select: none; }
+.sk-canvas[data-tool="move"] svg { cursor: grab; }
+.sk-canvas[data-tool="line"] svg, .sk-canvas[data-tool="rect"] svg, .sk-canvas[data-tool="circle"] svg, .sk-canvas[data-tool="free"] svg { cursor: crosshair; }
+.sk-finish { position: absolute; left: 8px; bottom: 8px; }
+.sk-finish[hidden] { display: none; }
+.sk-cursor { position: absolute; right: 8px; top: 6px; color: var(--muted); background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0 6px; border-radius: 6px; pointer-events: none; }
+.sk-g1 { stroke: color-mix(in srgb, var(--fg) 7%, transparent); stroke-width: 1; }
+.sk-g2 { stroke: color-mix(in srgb, var(--fg) 16%, transparent); stroke-width: 1; }
+.sk-axis { stroke: color-mix(in srgb, var(--fg) 35%, transparent); stroke-width: 1.2; }
+.sk-axt { fill: var(--muted); font-size: 11px; }
+.sk-shape { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.sk-shape.bad { fill: color-mix(in srgb, #d97706 25%, transparent); stroke: #d97706; }
+.sk-ghost { fill: none; stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1; stroke-dasharray: 4 4; }
+.sk-draft { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
+.sk-pt { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+.sk-pt.on { fill: var(--accent); }
+.sk-pt.first { fill: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
+.sk-num { fill: var(--muted); font-size: 10px; }
+.sk-origin { fill: #ef4444; }
+.sk-side { min-width: 0; }
+.sk-table { max-height: min(48vh, 460px); overflow: auto; }
+.sk-pts input { min-width: 0; width: 100%; padding-left: 8px; padding-right: 4px; }
+.sk-pts td { padding-left: 3px; padding-right: 3px; }
+.sk-pts td:first-child, .sk-pts td:last-child { width: 1%; }
+.sk-pts tr.on td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.sk-nr { border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer; padding: 4px 6px; }
+.sk-props { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.sk-props-side { display: grid; gap: 6px; flex: 1; min-width: 180px; justify-items: start; }
+.sk-thumb-btn { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); padding: 2px; cursor: pointer; line-height: 0; }
+.sk-thumb .sk-shape { stroke-width: 1.5; }

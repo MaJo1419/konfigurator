@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
-import { paInstances, type PaAxis, type PaDef, type PaInstance } from '@/domain/generators/pa';
+import { filletOf, PLANE_AXES, paInstances, type PaAxis, type PaDef, type PaInstance, type PaSketch } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
 import { partObject } from './pa-parts';
 
@@ -9,6 +9,7 @@ import { partObject } from './pa-parts';
  * 0.106 Quader mit gerundeten/gefasten Kanten, 0.106 Ausschnitte (CSG), 0.106 Kette als Schlaufe.
  * Jedes Mesh trägt userData.paEl = Kennung des Elements (Klick-Auswahl im Admin), das erste Stück des
  * gewählten Elements userData.paGizmo (Ziehen im 3D).
+ * 0.115 Extrusion: Skizze (Umriss mit Rundungen) in die Tiefe gezogen, auch als Ausschnitt.
  * 0.108: Drehung der ganzen PA um den Nullpunkt steckt in jedem Stück (PaInstance.turn).
  * `selected` hebt ein Element hervor, `editor` zeigt die Ausschnitte als rote, durchsichtige Körper.
  */
@@ -116,6 +117,7 @@ const BASIS: Record<PaAxis, THREE.Matrix4> = {
 /** Geometrie eines Stücks um seinen Mittelpunkt (null = Maß 0) */
 function geometryOf(i: PaInstance): THREE.BufferGeometry {
   const [sx, sy, sz] = i.size.map((v) => Math.max(v, 0.1));
+  if (i.form === 'extrusion' && i.ext) return extrusionGeometry(i.ext);
   if (i.form === 'zylinder') {
     const geo = new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 40);
     // CylinderGeometry steht in Y
@@ -180,5 +182,36 @@ function loopGeometry(band: { L: number; R: number; b: number; h: number }, alon
     ? new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0))
     : new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0));
   geo.applyMatrix4(m);
+  return geo;
+}
+
+/** 0.115 Umriss als three.js-Pfad: gerade Kanten, Ecken mit Rundung als Bogen; um (du, dv) verschoben */
+function sketchPath<T extends THREE.Path>(path: T, pts: [number, number][], r: number[] | undefined, du: number, dv: number): T {
+  const n = pts.length;
+  const P = pts.map(([u, v]) => [u - du, v - dv] as [number, number]);
+  for (let k = 0; k < n; k++) {
+    const p = P[k], a = P[(k + n - 1) % n], b = P[(k + 1) % n];
+    const f = filletOf(a, p, b, Math.max(0, Number(r?.[k]) || 0));
+    if (!f) { if (k === 0) path.moveTo(p[0], p[1]); else path.lineTo(p[0], p[1]); continue; }
+    if (k === 0) path.moveTo(f.t0[0], f.t0[1]); else path.lineTo(f.t0[0], f.t0[1]);
+    path.absarc(f.c[0], f.c[1], f.r, f.a0, f.a1, f.a1 < f.a0);
+  }
+  path.closePath();
+  return path;
+}
+
+/** 0.115 Körper einer Extrusion um ihren Mittelpunkt */
+function extrusionGeometry(ext: { sketch: PaSketch; du: number; dv: number; w0: number; w1: number }): THREE.BufferGeometry {
+  const { sketch: s, du, dv, w0, w1 } = ext;
+  // Umriss gegen den Uhrzeigersinn (Rundungen laufen mit)
+  const cw = THREE.ShapeUtils.isClockWise(s.pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const o = cw ? { pts: [...s.pts].reverse(), r: s.r ? [...s.r].reverse() : s.r } : { pts: s.pts, r: s.r };
+  const shape = sketchPath(new THREE.Shape(), o.pts, o.r, du, dv);
+  const depth = Math.max(0.1, w1 - w0);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 12 });
+  geo.translate(0, 0, w0);
+  const ax = PLANE_AXES[s.plane] ?? PLANE_AXES.xy;
+  const unit = (a: PaAxis, sign = 1) => new THREE.Vector3(a === 'x' ? sign : 0, a === 'y' ? sign : 0, a === 'z' ? sign : 0);
+  geo.applyMatrix4(new THREE.Matrix4().makeBasis(unit(ax.u), unit(ax.v), unit(ax.n, ax.nSign)));
   return geo;
 }

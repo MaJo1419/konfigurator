@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
 import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
-import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, num, paPortDefs, paBounds, paInstances, paPrices, paShown, type PaDef } from './pa';
+import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, newExtrusion, num, paPortDefs, paBounds, paInstances, paPrices, paShown, polyArea, polySelfCrossing, sketchOutline, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -261,5 +261,43 @@ describe('Eigene PA – Handpunkte mit Formeln (0.109)', () => {
     expect(out[2].pos).toEqual([1, 2, 3]);
     const fixed = defs.slice(1, 2);
     expect(paPortDefs(fixed, def, { L: 1 })).toBe(fixed);
+  });
+});
+
+describe('Skizze und Extrusion (0.115)', () => {
+  const L: [number, number][] = [[0, 0], [300, 0], [300, 20], [20, 20], [20, 200], [0, 200]]; // Winkelprofil
+  const el = (patch: Partial<PaDef['elements'][number]> = {}): PaDef['elements'][number] => ({
+    ...newExtrusion('Winkel'), pos: { x: num(100), y: num(0), z: num(0) }, size: { x: num(0), y: num(0), z: num(500) },
+    sketch: { plane: 'xz', dir: 'plus', pts: L }, ...patch,
+  });
+  it('Vorderansicht, in Förderrichtung gezogen: Außenmaße und Lage', () => {
+    const b = paBounds({ vars: [], elements: [el()] }, {})!;
+    expect(b.min).toEqual([100, 0, 0]);
+    expect(b.max).toEqual([400, 500, 200]);
+  });
+  it('Draufsicht beidseitig, Seitenansicht nach links', () => {
+    const top = paBounds({ vars: [], elements: [el({ pos: { x: num(0), y: num(0), z: num(0) }, sketch: { plane: 'xy', dir: 'sym', pts: L } })] }, {})!;
+    expect(top.min).toEqual([0, 0, -250]);
+    expect(top.max).toEqual([300, 200, 250]);
+    const side = paBounds({ vars: [], elements: [el({ pos: { x: num(0), y: num(0), z: num(0) }, sketch: { plane: 'yz', dir: 'minus', pts: L } })] }, {})!;
+    expect(side.min).toEqual([-500, 0, 0]);
+    expect(side.max).toEqual([0, 300, 200]);
+  });
+  it('Rundung: Quadrat mit Radius = halbe Seite ist ein Kreis', () => {
+    const o = sketchOutline([[-50, -50], [50, -50], [50, 50], [-50, 50]], [50, 50, 50, 50], 16);
+    for (const [u, v] of o) expect(Math.hypot(u, v)).toBeCloseTo(50, 6);
+    expect(Math.abs(polyArea(o))).toBeGreaterThan(7700);
+  });
+  it('erkennt sich kreuzende Kanten und leere Skizzen', () => {
+    expect(polySelfCrossing([[0, 0], [100, 100], [100, 0], [0, 100]])).toBe(true);
+    expect(polySelfCrossing(L)).toBe(false);
+    expect(paInstances({ vars: [], elements: [el({ sketch: { plane: 'xy', dir: 'plus', pts: [[0, 0], [1, 1]] } })] }, {})).toHaveLength(0);
+  });
+  it('Ausschnitt mit Skizze wird als Schneidkörper geführt', () => {
+    const cut = { ...newExtrusion('Loch', true), sketch: { plane: 'xy' as const, dir: 'plus' as const, pts: L } };
+    const list = paInstances({ vars: [], elements: [cut] }, {});
+    expect(list).toHaveLength(1);
+    expect(list[0].cut).toBe(true);
+    expect(list[0].form).toBe('extrusion');
   });
 });
