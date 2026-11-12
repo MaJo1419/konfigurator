@@ -10,6 +10,7 @@ import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
 import { bindFamilyCopy, familyCopyHtml } from './family-copy';
 import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
+import { bindPriceFormulas, priceFormulasHtml } from './price-formulas';
 import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
@@ -48,7 +49,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const group = isGroup(asset);
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
-    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${parts.comps}${parts.infos}${parts.used}` },
+    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
@@ -159,6 +160,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);
     bindGen(form, asset, (keepView) => { void model.reshow(keepView); }, () => c.parts);
+    bindPriceFormulas(form);
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
   }
 

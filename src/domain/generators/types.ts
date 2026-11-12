@@ -23,7 +23,11 @@ export type GenParamDef =
 export interface GenPartDef { key: string; label: string; default: string; options: { id: string; label: string }[] }
 
 /** Preisbaustein einer Familie, z. B. „je Rolle“ (Grundpreis = Preis der Maschine im Katalog) */
-export interface GenPriceDef { key: string; label: string }
+export interface GenPriceDef {
+  key: string; label: string;
+  /** 0.116 Preisformel: Anzahl = Betrag in € (Preis je Stück 1 €), Anzeige nur als Betrag */
+  formula?: boolean;
+}
 
 /** Was der Generator aus den Werten berechnet */
 export interface GenDerived {

@@ -133,6 +133,7 @@ export function openGenPopup(opts: {
       const qty = d.counts[pr.key] ?? 0;
       const each = Number(g.cfg.prices?.[pr.key]) || 0;
       total += qty * each;
+      if (pr.formula) return `<span>${esc(pr.label)}</span><span>${formatEuro(qty * each)}</span>`; // 0.116 Preisformel
       return `<span>${qty.toLocaleString('de-DE')} × ${esc(pr.label.replace(/^je\s+/i, ''))} à ${formatEuro(each)}</span><span>${formatEuro(qty * each)}</span>`;
     }).join('');
     dlg.querySelector('[data-gen-prices]')!.innerHTML = `<span>Grundpreis</span><span>${formatEuro(base)}</span>${rows}<strong>Maschine</strong><strong>${formatEuro(total)}</strong>`;

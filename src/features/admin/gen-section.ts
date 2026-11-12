@@ -2,6 +2,7 @@ import { formatEuro, type Asset, type Part } from '@/domain/catalog';
 import { FAMILIES, PA_FAMILY_ID, familyOf, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
 import { paPrices, type PaDef } from '@/domain/generators/pa';
 import { bindPaEditor, paEditorHtml } from './pa-editor';
+import { readPriceFormulas } from './price-formulas';
 import { esc, num } from '@/ui/dom';
 
 /**
@@ -32,7 +33,7 @@ function paBodyHtml(cfg: AssetGen): string {
     <legend>Außenmaße und Preis</legend>
     <p class="small" data-gen-summary></p>
     <p class="small warn-text" data-gen-warn role="status"></p>
-    <p class="muted small">Preis = Grundpreis im Reiter „Allgemein“ plus die Preise je Stück der Elemente (nur sichtbare zählen).</p>
+    <p class="muted small">Preis = Grundpreis im Reiter „Allgemein“ plus die Preise je Stück der Elemente (nur sichtbare zählen) plus die Preisformeln aus dem Reiter „Allgemein“.</p>
     <p class="small" data-gen-price></p>
   </fieldset>`;
 }
@@ -87,6 +88,9 @@ export function readGen(form: HTMLFormElement): AssetGen | null {
     const raw = d.get('pa-json');
     let pa: PaDef = { vars: [], elements: [] };
     try { if (raw) pa = JSON.parse(String(raw)) as PaDef; } catch { /* leer lassen */ }
+    // 0.116: Preisformeln stehen im Reiter „Allgemein“
+    const pf = readPriceFormulas(form);
+    if (pf) { pa = { ...pa }; if (pf.length) pa.priceF = pf; else delete pa.priceF; }
     return { ...emptyPa(), pa, prices: paPrices(pa) };
   }
   const fam = genFamily(id);
@@ -135,7 +139,11 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView
     const fam = familyOf(cfg)!;
     const base = num(form.querySelector<HTMLInputElement>('[name="price"]')?.value ?? '');
     const extra = fam.prices.reduce((s, pr) => s + (d.counts[pr.key] ?? 0) * (cfg.prices[pr.key] || 0), 0);
-    body.querySelector('[data-gen-price]')!.textContent = !fam.prices.length ? `Mit Standardmaßen: ${formatEuro(base)} Grundpreis` : `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map((pr) => `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`).join(' + ')} = ${formatEuro(base + extra)}`;
+    // 0.116: Preisformeln mit Bezeichnung und Betrag
+    const part = (pr: (typeof fam.prices)[number]) => (pr.formula
+      ? `${pr.label} ${formatEuro(d.counts[pr.key] ?? 0)}`
+      : `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`);
+    body.querySelector('[data-gen-price]')!.textContent = !fam.prices.length ? `Mit Standardmaßen: ${formatEuro(base)} Grundpreis` : `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map(part).join(' + ')} = ${formatEuro(base + extra)}`;
   };
   const isPa = () => sel.value === PA_FAMILY_ID;
   const bindPa = () => {
@@ -160,7 +168,7 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView
   form.addEventListener('input', (e) => {
     const el = e.target as HTMLElement;
     if (el.closest('[data-gen-body]')) { clearTimeout(t); t = window.setTimeout(() => onChange(isPa()), 150); }
-    if (el.closest('[data-gen-body]') || el.getAttribute('name') === 'price') info();
+    if (el.closest('[data-gen-body]') || el.closest('[data-pf]') || el.getAttribute('name') === 'price') info();
   });
   body.addEventListener('change', (e) => {
     const cb = e.target as HTMLInputElement;
