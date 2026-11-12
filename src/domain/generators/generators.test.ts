@@ -301,3 +301,26 @@ describe('Skizze und Extrusion (0.115)', () => {
     expect(list[0].form).toBe('extrusion');
   });
 });
+
+describe('0.116 Preisformeln', () => {
+  const def: PaDef = {
+    vars: [{ id: 'v1', name: 'Länge', default: 3000, min: 1000, max: 9000, step: 100 }],
+    elements: [],
+    priceF: [
+      { id: 'a', label: 'Mehrlänge', f: '(Länge - 2000) / 1000 * 700' },
+      { id: 'b', f: '50' },
+      { id: 'c', label: 'kaputt', f: 'Länge *' },
+    ],
+  };
+  const cfgPa: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: paPrices(def), pa: def };
+  it('Summe der Formeln mit den Werten der Position, ungültige zählen 0', () => {
+    expect(genExtraPrice(cfgPa, { v1: 3000 }, {})).toBe(700 + 50);
+    expect(genExtraPrice(cfgPa, { v1: 5000 }, {})).toBe(2100 + 50);
+    const d = genDerive(cfgPa, { v1: 3000 }, {})!;
+    expect(d.warnings.some((w) => w.includes('kaputt'))).toBe(true);
+  });
+  it('Gesamtpreis = Grundpreis + Formeln', () => {
+    expect(machinePrice(asset(cfgPa), new Map(), { gen: { cfg: cfgPa, values: { v1: 4000 }, at: 0 } })).toBe(5000 + 1400 + 50);
+    expect(familyOf(cfgPa)!.prices.filter((p) => p.formula).map((p) => p.label)).toEqual(['Mehrlänge', 'Preisformel', 'kaputt']);
+  });
+});

@@ -112,7 +112,13 @@ export interface PaElement {
 export interface PaTurn { x: PaExpr; y: PaExpr; z: PaExpr }
 
 /** turn (0.108): Drehung der ganzen PA um den Nullpunkt – erst um X, dann um Y, dann um Z (feste Achsen) */
-export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn }
+export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn; priceF?: PaPriceF[] }
+
+/**
+ * 0.116 Preisformel (Admin, Reiter „Allgemein“): Betrag in € aus den Variablen der PA,
+ * z. B. „(Länge - 2000) / 1000 * 700“. Gesamtpreis = Grundpreis + Elemente + alle Preisformeln.
+ */
+export interface PaPriceF { id: string; label?: string; f: string }
 
 /** 3×3-Matrix, Zeilen zuerst */
 export type Mat3 = number[][];
@@ -519,6 +525,15 @@ const fmt = (x: number) => (Math.round(x * 10) / 10).toLocaleString('de-DE');
 
 /** Preisschlüssel eines Elements */
 export const paPriceKey = (el: PaElement) => `el-${el.id}`;
+/** 0.116 Preisschlüssel einer Preisformel (Anzahl = Ergebnis der Formel, Preis je Stück = 1 €) */
+export const paPriceFKey = (p: PaPriceF) => `pf-${p.id}`;
+const priceFs = (def: PaDef | undefined): PaPriceF[] => (def?.priceF ?? []).filter((p) => p.f?.trim());
+
+/** 0.116 Ergebnis einer Preisformel in € (auf Cent); ungültig = NaN */
+export function paPriceFValue(p: PaPriceF, def: PaDef, values: GenValues): number {
+  const v = evalFormula(p.f, paNames(def, values));
+  return Number.isFinite(v) ? Math.round(v * 100) / 100 + 0 : NaN;
+}
 
 /** Familie „PA“ einer Maschine: Variablen = Parameter, Preise = Elemente mit Preis je Stück */
 export function paFamily(def: PaDef | undefined): GenFamily {
@@ -531,7 +546,11 @@ export function paFamily(def: PaDef | undefined): GenFamily {
       ...(v.angle ? { angleLen: (values: GenValues) => paAngleLen(d, v, values) } : {}),
     }));
   const priced = d.elements.filter((e) => (Number(e.price) || 0) > 0);
-  const prices: GenPriceDef[] = priced.map((e) => ({ key: paPriceKey(e), label: `je ${e.name || 'Element'}` }));
+  const formulas = priceFs(d);
+  const prices: GenPriceDef[] = [
+    ...priced.map((e) => ({ key: paPriceKey(e), label: `je ${e.name || 'Element'}` })),
+    ...formulas.map((p) => ({ key: paPriceFKey(p), label: p.label?.trim() || 'Preisformel', formula: true })),
+  ];
   return {
     id: PA_FAMILY_ID,
     code: 'PA',
@@ -558,6 +577,11 @@ export function paFamily(def: PaDef | undefined): GenFamily {
       if (d.turn && [d.turn.x, d.turn.y, d.turn.z].some((e) => e.f && !Number.isFinite(evalExpr(e, values, names)))) warnings.push('Drehung der ganzen PA: eine Formel ist ungültig (zählt als 0).');
       const counts: Record<string, number> = {};
       for (const e of priced) counts[paPriceKey(e)] = paShown(e, values) ? paCount(e, values, names) : 0;
+      for (const p of formulas) {
+        const v = paPriceFValue(p, d, values);
+        if (!Number.isFinite(v)) warnings.push(`Preisformel ${p.label?.trim() || p.f}: ungültig (zählt als 0 €).`);
+        counts[paPriceFKey(p)] = Number.isFinite(v) ? v : 0;
+      }
       const vars = d.vars.map((v) => (v.toggle
         ? `${v.name}: ${(Number(values[v.id]) || 0) >= 0.5 ? 'ja' : 'nein'}`
         : `${v.name} ${fmt(Number(values[v.id]))}${v.unit ? ` ${v.unit}` : ''}`));
@@ -613,7 +637,10 @@ export function paPortDefs<T extends { pos: V3; f?: [string, string, string] }>(
 
 /** Preise je Stück aus den Elementen (gespeichert in AssetGen.prices, damit Preisrechnung und Angebot sie finden) */
 export function paPrices(def: PaDef | undefined): Record<string, number> {
-  return Object.fromEntries((def?.elements ?? []).filter((e) => (Number(e.price) || 0) > 0).map((e) => [paPriceKey(e), Number(e.price)]));
+  return Object.fromEntries([
+    ...(def?.elements ?? []).filter((e) => (Number(e.price) || 0) > 0).map((e) => [paPriceKey(e), Number(e.price)]),
+    ...priceFs(def).map((p) => [paPriceFKey(p), 1]),
+  ]);
 }
 
 let seq = 0;
