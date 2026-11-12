@@ -675,9 +675,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return out;
   }
   /** nach dem Neuaufbau: jeden direkten Nachfolger (samt dessen Nachfolgern) um die Verschiebung seines Punkts mitnehmen */
-  function shiftChildren(n: Node, before: { uid: string; name: string; pos: V3 }[]) {
-    if (!n.place || !before.length) return;
-    const moves: SceneMove[] = [];
+  function shiftChildren(n: Node, before: { uid: string; name: string; pos: V3 }[], moves: SceneMove[] = []) {
+    if (!n.place || (!before.length && !moves.length)) return;
     const done = new Set<string>();
     const pm = parentMap();
     for (const b of before) {
@@ -701,8 +700,22 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   async function build(n: Node, item: SceneItem) {
     const resize = resizeWait.delete(n.uid) && !!n.obj;
     const before = resize ? childAnchors(n) : [];
+    // 0.107: der eigene Einfügepunkt (YE) bleibt, wo er angedockt ist – das Element wächst von dort aus
+    const selfBefore = resize && n.place ? refPoint(n.ports, n.place) : null;
     if (!(await buildInto(n, item.build))) return;
-    if (resize) shiftChildren(n, before);
+    if (resize) {
+      const own: SceneMove[] = [];
+      if (selfBefore && n.place) {
+        const now = refPoint(n.ports, n.place);
+        const d: V3 = [selfBefore[0] - now[0], selfBefore[1] - now[1], selfBefore[2] - now[2]];
+        if (Math.hypot(...d) >= 0.05) {
+          n.place = shiftPlace(n.place, d);
+          applyPlace(n, true);
+          own.push({ uid: n.uid, place: { ...n.place } });
+        }
+      }
+      shiftChildren(n, before, own);
+    }
     autoPlace();
     drawAxes();
     if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }

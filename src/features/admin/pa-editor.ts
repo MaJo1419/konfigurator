@@ -126,12 +126,12 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     const op = e.op ?? '*';
     return `<div class="pa-expr${isF ? ' is-f' : ''}" data-path="${path}" data-unit="${esc(unit)}">
       <span class="pa-label">${esc(text)}</span>
-      <select data-ref aria-label="${esc(text)}: Zahl, Formel oder Variable"><option value="">Zahl</option><option value="${FORMULA}" ${isF ? 'selected' : ''}>Formel</option>${opts}</select>
+      <select data-ref aria-label="${esc(text)}: Zahl, Formel oder Variable"><option value="">Zahl</option><option value="${FORMULA}" ${isF ? 'selected' : ''}>Formel (frei, mit Klammern)</option>${opts}</select>
       <select data-op aria-label="${esc(text)}: Rechenschritt" ${e.ref && !isF ? '' : 'hidden'}>
-        <option value="*" ${op === '*' ? 'selected' : ''}>×</option><option value="+" ${op === '+' ? 'selected' : ''}>+</option><option value="-" ${op === '-' ? 'selected' : ''}>−</option>
+        <option value="*" ${op === '*' ? 'selected' : ''}>×</option><option value="+" ${op === '+' ? 'selected' : ''}>+</option><option value="-" ${op === '-' ? 'selected' : ''}>−</option><option value="/" ${op === '/' ? 'selected' : ''}>÷</option>
       </select>
       <input type="number" inputmode="decimal" step="any" data-n value="${e.n}" aria-label="${esc(text)}: Zahl" ${isF ? 'hidden' : ''} />
-      <input type="text" data-ftext value="${esc(e.f ?? '')}" placeholder="Variablennamen mit + − × ÷ ( )" aria-label="${esc(text)}: Formel" ${isF ? '' : 'hidden'} />
+      <input type="text" data-ftext value="${esc(e.f ?? '')}" placeholder="z. B. (Variable / Zahl) + Zahl" aria-label="${esc(text)}: Formel" ${isF ? '' : 'hidden'} />
       <span class="muted small pa-val" data-val></span>
     </div>`;
   };
@@ -355,7 +355,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       if (Math.abs(d[i]) < 0.05) return;
       const ex = el.pos[a];
       const r = (x: number) => Math.round(x * 10) / 10;
-      if (ex.f !== undefined || (ex.ref && ex.op === '*')) stuck.push(a.toUpperCase());
+      if (ex.f !== undefined || (ex.ref && (ex.op === '*' || ex.op === '/'))) stuck.push(a.toUpperCase());
       else if (ex.ref && ex.op === '-') ex.n = r(ex.n - d[i]);
       else { ex.n = r(ex.n + d[i]); if (ex.ref) ex.op = '+'; }
     });
@@ -373,6 +373,7 @@ function exprTextFor(e: PaExpr, vars: PaVar[]): string {
   const name = vars.find((v) => v.id === e.ref)?.name ?? '0';
   const n = String(e.n).replace('.', ',');
   if (e.op === '*') return e.n === 1 ? name : `${name} * ${n}`;
+  if (e.op === '/') return `${name} / ${n}`;
   return `${name} ${e.op === '-' ? '-' : '+'} ${n}`;
 }
 
