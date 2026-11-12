@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAssetNr, kennung, type Asset } from './catalog';
+import { CODE_PATTERN, formatAssetNr, kennung, normalizeCode, sameCode, type Asset } from './catalog';
 
 const a = (p: Partial<Asset>) => ({ id: '00001', type: 'PS', name: '', description: '', ...p } as Asset);
 
@@ -15,5 +15,19 @@ describe('kennung', () => {
   it('Nummer 5-stellig', () => {
     expect(formatAssetNr(1)).toBe('00001');
     expect(formatAssetNr(146)).toBe('00146');
+  });
+});
+
+describe('Kürzel mit Groß-/Kleinschreibung (0.104)', () => {
+  it('behält die Schreibweise und entfernt nur Sonderzeichen', () => {
+    expect(normalizeCode(' Ar ')).toBe('Ar');
+    expect(normalizeCode('Bt-1')).toBe('Bt1');
+    expect(CODE_PATTERN.test('Ar')).toBe(true);
+    expect(CODE_PATTERN.test('ar')).toBe(true);
+    expect(CODE_PATTERN.test('')).toBe(false);
+  });
+  it('erkennt „Ar“ und „AR“ als dasselbe Kürzel', () => {
+    expect(sameCode('Ar', 'AR')).toBe(true);
+    expect(sameCode('Ar', 'Bt')).toBe(false);
   });
 });
