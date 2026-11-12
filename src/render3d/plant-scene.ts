@@ -277,7 +277,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const from = camera.position.clone().sub(controls.target).normalize();
     anim = { from, to: from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), a), t0: performance.now(), spin: a };
   }
-  const cube = createViewCube(container, (d) => { if (view === 'plan') setView('3d', false); turnTo(d); }, () => { setView('3d', false); fitAll(); }, turnBy, spinBy);
+  // 0.110: Schloss am Würfel – gesperrt nur Zoomen/Schieben, kein Drehen
+  const cube = createViewCube(container, (d) => { if (view === 'plan') setView('3d', false); turnTo(d); }, () => { setView('3d', false); fitAll(); }, turnBy, spinBy, (l) => {
+    controls.enableRotate = view === '3d' && !l;
+    if (l) { anim = null; if (view === '3d') lockedDir = camera.position.clone().sub(controls.target).normalize(); }
+  });
+  /** Blickrichtung beim Sperren (3D), damit Grundriss → 3D wieder dorthin zurückkehrt */
+  let lockedDir: THREE.Vector3 | null = null;
 
   // ---------- Außenmaße in der Welt ----------
   function wbox(n: Node, place = n.place): WBox | null {
@@ -307,7 +313,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const r = Math.max(size.x, size.y, size.z, 6000);
     camera.near = 1; camera.far = r * 200;
     anim = null;
-    const dir = view === 'plan' ? plumbDir(1) : homeDir();
+    // gesperrte Ansicht (0.110): Blickrichtung behalten, nur Ausschnitt anpassen
+    let dir = view === 'plan' ? plumbDir(1) : homeDir();
+    if (view === '3d' && cube.locked && lockedDir) dir = lockedDir.clone();
     camera.position.copy(center).addScaledVector(dir.normalize(), r * 20);
     controls.target.copy(center);
     camera.zoom = 1;
@@ -416,10 +424,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function setView(v: '3d' | 'plan', refit = true) {
     view = v;
-    controls.enableRotate = v === '3d';
+    controls.enableRotate = v === '3d' && !cube.locked;
     container.classList.toggle('plan', v === 'plan');
     if (refit) {
-      turnTo(v === 'plan' ? new THREE.Vector3(0, 0, 1) : homeDir());
+      turnTo(v === 'plan' ? new THREE.Vector3(0, 0, 1) : cube.locked && lockedDir ? lockedDir : homeDir());
     }
   }
 

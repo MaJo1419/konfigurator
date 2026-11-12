@@ -18,10 +18,11 @@ const FACES: { id: string; label: string; n: V3; r: V3; u: V3 }[] = [
 const SIZE = 64; // px
 
 export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3) => void, onHome: () => void,
-  onTurn: (dx: number, dy: number) => void, onSpin?: (delta: 1 | -1) => void) {
+  onTurn: (dx: number, dy: number) => void, onSpin?: (delta: 1 | -1) => void, onLock?: (locked: boolean) => void) {
   const wrap = document.createElement('div');
   wrap.className = 'viewcube';
   wrap.innerHTML = `<div class="viewcube-stage"><div class="viewcube-cube"></div>
+      <button type="button" class="viewcube-lock" aria-pressed="false"></button>
       <button type="button" class="viewcube-arrow up" data-turn="0,1" title="Nach oben drehen">▲</button>
       <button type="button" class="viewcube-arrow down" data-turn="0,-1" title="Nach unten drehen">▼</button>
       <button type="button" class="viewcube-arrow left" data-turn="-1,0" title="Nach links drehen">◀</button>
@@ -54,6 +55,20 @@ export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3)
     el.addEventListener('click', (e) => { e.stopPropagation(); onSpin(Number(el.dataset.spin) as 1 | -1); });
   });
   wrap.querySelector('.viewcube-home')!.addEventListener('click', (e) => { e.stopPropagation(); onHome(); });
+  // 0.110: Schloss – Ansicht sperren (nur noch Zoomen und Schieben, kein Drehen)
+  let locked = false;
+  const lockBtn = wrap.querySelector<HTMLButtonElement>('.viewcube-lock')!;
+  const showLock = () => {
+    wrap.classList.toggle('locked', locked);
+    lockBtn.textContent = locked ? '🔒' : '🔓';
+    lockBtn.title = locked ? 'Ansicht gesperrt: nur Zoomen und Schieben. Klicken zum Entsperren' : 'Ansicht sperren (nur noch Zoomen und Schieben, kein Drehen)';
+    lockBtn.setAttribute('aria-pressed', String(locked));
+  };
+  const setLocked = (v: boolean) => { if (v === locked) return; locked = v; showLock(); onLock?.(v); };
+  if (onLock) {
+    showLock();
+    lockBtn.addEventListener('click', (e) => { e.stopPropagation(); setLocked(!locked); });
+  } else lockBtn.remove();
   parent.append(wrap);
 
   const rot = new THREE.Matrix4();
@@ -66,6 +81,9 @@ export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3)
       const t = `matrix3d(${rot.elements.map((v) => v.toFixed(5)).join(',')})`;
       if (t !== last) { cube.style.transform = t; last = t; }
     },
+    /** Ansicht gesperrt? (0.110) */
+    get locked() { return locked; },
+    setLocked,
     dispose() { wrap.remove(); },
   };
 }

@@ -135,7 +135,11 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     const from = camera.position.clone().sub(controls.target).normalize();
     anim = { from, to: from.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), a), t0: performance.now(), spin: a };
   }
-  const cube = createViewCube(container, turnTo, () => fit(true), turnBy, spinBy);
+  // 0.110: Schloss am Würfel – gesperrt nur Zoomen/Schieben
+  const cube = createViewCube(container, turnTo, () => fit(true), turnBy, spinBy, (l) => {
+    controls.enableRotate = !l;
+    if (l) anim = null;
+  });
 
   // Werkzeugleiste: Zeichnung (immer), Messen, Ausrichten und Vollbild (Admin)
   const bar = document.createElement('div');
@@ -371,7 +375,10 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     }
     anim = null;
     const dist = r * 10;
-    camera.position.copy(center).addScaledVector(homeDir(), dist);
+    // gesperrte Ansicht (0.110): Blickrichtung behalten
+    const dir = cube.locked ? camera.position.clone().sub(controls.target).normalize() : homeDir();
+    if (dir.lengthSq() < 0.5) dir.copy(homeDir());
+    camera.position.copy(center).addScaledVector(dir, dist);
     controls.target.copy(center);
     camera.zoom = 1;
     viewSize = Math.max(size.x, size.y, size.z, 1) * 1.7;
