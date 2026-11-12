@@ -1131,3 +1131,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pa-vars .check input { width: auto; }
 .pa-vars td[colspan] { white-space: nowrap; }
 .ap-side fieldset { grid-template-columns: minmax(0, 1fr); }
+
+/* 0.113 Baustein-Bibliothek */
+.part-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 8px 0 16px; }
+.part-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; text-align: left; cursor: pointer; font: inherit; color: inherit; min-width: 0; }
+.part-card:hover { border-color: var(--accent); }
+.part-card img, .part-card .part-noimg { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: var(--bg); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+.part-card strong { overflow-wrap: anywhere; }
+.pa-part-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }

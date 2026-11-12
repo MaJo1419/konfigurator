@@ -3,7 +3,7 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
-  type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo, type NgoTemplate,
+  type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo, type NgoTemplate, type Part,
 } from '@/domain/catalog';
 import type { LineLayout } from '@/domain/line-layout';
 import { migrateNgosToTypes } from '@/domain/ngo-migration';
@@ -23,6 +23,8 @@ export interface Catalog {
   /** 0.090: NGO-Vorlagen mit eigenem Namen */
   ngoTemplates: NgoTemplate[];
   assets: Asset[];
+  /** 0.113: Baustein-Bibliothek */
+  parts: Part[];
 }
 
 type Key = Exclude<keyof Catalog, 'lineLayout'>;
@@ -34,12 +36,13 @@ const SOURCES: [Key, string, string][] = [
   ['ngos', COLLECTIONS.ngos, 'id'],
   ['ngoTemplates', COLLECTIONS.ngoTemplates, 'id'],
   ['assets', COLLECTIONS.assets, 'id'],
+  ['parts', COLLECTIONS.parts, 'id'],
 ];
 
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [] };
+  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [], parts: [] };
   const loaded = new Set<Key | 'lineLayout'>();
   const ready = () => { if (loaded.size === SOURCES.length + 1) cb(sorted(state)); };
   const unsubs = SOURCES.map(([key, name]) =>
@@ -63,6 +66,7 @@ function sorted(c: Catalog): Catalog {
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     ngoTemplates: [...c.ngoTemplates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
+    parts: [...c.parts].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '', 'de') || a.name.localeCompare(b.name, 'de')),
   };
 }
 
@@ -75,6 +79,16 @@ export function watchLineFields(cb: (l: LineFieldDef[]) => void, onError?: (e: E
 }
 
 const ref = (name: string, id: string) => doc(getFirebase().db, name, id);
+
+/** 0.113 Bausteine */
+export const savePart = (p: Part) => setDoc(ref(COLLECTIONS.parts, p.id), stripUndefined(p));
+export const deletePartDoc = (id: string) => deleteDoc(ref(COLLECTIONS.parts, id));
+/** Einen Baustein einmal lesen (3D-Aufbau im Konfigurator); null = gibt es nicht (mehr) */
+export async function getPart(id: string): Promise<Part | null> {
+  const s = await getDoc(ref(COLLECTIONS.parts, id));
+  return s.exists() ? (s.data() as Part) : null;
+}
+const stripUndefined = <T extends object>(o: T): T => JSON.parse(JSON.stringify(o)) as T;
 
 export const saveCategory = (c: Category) => setDoc(ref(COLLECTIONS.categories, c.code), c);
 export const deleteCategory = (code: string) => deleteDoc(ref(COLLECTIONS.categories, code));

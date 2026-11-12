@@ -21,6 +21,8 @@ export const COLLECTIONS = {
   legacyTemplates: 'templates',
   /** 3D-Modelle als komprimierte Datei-Stücke (Unter-Collection chunks) */
   modelFiles: 'modelFiles',
+  /** 0.113: Baustein-Bibliothek (3D-Teile für eigene PA) – schreiben nur Admin */
+  parts: 'parts',
   /** Anlagen aus dem Konfigurator */
   projects: 'projects',
 } as const;

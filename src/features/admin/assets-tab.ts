@@ -514,7 +514,7 @@ const mbStr = (b: number) => (b < 1e6
 async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
   try {
     const legacy = await legacyBaukasten(c.assets).catch(() => ({ assets: [] as Asset[], templateIds: [] as string[] }));
-    const u = await modelStorageUsage(c.assets);
+    const u = await modelStorageUsage(c.assets, c.parts);
     const pct = (u.used / FREE_BYTES) * 100;
     el.innerHTML = `3D-Modelle belegen <strong>${mbStr(u.used)}</strong> von 1 GB kostenlosem Speicher (${pct.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %).
       ${u.unused.length ? ` <button type="button" class="btn small" data-cleanup>Nicht verwendete Dateien löschen (${mbStr(u.unusedBytes)})</button>` : ''}
@@ -534,7 +534,7 @@ async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
       // Assets zuletzt: deren Löschen zeichnet die Liste neu
       for (const a of legacy.assets) { await deleteAllModelFiles(a); await deleteAsset(a.id); }
       const rest = c.assets.filter((a) => !legacy.assets.includes(a));
-      for (const id of (await modelStorageUsage(rest)).unused) await deleteFile(id);
+      for (const id of (await modelStorageUsage(rest, c.parts)).unused) await deleteFile(id);
       void drawStorage(el, { ...c, assets: rest });
     });
   } catch (e) {

@@ -466,6 +466,7 @@ function textSprite(text: string, color: number, height: number): THREE.Sprite {
 function disposeTree(o: THREE.Object3D) {
   o.traverse((c) => {
     const m = c as THREE.Mesh;
+    if (m.userData.shared) return; // 0.113: geteilte Modelle (Bausteine) gehören dem Zwischenspeicher
     m.geometry?.dispose();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
     (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => { (x as THREE.SpriteMaterial).map?.dispose(); x.dispose(); });

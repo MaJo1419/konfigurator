@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Asset, ProjectItem } from '@/domain/catalog';
 import { genDerive, genOf, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
-import { buildGenerated } from './generators';
+import { buildGenerated, preloadGenerated } from './generators';
 import { fileUrl } from '@/data/model-storage';
 import { alignMatrix, defaultOrigin, originMatrix } from './origin';
 import { gltfLoader, gltfToApp } from './viewer';
@@ -22,6 +22,7 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   const g = genOf(asset, item);
   if (g) {
     const ctx = { wwSeite: asset.wwSeite };
+    await preloadGenerated(g.cfg);
     content = buildGenerated(g.cfg, g.values, ctx);
     const d = content ? genDerive(g.cfg, g.values, ctx) : null;
     if (d) { portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max)); turn = d.turn; }

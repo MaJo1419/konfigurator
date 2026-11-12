@@ -1,4 +1,4 @@
-import { formatEuro, type Asset } from '@/domain/catalog';
+import { formatEuro, type Asset, type Part } from '@/domain/catalog';
 import { FAMILIES, PA_FAMILY_ID, familyOf, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
 import { paPrices, type PaDef } from '@/domain/generators/pa';
 import { bindPaEditor, paEditorHtml } from './pa-editor';
@@ -121,7 +121,7 @@ export function readGen(form: HTMLFormElement): AssetGen | null {
 /** 0.105: gewähltes Element im PA-Editor (für die Hervorhebung in 3D) */
 export const paSelected = (form: HTMLFormElement): string | undefined => form.querySelector<HTMLInputElement>('[data-pa-json]')?.dataset.selected || undefined;
 
-export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView?: boolean) => void): void {
+export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView?: boolean) => void, parts?: () => Part[]): void {
   const sel = form.querySelector<HTMLSelectElement>('[data-gen-family]');
   const body = form.querySelector<HTMLElement>('[data-gen-body]');
   if (!sel || !body) return;
@@ -139,7 +139,7 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView
   };
   const isPa = () => sel.value === PA_FAMILY_ID;
   const bindPa = () => {
-    if (isPa()) bindPaEditor(body, { selected: () => onChange(true), values: (pa) => genValues({ ...emptyPa(), pa }) });
+    if (isPa()) bindPaEditor(body, { selected: () => onChange(true), values: (pa) => genValues({ ...emptyPa(), pa }), parts });
   };
   sel.addEventListener('change', () => {
     const fam = isPa() ? familyOf(emptyPa()) : genFamily(sel.value);

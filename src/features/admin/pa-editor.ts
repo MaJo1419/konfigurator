@@ -1,8 +1,10 @@
 import {
-  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
+  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
   type PaAxis, type PaDef, type PaElement, type PaExpr, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
+import type { Part } from '@/domain/catalog';
+import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
 /**
@@ -10,6 +12,7 @@ import { esc } from '@/ui/dom';
  * 0.105 Variablen, Quader/Zylinder, Maße aus Zahl oder Variable, Wiederholen, 👁 ⧉ 🗑, Klick im 3D.
  * 0.106 Formeln, Kanten runden/fasen, zweite Wiederhol-Richtung, Ziehen im 3D (Ereignis „pa-move“).
  * 0.106 Ausschnitte, 0.106 Ketten (Schlaufe), 0.106 Optionen (Schalter-Variablen, „nur wenn“) und Preis je Stück.
+ * 0.113 Bausteine: 3D-Teile aus der Bibliothek (Admin „Bausteine“) als Element, Größe kommt aus dem Modell.
  * 0.108 Winkel-Variablen (° oder Höhe in mm), Drehung der ganzen PA um den Nullpunkt, Drehung der Elemente als Ausdruck.
  * Der ganze Stand liegt als JSON im versteckten Feld „pa-json“ (gelesen von readGen), die Auswahl in data-selected.
  * Die Felder haben bewusst kein name-Attribut, damit sie nicht mit den übrigen Formularfeldern kollidieren.
@@ -17,8 +20,8 @@ import { esc } from '@/ui/dom';
 
 const AXES: PaAxis[] = ['x', 'y', 'z'];
 const AXIS_LABEL: Record<PaAxis, string> = { x: 'X (quer)', y: 'Y (Förderrichtung)', z: 'Z (hoch)' };
-const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zylinder: 'Zylinder', ausschnitt: 'Ausschnitt', kette: 'Kette' };
-const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃' };
+const SHAPE_LABEL: Record<PaElement['shape'], string> = { quader: 'Quader', zylinder: 'Zylinder', ausschnitt: 'Ausschnitt', kette: 'Kette', baustein: 'Baustein' };
+const SHAPE_ICON: Record<PaElement['shape'], string> = { quader: '▭', zylinder: '◯', ausschnitt: '⬚', kette: '⊂⊃', baustein: '⚙' };
 const fmt = (x: number) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toLocaleString('de-DE') : '?');
 const FORMULA = '=f';
 
@@ -48,18 +51,31 @@ export function paEditorHtml(def: PaDef): string {
       <button type="button" class="btn small" data-pa="add-zylinder">＋ Zylinder</button>
       <button type="button" class="btn small" data-pa="add-ausschnitt" title="Körper, der aus anderen Elementen herausgeschnitten wird">＋ Ausschnitt</button>
       <button type="button" class="btn small" data-pa="add-kette" title="Kette oder Riemen als Schlaufe zwischen zwei Rädern">＋ Kette</button>
+      <button type="button" class="btn small" data-pa="add-baustein" title="3D-Teil aus der Bibliothek (Admin → Bausteine), z. B. ein Motor">＋ Baustein</button>
     </div>
   </fieldset>
   <fieldset data-pa-props></fieldset>`;
 }
 
 /** Editor verdrahten. Jede Änderung löst „input“ am versteckten Feld aus; reine Auswahl ruft `selected()` */
-export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; values: (def: PaDef) => GenValues }): void {
+export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; values: (def: PaDef) => GenValues; parts?: () => Part[] }): void {
   const hidden = body.querySelector<HTMLInputElement>('[data-pa-json]');
   if (!hidden) return;
   let def: PaDef;
   try { def = JSON.parse(hidden.value) as PaDef; } catch { def = { vars: [], elements: [] }; }
   def.vars ??= []; def.elements ??= [];
+  const parts = () => hooks.parts?.() ?? [];
+  const partDims = (p: Part): [number, number, number] => { const m = p.model?.measured; return m ? [m.breite, m.laenge, m.hoehe] : [100, 100, 100]; };
+  // 0.113: Maße der Bausteine aus der Bibliothek nachziehen (neues Modell hochgeladen)
+  let partsChanged = false;
+  for (const el of def.elements) {
+    if (el.shape !== 'baustein' || !el.part) continue;
+    const p = parts().find((x) => x.id === el.part!.id);
+    if (!p) continue;
+    const d = partDims(p);
+    if (d.some((v, i) => v !== el.part!.dims[i])) { el.part.dims = d; partsChanged = true; }
+  }
+  if (partsChanged) hidden.value = JSON.stringify(def);
   let sel = hidden.dataset.selected ?? '';
   const varsBox = body.querySelector<HTMLElement>('[data-pa-vars]')!;
   const list = body.querySelector<HTMLElement>('[data-pa-list]')!;
@@ -184,6 +200,17 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   const axisSel = (attr: string, v: PaAxis, text: string, axes = AXES) => `<label>${text}<select ${attr}>${axes.map((a) => `<option value="${a}" ${a === v ? 'selected' : ''}>${AXIS_LABEL[a]}</option>`).join('')}</select></label>`;
   const repeatHtml = (r: PaRepeat, key: 'repeat' | 'repeat2') => `${exprHtml(`${key}.count`, r.count, 'Anzahl', 'Stück')}${exprHtml(`${key}.pitch`, r.pitch, 'Abstand')}
       ${axisSel(`data-f="${key}-axis"`, r.axis, 'Richtung')}`;
+  const bausteinHtml = (el: PaElement) => {
+    const list = parts();
+    const p = list.find((x) => x.id === el.part?.id);
+    const d = el.part?.dims ?? [0, 0, 0];
+    return `<h4 class="pa-h">3D-Teil</h4>
+      <div class="grid2"><label>Baustein<select data-f="part">
+        ${p ? '' : `<option value="" selected>${el.part ? '⚠ nicht mehr in der Bibliothek' : '– wählen –'}</option>`}
+        ${list.map((x) => `<option value="${esc(x.id)}" ${x.id === el.part?.id ? 'selected' : ''}>${esc(x.group ? `${x.group}: ${x.name}` : x.name)}${x.model ? '' : ' (ohne Modell)'}</option>`).join('')}
+      </select></label>
+      <p class="muted small">Größe aus dem Modell: ${fmt(d[0])} × ${fmt(d[1])} × ${fmt(d[2])} mm (X × Y × Z). Ein neues Modell in Admin → Bausteine ändert alle PA.</p></div>`;
+  };
   const drawProps = () => {
     const el = current();
     if (!el) { props.hidden = true; props.innerHTML = ''; return; }
@@ -197,16 +224,16 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     if (boxLike) el.edge ??= { kind: 'keine', r: num(20), axis: 'y' };
     if (shape === 'kette') el.chain ??= { wheel: num(200), wheels: true };
     const toggles = def.vars.filter((v) => v.toggle);
-    const targets = def.elements.filter((x) => x.shape !== 'ausschnitt' && x.id !== el.id);
+    const targets = def.elements.filter((x) => x.shape !== 'ausschnitt' && x.shape !== 'baustein' && x.id !== el.id);
     const whenVal = el.when ? `${el.whenNot ? '0' : '1'}:${el.when}` : '';
     props.innerHTML = `<legend>${SHAPE_LABEL[shape]}: ${esc(el.name)}</legend>
       <div class="grid2">
         <label>Name<input type="text" data-f="name" value="${esc(el.name)}" /></label>
-        ${shape === 'ausschnitt' ? '' : `<label>Farbe<input type="color" data-f="color" value="${esc(el.color)}" /></label>`}
+        ${shape === 'ausschnitt' || shape === 'baustein' ? '' : `<label>Farbe<input type="color" data-f="color" value="${esc(el.color)}" /></label>`}
       </div>
       ${shape === 'ausschnitt' ? `<p class="muted small">Ein Ausschnitt ist ein Körper, der aus anderen Elementen herausgeschnitten wird. Im Admin siehst du ihn rot und durchsichtig, im Konfigurator nur das Loch. Im Loch kannst du ein anderes Element einblenden (z. B. mit derselben Option).</p>
         <div class="grid2"><label>Form<select data-f="cutForm"><option value="quader" ${el.cutForm !== 'zylinder' ? 'selected' : ''}>Quader</option><option value="zylinder" ${el.cutForm === 'zylinder' ? 'selected' : ''}>Zylinder</option></select></label></div>` : ''}
-      <h4 class="pa-h">Maße</h4>
+      ${shape === 'baustein' ? bausteinHtml(el) : `<h4 class="pa-h">Maße</h4>
       ${shape === 'kette'
         ? `<p class="muted small">Vereinfacht als umlaufende Schlaufe (wie ein Riemen) zwischen zwei Rädern. Position = Mitte zwischen den Rädern.</p>
            ${exprHtml('size.y', el.size.y, 'Achsabstand')}${exprHtml('chain.wheel', el.chain!.wheel, 'Raddurchmesser')}${exprHtml('size.x', el.size.x, 'Breite')}${exprHtml('size.z', el.size.z, 'Dicke')}
@@ -214,7 +241,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
            <label class="check"><input type="checkbox" data-f="wheels" ${el.chain!.wheels !== false ? 'checked' : ''} /> Räder zeigen</label></div>`
         : cylLike
           ? `${exprHtml('size.x', el.size.x, 'Durchmesser')}${exprHtml('size.y', el.size.y, 'Länge')}${axisSel('data-f="axis"', el.axis ?? 'z', 'Achse (Länge liegt in)')}`
-          : `${exprHtml('size.x', el.size.x, 'Breite X')}${exprHtml('size.y', el.size.y, 'Länge Y')}${exprHtml('size.z', el.size.z, 'Höhe Z')}`}
+          : `${exprHtml('size.x', el.size.x, 'Breite X')}${exprHtml('size.y', el.size.y, 'Länge Y')}${exprHtml('size.z', el.size.z, 'Höhe Z')}`}`}
       ${boxLike ? `<h4 class="pa-h">Kanten</h4>
         <div class="grid2"><label>Kanten<select data-f="edge-kind"><option value="keine" ${el.edge!.kind === 'keine' ? 'selected' : ''}>scharf</option><option value="rund" ${el.edge!.kind === 'rund' ? 'selected' : ''}>gerundet</option><option value="fase" ${el.edge!.kind === 'fase' ? 'selected' : ''}>gefast</option></select></label>
         ${axisSel('data-f="edge-axis"', el.edge!.axis, 'Kanten entlang')}</div>
@@ -231,7 +258,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         <button type="button" class="btn small" data-pa="del-repeat2">Zweite Richtung entfernen</button>`
         : '<button type="button" class="btn small" data-pa="add-repeat2">＋ Zweite Richtung (Raster)</button>'}
       ${shape === 'ausschnitt' ? `<h4 class="pa-h">Schneidet aus</h4>
-        <p class="muted small">Ohne Haken: aus allen Körpern (außer Ketten).</p>
+        <p class="muted small">Ohne Haken: aus allen Körpern (außer Ketten und Bausteinen).</p>
         <div class="pa-cuts">${targets.map((x) => `<label class="check"><input type="checkbox" data-cut="${esc(x.id)}" ${el.cuts?.includes(x.id) ? 'checked' : ''} /> ${esc(x.name)}</label>`).join('') || '<span class="muted small">Noch keine anderen Elemente.</span>'}</div>` : ''}
       <h4 class="pa-h">Option und Preis</h4>
       <div class="grid2">
@@ -315,6 +342,12 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       switch (t.dataset.f) {
         case 'name': el.name = t.value; props.querySelector('legend')!.textContent = `${SHAPE_LABEL[el.shape]}: ${el.name}`; break;
         case 'color': el.color = t.value; break;
+        case 'part': {
+          const p = parts().find((x) => x.id === t.value);
+          if (!p) return;
+          el.part = { id: p.id, dims: partDims(p) };
+          redraw = true; break;
+        }
         case 'axis': el.axis = t.value as PaAxis; break;
         case 'repeat-axis': el.repeat!.axis = t.value as PaAxis; break;
         case 'repeat2-axis': el.repeat2!.axis = t.value as PaAxis; break;
@@ -364,6 +397,11 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         const n = make();
         def.elements.push(n); sel = n.id; break;
       }
+      case 'add-baustein': pickPart((p) => {
+        const n = newBaustein(name(p.name), { id: p.id, dims: partDims(p) });
+        def.elements.push(n); sel = n.id;
+        drawList(); drawProps(); commit();
+      }); return;
       case 'add-var': def.vars.push(newVar(name('Variable'))); break;
       case 'add-toggle': def.vars.push(newToggle(name('Option'))); break;
       case 'add-angle': def.vars.push(newAngle(name('Winkel'), def)); break;
@@ -403,6 +441,30 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     drawVars(); drawList(); drawProps(); drawTurn();
     commit();
   });
+
+  /** Auswahl-Fenster mit den Bausteinen der Bibliothek */
+  const pickPart = (done: (p: Part) => void) => {
+    const list = parts();
+    const dlg = openDialog({
+      title: 'Baustein einsetzen',
+      wide: true,
+      body: list.length
+        ? `<div class="pa-part-pick">${list.map((p) => `<button type="button" class="card part-card" data-pick="${esc(p.id)}">
+            ${p.model ? `<img alt="" data-preview="${esc(p.model.previewPath)}" />` : '<span class="part-noimg">kein Modell</span>'}
+            <strong>${esc(p.name)}</strong><span class="muted small">${esc(p.group ?? '')}${p.model ? ` ${p.model.measured.laenge} × ${p.model.measured.breite} × ${p.model.measured.hoehe} mm` : ''}</span></button>`).join('')}</div>`
+        : '<p class="muted">Die Bibliothek ist leer. Lege zuerst unter Admin → Reiter „Bausteine“ einen Baustein an und lade ein 3D-Modell hoch.</p>',
+    });
+    void import('@/data/model-storage').then(({ fileUrl }) => dlg.querySelectorAll<HTMLImageElement>('img[data-preview]').forEach((img) => {
+      void fileUrl(img.dataset.preview!).then((u) => { img.src = u; }).catch(() => img.remove());
+    }));
+    dlg.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-pick]');
+      const p = b && list.find((x) => x.id === b.dataset.pick);
+      if (!p) return;
+      dlg.querySelector<HTMLElement>('[data-close]')!.click();
+      done(p);
+    });
+  };
 
   const form = body.closest('form');
   // Klick in der 3D-Ansicht (asset-page schickt „pa-pick“ mit der Kennung des Elements)

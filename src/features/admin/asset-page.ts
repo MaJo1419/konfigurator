@@ -125,7 +125,9 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     generated: async () => {
       const g = genNow();
       if (!g) return null;
-      return (await import('@/render3d/generators')).buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form), editor: true });
+      const gens = await import('@/render3d/generators');
+      await gens.preloadGenerated(g.cfg);
+      return gens.buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form), editor: true });
     },
     // 0.105: Klick auf ein Element der eigenen PA wählt es im Editor
     onPick: (hit) => {
@@ -156,7 +158,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);
-    bindGen(form, asset, (keepView) => { void model.reshow(keepView); });
+    bindGen(form, asset, (keepView) => { void model.reshow(keepView); }, () => c.parts);
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
   }
 
