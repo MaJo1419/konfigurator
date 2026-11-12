@@ -5,21 +5,24 @@ import { buildGenerated } from './generators';
 import { fileUrl } from '@/data/model-storage';
 import { alignMatrix, defaultOrigin, originMatrix } from './origin';
 import { gltfLoader, gltfToApp } from './viewer';
+import { genTurnMatrix } from './ports';
 
 /**
  * 3D-Objekt eines Assets in Asset-Koordinaten (Nullpunkt = Ursprung, mm, Z oben, Y = Förderrichtung).
  * Reihenfolge: Generator (0.102, mit den Maßen der Position) → 3D-Modell → Quader in den Außenmaßen.
- * Bei Generatoren steht in userData.portBox der Bezugskasten für Einfügepunkt und automatische Punkte.
+ * Bei Generatoren steht in userData.portBox der Bezugskasten für Einfügepunkt und automatische Punkte,
+ * in userData.portTurn (0.108) die Drehung, mit der die Punkte danach mitgedreht werden.
  */
 export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'gen'>): Promise<THREE.Object3D> {
   let content: THREE.Object3D | null = null;
   let portBox: THREE.Box3 | null = null;
+  let turn: number[] | undefined;
   const g = genOf(asset, item);
   if (g) {
     const ctx = { wwSeite: asset.wwSeite };
     content = buildGenerated(g.cfg, g.values, ctx);
     const d = content ? genDerive(g.cfg, g.values, ctx) : null;
-    if (d) portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max));
+    if (d) { portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max)); turn = d.turn; }
   }
   if (!content && asset.model) {
     try { content = await modelClone(asset.model.glbPath); } catch { content = null; }
@@ -42,6 +45,8 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   // für Anschlusspunkte aus Solid Edge: Umrechnung Modell → Asset-Koordinaten
   outer.userData.toAsset = fromModel ? holder.matrix.clone() : null;
   outer.userData.portBox = portBox ? portBox.clone().applyMatrix4(holder.matrix) : null;
+  // 0.108: Drehung des ganzen Bauteils um den Nullpunkt – die Punkte am ungedrehten Kasten werden damit mitgedreht
+  outer.userData.portTurn = genTurnMatrix(turn, holder.matrix);
   return outer;
 }
 

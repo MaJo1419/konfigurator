@@ -1467,8 +1467,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!it || !asset) return;
     const g = genOf(asset, it);
     if (!g) { toast('Diese Maschine hat keine einstellbaren Maße.'); return; }
+    // 0.108: Vorgänger (für „Neigung vom Vorgänger übernehmen“)
+    const linked = withParents(project.items);
+    const pid = linked.find((x) => x.uid === uid)?.parent;
+    const prev = pid ? project.items.find((x) => x.uid === pid) : undefined;
+    const prevAsset = prev && byId.get(prev.assetId);
+    const prevGen = prev && prevAsset ? genOf(prevAsset, prev) : undefined;
     openGenPopup({
-      asset, item: it, byId,
+      asset, item: it, byId, ...(prevGen ? { prev: { cfg: prevGen.cfg, values: prevGen.values, name: kennung(prevAsset!) } } : {}),
       onSave: (values) => {
         const cur = project?.items.find((x) => x.uid === uid);
         if (!cur) return;

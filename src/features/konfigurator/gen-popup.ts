@@ -1,5 +1,6 @@
 import { basePrice, formatEuro, kennung, type Asset, type ProjectItem } from '@/domain/catalog';
-import { cleanValue, familyOf, genDerive, genOf, paramLimits, partsText, type GenValues } from '@/domain/generators';
+import { angleToHeight, heightToAngle } from '@/domain/generators/pa';
+import { cleanValue, familyOf, genDerive, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -14,6 +15,8 @@ export function openGenPopup(opts: {
   byId: Map<string, Asset>;
   onSave: (values: GenValues) => void;
   onRefresh: () => void;
+  /** 0.108: Vorgänger in der Kette (wenn parametrisch) – sein Winkel kann übernommen werden */
+  prev?: { cfg: AssetGen; values: GenValues; name: string };
 }): void {
   const { asset, item } = opts;
   const g = genOf(asset, item)!;
@@ -33,13 +36,35 @@ export function openGenPopup(opts: {
     if (p.toggle) return `<label class="check gen-toggle"${hint}><input type="checkbox" name="${esc(p.key)}" ${Number(v) >= 0.5 ? 'checked' : ''} /> ${esc(p.label)}</label>`;
     const l = paramLimits(p, g.cfg.params?.[p.key]);
     const range = l.min === l.max ? '' : `${l.min.toLocaleString('de-DE')} – ${l.max.toLocaleString('de-DE')}`;
+    // 0.108: Winkel – in Grad oder als Höhenunterschied in mm, das andere Feld rechnet mit
+    if (p.angleLen) {
+      return `<div class="gen-angle" data-angle="${esc(p.key)}">
+        <label${hint}>${esc(p.label)} (°)
+          <input name="${esc(p.key)}" type="number" inputmode="decimal" min="${l.min}" max="${l.max}" step="any" value="${esc(v)}" />
+          ${range ? `<span class="muted small">${range}°</span>` : ''}</label>
+        <label>oder Höhenunterschied (mm)
+          <input data-angle-mm="${esc(p.key)}" type="number" inputmode="decimal" step="any" value="${r1(angleToHeight(Number(v) || 0, p.angleLen(g.values)))}" />
+          <span class="muted small" data-angle-len></span></label>
+        ${prevAngle(p.label) !== null ? `<button type="button" class="btn small" data-angle-prev="${esc(p.key)}">Neigung vom Vorgänger übernehmen (${prevText(p.label)})</button>` : ''}
+      </div>`;
+    }
     return `<label${hint}>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}
       <input name="${esc(p.key)}" type="number" inputmode="decimal" min="${l.min}" max="${l.max}" step="${l.step}" value="${esc(v)}" />
       ${range ? `<span class="muted small">${range}</span>` : ''}</label>`;
   };
+  const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+  // 0.108: Winkel des Vorgängers – gleichnamige Winkel-Variable, sonst seine erste Winkel-Variable
+  const prevAngle = (label: string): number | null => {
+    const vars = opts.prev?.cfg.pa?.vars.filter((v) => v.angle && !v.toggle) ?? [];
+    const v = vars.find((x) => x.name.trim().toLowerCase() === label.trim().toLowerCase()) ?? vars[0];
+    const x = v ? Number(opts.prev!.values[v.id]) : NaN;
+    return Number.isFinite(x) ? x : null;
+  };
+  const prevText = (label: string) => `${opts.prev!.name}: ${(prevAngle(label) ?? 0).toLocaleString('de-DE')}°`;
   const fixedText = (p: (typeof fam.params)[number]) => {
     const v = g.values[p.key];
-    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : p.toggle ? (Number(v) >= 0.5 ? 'ja' : 'nein') : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}`;
+    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : p.toggle ? (Number(v) >= 0.5 ? 'ja' : 'nein')
+      : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}${p.kind === 'number' && p.angleLen ? ` (${r1(angleToHeight(Number(v) || 0, p.angleLen(g.values))).toLocaleString('de-DE')} mm Höhe)` : ''}`;
     return `${esc(p.label)}: ${esc(shown)}`;
   };
 
@@ -73,8 +98,30 @@ export function openGenPopup(opts: {
     return out;
   };
 
+  // 0.108: Winkel ↔ Höhe in mm (Bezugslänge kann selbst eine Variable sein, z. B. die Länge)
+  const angleParams = editable.filter((p) => p.kind === 'number' && p.angleLen);
+  const syncAngles = (from?: HTMLInputElement) => {
+    for (const p of angleParams) {
+      if (p.kind !== 'number' || !p.angleLen) continue;
+      const deg = form.elements.namedItem(p.key) as HTMLInputElement | null;
+      const mm = form.querySelector<HTMLInputElement>(`[data-angle-mm="${CSS.escape(p.key)}"]`);
+      if (!deg || !mm) continue;
+      const L = p.angleLen(read(form));
+      if (from === mm) {
+        const h = Number(mm.value.replace(',', '.'));
+        if (Number.isFinite(h)) deg.value = String(Math.round(heightToAngle(h, L) * 1000) / 1000);
+      } else {
+        const d = Number(deg.value.replace(',', '.'));
+        if (Number.isFinite(d)) mm.value = String(r1(angleToHeight(d, L)));
+      }
+      const info = mm.parentElement?.querySelector<HTMLElement>('[data-angle-len]');
+      if (info) info.textContent = `bezogen auf ${r1(L).toLocaleString('de-DE')} mm${Math.abs(Number(mm.value)) > L ? ' – höher als die Länge geht nicht' : ''}`;
+    }
+  };
+
   let preview: ((v: GenValues) => void) | null = null;
-  const update = () => {
+  const update = (e?: Event) => {
+    syncAngles(e?.target instanceof HTMLInputElement ? e.target : undefined);
     const values = read(form);
     const d = genDerive(g.cfg, values, ctx);
     if (!d) return;
@@ -92,6 +139,16 @@ export function openGenPopup(opts: {
     preview?.(values);
   };
   dlg.querySelector('[data-gen-refresh]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); opts.onRefresh(); });
+  form.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-angle-prev]');
+    const p = b && editable.find((x) => x.key === b.dataset.anglePrev);
+    const deg = p ? form.elements.namedItem(p.key) as HTMLInputElement | null : null;
+    const x = p ? prevAngle(p.label) : null;
+    if (!p || !deg || x === null) return;
+    e.preventDefault();
+    deg.value = String(cleanValue(p, x, g.cfg.params?.[p.key]));
+    update();
+  });
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   // Eingaben beim Verlassen auf Grenzen und Raster bringen, damit man sieht, was gilt
@@ -99,6 +156,11 @@ export function openGenPopup(opts: {
     const el = e.target as HTMLInputElement;
     const p = el.type === 'checkbox' ? undefined : editable.find((x) => x.key === el.name && x.kind === 'number');
     if (p) el.value = String(cleanValue(p, el.value, g.cfg.params?.[p.key]));
+    // Höhe nach dem Verlassen auf den tatsächlich geltenden Winkel bringen (Grenzen, Raster)
+    const ap = el.dataset.angleMm !== undefined ? editable.find((x) => x.key === el.dataset.angleMm) : undefined;
+    const deg = ap ? form.elements.namedItem(ap.key) as HTMLInputElement | null : null;
+    if (ap && deg) deg.value = String(cleanValue(ap, deg.value, g.cfg.params?.[ap.key]));
+    if (p || ap) syncAngles();
   });
 
   // kleine 3D-Ansicht, wird bei jeder Änderung neu aufgebaut

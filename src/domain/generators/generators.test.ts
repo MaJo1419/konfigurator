@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
 import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
-import { evalExpr, evalFormula, exprText, num, paBounds, paInstances, paPrices, paShown, type PaDef } from './pa';
+import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, num, paBounds, paInstances, paPrices, paShown, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -194,5 +194,55 @@ describe('Eigene PA – Schritte 2 bis 5', () => {
     expect(paShown(def.elements[1], { o: 0 })).toBe(false);
     expect(familyOf(cfg)!.params.find((p) => p.key === 'o')).toMatchObject({ toggle: true, default: 0, max: 1 });
     expect(genDerive(cfg, { n: 10, t: 100, o: 1 }, {})!.summary).toMatch(/Antrieb: ja/);
+  });
+});
+
+describe('Eigene PA – Drehung und Winkel (0.108)', () => {
+  // Band 2000 lang, 100 hoch, 600 breit, Nullpunkt an der Einlaufkante unten
+  const def: PaDef = {
+    vars: [
+      { id: 'L', name: 'Länge', default: 2000, min: 500, max: 5000, step: 10 },
+      { id: 'w', name: 'Neigung', unit: '°', default: 0, min: -90, max: 90, step: 0.01, angle: { len: { ref: 'L', op: '*', n: 1 } } },
+    ],
+    elements: [{
+      id: 'b', name: 'Band', shape: 'quader', visible: true, color: '#cccccc',
+      size: { x: num(600), y: { ref: 'L', op: '*', n: 1 }, z: num(100) },
+      pos: { x: num(0), y: { ref: 'L', op: '/', n: 2 }, z: num(50) },
+    }],
+    turn: { x: { ref: 'w', op: '*', n: 1 }, y: num(0), z: num(0) },
+  };
+  const cfg: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
+
+  it('rechnet Winkel und Höhe um', () => {
+    expect(angleToHeight(30, 2000)).toBeCloseTo(1000, 6);
+    expect(heightToAngle(1000, 2000)).toBeCloseTo(30, 6);
+    expect(heightToAngle(5000, 2000)).toBeCloseTo(90, 6);
+    expect(evalFormula('sin(30) * Länge', { 'länge': 2000 })).toBeCloseTo(1000, 6);
+    expect(evalFormula('asin(500 / 1000)', {})).toBeCloseTo(30, 6);
+    expect(evalFormula('wurzel(16) + 1', {})).toBe(5);
+  });
+  it('ohne Winkel bleibt alles wie bisher', () => {
+    const d = genDerive(cfg, { L: 2000, w: 0 }, {})!;
+    expect(d.turn).toBeUndefined();
+    expect(d.portBox).toEqual({ min: [-300, 0, 0], max: [300, 2000, 100] });
+  });
+  it('dreht die ganze PA um den Nullpunkt (Steigband)', () => {
+    const v = { L: 2000, w: 30 };
+    const [i] = paInstances(def, v);
+    // Mitte des Bands: (0, 1000, 50) um X gedreht
+    expect(i.center[1]).toBeCloseTo(1000 * Math.cos(Math.PI / 6) - 50 * 0.5, 6);
+    expect(i.center[2]).toBeCloseTo(1000 * 0.5 + 50 * Math.cos(Math.PI / 6), 6);
+    const d = genDerive(cfg, v, {})!;
+    expect(d.turn).toHaveLength(9);
+    // Punkte am ungedrehten Kasten, Außenmaße gedreht: Höhe = sin(30°) × 2000 + cos(30°) × 100
+    expect(d.portBox).toEqual({ min: [-300, 0, 0], max: [300, 2000, 100] });
+    expect(d.dims.hoehe).toBeCloseTo(1000 + 86.6, 0);
+    const p = familyOf(cfg)!.params.find((x) => x.key === 'w')!;
+    expect(p.kind === 'number' && p.angleLen?.(v)).toBe(2000);
+  });
+  it('dreht Elemente mit Variablen', () => {
+    const d2: PaDef = { ...def, turn: undefined, elements: [{ ...def.elements[0], rotE: { x: num(0), y: num(0), z: { ref: 'w', op: '*', n: 1 } } }] };
+    const b = paBounds(d2, { L: 2000, w: 90 })!;
+    expect(b.max[0] - b.min[0]).toBeCloseTo(2000, 1);
   });
 });

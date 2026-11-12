@@ -108,6 +108,18 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     const cfg = group ? null : readGen(form);
     return cfg ? { cfg, values: genValues(cfg), ctx: { wwSeite: asWwSeite(new FormData(form).get('wwSeite')) } } : null;
   };
+  let calc: typeof import('@/render3d/ports') | null = null;
+  // 0.108: Punkt aus der gedrehten Ansicht zurück in den ungedrehten Bezug der PA
+  const unturn = (p: [number, number, number]): [number, number, number] => {
+    const g = genNow();
+    const d = g ? genDerive(g.cfg, g.values, g.ctx) : null;
+    const v = model?.viewer();
+    const m = calc && d?.turn && v ? calc.genTurnMatrix(d.turn, v.toAsset()) : null;
+    if (!m) return p;
+    const e = m.clone().invert().elements;
+    const r = (x: number) => Math.round(x * 10) / 10 + 0;
+    return [0, 1, 2].map((i) => r(e[i] * p[0] + e[4 + i] * p[1] + e[8 + i] * p[2] + e[12 + i])) as [number, number, number];
+  };
   const model = group ? null : attachModelSection(form, asset, {
     generated: async () => {
       const g = genNow();
@@ -123,19 +135,20 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     // 0.106: gewähltes Element mit den Pfeilen verschoben
     onGizmo: (delta) => form.dispatchEvent(new CustomEvent('pa-move', { detail: delta })),
     onFit: () => ports?.refresh(),
-    onAddPort: (p) => { showTab('ports'); ports?.add(p); },
-    onSetInsert: (p) => { showTab('ports'); ports?.setInsert(p); },
+    // 0.108: bei gedrehter PA zeigt die Ansicht die gedrehten Punkte – gespeichert wird im ungedrehten Bezug
+    onAddPort: (p) => { showTab('ports'); ports?.add(unturn(p)); },
+    onSetInsert: (p) => { showTab('ports'); ports?.setInsert(unturn(p)); },
   });
   if (model) {
-    let calc: typeof import('@/render3d/ports') | null = null;
     ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset, portInfo) => {
       const v = model.viewer();
       if (!calc || !v) return [];
       const g = genNow();
       const d = g ? genDerive(g.cfg, g.values, g.ctx) : null;
       // Generator: Punkte am eigentlichen Förderer (ohne seitlichen Antrieb), Koordinatensysteme aus einem Modell gelten nicht
-      return calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
-        d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null);
+      return calc.turnPorts(calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
+        d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null),
+      calc.genTurnMatrix(d?.turn, v.toAsset()));
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);

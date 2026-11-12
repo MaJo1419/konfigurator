@@ -1,5 +1,5 @@
 import {
-  allExprs, evalExpr, newAusschnitt, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
+  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
   type PaAxis, type PaDef, type PaElement, type PaExpr, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
 import type { GenValues } from '@/domain/generators';
@@ -10,6 +10,7 @@ import { esc } from '@/ui/dom';
  * 0.105 Variablen, Quader/Zylinder, Maße aus Zahl oder Variable, Wiederholen, 👁 ⧉ 🗑, Klick im 3D.
  * 0.106 Formeln, Kanten runden/fasen, zweite Wiederhol-Richtung, Ziehen im 3D (Ereignis „pa-move“).
  * 0.106 Ausschnitte, 0.106 Ketten (Schlaufe), 0.106 Optionen (Schalter-Variablen, „nur wenn“) und Preis je Stück.
+ * 0.108 Winkel-Variablen (° oder Höhe in mm), Drehung der ganzen PA um den Nullpunkt, Drehung der Elemente als Ausdruck.
  * Der ganze Stand liegt als JSON im versteckten Feld „pa-json“ (gelesen von readGen), die Auswahl in data-selected.
  * Die Felder haben bewusst kein name-Attribut, damit sie nicht mit den übrigen Formularfeldern kollidieren.
  */
@@ -30,7 +31,13 @@ export function paEditorHtml(def: PaDef): string {
     <div class="row-btns">
       <button type="button" class="btn small" data-pa="add-var">＋ Variable</button>
       <button type="button" class="btn small" data-pa="add-toggle">＋ Option (ja/nein)</button>
+      <button type="button" class="btn small" data-pa="add-angle" title="Winkel in Grad, im Konfigurator auch als Höhenunterschied in mm einzugeben">＋ Winkel (° oder mm)</button>
     </div>
+  </fieldset>
+  <fieldset>
+    <legend>Drehung der ganzen PA</legend>
+    <p class="muted small">Dreht alle Elemente und die Anschlusspunkte um den Nullpunkt: erst um X, dann um Y, dann um Z (Grad). Für ein Steigband „um X“ = Winkel-Variable: positiv = steigt in Förderrichtung. Im Konfigurator bleibt der Einfügepunkt am Anschlusspunkt.</p>
+    <div data-pa-turn></div>
   </fieldset>
   <fieldset>
     <legend>Elemente</legend>
@@ -57,6 +64,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   const varsBox = body.querySelector<HTMLElement>('[data-pa-vars]')!;
   const list = body.querySelector<HTMLElement>('[data-pa-list]')!;
   const props = body.querySelector<HTMLElement>('[data-pa-props]')!;
+  const turnBox = body.querySelector<HTMLElement>('[data-pa-turn]')!;
 
   const commit = (edit = true) => {
     hidden.value = JSON.stringify(def);
@@ -68,6 +76,29 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   const scope = () => { const v = hooks.values(def); return { v, names: paNames(def, v) }; };
 
   // ---------- Variablen und Optionen ----------
+  const lenOptions = (v: PaVar) => {
+    const len = v.angle!.len;
+    const others = def.vars.filter((x) => !x.toggle && !x.angle);
+    return `<option value="">feste Zahl</option>${others.map((x) => `<option value="${esc(x.id)}" ${len.ref === x.id ? 'selected' : ''}>${esc(x.name || 'Variable')}</option>`).join('')}`;
+  };
+  const angleRow = (v: PaVar) => {
+    const len = v.angle!.len;
+    return `<tr class="pa-angle-sub"><td colspan="8"><div class="pa-angle">
+      <span class="muted small">Im Konfigurator auch als Höhenunterschied in mm. Höhe = sin(Winkel) × Bezugslänge:</span>
+      <select data-var="${esc(v.id)}" data-f="angle-ref" aria-label="Bezugslänge von ${esc(v.name)}">${lenOptions(v)}</select>
+      ${len.ref ? '' : `<input type="number" inputmode="decimal" step="any" data-var="${esc(v.id)}" data-f="angle-n" value="${len.n}" aria-label="Bezugslänge in mm" /> <span class="muted small">mm</span>`}
+      <span class="muted small" data-angle-val="${esc(v.id)}"></span></div></td></tr>`;
+  };
+  const refreshAngles = () => {
+    const vals = hooks.values(def);
+    for (const v of def.vars) {
+      if (!v.angle) continue;
+      const out = varsBox.querySelector<HTMLElement>(`[data-angle-val="${CSS.escape(v.id)}"]`);
+      if (!out) continue;
+      const L = paAngleLen(def, v, vals);
+      out.textContent = `Bezugslänge ${fmt(L)} mm · Standard ${fmt(v.default)}° = ${fmt(angleToHeight(v.default, L))} mm`;
+    }
+  };
   const drawVars = () => {
     if (!def.vars.length) { varsBox.innerHTML = '<p class="muted small">Noch keine Variablen.</p>'; return; }
     const inp = (v: PaVar, f: keyof PaVar, label: string, type = 'number') =>
@@ -80,12 +111,25 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td class="muted small">Option</td>
             <td colspan="4"><label class="check"><input type="checkbox" data-var="${esc(v.id)}" data-f="default" ${v.default >= 0.5 ? 'checked' : ''} /> Standard: ja</label></td>${edit(v)}${del(v)}</tr>`
         : `<tr${v.editable === false ? ' class="off"' : ''}>
-            ${inp(v, 'name', 'Name', 'text')}${inp(v, 'unit', 'Einheit', 'text')}${inp(v, 'default', 'Standard')}${inp(v, 'min', 'Kleinster Wert')}${inp(v, 'max', 'Größter Wert')}${inp(v, 'step', 'Raster')}${edit(v)}${del(v)}</tr>`)).join('')}</tbody></table></div>`;
+            ${inp(v, 'name', 'Name', 'text')}${v.angle ? '<td class="muted small">Winkel °</td>' : inp(v, 'unit', 'Einheit', 'text')}${inp(v, 'default', 'Standard')}${inp(v, 'min', 'Kleinster Wert')}${inp(v, 'max', 'Größter Wert')}${inp(v, 'step', 'Raster')}${edit(v)}${del(v)}</tr>${v.angle ? angleRow(v) : ''}`)).join('')}</tbody></table></div>`;
+    refreshAngles();
   };
-  varsBox.addEventListener('input', (e) => {
+  const onVar = (e: Event) => {
     const t = e.target as HTMLInputElement;
     const v = def.vars.find((x) => x.id === t.dataset.var);
     if (!v) return;
+    if (t.dataset.f === 'angle-ref' || t.dataset.f === 'angle-n') {
+      if (!v.angle) return;
+      if (t.dataset.f === 'angle-ref') {
+        const n = v.angle.len.ref ? 1000 : v.angle.len.n;
+        v.angle.len = t.value ? { ref: t.value, op: '*', n: 1 } : { n };
+        commit(); drawVars(); refreshValues();
+      } else {
+        const n = Number(t.value.replace(',', '.'));
+        if (Number.isFinite(n)) { v.angle.len = { n }; commit(); refreshAngles(); }
+      }
+      return;
+    }
     const f = t.dataset.f as keyof PaVar;
     if (f === 'editable') { v.editable = t.checked; t.closest('tr')?.classList.toggle('off', !t.checked); }
     else if (f === 'name') {
@@ -93,15 +137,17 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       const old = v.name.trim(), now = t.value.trim();
       if (old && now && old.toLowerCase() !== now.toLowerCase()) {
         const re = new RegExp(`(^|[^a-zäöüß0-9_])${old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zäöüß0-9_])`, 'gi');
-        for (const x of def.elements) for (const ex of allExprs(x)) if (ex.f) ex.f = ex.f.replace(re, (_m, pre: string) => `${pre}${now}`);
+        for (const ex of [...def.elements.flatMap(allExprs), ...defExprs(def)]) if (ex.f) ex.f = ex.f.replace(re, (_m, pre: string) => `${pre}${now}`);
       }
       v.name = t.value;
     } else if (f === 'unit') v.unit = t.value;
     else if (t.type === 'checkbox') v.default = t.checked ? 1 : 0;
     else { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n)) (v[f] as number) = n; }
     commit();
-    if (f === 'name') { drawList(); drawProps(); } else { drawList(); refreshValues(); }
-  });
+    if (f === 'name') { drawList(); drawProps(); drawTurn(); } else { drawList(); refreshValues(); refreshAngles(); }
+  };
+  varsBox.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT') onVar(e); });
+  varsBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onVar(e); });
 
   // ---------- Elementliste ----------
   const label = (el: PaElement) => {
@@ -143,7 +189,8 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     if (!el) { props.hidden = true; props.innerHTML = ''; return; }
     props.hidden = false;
     el.repeat ??= { count: num(1), pitch: num(500), axis: 'y' };
-    el.rot ??= [0, 0, 0];
+    // 0.108: Drehung als Ausdruck (alte feste Zahlen werden übernommen)
+    if (!el.rotE) { const r = el.rot ?? [0, 0, 0]; el.rotE = { x: num(r[0]), y: num(r[1]), z: num(r[2]) }; }
     const { shape } = el;
     const boxLike = shape === 'quader' || (shape === 'ausschnitt' && el.cutForm !== 'zylinder');
     const cylLike = shape === 'zylinder' || (shape === 'ausschnitt' && el.cutForm === 'zylinder');
@@ -176,7 +223,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       ${exprHtml('pos.x', el.pos.x, 'X')}${exprHtml('pos.y', el.pos.y, 'Y')}${exprHtml('pos.z', el.pos.z, 'Z')}
       <p class="small warn-text" data-move-note role="status"></p>
       ${shape === 'kette' ? '' : `<h4 class="pa-h">Drehung um den Mittelpunkt (Grad)</h4>
-      <div class="grid3">${AXES.map((a, i) => `<label>um ${a.toUpperCase()}<input type="number" inputmode="decimal" step="any" data-rot="${i}" value="${el.rot![i]}" /></label>`).join('')}</div>`}
+      ${AXES.map((a) => exprHtml(`rotE.${a}`, el.rotE![a], `um ${a.toUpperCase()}`, '°')).join('')}`}
       <h4 class="pa-h">Wiederholen</h4>
       <p class="muted small">Anzahl = Stück insgesamt (1 = nur dieses), Abstand von Mitte zu Mitte, höchstens ${MAX_REPEAT} Stück je Richtung.</p>
       ${repeatHtml(el.repeat, 'repeat')}
@@ -202,8 +249,8 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   const refreshValues = () => {
     const el = current();
     const { v, names } = scope();
-    props.querySelectorAll<HTMLElement>('.pa-expr').forEach((row) => {
-      const e = el && exprAt(el, row.dataset.path!);
+    [...props.querySelectorAll<HTMLElement>('.pa-expr'), ...turnBox.querySelectorAll<HTMLElement>('.pa-expr')].forEach((row) => {
+      const e = exprFor(row.dataset.path!);
       const out = row.querySelector<HTMLElement>('[data-val]')!;
       const unit = row.dataset.unit ?? '';
       if (!e) return;
@@ -217,14 +264,19 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     }
   };
 
-  const onProp = (e: Event) => {
-    const t = e.target as HTMLInputElement | HTMLSelectElement;
+  /** Ausdruck zu einem Pfad: „turn.x“ = Drehung der ganzen PA, sonst ein Feld des gewählten Elements */
+  const exprFor = (path: string): PaExpr | undefined => {
+    if (path.startsWith('turn.')) { def.turn ??= { x: num(0), y: num(0), z: num(0) }; return def.turn[path.slice(5) as PaAxis]; }
     const el = current();
-    if (!el) return;
+    return el ? exprAt(el, path) : undefined;
+  };
+  /** Eingabe in einer Ausdruckszeile (Zahl / Formel / Variable); true = verarbeitet */
+  const onExpr = (t: HTMLInputElement | HTMLSelectElement): boolean => {
     const row = t.closest<HTMLElement>('.pa-expr');
-    if (row) {
-      const ex = exprAt(el, row.dataset.path!);
-      if (!ex) return;
+    if (!row) return false;
+    {
+      const ex = exprFor(row.dataset.path!);
+      if (!ex) return true;
       const nIn = row.querySelector<HTMLInputElement>('[data-n]')!, fIn = row.querySelector<HTMLInputElement>('[data-ftext]')!, opSel = row.querySelector<HTMLSelectElement>('[data-op]')!;
       if (t.matches('[data-ref]')) {
         const before = ex.ref;
@@ -244,16 +296,18 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         if (isF) fIn.focus();
       } else if (t.matches('[data-op]')) ex.op = t.value as PaExpr['op'];
       else if (t.matches('[data-ftext]')) ex.f = t.value;
-      else if (t.matches('[data-n]')) { const n = Number(t.value.replace(',', '.')); if (!Number.isFinite(n)) return; ex.n = n; }
+      else if (t.matches('[data-n]')) { const n = Number(t.value.replace(',', '.')); if (!Number.isFinite(n)) return true; ex.n = n; }
       commit(); refreshValues();
-      return;
+      return true;
     }
+  };
+  const onProp = (e: Event) => {
+    const t = e.target as HTMLInputElement | HTMLSelectElement;
+    const el = current();
+    if (!el) return;
+    if (onExpr(t)) return;
     let redraw = false;
-    if (t.dataset.rot !== undefined) {
-      const n = Number(t.value.replace(',', '.'));
-      if (!Number.isFinite(n)) return;
-      el.rot![Number(t.dataset.rot)] = n;
-    } else if (t.dataset.cut !== undefined) {
+    if (t.dataset.cut !== undefined) {
       const ids = new Set(el.cuts ?? []);
       if ((t as HTMLInputElement).checked) ids.add(t.dataset.cut); else ids.delete(t.dataset.cut);
       el.cuts = [...ids];
@@ -280,6 +334,14 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     if (redraw) drawProps(); else refreshValues();
   };
   props.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT' && (e.target as HTMLInputElement).type !== 'checkbox') onProp(e); });
+  // 0.108: Drehung der ganzen PA
+  const drawTurn = () => {
+    const t = def.turn ?? { x: num(0), y: num(0), z: num(0) };
+    turnBox.innerHTML = AXES.map((a) => exprHtml(`turn.${a}`, t[a], `um ${a.toUpperCase()}`, '°')).join('');
+    refreshValues();
+  };
+  turnBox.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT') onExpr(e.target as HTMLInputElement); });
+  turnBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onExpr(e.target as HTMLSelectElement); });
   props.addEventListener('change', (e) => { const t = e.target as HTMLInputElement; if (t.tagName === 'SELECT' || t.type === 'checkbox') onProp(e); });
 
   // ---------- Knöpfe ----------
@@ -304,16 +366,19 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       }
       case 'add-var': def.vars.push(newVar(name('Variable'))); break;
       case 'add-toggle': def.vars.push(newToggle(name('Option'))); break;
+      case 'add-angle': def.vars.push(newAngle(name('Winkel'), def)); break;
       case 'del-var': {
         const v = def.vars.find((x) => x.id === b.dataset.id);
         if (!v) return;
-        const used = def.elements.filter((x) => allExprs(x).some((ex) => ex.ref === v.id) || x.when === v.id);
-        if (used.length && !confirm(`„${v.name}“ wird in ${used.map((x) => x.name).join(', ')} benutzt. Dort wird stattdessen die feste Zahl mit dem Standardwert eingetragen${v.toggle ? ' bzw. das Element immer gezeigt' : ''}. Löschen?`)) return;
+        const used: string[] = def.elements.filter((x) => allExprs(x).some((ex) => ex.ref === v.id) || x.when === v.id).map((x) => x.name);
+        if (defExprs(def).some((ex) => ex.ref === v.id)) used.push('Drehung bzw. Bezugslänge');
+        if (used.length && !confirm(`„${v.name}“ wird in ${used.join(', ')} benutzt. Dort wird stattdessen die feste Zahl mit dem Standardwert eingetragen${v.toggle ? ' bzw. das Element immer gezeigt' : ''}. Löschen?`)) return;
         const { v: values, names } = scope();
         for (const x of def.elements) {
           for (const ex of allExprs(x)) if (ex.ref === v.id) { ex.n = Math.round(evalExpr(ex, values, names) * 1000) / 1000; delete ex.ref; delete ex.op; }
           if (x.when === v.id) { delete x.when; delete x.whenNot; }
         }
+        for (const ex of defExprs(def)) if (ex.ref === v.id) { ex.n = Math.round(evalExpr(ex, values, names) * 1000) / 1000; delete ex.ref; delete ex.op; }
         def.vars = def.vars.filter((x) => x !== v);
         break;
       }
@@ -335,7 +400,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       case 'del-repeat2': if (!el) return; delete el.repeat2; break;
       default: return;
     }
-    drawVars(); drawList(); drawProps();
+    drawVars(); drawList(); drawProps(); drawTurn();
     commit();
   });
 
@@ -365,7 +430,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     if (note) note.textContent = stuck.length ? `${stuck.join(', ')} hängt von einer Formel bzw. „Variable × Zahl“ ab und wurde nicht verschoben – bitte im Feld ändern.` : '';
   });
 
-  drawVars(); drawList(); drawProps();
+  drawVars(); drawList(); drawProps(); drawTurn();
 }
 
 /** Text einer „Variable op Zahl“-Angabe als Formel, z. B. „Teilung * 2“ */
@@ -386,6 +451,7 @@ function exprAt(el: PaElement, path: string): PaExpr | undefined {
     case 'edge': return el.edge?.r;
     case 'chain': return el.chain?.wheel;
     case 'size': case 'pos': return el[a][b as PaAxis];
+    case 'rotE': return el.rotE?.[b as PaAxis];
     default: return undefined;
   }
 }
