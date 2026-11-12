@@ -1,5 +1,5 @@
 import { formatEuro, type Asset } from '@/domain/catalog';
-import { FAMILIES, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
+import { FAMILIES, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
 import { esc, num } from '@/ui/dom';
 
 /**
@@ -37,7 +37,13 @@ function bodyHtml(cfg: AssetGen): string {
     return `<tr${on ? '' : ' class="off"'} data-gp="${k}" title="${esc(p.hint ?? '')}"><td>${esc(p.label)}${p.unit ? ` <span class="muted">(${esc(p.unit)})</span>` : ''}</td>
       ${inp('default', Number(paramDefault(p, c)), 'Standard')}${inp('min', l.min, 'Kleinster Wert')}${inp('max', l.max, 'Größter Wert')}${inp('step', l.step, 'Raster')}${edit}</tr>`;
   };
-  return `<fieldset>
+  const parts = fam.parts ?? [];
+  return `${parts.length ? `<fieldset>
+    <legend>Aufbau – ${esc(fam.code)} ${esc(fam.name)}</legend>
+    <p class="muted small">Gilt fest für diese Maschine. Eine andere Variante (z. B. mit doppelkonischen Rollen) legst du als eigene Maschine mit eigenem Namen an.</p>
+    <div class="grid2">${parts.map((p) => `<label>${esc(p.label)}<select name="gpt-${esc(p.key)}">${p.options.map((o) => `<option value="${esc(o.id)}" ${o.id === partValue(p, cfg) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`).join('')}</div>
+  </fieldset>` : ''}
+  <fieldset>
     <legend>Maße – ${esc(fam.code)} ${esc(fam.name)}</legend>
     <p class="muted small">Standard = Wert beim Platzieren. Ohne Haken „einstellbar“ gilt immer der Standard.</p>
     <div class="table-scroll"><table class="gen-table">
@@ -75,6 +81,10 @@ export function readGen(form: HTMLFormElement): AssetGen | null {
       if (def !== undefined) c.default = def;
     }
     cfg.params[k] = c;
+  }
+  for (const p of fam.parts ?? []) {
+    const v = d.get(`gpt-${p.key}`);
+    if (v !== null) cfg.parts![p.key] = String(v);
   }
   for (const pr of fam.prices) cfg.prices[pr.key] = num(d.get(`gpr-${pr.key}`));
   return cfg;

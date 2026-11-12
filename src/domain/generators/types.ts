@@ -15,6 +15,13 @@ export type GenParamDef =
   | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string }
   | { key: string; label: string; kind: 'choice'; default: string; options: { id: string; label: string }[]; hint?: string };
 
+/**
+ * 0.103 Aufbau-Baustein einer Familie, z. B. „Rollenform: zylindrisch / doppelkonisch“.
+ * Wird je Maschine im Admin festgelegt (Varianten wie „Ar“ und „Ar Aqh“ = eigene Maschinen) und ist im Konfigurator fest.
+ * Im Ergebnis von genValues steht die gewählte Variante unter `key` (Schlüssel dürfen nicht mit Parametern kollidieren).
+ */
+export interface GenPartDef { key: string; label: string; default: string; options: { id: string; label: string }[] }
+
 /** Preisbaustein einer Familie, z. B. „je Rolle“ (Grundpreis = Preis der Maschine im Katalog) */
 export interface GenPriceDef { key: string; label: string }
 
@@ -45,6 +52,8 @@ export interface GenFamily {
   code: string;
   name: string;
   params: GenParamDef[];
+  /** 0.103: Aufbau-Bausteine (fehlt = keine Auswahl) */
+  parts?: GenPartDef[];
   prices: GenPriceDef[];
   derive(values: GenValues, ctx: GenContext): GenDerived;
 }
@@ -56,6 +65,8 @@ export interface GenParamCfg { default?: GenValue; min?: number; max?: number; s
 export interface AssetGen {
   family: string;
   params: Record<string, GenParamCfg>;
+  /** 0.103: gewählter Aufbau je Baustein (fehlt = Standard der Familie) */
+  parts?: Record<string, string>;
   /** Preise je Preisbaustein in € */
   prices: Record<string, number>;
 }
