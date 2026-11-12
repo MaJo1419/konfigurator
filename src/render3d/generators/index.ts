@@ -13,7 +13,7 @@ const BUILDERS: Record<string, (values: GenValues, ctx: GenContext) => THREE.Obj
 };
 
 /** 3D-Objekt in Generator-Koordinaten (Y ab Einlaufkante, X Mitte, Z ab Boden); null = Familie unbekannt */
-export function buildGenerated(cfg: AssetGen, values: GenValues, ctx: GenContext, opts: { selected?: string } = {}): THREE.Object3D | null {
+export function buildGenerated(cfg: AssetGen, values: GenValues, ctx: GenContext, opts: { selected?: string; editor?: boolean } = {}): THREE.Object3D | null {
   if (cfg.family === PA_FAMILY_ID) return buildPa(cfg.pa, values, opts);
   const b = BUILDERS[cfg.family];
   return b ? b(values, ctx) : null;

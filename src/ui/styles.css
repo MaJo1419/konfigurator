@@ -1115,3 +1115,15 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pa-vars input { min-width: 64px; }
 .pa-vars td:nth-child(1) input { min-width: 120px; }
 .ap-side, .ap-side fieldset { min-width: 0; }
+/* 0.106 PA-Editor */
+.pa-expr input[hidden], .pa-expr select[data-op][hidden] { display: none; }
+.pa-expr.is-f [data-ftext] { grid-column: 3 / span 2; }
+.pa-expr:not(.is-f) [data-op][hidden] { display: block; visibility: hidden; }
+.pa-cuts { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.pa-name .badge.small { font-size: 0.72rem; padding: 1px 6px; margin-left: 4px; }
+.gen-toggle { align-self: end; }
+@media (max-width: 520px) { .pa-expr.is-f [data-ftext] { grid-column: 1 / -1; } }
+.ap-side, .ap-panel { grid-template-columns: minmax(0, 1fr); }
+.pa-vars .check input { width: auto; }
+.pa-vars td[colspan] { white-space: nowrap; }
+.ap-side fieldset { grid-template-columns: minmax(0, 1fr); }

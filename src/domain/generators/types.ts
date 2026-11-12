@@ -12,7 +12,7 @@ export type GenValues = Record<string, GenValue>;
 
 /** Ein einstellbarer Wert einer Familie (Standard, Grenzen und Raster legt der Admin je Maschine fest) */
 export type GenParamDef =
-  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string; /** 0.105 PA: false = nicht im Konfigurator einstellbar */ editable?: boolean }
+  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string; /** 0.105 PA: false = nicht im Konfigurator einstellbar */ editable?: boolean; /** 0.106 PA: Schalter ja/nein (1/0) */ toggle?: boolean }
   | { key: string; label: string; kind: 'choice'; default: string; options: { id: string; label: string }[]; hint?: string };
 
 /**

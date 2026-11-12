@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { applySpaceMouse, spaceMouse } from './space-mouse';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -63,6 +64,8 @@ export interface ViewerOptions {
   onFit?: () => void;
   /** 0.105: Klick (ohne Ziehen) auf ein Teil – userData des getroffenen Meshs bzw. seiner Eltern, null = ins Leere */
   onPick?: (hit: THREE.Object3D | null) => void;
+  /** 0.106: Teil mit userData.paGizmo bekommt Zieh-Pfeile; nach dem Loslassen die Verschiebung (mm, Koordinaten des Teils) */
+  onGizmo?: (delta: [number, number, number]) => void;
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -251,6 +254,38 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   };
   loop();
 
+  // 0.106: Zieh-Pfeile (PA-Editor)
+  let gizmo: TransformControls | null = null;
+  let gizmoStart = new THREE.Vector3();
+  if (options.onGizmo) {
+    gizmo = new TransformControls(camera, renderer.domElement);
+    gizmo.setMode('translate');
+    gizmo.setTranslationSnap(10);
+    gizmo.setSpace('local');
+    gizmo.addEventListener('dragging-changed', (e) => {
+      controls.enabled = !(e as unknown as { value: boolean }).value;
+      const o = gizmo!.object;
+      if (!o) return;
+      if ((e as unknown as { value: boolean }).value) gizmoStart = o.position.clone();
+      else {
+        const d = o.position.clone().sub(gizmoStart);
+        if (d.lengthSq() > 0.01) options.onGizmo!([Math.round(d.x * 10) / 10, Math.round(d.y * 10) / 10, Math.round(d.z * 10) / 10]);
+      }
+    });
+    scene.add(gizmo.getHelper());
+  }
+  function attachGizmo() {
+    if (!gizmo) return;
+    gizmo.detach();
+    let target: THREE.Object3D | null = null;
+    content?.traverse((c) => { if (!target && c.userData.paGizmo) target = c; });
+    if (target) {
+      gizmo.attach(target);
+      // Pfeile in den Achsen der Anlage, nicht des gedrehten Teils
+      gizmo.setSpace('world');
+    }
+  }
+
   function setContent(obj: THREE.Object3D, keepView = false) {
     drawing?.dispose();
     drawing = null;
@@ -260,6 +295,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     content = obj;
     holder.add(obj);
     fit(!(keepView && had));
+    attachGizmo();
     if (drawingOn) void applyDrawing();
   }
 
@@ -381,6 +417,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       ro.disconnect();
       controls.dispose();
       cube.dispose();
+      gizmo?.dispose();
       tool?.dispose();
       aligner?.dispose();
       drawing?.dispose();

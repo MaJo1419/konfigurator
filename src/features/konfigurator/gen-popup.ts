@@ -29,6 +29,8 @@ export function openGenPopup(opts: {
     if (p.kind === 'choice') {
       return `<label${hint}>${esc(p.label)}<select name="${esc(p.key)}">${p.options.map((o) => `<option value="${esc(o.id)}" ${o.id === v ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
     }
+    // 0.106: Option ja/nein einer eigenen PA
+    if (p.toggle) return `<label class="check gen-toggle"${hint}><input type="checkbox" name="${esc(p.key)}" ${Number(v) >= 0.5 ? 'checked' : ''} /> ${esc(p.label)}</label>`;
     const l = paramLimits(p, g.cfg.params?.[p.key]);
     const range = l.min === l.max ? '' : `${l.min.toLocaleString('de-DE')} – ${l.max.toLocaleString('de-DE')}`;
     return `<label${hint}>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}
@@ -37,7 +39,7 @@ export function openGenPopup(opts: {
   };
   const fixedText = (p: (typeof fam.params)[number]) => {
     const v = g.values[p.key];
-    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}`;
+    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : p.toggle ? (Number(v) >= 0.5 ? 'ja' : 'nein') : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}`;
     return `${esc(p.label)}: ${esc(shown)}`;
   };
 
@@ -66,7 +68,7 @@ export function openGenPopup(opts: {
     const out: GenValues = { ...g.values };
     for (const p of editable) {
       const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
-      if (el) out[p.key] = cleanValue(p, p.kind === 'number' ? el.value : el.value, g.cfg.params?.[p.key]);
+      if (el) out[p.key] = cleanValue(p, el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g.cfg.params?.[p.key]);
     }
     return out;
   };
@@ -95,7 +97,7 @@ export function openGenPopup(opts: {
   // Eingaben beim Verlassen auf Grenzen und Raster bringen, damit man sieht, was gilt
   form.addEventListener('focusout', (e) => {
     const el = e.target as HTMLInputElement;
-    const p = editable.find((x) => x.key === el.name && x.kind === 'number');
+    const p = el.type === 'checkbox' ? undefined : editable.find((x) => x.key === el.name && x.kind === 'number');
     if (p) el.value = String(cleanValue(p, el.value, g.cfg.params?.[p.key]));
   });
 
@@ -111,7 +113,7 @@ export function openGenPopup(opts: {
     let timer = 0;
     preview = (values) => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg, values, ctx); if (o) v.showObject(o); }, 80);
+      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg, values, ctx); if (o) v.showObject(o, true); }, 80);
     };
     preview(read(form));
   });

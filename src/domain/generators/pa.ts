@@ -1,15 +1,21 @@
 /**
- * 0.105 PA-Editor (Basti 2026-11-12): eine parametrische Baugruppe wird komplett im Admin angelegt –
- * eigene Variablen und Elemente (Quader, Zylinder), jedes Maß als Zahl oder Variable (± × Zahl),
- * Wiederholen entlang einer Achse, ein-/ausblenden. Nichts kommt aus Solid Edge.
+ * Eigene parametrische Bauteile (PA) – komplett im Admin angelegt, nichts kommt aus Solid Edge (Basti 2026-11-12).
+ * 0.105 Variablen und Elemente (Quader, Zylinder), Maß = Zahl oder Variable (× + − Zahl), Wiederholen in einer Achse.
+ * 0.106 Formeln mit mehreren Variablen, Kanten runden/fasen, Wiederholen in zwei Achsen.
+ * 0.106 Ausschnitte: ein Körper, der aus anderen Elementen herausgeschnitten wird.
+ * 0.106 Ketten: umlaufende Kette zwischen zwei Rädern.
+ * 0.106 Optionen: Schalter-Variablen (ja/nein) blenden Elemente ein/aus; Preis je Stück eines Elements.
  * Koordinaten: Nullpunkt der PA = Ursprung (mm), Y = Förderrichtung, Z = oben. Position = Mittelpunkt des Elements.
  * Reine Daten und Rechenregeln, keine Grafik.
  */
 import type { V3 } from '../ports';
-import type { GenDerived, GenFamily, GenParamDef, GenValues } from './types';
+import type { GenDerived, GenFamily, GenParamDef, GenPriceDef, GenValues } from './types';
 
-/** Zahl oder Variable mit Rechenschritt, z. B. { ref: 'teilung', op: '*', n: 2 } = Teilung × 2 */
-export interface PaExpr { ref?: string; op?: '+' | '-' | '*'; n: number }
+/**
+ * Zahl, Variable mit Rechenschritt (z. B. { ref: 'teilung', op: '*', n: 2 } = Teilung × 2)
+ * oder Formel (0.106, `f`, hat Vorrang), z. B. „Anzahl Rollen * Teilung + 50“.
+ */
+export interface PaExpr { ref?: string; op?: '+' | '-' | '*'; n: number; f?: string }
 
 export interface PaVar {
   /** stabile Kennung, bleibt beim Umbenennen gleich */
@@ -22,10 +28,17 @@ export interface PaVar {
   step: number;
   /** im Konfigurator einstellbar (Standard ja) */
   editable?: boolean;
+  /** 0.106: Schalter (Option ja/nein): Wert 1 = ja, 0 = nein */
+  toggle?: boolean;
 }
 
 export type PaAxis = 'x' | 'y' | 'z';
-export type PaShape = 'quader' | 'zylinder';
+export type PaShape = 'quader' | 'zylinder' | 'ausschnitt' | 'kette';
+export type PaForm = 'quader' | 'zylinder';
+/** Form eines Stücks (0.106: „schlaufe“ = Kette/Riemen) */
+export type PaPieceForm = PaForm | 'schlaufe';
+
+export interface PaRepeat { count: PaExpr; pitch: PaExpr; axis: PaAxis }
 
 export interface PaElement {
   id: string;
@@ -33,17 +46,35 @@ export interface PaElement {
   shape: PaShape;
   /** false = ausgeblendet (👁) */
   visible: boolean;
-  /** Quader: Breite X, Länge Y, Höhe Z; Zylinder: x = Durchmesser, y = Länge (entlang `axis`) */
+  /**
+   * Quader/Ausschnitt-Quader: Breite X, Länge Y, Höhe Z; Zylinder: x = Durchmesser, y = Länge (entlang `axis`).
+   * Kette: x = Breite, y = Achsabstand der Räder (entlang `axis`), z = Dicke des Bands.
+   */
   size: { x: PaExpr; y: PaExpr; z: PaExpr };
-  /** Zylinder: Achse */
+  /** Zylinder: Achse; Kette: Laufrichtung (x oder y) */
   axis?: PaAxis;
   /** Mittelpunkt */
   pos: { x: PaExpr; y: PaExpr; z: PaExpr };
-  /** Drehung in Grad um X, Y, Z (um den Mittelpunkt) */
+  /** Drehung in Grad um X, Y, Z (um den Mittelpunkt); nicht bei Ketten */
   rot?: [number, number, number];
   color: string;
   /** Wiederholen: Anzahl Stück insgesamt (1 = nur das Original), Abstand von Mitte zu Mitte, Achse */
-  repeat?: { count: PaExpr; pitch: PaExpr; axis: PaAxis };
+  repeat?: PaRepeat;
+  /** 0.106: zweite Richtung (Raster) */
+  repeat2?: PaRepeat;
+  /** 0.106 Quader: die 4 Kanten entlang `axis` runden oder fasen (r = Radius bzw. Fasenbreite) */
+  edge?: { kind: 'keine' | 'rund' | 'fase'; r: PaExpr; axis: PaAxis };
+  /** 0.106 Ausschnitt: Form des herausgeschnittenen Körpers */
+  cutForm?: PaForm;
+  /** 0.106 Ausschnitt: aus diesen Elementen schneiden (leer = aus allen Körpern) */
+  cuts?: string[];
+  /** 0.106 Kette (als Schlaufe): Raddurchmesser, Räder zeichnen */
+  chain?: { wheel: PaExpr; wheels: boolean };
+  /** 0.106: nur sichtbar, wenn diese Schalter-Variable „ja“ ist (whenNot: wenn „nein“) */
+  when?: string;
+  whenNot?: boolean;
+  /** 0.106: Preis je Stück in € (Kette: je Kette) */
+  price?: number;
 }
 
 export interface PaDef { vars: PaVar[]; elements: PaElement[] }
@@ -53,9 +84,18 @@ export const MAX_REPEAT = 200;
 
 export const num = (n: number): PaExpr => ({ n });
 
-/** Wert eines Ausdrucks; unbekannte Variable zählt als 0 */
-export function evalExpr(e: PaExpr | undefined, values: GenValues): number {
+/** Werte nach Name (für Formeln) */
+export type PaNames = Record<string, number>;
+export function paNames(def: PaDef, values: GenValues): PaNames {
+  const out: PaNames = {};
+  for (const v of def.vars) out[v.name.trim().toLowerCase()] = Number(values[v.id]) || 0;
+  return out;
+}
+
+/** Wert eines Ausdrucks; unbekannte Variable zählt als 0, ungültige Formel als NaN */
+export function evalExpr(e: PaExpr | undefined, values: GenValues, names?: PaNames): number {
   if (!e) return 0;
+  if (e.f !== undefined && e.f.trim() !== '') return evalFormula(e.f, names ?? {});
   const n = Number.isFinite(e.n) ? e.n : 0;
   if (!e.ref) return n;
   const v = Number(values[e.ref]);
@@ -65,9 +105,57 @@ export function evalExpr(e: PaExpr | undefined, values: GenValues): number {
   return base + n;
 }
 
+/**
+ * 0.106 Formel ausrechnen: Zahlen (Komma oder Punkt), Variablennamen (auch mit Leerzeichen, Groß/klein egal),
+ * + − × ÷ * / und Klammern. Fehler → NaN.
+ */
+export function evalFormula(text: string, names: PaNames): number {
+  const keys = Object.keys(names).filter(Boolean).sort((a, b) => b.length - a.length);
+  const src = text.toLowerCase().replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+  let i = 0;
+  const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
+  const fail = (): never => { throw new Error('Formel'); };
+  const atom = (): number => {
+    ws();
+    const c = src[i];
+    if (c === '(') { i++; const v = sum(); ws(); if (src[i] !== ')') fail(); i++; return v; }
+    if (c === '-') { i++; return -atom(); }
+    if (c === '+') { i++; return atom(); }
+    const m = /^\d+(?:[.,]\d+)?/.exec(src.slice(i));
+    if (m) { i += m[0].length; return Number(m[0].replace(',', '.')); }
+    for (const k of keys) {
+      if (src.startsWith(k, i)) {
+        const after = src[i + k.length];
+        if (after === undefined || !/[a-zäöüß0-9_]/.test(after)) { i += k.length; return names[k]; }
+      }
+    }
+    return fail();
+  };
+  const prod = (): number => {
+    let v = atom();
+    for (;;) {
+      ws();
+      if (src[i] === '*') { i++; v *= atom(); } else if (src[i] === '/') { i++; const d = atom(); v = d === 0 ? NaN : v / d; } else return v;
+    }
+  };
+  const sum = (): number => {
+    let v = prod();
+    for (;;) {
+      ws();
+      if (src[i] === '+') { i++; v += prod(); } else if (src[i] === '-') { i++; v -= prod(); } else return v;
+    }
+  };
+  try {
+    const v = sum();
+    ws();
+    return i === src.length ? v : NaN;
+  } catch { return NaN; }
+}
+
 /** Ausdruck als Text, z. B. „Teilung × 2“ */
 export function exprText(e: PaExpr, vars: PaVar[]): string {
   const fmt = (x: number) => x.toLocaleString('de-DE');
+  if (e.f !== undefined && e.f.trim() !== '') return e.f;
   if (!e.ref) return fmt(e.n);
   const name = vars.find((v) => v.id === e.ref)?.name ?? '?';
   if (e.op === '*') return e.n === 1 ? name : `${name} × ${fmt(e.n)}`;
@@ -75,29 +163,100 @@ export function exprText(e: PaExpr, vars: PaVar[]): string {
   return `${name} ${e.op === '-' ? '−' : '+'} ${fmt(e.n)}`;
 }
 
+/** Ein einzelnes Stück (nach Wiederholen, Kette in Glieder zerlegt) – Grundlage für 3D und Außenmaße */
 export interface PaInstance {
   el: PaElement;
   /** Nummer der Wiederholung (0 = Original) */
   k: number;
+  form: PaPieceForm;
+  /** Zylinder: Achse; Schlaufe: Laufrichtung */
+  axis: PaAxis;
   center: V3;
   /** Quader: [X, Y, Z]; Zylinder: [Durchmesser, Länge, –] */
   size: [number, number, number];
+  /** Drehung in Grad (Euler XYZ) */
+  rot: [number, number, number];
+  /** Ausschnitt (wird herausgeschnitten, nicht gezeigt) */
+  cut?: boolean;
+  /** Kanten runden/fasen (Quader) */
+  edge?: { kind: 'rund' | 'fase'; r: number; axis: PaAxis };
+  /** Teil einer Kette: Band oder Rad */
+  part?: 'kette' | 'rad';
+  /** Schlaufe: Achsabstand, Radius (Mitte Band), Breite, Dicke */
+  band?: { L: number; R: number; b: number; h: number };
 }
 
-/** Alle sichtbaren Stücke mit ausgerechneten Maßen (Grundlage für 3D und Außenmaße) */
+/** Ist ein Element bei diesen Werten zu sehen (👁 und Option)? */
+export function paShown(el: PaElement, values: GenValues): boolean {
+  if (!el.visible) return false;
+  if (!el.when) return true;
+  const on = (Number(values[el.when]) || 0) >= 0.5;
+  return el.whenNot ? !on : on;
+}
+
+const repeatOffsets = (el: PaElement, values: GenValues, names: PaNames): { k: number; d: V3 }[] => {
+  const one = (r?: PaRepeat) => {
+    if (!r) return [{ i: 0, d: [0, 0, 0] as V3 }];
+    const count = Math.max(0, Math.min(MAX_REPEAT, Math.round(evalExpr(r.count, values, names) || 0)));
+    const pitch = evalExpr(r.pitch, values, names) || 0;
+    const a = 'xyz'.indexOf(r.axis);
+    return Array.from({ length: count }, (_, i) => { const d: V3 = [0, 0, 0]; d[a] = i * pitch; return { i, d }; });
+  };
+  const out: { k: number; d: V3 }[] = [];
+  const b = one(el.repeat2);
+  for (const p of one(el.repeat)) for (const q of b) out.push({ k: out.length, d: [p.d[0] + q.d[0], p.d[1] + q.d[1], p.d[2] + q.d[2]] });
+  return out;
+};
+
+/** Wie viele Stücke ein Element bei diesen Werten hat (für Preise und Liste) */
+export function paCount(el: PaElement, values: GenValues, names?: PaNames): number {
+  const nm = names ?? {};
+  const c1 = el.repeat ? Math.max(0, Math.min(MAX_REPEAT, Math.round(evalExpr(el.repeat.count, values, nm) || 0))) : 1;
+  const c2 = el.repeat2 ? Math.max(0, Math.min(MAX_REPEAT, Math.round(evalExpr(el.repeat2.count, values, nm) || 0))) : 1;
+  return c1 * c2;
+}
+
+/** Alle Stücke mit ausgerechneten Maßen. withHidden = auch ausgeblendete (Editor) */
 export function paInstances(def: PaDef, values: GenValues, withHidden = false): PaInstance[] {
   const out: PaInstance[] = [];
+  const names = paNames(def, values);
+  const ev = (e: PaExpr | undefined) => { const v = evalExpr(e, values, names); return Number.isFinite(v) ? v : 0; };
   for (const el of def.elements ?? []) {
-    if (!el.visible && !withHidden) continue;
-    const size: [number, number, number] = [evalExpr(el.size.x, values), evalExpr(el.size.y, values), evalExpr(el.size.z, values)].map((v) => Math.max(0, v)) as [number, number, number];
-    const c: V3 = [evalExpr(el.pos.x, values), evalExpr(el.pos.y, values), evalExpr(el.pos.z, values)];
-    const count = el.repeat ? Math.max(0, Math.min(MAX_REPEAT, Math.round(evalExpr(el.repeat.count, values)))) : 1;
-    const pitch = el.repeat ? evalExpr(el.repeat.pitch, values) : 0;
-    const ai = el.repeat ? 'xyz'.indexOf(el.repeat.axis) : 0;
-    for (let k = 0; k < count; k++) {
-      const center = [...c] as V3;
-      center[ai] += k * pitch;
-      out.push({ el, k, center, size });
+    if (!withHidden && !paShown(el, values)) continue;
+    const size = [ev(el.size.x), ev(el.size.y), ev(el.size.z)].map((v) => Math.max(0, v)) as [number, number, number];
+    const c: V3 = [ev(el.pos.x), ev(el.pos.y), ev(el.pos.z)];
+    const rot = (el.rot ?? [0, 0, 0]).map((d) => Number(d) || 0) as [number, number, number];
+    const edge = el.edge && el.edge.kind !== 'keine' && (el.shape === 'quader' || (el.shape === 'ausschnitt' && el.cutForm !== 'zylinder'))
+      ? { kind: el.edge.kind, r: Math.max(0, ev(el.edge.r)), axis: el.edge.axis } : undefined;
+    for (const { k, d } of repeatOffsets(el, values, names)) {
+      const center: V3 = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+      if (el.shape === 'kette') { out.push(...chainParts(el, k, center, size, ev(el.chain?.wheel))); continue; }
+      const form: PaForm = el.shape === 'ausschnitt' ? el.cutForm ?? 'quader' : el.shape;
+      out.push({ el, k, form, axis: el.axis ?? 'z', center, size, rot, ...(el.shape === 'ausschnitt' ? { cut: true } : {}), ...(edge && edge.r > 0 ? { edge } : {}) });
+    }
+  }
+  return out;
+}
+
+/**
+ * 0.106 Kette (Basti: keine Glieder, vereinfacht als Schlaufe wie ein Riemen):
+ * umlaufendes Band in der senkrechten Ebene der Laufrichtung, oben und unten gerade (Achsabstand),
+ * an den Enden halbrund um die Räder. Dazu auf Wunsch die zwei Räder.
+ */
+function chainParts(el: PaElement, k: number, c: V3, size: [number, number, number], wheelIn: number): PaInstance[] {
+  const along: PaAxis = el.axis === 'x' ? 'x' : 'y'; // Laufrichtung
+  const across: PaAxis = along === 'x' ? 'y' : 'x';
+  const L = size[1], b = Math.max(1, size[0]), h = Math.max(1, size[2]);
+  const R = Math.max(h, wheelIn / 2);
+  const out: PaInstance[] = [];
+  // Größe in X/Y/Z wie ein Quader (für Außenmaße): Länge = Achsabstand + 2 × (Radius + halbe Banddicke)
+  const len = L + 2 * R + h, hi = 2 * R + h;
+  out.push({ el, k, form: 'schlaufe', axis: along, center: [...c], size: along === 'x' ? [len, b, hi] : [b, len, hi], rot: [0, 0, 0], part: 'kette', band: { L, R, b, h } });
+  if (el.chain?.wheels !== false) {
+    for (const sgn of [-1, 1]) {
+      const center: V3 = [...c];
+      center['xyz'.indexOf(along)] += (sgn * L) / 2;
+      out.push({ el, k, form: 'zylinder', axis: across, center, size: [Math.max(1, 2 * R - h), b * 0.6, 0], rot: [0, 0, 0], part: 'rad' });
     }
   }
   return out;
@@ -105,16 +264,14 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false): 
 
 /** Halbe Ausdehnung eines Stücks in X/Y/Z (Drehung: umschließender Kasten) */
 function halfExtent(i: PaInstance): V3 {
-  const { el, size } = i;
+  const { size } = i;
   let h: V3;
-  if (el.shape === 'zylinder') {
+  if (i.form === 'zylinder') {
     const r = size[0] / 2, l = size[1] / 2;
-    const ax = el.axis ?? 'z';
-    h = ax === 'x' ? [l, r, r] : ax === 'y' ? [r, l, r] : [r, r, l];
+    h = i.axis === 'x' ? [l, r, r] : i.axis === 'y' ? [r, l, r] : [r, r, l];
   } else h = [size[0] / 2, size[1] / 2, size[2] / 2];
-  const rot = el.rot ?? [0, 0, 0];
+  const rot = i.rot;
   if (!rot.some((d) => d % 360)) return h;
-  // gedreht: Kasten aus der Drehmatrix (|R| · h)
   const [a, b, c] = rot.map((d) => (d * Math.PI) / 180);
   const R = rotMatrix(a, b, c);
   return [0, 1, 2].map((r) => Math.abs(R[r][0]) * h[0] + Math.abs(R[r][1]) * h[1] + Math.abs(R[r][2]) * h[2]) as V3;
@@ -130,9 +287,9 @@ function rotMatrix(a: number, b: number, c: number): number[][] {
   ];
 }
 
-/** Umschließender Kasten aller sichtbaren Stücke; leer = null */
+/** Umschließender Kasten aller sichtbaren Stücke (ohne Ausschnitte); leer = null */
 export function paBounds(def: PaDef, values: GenValues): { min: V3; max: V3 } | null {
-  const list = paInstances(def, values);
+  const list = paInstances(def, values).filter((i) => !i.cut);
   if (!list.length) return null;
   const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
   for (const i of list) {
@@ -148,38 +305,60 @@ export function paBounds(def: PaDef, values: GenValues): { min: V3; max: V3 } | 
 
 const fmt = (x: number) => (Math.round(x * 10) / 10).toLocaleString('de-DE');
 
-/** Familie „PA“ einer Maschine: Variablen = Parameter, keine Preisbausteine (kommen in Schritt 5) */
+/** Preisschlüssel eines Elements */
+export const paPriceKey = (el: PaElement) => `el-${el.id}`;
+
+/** Familie „PA“ einer Maschine: Variablen = Parameter, Preise = Elemente mit Preis je Stück */
 export function paFamily(def: PaDef | undefined): GenFamily {
   const d: PaDef = def ?? { vars: [], elements: [] };
-  const params: GenParamDef[] = d.vars.map((v) => ({
-    key: v.id, label: v.name || 'Variable', kind: 'number', unit: v.unit || undefined,
-    default: v.default, min: Math.min(v.min, v.max), max: Math.max(v.min, v.max), step: v.step > 0 ? v.step : 1, editable: v.editable !== false,
-  }));
+  const params: GenParamDef[] = d.vars.map((v) => (v.toggle
+    ? { key: v.id, label: v.name || 'Option', kind: 'number', default: v.default >= 0.5 ? 1 : 0, min: 0, max: 1, step: 1, editable: v.editable !== false, toggle: true }
+    : {
+      key: v.id, label: v.name || 'Variable', kind: 'number', unit: v.unit || undefined,
+      default: v.default, min: Math.min(v.min, v.max), max: Math.max(v.min, v.max), step: v.step > 0 ? v.step : 1, editable: v.editable !== false,
+    }));
+  const priced = d.elements.filter((e) => (Number(e.price) || 0) > 0);
+  const prices: GenPriceDef[] = priced.map((e) => ({ key: paPriceKey(e), label: `je ${e.name || 'Element'}` }));
   return {
     id: PA_FAMILY_ID,
     code: 'PA',
     name: 'Eigene PA (Elemente)',
     params,
-    prices: [],
+    prices,
     derive(values: GenValues): GenDerived {
       const b = paBounds(d, values);
       const box = b ?? { min: [-500, -500, 0] as V3, max: [500, 500, 1000] as V3 };
       const warnings: string[] = [];
+      const names = paNames(d, values);
       if (!b) warnings.push('Noch keine sichtbaren Elemente.');
       for (const el of d.elements) {
-        const n = el.repeat ? Math.round(evalExpr(el.repeat.count, values)) : 1;
-        if (n > MAX_REPEAT) warnings.push(`${el.name}: höchstens ${MAX_REPEAT} Wiederholungen.`);
+        for (const r of [el.repeat, el.repeat2]) {
+          if (!r) continue;
+          const n = Math.round(evalExpr(r.count, values, names));
+          if (n > MAX_REPEAT) warnings.push(`${el.name}: höchstens ${MAX_REPEAT} Wiederholungen.`);
+        }
+        const exprs = [el.size.x, el.size.y, el.size.z, el.pos.x, el.pos.y, el.pos.z, el.repeat?.count, el.repeat?.pitch, el.repeat2?.count, el.repeat2?.pitch, el.edge?.r, el.chain?.wheel];
+        if (exprs.some((e) => e?.f && !Number.isFinite(evalExpr(e, values, names)))) warnings.push(`${el.name}: eine Formel ist ungültig (zählt als 0).`);
       }
-      const vars = d.vars.map((v) => `${v.name} ${fmt(Number(values[v.id]))}${v.unit ? ` ${v.unit}` : ''}`);
+      const counts: Record<string, number> = {};
+      for (const e of priced) counts[paPriceKey(e)] = paShown(e, values) ? paCount(e, values, names) : 0;
+      const vars = d.vars.map((v) => (v.toggle
+        ? `${v.name}: ${(Number(values[v.id]) || 0) >= 0.5 ? 'ja' : 'nein'}`
+        : `${v.name} ${fmt(Number(values[v.id]))}${v.unit ? ` ${v.unit}` : ''}`));
       return {
         dims: { laenge: box.max[1] - box.min[1], breite: box.max[0] - box.min[0], hoehe: box.max[2] - box.min[2] },
-        counts: {},
+        counts,
         summary: [...vars, `L ${fmt(box.max[1] - box.min[1])} × B ${fmt(box.max[0] - box.min[0])} × H ${fmt(box.max[2] - box.min[2])} mm`].join(' · '),
         portBox: box,
-        warnings,
+        warnings: [...new Set(warnings)],
       };
     },
   };
+}
+
+/** Preise je Stück aus den Elementen (gespeichert in AssetGen.prices, damit Preisrechnung und Angebot sie finden) */
+export function paPrices(def: PaDef | undefined): Record<string, number> {
+  return Object.fromEntries((def?.elements ?? []).filter((e) => (Number(e.price) || 0) > 0).map((e) => [paPriceKey(e), Number(e.price)]));
 }
 
 let seq = 0;
@@ -192,6 +371,26 @@ export function newQuader(name = 'Quader'): PaElement {
 export function newZylinder(name = 'Zylinder'): PaElement {
   return { id: paId('e'), name, shape: 'zylinder', axis: 'x', visible: true, size: { x: num(265), y: num(1000), z: num(0) }, pos: { x: num(0), y: num(150), z: num(668) }, rot: [0, 0, 0], color: '#cbd5e1' };
 }
+export function newAusschnitt(name = 'Ausschnitt'): PaElement {
+  return { id: paId('e'), name, shape: 'ausschnitt', cutForm: 'quader', cuts: [], visible: true, size: { x: num(200), y: num(200), z: num(200) }, pos: { x: num(0), y: num(250), z: num(250) }, rot: [0, 0, 0], color: '#ef4444' };
+}
+export function newKette(name = 'Kette'): PaElement {
+  return {
+    id: paId('e'), name, shape: 'kette', axis: 'y', visible: true, color: '#475569',
+    size: { x: num(30), y: num(2000), z: num(20) }, pos: { x: num(0), y: num(1000), z: num(500) }, rot: [0, 0, 0],
+    chain: { wheel: num(200), wheels: true },
+  };
+}
 export function newVar(name = 'Variable'): PaVar {
   return { id: paId('v'), name, default: 0, min: 0, max: 10000, step: 1, editable: true };
+}
+export function newToggle(name = 'Option'): PaVar {
+  return { id: paId('v'), name, default: 0, min: 0, max: 1, step: 1, editable: true, toggle: true };
+}
+
+/** Alle Ausdrücke eines Elements (z. B. zum Ersetzen einer gelöschten Variablen) */
+export function allExprs(el: PaElement): PaExpr[] {
+  return [el.size.x, el.size.y, el.size.z, el.pos.x, el.pos.y, el.pos.z,
+    ...(el.repeat ? [el.repeat.count, el.repeat.pitch] : []), ...(el.repeat2 ? [el.repeat2.count, el.repeat2.pitch] : []),
+    ...(el.edge ? [el.edge.r] : []), ...(el.chain ? [el.chain.wheel] : [])];
 }

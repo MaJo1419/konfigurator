@@ -1,6 +1,6 @@
 import { formatEuro, type Asset } from '@/domain/catalog';
 import { FAMILIES, PA_FAMILY_ID, familyOf, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
-import type { PaDef } from '@/domain/generators/pa';
+import { paPrices, type PaDef } from '@/domain/generators/pa';
 import { bindPaEditor, paEditorHtml } from './pa-editor';
 import { esc, num } from '@/ui/dom';
 
@@ -32,7 +32,8 @@ function paBodyHtml(cfg: AssetGen): string {
     <legend>Außenmaße und Preis</legend>
     <p class="small" data-gen-summary></p>
     <p class="small warn-text" data-gen-warn role="status"></p>
-    <p class="muted small">Preis = Grundpreis im Reiter „Allgemein“. Preise je Element kommen in einem späteren Schritt.</p>
+    <p class="muted small">Preis = Grundpreis im Reiter „Allgemein“ plus die Preise je Stück der Elemente (nur sichtbare zählen).</p>
+    <p class="small" data-gen-price></p>
   </fieldset>`;
 }
 
@@ -86,7 +87,7 @@ export function readGen(form: HTMLFormElement): AssetGen | null {
     const raw = d.get('pa-json');
     let pa: PaDef = { vars: [], elements: [] };
     try { if (raw) pa = JSON.parse(String(raw)) as PaDef; } catch { /* leer lassen */ }
-    return { ...emptyPa(), pa };
+    return { ...emptyPa(), pa, prices: paPrices(pa) };
   }
   const fam = genFamily(id);
   if (!fam) return null;
@@ -131,11 +132,10 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView
     if (!cfg || !d || !sum) return;
     sum.textContent = `Standard: ${d.summary}`;
     body.querySelector('[data-gen-warn]')!.textContent = d.warnings.join(' ');
-    if (cfg.family === PA_FAMILY_ID) return;
-    const fam = genFamily(cfg.family)!;
+    const fam = familyOf(cfg)!;
     const base = num(form.querySelector<HTMLInputElement>('[name="price"]')?.value ?? '');
     const extra = fam.prices.reduce((s, pr) => s + (d.counts[pr.key] ?? 0) * (cfg.prices[pr.key] || 0), 0);
-    body.querySelector('[data-gen-price]')!.textContent = `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map((pr) => `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`).join(' + ')} = ${formatEuro(base + extra)}`;
+    body.querySelector('[data-gen-price]')!.textContent = !fam.prices.length ? `Mit Standardmaßen: ${formatEuro(base)} Grundpreis` : `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map((pr) => `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`).join(' + ')} = ${formatEuro(base + extra)}`;
   };
   const isPa = () => sel.value === PA_FAMILY_ID;
   const bindPa = () => {

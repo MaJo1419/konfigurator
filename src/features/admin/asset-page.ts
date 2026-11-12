@@ -112,7 +112,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     generated: async () => {
       const g = genNow();
       if (!g) return null;
-      return (await import('@/render3d/generators')).buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form) });
+      return (await import('@/render3d/generators')).buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form), editor: true });
     },
     // 0.105: Klick auf ein Element der eigenen PA wählt es im Editor
     onPick: (hit) => {
@@ -120,6 +120,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       while (o && !o.userData.paEl) o = o.parent;
       form.dispatchEvent(new CustomEvent('pa-pick', { detail: o?.userData.paEl ?? null }));
     },
+    // 0.106: gewähltes Element mit den Pfeilen verschoben
+    onGizmo: (delta) => form.dispatchEvent(new CustomEvent('pa-move', { detail: delta })),
     onFit: () => ports?.refresh(),
     onAddPort: (p) => { showTab('ports'); ports?.add(p); },
     onSetInsert: (p) => { showTab('ports'); ports?.setInsert(p); },

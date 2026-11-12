@@ -114,6 +114,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   generated?: () => Promise<import('three').Object3D | null>;
   /** 0.105: Klick auf ein Teil in der 3D-Ansicht (PA-Editor) */
   onPick?: (hit: import('three').Object3D | null) => void;
+  /** 0.106: gewähltes PA-Element im 3D gezogen (mm) */
+  onGizmo?: (delta: [number, number, number]) => void;
 } = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; reshow: (keepView?: boolean) => Promise<void>; dispose: () => void } {
   let current = asset;
   const box = dlg;
@@ -133,7 +135,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort, onSetInsert: extra.onSetInsert }, align: { onChange: setAlign }, onFit: extra.onFit, onPick: extra.onPick });
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort, onSetInsert: extra.onSetInsert }, align: { onChange: setAlign }, onFit: extra.onFit, onPick: extra.onPick, onGizmo: extra.onGizmo });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
