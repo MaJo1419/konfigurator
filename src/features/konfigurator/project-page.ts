@@ -189,6 +189,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </section>
       <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
+      <div class="quick-add" data-quick hidden role="dialog" aria-label="Maschine am Punkt suchen">
+        <div class="quick-head" data-quick-head></div>
+        <input type="search" data-quick-input placeholder="Maschine suchen, z. B. Name oder Kürzel" aria-label="Maschine suchen" autocomplete="off" enterkeyhint="done" />
+        <div class="quick-list" data-quick-list role="listbox"></div>
+        <div class="quick-foot muted small" data-quick-foot></div>
+      </div>
 
       <section class="plant-pos" data-pos aria-label="Positionen">
         <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – mit der Maus darüberfahren oder antippen">
@@ -506,6 +512,134 @@ export function renderProjectPage(root: HTMLElement): () => void {
   document.addEventListener('pointerdown', onMenuDown, true);
   document.addEventListener('keydown', onMenuKey, true);
 
+  // ---------- 0.117 Suche direkt am ⊕ ----------
+  /**
+   * Antippen eines ⊕: am Punkt geht ein kleines Suchfeld auf. Es zeigt bis zu 3 Maschinen, die an diesen Punkt passen
+   * (gleiche Logik wie die Kartenleiste: Punkt-Name im Maschinennamen, sonst Regelwerk; passt nichts, alle).
+   * Die markierte steht als grüner Ghost am Punkt, antippen/Enter setzt sie dort an.
+   */
+  const QUICK_MAX = 3;
+  const quickEl = $('[data-quick]'), quickInput = $<HTMLInputElement>('[data-quick-input]'), quickList = $('[data-quick-list]');
+  let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number } | null = null;
+  function closeQuick() {
+    if (!quick) return;
+    quick = null;
+    quickEl.hidden = true;
+    scene?.previewAt(null);
+  }
+  function quickMatches(t: PortRef, q: string): { list: Asset[]; total: number; fitting: boolean } {
+    const p = scene?.portOf(t);
+    if (!p || !catalog) return { list: [], total: 0, fitting: false };
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = catalog.assets.filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
+    const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
+    const pool = byName.length ? byName : byRule.length ? byRule : all;
+    const fitting = pool !== all;
+    const hay = (a: Asset) => [displayName(a), kennung(a), a.kurz ?? '', a.type ?? '', a.id, a.description ?? ''].join(' ').toLowerCase();
+    let hits = pool.filter((x) => words.every((w) => hay(x.a).includes(w)));
+    if (wws) hits = hits.filter((x) => !x.a.wwSeite || x.a.wwSeite === wws);
+    if (!fitting && !words.length) return { list: [], total: 0, fitting };
+    const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
+    const fine = (x: { r: ReturnType<typeof relate> }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
+    const starts = (a: Asset) => (words[0] && displayName(a).toLowerCase().startsWith(words[0]) ? 0 : 1);
+    hits.sort((x, y) => Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
+      || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
+    return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
+  }
+  function openQuick(t: PortRef, anchor: DOMRect) {
+    if (!scene || !catalog) return;
+    quick = { target: t, anchor, list: [], idx: 0, more: 0 };
+    $('[data-quick-head]').textContent = `An ${scene.portTitle(t)} ansetzen`;
+    quickInput.value = '';
+    quickEl.hidden = false;
+    drawQuick();
+    // neben das ⊕, möglichst rechts davon; reicht der Platz nicht, links bzw. darüber
+    const w = quickEl.offsetWidth, h = quickEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    const right = anchor.right + 12, left = anchor.left - w - 12;
+    const x = right + w <= vw - 8 ? right : left >= 8 ? left : Math.max(8, Math.min(anchor.left, vw - w - 8));
+    const y = Math.max(8, Math.min(anchor.top - 10, vh - h - 8));
+    quickEl.style.left = `${x}px`;
+    quickEl.style.top = `${y}px`;
+    // am Handy nicht sofort die Tastatur aufklappen – die Treffer stehen ja schon da
+    if (window.matchMedia('(pointer: fine)').matches) quickInput.focus({ preventScroll: true });
+  }
+  function drawQuick() {
+    if (!quick) return;
+    const { list, total, fitting } = quickMatches(quick.target, quickInput.value);
+    quick.list = list;
+    quick.idx = Math.min(quick.idx, Math.max(0, list.length - 1));
+    const p = scene?.portOf(quick.target);
+    const { byId } = maps();
+    quickList.innerHTML = list.map((a, i) => {
+      const r = p ? relate(quick!.target.uid, p, a.id) : null;
+      const sub = r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kennung(a))}</span>`;
+      return `<button type="button" class="quick-item${i === quick!.idx ? ' on' : ''}" data-quick-pick="${i}" role="option" aria-selected="${i === quick!.idx}">
+        <span class="q-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <span class="q-txt"><strong>${esc(displayName(a))}</strong><span class="small">${sub} · ${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span></span>
+      </button>`;
+    }).join('');
+    quickList.querySelectorAll<HTMLElement>('[data-quick-pick]').forEach((el) => {
+      const a = list[Number(el.dataset.quickPick)];
+      const pv = a && previewOf(a);
+      if (pv) void pv.then((url) => { if (url && el.isConnected) el.querySelector('.q-thumb')!.innerHTML = `<img src="${esc(url)}" alt="" draggable="false" />`; });
+    });
+    const q = quickInput.value.trim();
+    $('[data-quick-foot]').textContent = !list.length
+      ? (q ? 'Nichts gefunden, das hier passt.' : 'Hier passt keine Maschine per Name – Suchbegriff eingeben.')
+      : total > list.length ? `${total - list.length} weitere passende in der Leiste unten · Enter setzt an`
+      : fitting ? 'Antippen oder Enter setzt an · Pfeiltasten wählen' : 'Antippen oder Enter setzt an';
+    // die Leiste unten sucht mit
+    const sEl = $<HTMLInputElement>('[data-search]');
+    if (sEl.value !== q) { sEl.value = q; query = q.toLowerCase(); drawCards(); }
+    showQuickGhost();
+  }
+  function showQuickGhost() {
+    if (!quick || !scene) return;
+    const a = quick.list[quick.idx];
+    scene.previewAt(a ? quick.target : null, a ? sourceOf(a) : undefined);
+  }
+  function setQuickIdx(i: number) {
+    if (!quick || !quick.list.length) return;
+    quick.idx = (i + quick.list.length) % quick.list.length;
+    quickList.querySelectorAll<HTMLElement>('[data-quick-pick]').forEach((el, k) => {
+      el.classList.toggle('on', k === quick!.idx);
+      el.setAttribute('aria-selected', String(k === quick!.idx));
+    });
+    showQuickGhost();
+  }
+  function quickPlace(i: number) {
+    if (!quick) return;
+    const a = quick.list[i];
+    const anchor = quick.anchor;
+    if (!a || !strip || strip.kind !== 'plus') return;
+    closeQuick();
+    void pickCard(a, anchor);
+  }
+  quickInput.addEventListener('input', () => { if (quick) { quick.idx = 0; drawQuick(); } });
+  quickInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setQuickIdx((quick?.idx ?? 0) + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setQuickIdx((quick?.idx ?? 0) - 1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (quick) quickPlace(quick.idx); }
+  });
+  quickList.addEventListener('pointerover', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pick]');
+    if (b && quick && Number(b.dataset.quickPick) !== quick.idx) setQuickIdx(Number(b.dataset.quickPick));
+  });
+  quickList.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pick]');
+    if (b) quickPlace(Number(b.dataset.quickPick));
+  });
+  const onQuickDown = (e: PointerEvent) => {
+    if (!quick || quickEl.contains(e.target as Node)) return;
+    closeQuick();
+  };
+  const onQuickKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && quick) { e.stopImmediatePropagation(); closeQuick(); }
+  };
+  document.addEventListener('pointerdown', onQuickDown, true);
+  document.addEventListener('keydown', onQuickKey, true);
+
   // ---------- Kartenleiste ----------
   /**
    * Leiste umschalten. null = zurück zur normalen Auswahl (Hinzufügen) – die Leiste bleibt offen (0.065),
@@ -515,6 +649,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (s) setCollapsed(false);
     if (!s && !collapsed) s = { kind: 'add', cat: null };
     strip = s;
+    closeQuick();
     closePortMenu();
     scene?.setHint(null);
     query = '';
@@ -1153,7 +1288,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         persist({ ...project, items: project.items.map((x) => (by.has(x.uid) ? { ...x, place: by.get(x.uid)! } : x)) }, { history: false });
       },
       onAutoPlace: (uid, place, link) => updateItem(uid, { place, ...(link ? { parentPort: link.parentPort } : {}) }, { quiet: true, history: false }),
-      onPlus: (target, title) => { openStrip({ kind: 'plus', target, title }); drawProject(); },
+      onPlus: (target, title, anchor) => { openStrip({ kind: 'plus', target, title }); drawProject(); if (anchor) openQuick(target, anchor); },
       // 0.053: Element mit mehreren freien Punkten (egal wie sie heißen) – Liste aufklappen, der gewählte öffnet die passenden Maschinen
       onPlusGroup: (members, anchor) => {
         if (!scene) return;
@@ -1164,6 +1299,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           scene.pickPlus(t);
           openStrip({ kind: 'plus', target: t, title: scene.portTitle(t) });
           drawProject();
+          openQuick(t, anchor);
         });
       },
       onTool: (uid, action) => tool(uid, action),
@@ -1544,6 +1680,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     root.removeEventListener('change', onShowChange);
     window.removeEventListener('resize', syncStripSpace);
     document.removeEventListener('pointerdown', onMenuDown, true);
+    document.removeEventListener('pointerdown', onQuickDown, true);
+    document.removeEventListener('keydown', onQuickKey, true);
     document.removeEventListener('keydown', onMenuKey, true);
     if (pending) void saveProject(pending);
     clearTimeout(saveTimer);

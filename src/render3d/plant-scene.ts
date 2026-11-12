@@ -93,7 +93,8 @@ export interface PlantSceneOptions {
   /** Element ohne Lage wurde automatisch hinten angehängt */
   onAutoPlace(uid: string, place: Placement, link?: SceneLink): void;
   /** ⊕ an einem freien Anschlusspunkt angetippt */
-  onPlus(target: PortRef, title: string): void;
+  /** ⊕ an einem freien Anschlusspunkt angetippt; `anchor` = wo das ⊕ auf dem Bildschirm steht (0.117: Suche am Punkt) */
+  onPlus(target: PortRef, title: string, anchor?: DOMRect): void;
   /** 0.054: Symbol „N Punkte ▾“ eines Elements angetippt (Punkte egal wie sie heißen) – Liste zeigen */
   onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
@@ -157,6 +158,11 @@ export interface PlantScene {
   candidateTargets(assetId: string, uid: string | null): PortRef[];
   /** Punkte zur Auswahl im Bild zeigen (nummeriert wie in der Liste), null = keine */
   setHint(list: PortRef[] | null): void;
+  /**
+   * 0.117: Ghost-Vorschau – die Maschine `src` halbdurchsichtig grün so zeigen, wie sie am Punkt `t` einrasten würde.
+   * null = Vorschau weg.
+   */
+  previewAt(t: PortRef | null, src?: NewSource): void;
   /** Anschlusspunkt hinter einem Verweis */
   portOf(t: PortRef): Port | null;
   /** Titel eines Anschlusspunkts, z. B. „RT2 · Rechts“ */
@@ -195,6 +201,24 @@ const css = (name: string, fallback: string) =>
 
 const MAGNET_PX = 70;   // so nah muss man an einen Punkt, damit er einrastet
 const RELEASE_PX = 110; // so weit weg löst er sich wieder
+/** 0.117 Snap-Vorschau: passende Punkte (Name/Regelwerk) ziehen schon von weiter weg an */
+const FIT_PX = 170;
+const FIT_RELEASE_PX = 210;
+
+/** 0.117: Modell als Ghost zeigen – halbdurchsichtig, grün = rastet ein, blau = frei */
+function ghostify(obj: THREE.Object3D): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.38, depthWrite: false });
+  obj.traverse((c) => {
+    const m = c as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
+    if (!m.material) return;
+    if (m.isMesh) {
+      if (!m.userData.shared) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => x.dispose());
+      m.material = mat;
+    } else for (const x of Array.isArray(m.material) ? m.material : [m.material]) { x.transparent = true; x.opacity = 0.35; }
+  });
+  return mat;
+}
+const GHOST_FREE = 0x3b82f6, GHOST_FIT = 0x16a34a;
 
 export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions): PlantScene {
   container.classList.add('plant-scene');
@@ -990,7 +1014,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       opts.onPlusGroup(it.group.map((g) => ({ uid: g.uid, port: g.port })), b.getBoundingClientRect());
       return;
     }
-    opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title);
+    opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title, b.getBoundingClientRect());
   });
   const commitDims = (e?: Event) => {
     const n = selected ? nodes.get(selected) : undefined;
@@ -1246,6 +1270,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     cx: number; cy: number;
     /** Nachfolger, die beim Ziehen mitwandern, mit ihrer Lage vorher */
     follow: { n: Node; start: Placement }[];
+    /** 0.117: neue Maschine als Ghost (Farbe zeigt, ob sie einrastet) */
+    ghost?: THREE.MeshBasicMaterial;
   } | null = null;
   let downEmpty: { x: number; y: number } | null = null;
   /** gedrückt auf fixiertem Element: beim Ziehen einmal Hinweis geben */
@@ -1283,13 +1309,17 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const s = screenOf(cx, cy);
     // 1) Magnet: nächster freier Punkt in der Nähe des Zeigers
     const dist = (t: Target) => { const q = toScreen(t.show); return Math.hypot(q.x - s.x, q.y - s.y); };
-    if (d.snap && dist(d.snap.t) > RELEASE_PX) d.snap = null;
-    // bevorzugte Punkte aus dem Regelwerk ziehen stärker an
+    if (d.snap && dist(d.snap.t) > (d.snap.rel ? FIT_RELEASE_PX : RELEASE_PX)) d.snap = null;
+    // 0.117 Snap-Vorschau: passende Punkte (Name/Regelwerk) ziehen schon von weiter weg an,
+    // bevorzugte aus dem Regelwerk am stärksten
     let best: Target | null = null, bd = Infinity, bi = -1;
     d.cands.forEach((t, i) => {
       if (d.snap && t === d.snap.t) return;
-      const k = dist(t) / (d.rels[i]?.preferred ? 1.6 : 1);
-      if (k < MAGNET_PX && k < bd && matchingPorts(n.ports, t.wp).length) { bd = k; best = t; bi = i; }
+      const r = d.rels[i];
+      const raw = dist(t);
+      if (raw > (r ? FIT_PX : MAGNET_PX) || !matchingPorts(n.ports, t.wp).length) return;
+      const k = raw / (r?.preferred ? 1.6 : r ? 1.3 : 1);
+      if (k < bd) { bd = k; best = t; bi = i; }
     });
     // weiterziehen: ein anderer Punkt ist näher als der jetzige → dorthin springen
     if (best && (!d.snap || bd < dist(d.snap.t) - 8)) {
@@ -1307,6 +1337,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     n.place = place;
     applyPlace(n);
+    d.ghost?.color.setHex(d.snap ? GHOST_FIT : GHOST_FREE);
     if (d.start) for (const f of d.follow) { f.n.place = carry(d.start, place, f.start); applyPlace(f.n); }
     updateSelection();
     drawGhostPorts();
@@ -1323,18 +1354,23 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function drawGhostPorts() {
     const d = drag;
     if (!d?.active) { ghostLayer.innerHTML = ''; snapTag.hidden = true; return; }
+    // 0.117 Snap-Vorschau: passende Punkte (Punkt-Name passt zum Maschinennamen oder Regelwerk) leuchten grün,
+    // gibt es solche, treten die übrigen zurück
+    const anyFit = d.rels.some(Boolean);
     ghostLayer.innerHTML = d.cands.map((t, i) => {
       const r = d.rels[i];
-      // ausgeblendete Punkt-Arten nicht zeigen (eingerastet wird trotzdem); den eingerasteten immer
-      if (d.snap?.t !== t && !shows(nodes.get(t.uid)?.ports[t.port])) return '';
-      return `<span class="ps-dot${r ? ' ok' : ''}${r?.preferred ? ' pref' : ''}${d.snap?.t === t ? ' on' : ''}" data-dot="${i}"></span>`;
+      const p = nodes.get(t.uid)?.ports[t.port];
+      // ausgeblendete Punkt-Arten nicht zeigen (eingerastet wird trotzdem); den eingerasteten und passende immer
+      if (d.snap?.t !== t && !r && !shows(p)) return '';
+      const name = r && p ? `<i>${esc(r.byName ?? p.name)}</i>` : '';
+      return `<span class="ps-dot${r ? ' ok fit' : anyFit ? ' dim' : ''}${r?.preferred ? ' pref' : ''}${d.snap?.t === t ? ' on' : ''}" data-dot="${i}">${name}</span>`;
     }).join('');
     if (d.snap) {
       const own = d.node.ports[d.snap.own[d.snap.i]];
       const more = d.snap.own.length > 1 ? `<small>mit ${esc(own.name)} · Tab/Mausrad wechselt</small>` : `<small>mit ${esc(own.name)}</small>`;
       const rel = d.snap.rel;
       const rule = rel ? `<small class="ok">✓ ${rel.byName ? `passt (${esc(rel.byName)})` : 'erlaubt'}${rel.gap && own.name === rel.own ? ` · Abstand ${rel.gap.toLocaleString('de-DE')} mm` : ''}</small>` : '';
-      snapTag.innerHTML = `🧲 rastet ein: ${esc(d.snap.t.title)}${more}${rule}`;
+      snapTag.innerHTML = `🧲 ${d.isNew ? 'loslassen = hier einrasten' : 'rastet ein'}: ${esc(d.snap.t.title)}${more}${rule}`;
       snapTag.hidden = false;
     } else snapTag.hidden = true;
   }
@@ -1454,6 +1490,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     beginDrag();
     void buildInto(n, src.build).then((ok) => {
       if (!ok || drag?.node !== n) return;
+      // 0.117: die gezogene Maschine ist ein Ghost – grün, sobald sie an einem Punkt einrastet
+      if (n.obj) drag.ghost = ghostify(n.obj);
       // Nullpunkt mittig unter den Zeiger
       const c = n.local!.getCenter(new THREE.Vector3());
       drag.off = { x: c.x, y: c.y };
@@ -1505,6 +1543,32 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const best = scored[0];
     if (!best) return [];
     return scored.filter((x) => rank(x) === rank(best) && fine(x) === fine(best)).map((x) => ({ uid: x.t.uid, port: x.t.port }));
+  }
+
+  // ---------- 0.117 Ghost-Vorschau am Punkt (Suche am ⊕) ----------
+  let preview: { node: Node; key: string } | null = null;
+  function previewAt(t: PortRef | null, src?: NewSource) {
+    const key = t && src ? `${t.uid}|${t.port}|${src.key}` : '';
+    if (preview?.key === key) return;
+    if (preview) { removeNode(preview.node); preview = null; }
+    if (!t || !src) return;
+    const target = targets().find((x) => x.uid === t.uid && x.port === t.port);
+    if (!target) return;
+    const n = newNode('__ghost', src.id, '', src.asset);
+    n.tag.remove();
+    const mine = { node: n, key };
+    preview = mine;
+    void buildInto(n, src.build).then((ok) => {
+      if (!ok || preview !== mine || !n.obj) return;
+      const mat = ghostify(n.obj);
+      mat.color.setHex(GHOST_FIT);
+      const rel = relOf(t, src.id);
+      const own = ownOrder(n.ports, target.wp, rel)[0];
+      const p = own === undefined ? null : placeAt(n.ports, own, target.wp, rel);
+      if (!p) { removeNode(n); preview = null; return; }
+      n.place = p;
+      applyPlace(n, true);
+    });
   }
 
   function preferredTarget(assetId: string, uid: string | null): PortRef | null {
@@ -1737,11 +1801,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     preferredTarget,
     candidateTargets,
     setHint(list) { hint = list; drawPlus(); },
+    previewAt,
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
     overview,
     dispose() {
       if (drag) endDrag(true);
+      previewAt(null);
       cancelAnimationFrame(raf);
       offSpaceBtn();
       ro.disconnect();
