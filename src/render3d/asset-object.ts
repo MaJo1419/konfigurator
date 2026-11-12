@@ -52,6 +52,8 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   // 0.108: Drehung des ganzen Bauteils um den Nullpunkt – die Punkte am ungedrehten Kasten werden damit mitgedreht
   outer.userData.portTurn = genTurnMatrix(turn, holder.matrix);
   outer.userData.handPorts = hand ?? null;
+  // 0.112: Nullpunkt der eigenen PA (YE und Höhe der seitlichen Punkte)
+  outer.userData.portPivot = g?.cfg.family === PA_FAMILY_ID ? new THREE.Vector3(0, 0, 0).applyMatrix4(holder.matrix).toArray() : null;
   return outer;
 }
 

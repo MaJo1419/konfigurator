@@ -150,7 +150,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       if (g?.cfg.family === PA_FAMILY_ID) hand = paPortDefs(hand, g.cfg.pa, g.values) ?? hand;
       // Generator: Punkte am eigentlichen Förderer (ohne seitlichen Antrieb), Koordinatensysteme aus einem Modell gelten nicht
       return calc.turnPorts(calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
-        d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null),
+        d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null,
+        g?.cfg.family === PA_FAMILY_ID ? calc.pointToAsset([0, 0, 0], v.toAsset()) : null),
       calc.genTurnMatrix(d?.turn, v.toAsset()));
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
