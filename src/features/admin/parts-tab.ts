@@ -1,29 +1,34 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { savePart } from '@/data/catalog-repo';
-import { deletePart, fileUrl, MAX_FILE_BYTES, uploadPartModel } from '@/data/model-storage';
-import type { Part } from '@/domain/catalog';
+import { deletePart, fileUrl, MAX_FILE_BYTES, savePartBuild, uploadPartModel } from '@/data/model-storage';
+import { partDims, partPreview, partsUsingPart, type Part } from '@/domain/catalog';
+import { paBounds, type PaDef } from '@/domain/generators/pa';
+import { bindPaEditor, paEditorHtml } from './pa-editor';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, onAction, toast } from '@/ui/dom';
 
 /**
  * 0.113 Admin-Reiter „Bausteine“: Bibliothek von 3D-Teilen (z. B. Motoren), die in eigenen PA
  * als Element eingesetzt werden. Hochladen wie beim Asset (GLB oder STEP).
+ * 0.114: oder selbst bauen aus Elementen (Quader, Zylinder, Ausschnitt, Kette, andere Bausteine) mit festen Maßen.
  */
 export function renderPartsTab(panel: HTMLElement, c: Catalog): void {
   const groups = [...new Set(c.parts.map((p) => p.group?.trim()).filter((g): g is string => !!g))];
-  const usedIn = (id: string) => c.assets.filter((a) => a.gen?.pa?.elements.some((e) => e.shape === 'baustein' && e.part?.id === id));
+  const usedIn = (id: string) => [...c.assets.filter((a) => a.gen?.pa?.elements.some((e) => e.shape === 'baustein' && e.part?.id === id)), ...partsUsingPart(c.parts, id)];
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted grow">Bausteine sind 3D-Teile (z. B. ein Motor), die du in eigenen PA mit „＋ Baustein“ einsetzt – mit Position, Drehung, Wiederholen und Optionen wie die anderen Elemente. Ein neues Modell ersetzt das alte in allen PA.</p>
-      <button type="button" class="btn accent" data-action="new-part">＋ Baustein</button>
+      <p class="muted grow">Bausteine sind 3D-Teile (z. B. ein Motor), die du in eigenen PA mit „＋ Baustein“ einsetzt – mit Position, Drehung, Wiederholen und Optionen wie die anderen Elemente. Du kannst ein 3D-Modell hochladen oder den Baustein selbst aus Quadern, Zylindern usw. bauen. Änderungen gelten in allen PA.</p>
+      <button type="button" class="btn" data-action="build-part">＋ Selbst bauen</button>
+      <button type="button" class="btn accent" data-action="new-part">＋ 3D-Modell hochladen</button>
     </div>
-    ${c.parts.length ? groupHtml(c.parts, groups, usedIn) : '<p class="muted">Noch keine Bausteine. Leg mit „＋ Baustein“ den ersten an.</p>'}`;
+    ${c.parts.length ? groupHtml(c.parts, groups, usedIn) : '<p class="muted">Noch keine Bausteine. Leg mit „＋ 3D-Modell hochladen“ oder „＋ Selbst bauen“ den ersten an.</p>'}`;
   panel.querySelectorAll<HTMLImageElement>('img[data-preview]').forEach((img) => {
     void fileUrl(img.dataset.preview!).then((u) => { img.src = u; }).catch(() => { img.replaceWith(Object.assign(document.createElement('span'), { className: 'part-noimg', textContent: '◻' })); });
   });
   onAction(panel, {
     'new-part': () => partDialog(c, null),
-    'edit-part': (el) => { const p = c.parts.find((x) => x.id === el.dataset.id); if (p) partDialog(c, p); },
+    'build-part': () => buildDialog(c, null),
+    'edit-part': (el) => { const p = c.parts.find((x) => x.id === el.dataset.id); if (p) (p.build ? buildDialog(c, p) : partDialog(c, p)); },
   });
 }
 
@@ -32,12 +37,13 @@ function groupHtml(parts: Part[], groups: string[], usedIn: (id: string) => { id
     .filter((s) => s.list.length);
   return sections.map((s) => `${s.g || groups.length ? `<h3>${esc(s.g || 'Ohne Gruppe')}</h3>` : ''}
     <div class="part-grid">${s.list.map((p) => {
-      const d = p.model?.measured;
+      const d = partDims(p);
+      const img = partPreview(p);
       const n = usedIn(p.id).length;
       return `<button type="button" class="card part-card" data-action="edit-part" data-id="${esc(p.id)}">
-        ${p.model ? `<img alt="" data-preview="${esc(p.model.previewPath)}" />` : '<span class="part-noimg">kein Modell</span>'}
-        <strong>${esc(p.name)}</strong>
-        <span class="muted small">${d ? `${d.laenge} × ${d.breite} × ${d.hoehe} mm` : 'noch kein 3D-Modell'}${n ? ` · in ${n} PA` : ''}</span>
+        ${img ? `<img alt="" data-preview="${esc(img)}" />` : '<span class="part-noimg">kein Bild</span>'}
+        <strong>${p.build ? '<span title="selbst gebaut">🧱</span> ' : ''}${esc(p.name)}</strong>
+        <span class="muted small">${d ? `${d.laenge} × ${d.breite} × ${d.hoehe} mm` : 'noch kein 3D-Modell'}${n ? ` · ${n}× benutzt` : ''}</span>
       </button>`;
     }).join('')}</div>`).join('');
 }
@@ -45,7 +51,7 @@ function groupHtml(parts: Part[], groups: string[], usedIn: (id: string) => { id
 /** Baustein anlegen/bearbeiten: Name, Gruppe, Modell hochladen (mit Vorschau), löschen */
 function partDialog(c: Catalog, part: Part | null): void {
   let current: Part = part ?? { id: `BS-${Date.now().toString(36)}`, name: '', createdAt: Date.now(), updatedAt: Date.now() };
-  const users = c.assets.filter((a) => a.gen?.pa?.elements.some((e) => e.shape === 'baustein' && e.part?.id === current.id));
+  const users = usersOf(c, current.id);
   const groups = [...new Set(c.parts.map((p) => p.group?.trim()).filter((g): g is string => !!g))];
   const dlg = openDialog({
     title: part ? `Baustein: ${part.name}` : 'Neuer Baustein',
@@ -65,12 +71,12 @@ function partDialog(c: Catalog, part: Part | null): void {
       </div>
       <p class="small" data-status role="status"></p>
       <p class="muted small" data-info></p>
-      ${users.length ? `<p class="muted small">Benutzt in: ${users.map((a) => esc(a.id)).join(', ')}</p>` : ''}
+      ${users.length ? `<p class="muted small">Benutzt in: ${users.map((a) => esc(a)).join(', ')}</p>` : ''}
       <p class="muted small">Im PA-Editor sitzt der Baustein mit seinem Mittelpunkt auf der eingestellten Position. Die Größe kommt aus dem Modell.</p>`,
     danger: part ? {
       label: 'Löschen',
       onClick: async () => {
-        if (users.length) fail(`Der Baustein wird noch in ${users.map((a) => a.id).join(', ')} benutzt. Bitte dort zuerst entfernen.`);
+        if (users.length) fail(`Der Baustein wird noch in ${users.join(', ')} benutzt. Bitte dort zuerst entfernen.`);
         await deletePart(current);
         toast('Baustein gelöscht');
       },
@@ -135,4 +141,108 @@ function partDialog(c: Catalog, part: Part | null): void {
       input.disabled = false;
     }
   });
+}
+
+/** Wo ein Baustein benutzt wird: PA (Asset-Nummer) und andere Bausteine (Name) */
+function usersOf(c: Catalog, id: string): string[] {
+  return [...c.assets.filter((a) => a.gen?.pa?.elements.some((e) => e.shape === 'baustein' && e.part?.id === id)).map((a) => a.id),
+    ...partsUsingPart(c.parts, id).map((p) => `Baustein „${p.name}“`)];
+}
+
+/**
+ * 0.114: Baustein selbst bauen – Elemente wie im PA-Editor (feste Maße, ohne Variablen und Optionen),
+ * daneben die 3D-Ansicht. Beim Speichern werden Außenmaße und Vorschaubild ausgerechnet.
+ */
+function buildDialog(c: Catalog, part: Part | null): void {
+  const current: Part = part ?? { id: `BS-${Date.now().toString(36)}`, name: '', createdAt: Date.now(), updatedAt: Date.now() };
+  const users = usersOf(c, current.id);
+  const groups = [...new Set(c.parts.map((p) => p.group?.trim()).filter((g): g is string => !!g))];
+  const start: PaDef = current.build?.def ?? { vars: [], elements: [] };
+  // andere Bausteine zum Einsetzen: nicht sich selbst und keine, die diesen enthalten (sonst Endlosschleife)
+  const blocked = new Set([current.id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of c.parts) if (!blocked.has(p.id) && p.build?.def.elements.some((e) => e.shape === 'baustein' && blocked.has(e.part?.id ?? ''))) { blocked.add(p.id); grew = true; }
+  }
+  const others = c.parts.filter((p) => !blocked.has(p.id));
+  let dispose = () => {};
+  const dlg = openDialog({
+    title: part ? `Baustein: ${part.name}` : 'Neuer Baustein (selbst bauen)',
+    wide: true,
+    submitLabel: 'Speichern',
+    body: `
+      <div class="grid2">
+        <label>Name<input name="name" value="${esc(current.name)}" placeholder="z. B. Schaltkasten" required /></label>
+        <label>Gruppe (frei)<input name="group" value="${esc(current.group ?? '')}" list="part-groups" placeholder="z. B. Elektrik" /></label>
+      </div>
+      <datalist id="part-groups">${groups.map((g) => `<option value="${esc(g)}"></option>`).join('')}</datalist>
+      <div class="viewer compact part-build-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
+      <p class="muted small" data-info></p>
+      <p class="muted small">Alle Maße in mm. Im PA-Editor sitzt der Baustein mit seinem Mittelpunkt auf der eingestellten Position.</p>
+      ${users.length ? `<p class="muted small">Benutzt in: ${users.map((a) => esc(a)).join(', ')}</p>` : ''}
+      <div class="part-build" data-pa-host>${paEditorHtml(start, true)}</div>`,
+    danger: part ? {
+      label: 'Löschen',
+      onClick: async () => {
+        if (users.length) fail(`Der Baustein wird noch in ${users.join(', ')} benutzt. Bitte dort zuerst entfernen.`);
+        await deletePart(current);
+        toast('Baustein gelöscht');
+      },
+    } : undefined,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const name = String(d.get('name') ?? '').trim();
+      if (!name) fail('Bitte einen Namen eingeben.');
+      const group = String(d.get('group') ?? '').trim();
+      const def = readDef();
+      const b = paBounds(def, {});
+      if (!b) fail('Bitte mindestens ein sichtbares Element anlegen.');
+      const measured = { breite: Math.round(b.max[0] - b.min[0]), laenge: Math.round(b.max[1] - b.min[1]), hoehe: Math.round(b.max[2] - b.min[2]) };
+      let preview: Blob | null = null;
+      if (view) {
+        await draw(false, true); // fürs Vorschaubild ganz einpassen
+        await new Promise((r) => setTimeout(r, 100));
+        preview = await view.v.snapshot(320, 240, 'image/png').catch(() => null);
+      }
+      const base: Part = { ...current, name, updatedAt: Date.now() };
+      if (group) base.group = group; else delete base.group;
+      await savePartBuild(base, { def, measured, preview });
+      toast('Baustein gespeichert');
+    },
+    onClose: () => dispose(),
+  });
+  const host = dlg.querySelector<HTMLElement>('[data-pa-host]')!;
+  const hidden = host.querySelector<HTMLInputElement>('[data-pa-json]')!;
+  const info = dlg.querySelector<HTMLElement>('[data-info]')!;
+  const readDef = (): PaDef => { try { return JSON.parse(hidden.value) as PaDef; } catch { return { vars: [], elements: [] }; } };
+
+  let view: { v: import('@/render3d/viewer').Viewer; build: typeof import('@/render3d/generators/pa').buildPa; preload: typeof import('@/render3d/generators/pa-parts').preloadPaParts } | null = null;
+  let first = true;
+  let seq = 0;
+  const draw = async (withSel = true, fit = false) => {
+    const def = readDef();
+    const b = paBounds(def, {});
+    info.textContent = b ? `Außenmaße: ${Math.round(b.max[1] - b.min[1])} × ${Math.round(b.max[0] - b.min[0])} × ${Math.round(b.max[2] - b.min[2])} mm (Länge Y × Breite X × Höhe Z)` : 'Noch keine Elemente.';
+    if (!view) return;
+    const my = ++seq;
+    await view.preload(def);
+    if (my !== seq) return;
+    view.v.showObject(view.build(def, {}, { selected: withSel ? hidden.dataset.selected : undefined, editor: withSel }), !first && !fit);
+    // Kamera erst einpassen, sobald etwas zu sehen ist; danach bleibt sie, wo du sie hingedreht hast
+    if (b) first = false;
+  };
+  let timer = 0;
+  const later = () => { clearTimeout(timer); timer = window.setTimeout(() => void draw(), 150); };
+  bindPaEditor(host, { selected: later, values: () => ({}), parts: () => others, fixed: true });
+  hidden.addEventListener('input', later);
+  void Promise.all([import('@/render3d/viewer'), import('@/render3d/generators/pa'), import('@/render3d/generators/pa-parts')]).then(([m, pa, pp]) => {
+    const viewerEl = dlg.querySelector<HTMLElement>('[data-viewer]')!;
+    if (!dlg.isConnected) return;
+    viewerEl.innerHTML = '';
+    const v = m.createViewer(viewerEl);
+    dispose = () => v.dispose();
+    view = { v, build: pa.buildPa, preload: pp.preloadPaParts };
+    void draw();
+  });
+  void draw();
 }

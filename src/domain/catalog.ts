@@ -10,6 +10,7 @@ import type { Area } from './areas';
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
 import { genExtraPrice, genOf, type AssetGen, type ItemGen } from './generators';
+import type { PaDef } from './generators/pa';
 
 export const GROUP_CATEGORY = 'MG';
 
@@ -143,9 +144,24 @@ export interface Part {
   /** frei, z. B. „Antriebe“ – zum Sortieren und Filtern */
   group?: string;
   model?: ModelRef;
+  /** 0.114: selbst gebaut aus Elementen (Quader, Zylinder …) mit festen Maßen statt eines hochgeladenen Modells */
+  build?: PartBuild;
   createdAt: number;
   updatedAt: number;
 }
+export interface PartBuild {
+  /** Elemente wie in einer PA, ohne Variablen und Optionen */
+  def: PaDef;
+  /** Außenmaße (beim Speichern ausgerechnet) */
+  measured: Dims;
+  previewPath?: string;
+}
+/** 0.114: Außenmaße eines Bausteins (hochgeladen oder selbst gebaut) */
+export const partDims = (p: Part): Dims | undefined => p.build?.measured ?? p.model?.measured;
+export const partPreview = (p: Part): string | undefined => (p.build ? p.build.previewPath : p.model?.previewPath);
+/** 0.114: Bausteine, die einen Baustein selbst enthalten (direkt) */
+export const partsUsingPart = (parts: Part[], id: string): Part[] =>
+  parts.filter((p) => p.id !== id && p.build?.def.elements.some((e) => e.shape === 'baustein' && e.part?.id === id));
 
 /**
  * Verweis auf ein 3D-Modell in Firebase Storage.
