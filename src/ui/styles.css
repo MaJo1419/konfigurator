@@ -1154,8 +1154,40 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 @media (max-width: 760px) { .sk-main { grid-template-columns: 1fr; } }
 .sk-canvas { position: relative; height: min(56vh, 520px); min-height: 280px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow: hidden; touch-action: none; }
 .sk-canvas svg { width: 100%; height: 100%; display: block; user-select: none; }
-.sk-canvas[data-tool="move"] svg { cursor: grab; }
-.sk-canvas[data-tool="line"] svg, .sk-canvas[data-tool="rect"] svg, .sk-canvas[data-tool="circle"] svg, .sk-canvas[data-tool="free"] svg { cursor: crosshair; }
+.sk-canvas svg { cursor: crosshair; }
+.sk-canvas[data-mode="select"] svg { cursor: default; }
+.sk-canvas[data-mode="trim"] svg, .sk-canvas[data-mode="fillet"] svg { cursor: pointer; }
+.sk-bar2 { margin-top: 6px; }
+.sk-tool { gap: 4px; }
+.sk-ic { display: inline-block; min-width: 1.1em; text-align: center; }
+.sk-fr input { width: 80px; }
+.sk-fr[hidden] { display: none; }
+.sk-bar select { width: auto; }
+.sk-bar label { margin: 0; }
+.sk-bar .btn { white-space: nowrap; }
+.sk-hint { min-height: 1.4em; margin: 6px 0 0; }
+.sk-help { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--muted); }
+.sk-fill { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
+.sk-ent { fill: none; stroke: var(--fg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sk-ent.aux { stroke: color-mix(in srgb, var(--fg) 45%, transparent); stroke-width: 1.2; stroke-dasharray: 6 4; }
+.sk-ent.hv { stroke: color-mix(in srgb, var(--accent) 70%, var(--fg)); stroke-width: 3; }
+.sk-ent.on { stroke: var(--accent); stroke-width: 3; }
+.sk-ent.bad { stroke: #d97706; }
+.sk-thumb .sk-ent { stroke-width: 1.2; }
+.sk-pre { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 6 4; }
+.sk-trim { fill: none; stroke: #ef4444; stroke-width: 4; stroke-linecap: round; opacity: 0.85; }
+.sk-cpt { stroke: var(--muted); stroke-width: 1.4; }
+.sk-cpt.on { stroke: var(--accent); stroke-width: 2.2; }
+.sk-badpt { fill: color-mix(in srgb, #ef4444 25%, transparent); stroke: #ef4444; stroke-width: 2; }
+.sk-corner { fill: color-mix(in srgb, var(--accent) 15%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.sk-pick { fill: var(--accent); }
+.sk-cur { fill: var(--accent); }
+.sk-snap { fill: none; stroke: #16a34a; stroke-width: 2; }
+.sk-snapt { fill: #16a34a; font-size: 11px; font-weight: 600; }
+.sk-guide { stroke: #16a34a; stroke-width: 1; stroke-dasharray: 3 3; }
+.sk-dim { fill: var(--accent); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.sk-box { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-dasharray: 4 3; }
+.ok-text { color: #16a34a; }
 .sk-finish { position: absolute; left: 8px; bottom: 8px; }
 .sk-finish[hidden] { display: none; }
 .sk-cursor { position: absolute; right: 8px; top: 6px; color: var(--muted); background: color-mix(in srgb, var(--surface) 80%, transparent); padding: 0 6px; border-radius: 6px; pointer-events: none; }

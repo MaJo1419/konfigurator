@@ -12,6 +12,8 @@
  * Reine Daten und Rechenregeln, keine Grafik.
  */
 import type { V3 } from '../ports';
+import { filletOf, polyArea, profileOf, sketchGeoOf, skId, type SkGeo, type SkProfile, type V2 } from '../sketch/geo';
+export { filletOf, polyArea };
 import type { GenDerived, GenFamily, GenParamDef, GenPriceDef, GenValues } from './types';
 
 /**
@@ -51,14 +53,23 @@ export type PaPieceForm = PaForm | 'schlaufe' | 'baustein';
  * yz = Seitenansicht (gezogen in X). In der Skizze ist u die Achse nach rechts, v die Achse nach oben.
  */
 export type PaPlane = 'xy' | 'xz' | 'yz';
-/** 0.115 Richtung beim Ziehen: plus = in Richtung der Achse, minus = dagegen, sym = halb/halb */
-export type PaDir = 'plus' | 'minus' | 'sym';
+/**
+ * 0.115 Richtung beim Ziehen: plus = in Richtung der Achse, minus = dagegen, sym = halb/halb,
+ * 0.118 both = beidseitig mit zwei Tiefen (size.z in Richtung der Achse, size.y dagegen)
+ */
+export type PaDir = 'plus' | 'minus' | 'sym' | 'both';
 
 /**
  * 0.115 Skizze einer Extrusion: geschlossener Umriss (Punkte in mm, Bezug = Position des Elements),
  * r = Rundung je Ecke (mm, 0 = spitz). Löcher: eigenes Element „Ausschnitt“ mit Form Skizze.
  */
-export interface PaSketch { plane: PaPlane; dir: PaDir; pts: [number, number][]; r?: number[] }
+export interface PaSketch {
+  plane: PaPlane; dir: PaDir;
+  /** 0.118 Skizzierer: Punkte und Elemente (Linie, Bogen, Kreis, Hilfslinien) */
+  geo?: SkGeo;
+  /** 0.115 (alt): Punktliste mit Rundung je Ecke – wird beim Öffnen in `geo` umgewandelt */
+  pts?: [number, number][]; r?: number[];
+}
 
 export interface PaRepeat { count: PaExpr; pitch: PaExpr; axis: PaAxis }
 
@@ -279,42 +290,6 @@ export function sketchOutline(pts: [number, number][], r?: number[], seg = 8): [
   return out;
 }
 
-/**
- * 0.115 Rundung einer Ecke p zwischen a und b: Mittelpunkt, Radius (ggf. gekürzt, damit er auf die Kanten passt)
- * und Bogen von a0 nach a1 (Bogenmaß, kürzester Weg). null = keine Rundung möglich.
- */
-export function filletOf(a: [number, number], p: [number, number], b: [number, number], rIn: number): { c: [number, number]; r: number; a0: number; a1: number; t0: [number, number]; t1: [number, number] } | null {
-  if (!(rIn > 0)) return null;
-  const d1 = [a[0] - p[0], a[1] - p[1]], d2 = [b[0] - p[0], b[1] - p[1]];
-  const l1 = Math.hypot(d1[0], d1[1]), l2 = Math.hypot(d2[0], d2[1]);
-  if (l1 < 1e-6 || l2 < 1e-6) return null;
-  const u1 = [d1[0] / l1, d1[1] / l1], u2 = [d2[0] / l2, d2[1] / l2];
-  const cos = Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]));
-  const ang = Math.acos(cos);
-  if (ang < 1e-3 || Math.PI - ang < 1e-3) return null;
-  // Abstand Ecke → Berührpunkt; höchstens die halbe Kante, damit sich Nachbar-Rundungen nicht überlappen
-  let t = rIn / Math.tan(ang / 2);
-  const tMax = Math.min(l1, l2) / 2;
-  if (t > tMax) t = tMax;
-  const r = t * Math.tan(ang / 2);
-  const bis = [u1[0] + u2[0], u1[1] + u2[1]], bl = Math.hypot(bis[0], bis[1]);
-  const dc = r / Math.sin(ang / 2);
-  const c: [number, number] = [p[0] + (bis[0] / bl) * dc, p[1] + (bis[1] / bl) * dc];
-  const t0: [number, number] = [p[0] + u1[0] * t, p[1] + u1[1] * t], t1: [number, number] = [p[0] + u2[0] * t, p[1] + u2[1] * t];
-  const a0 = Math.atan2(t0[1] - c[1], t0[0] - c[0]);
-  let a1 = Math.atan2(t1[1] - c[1], t1[0] - c[0]);
-  while (a1 - a0 > Math.PI) a1 -= 2 * Math.PI;
-  while (a0 - a1 > Math.PI) a1 += 2 * Math.PI;
-  return { c, r, a0, a1, t0, t1 };
-}
-
-/** 0.115 Fläche eines Umrisses (positiv = gegen den Uhrzeigersinn) */
-export function polyArea(pts: [number, number][]): number {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; }
-  return a / 2;
-}
-
 /** 0.115 Kreuzen sich Kanten des Umrisses? (dann lässt er sich nicht sauber ziehen) */
 export function polySelfCrossing(pts: [number, number][]): boolean {
   const n = pts.length;
@@ -331,29 +306,40 @@ export function polySelfCrossing(pts: [number, number][]): boolean {
   return false;
 }
 
-/** 0.115 Ist eine Skizze brauchbar (mind. 3 Punkte, Fläche > 0)? */
+const profileCache = new WeakMap<object, SkProfile>();
+/** 0.118 Geschlossene Bereiche einer Skizze (zwischengespeichert, solange sich die Skizze nicht ändert) */
+export function sketchProfile(s: PaSketch): SkProfile {
+  const key = (s.geo ?? s.pts ?? s) as object;
+  let p = profileCache.get(key);
+  if (!p) { p = profileOf(sketchGeoOf(s)); profileCache.set(key, p); }
+  return p;
+}
+
+/** Ist eine Skizze brauchbar (mind. ein geschlossener Bereich, nichts kreuzt sich)? */
 export function sketchOk(s: PaSketch | undefined): s is PaSketch {
-  return !!s && Array.isArray(s.pts) && s.pts.length >= 3 && Math.abs(polyArea(s.pts)) > 0.01;
+  if (!s) return false;
+  const p = sketchProfile(s);
+  return p.regions.length > 0 && !p.crossing;
 }
 
 /**
  * 0.115 Lage einer Extrusion: Mittelpunkt des umschließenden Kastens relativ zur Position (Welt-Achsen),
- * Größe X/Y/Z und Tiefe von/bis entlang n (lokal).
+ * Größe X/Y/Z und Tiefe von/bis entlang n (lokal). depth2 = Tiefe in Gegenrichtung (nur „beidseitig“).
  */
-export function extrusionBox(s: PaSketch, depth: number): { off: V3; size: [number, number, number]; du: number; dv: number; w0: number; w1: number } {
-  const out = sketchOutline(s.pts, s.r);
+export function extrusionBox(s: PaSketch, depth: number, depth2 = 0): { off: V3; size: [number, number, number]; du: number; dv: number; w0: number; w1: number } {
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
-  for (const [u, v] of out) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  for (const r of sketchProfile(s).regions) for (const [u, v] of r.outer) { u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+  if (!Number.isFinite(u0)) { u0 = u1 = v0 = v1 = 0; }
   const ax = PLANE_AXES[s.plane] ?? PLANE_AXES.xy;
-  const d = Math.max(0, depth);
+  const d = Math.max(0, depth), d2 = Math.max(0, depth2);
   // Tiefe in Welt-Richtung (plus = in Richtung der Achse n), danach in lokales w umgerechnet
-  const [g0, g1] = s.dir === 'sym' ? [-d / 2, d / 2] : s.dir === 'minus' ? [-d, 0] : [0, d];
+  const [g0, g1] = s.dir === 'sym' ? [-d / 2, d / 2] : s.dir === 'minus' ? [-d, 0] : s.dir === 'both' ? [-d2, d] : [0, d];
   const [w0, w1] = ax.nSign === 1 ? [g0, g1] : [-g1, -g0];
   const du = (u0 + u1) / 2, dv = (v0 + v1) / 2, dw = (g0 + g1) / 2;
   const off: V3 = [0, 0, 0], size: [number, number, number] = [0, 0, 0];
   const iu = 'xyz'.indexOf(ax.u), iv = 'xyz'.indexOf(ax.v), iN = 'xyz'.indexOf(ax.n);
   off[iu] = du; off[iv] = dv; off[iN] = dw;
-  size[iu] = u1 - u0; size[iv] = v1 - v0; size[iN] = d;
+  size[iu] = u1 - u0; size[iv] = v1 - v0; size[iN] = g1 - g0;
   return { off, size, du, dv, w0: w0 - ax.nSign * dw, w1: w1 - ax.nSign * dw };
 }
 
@@ -435,7 +421,7 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false, n
       // 0.115 Extrusion: Mittelpunkt des Körpers = Position + Mitte der Skizze; ohne brauchbare Skizze nichts
       if (form === 'extrusion') {
         if (!sketchOk(el.sketch)) continue;
-        const b = extrusionBox(el.sketch, size[2]);
+        const b = extrusionBox(el.sketch, size[2], el.sketch.dir === 'both' ? size[1] : 0);
         if (!(b.size[0] > 0 && b.size[1] > 0 && b.size[2] > 0)) continue;
         // Versatz dreht sich mit dem Element um dessen Position
         const R = rotMatrix(...(rot.map((x) => (x * Math.PI) / 180) as [number, number, number]));
@@ -683,8 +669,15 @@ export function newExtrusion(name = 'Extrusion', cut = false): PaElement {
   return {
     id: paId('e'), name, shape: cut ? 'ausschnitt' : 'extrusion', ...(cut ? { cutForm: 'extrusion' as const, cuts: [] } : {}), visible: true,
     size: { x: num(0), y: num(0), z: num(100) }, pos: { x: num(0), y: num(0), z: num(0) }, rot: [0, 0, 0], color: cut ? '#ef4444' : '#0ea5e9',
-    sketch: { plane: 'xy', dir: 'plus', pts: [[-200, -100], [200, -100], [200, 100], [-200, 100]] },
+    sketch: { plane: 'xy', dir: 'plus', geo: rectGeo(400, 200) },
   };
+}
+
+/** 0.118 Rechteck B × H um den Nullpunkt als Skizze */
+export function rectGeo(w: number, h: number): SkGeo {
+  const c: V2[] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+  const pts = c.map(([x, y]) => ({ id: skId('p'), x, y }));
+  return { pts, ents: pts.map((p, i) => ({ id: skId('e'), t: 'line' as const, a: p.id, b: pts[(i + 1) % 4].id })) };
 }
 
 export function newBaustein(name: string, part: { id: string; dims: [number, number, number] }): PaElement {
