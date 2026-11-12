@@ -14,7 +14,26 @@ export interface SkLine { id: string; t: 'line'; a: string; b: string; aux?: boo
 export interface SkArc { id: string; t: 'arc'; c: string; a: string; b: string; aux?: boolean }
 export interface SkCircle { id: string; t: 'circle'; c: string; r: number; aux?: boolean }
 export type SkEnt = SkLine | SkArc | SkCircle;
-export interface SkGeo { pts: SkPt[]; ents: SkEnt[] }
+/**
+ * 0.119 Beziehung: h/v = Linie waagerecht/senkrecht, par/perp = parallel/rechtwinklig (2 Linien),
+ * eq = gleich lang bzw. gleicher Radius, tan = tangential (Linie + Bogen/Kreis), fix = Punkt fest (x, y),
+ * ax/ay = zwei Punkte auf gleicher X bzw. Y.
+ */
+export type SkConsKind = 'h' | 'v' | 'par' | 'perp' | 'eq' | 'tan' | 'fix' | 'ax' | 'ay';
+export interface SkCons { id: string; k: SkConsKind; e?: string[]; p?: string[]; x?: number; y?: number }
+/**
+ * 0.119 Maß: len = Länge einer Linie, dist = Abstand zweier Punkte, dx/dy = waagerechter/senkrechter Abstand,
+ * ang = Winkel zwischen zwei Linien (Grad), rad/dia = Radius/Durchmesser. s = Vorzeichen (Richtung), off = Lage der Maßlinie (mm).
+ */
+export type SkDimKind = 'len' | 'dist' | 'dx' | 'dy' | 'ang' | 'rad' | 'dia';
+export interface SkDim {
+  id: string; k: SkDimKind; e?: string[]; p?: string[]; v: number; s?: number; off?: number;
+  /** Winkel: Richtung der beiden Schenkel (±1 je Linie), damit der Winkel zwischen den Strahlen ab dem Scheitel gilt */
+  f?: number[];
+}
+/** Punkt-Kennung des Nullpunkts der Skizze (für Maße und Beziehungen zum Nullpunkt) */
+export const ORIGIN = '0';
+export interface SkGeo { pts: SkPt[]; ents: SkEnt[]; cons?: SkCons[]; dims?: SkDim[] }
 
 /** Bereich zum Extrudieren: Außenumriss (gegen den Uhrzeigersinn) und Löcher (im Uhrzeigersinn) */
 export interface SkRegion { outer: V2[]; holes: V2[][] }
@@ -37,7 +56,11 @@ const STEP = (5 * Math.PI) / 180;
 let seq = 0;
 export const skId = (p: string): string => `${p}${Date.now().toString(36).slice(-4)}${(++seq).toString(36)}`;
 
-export const cloneGeo = (g: SkGeo): SkGeo => ({ pts: g.pts.map((p) => ({ ...p })), ents: g.ents.map((e) => ({ ...e })) });
+export const cloneGeo = (g: SkGeo): SkGeo => ({
+  pts: g.pts.map((p) => ({ ...p })), ents: g.ents.map((e) => ({ ...e })),
+  ...(g.cons ? { cons: g.cons.map((c) => ({ ...c, ...(c.e ? { e: [...c.e] } : {}), ...(c.p ? { p: [...c.p] } : {}) })) } : {}),
+  ...(g.dims ? { dims: g.dims.map((d) => ({ ...d, ...(d.e ? { e: [...d.e] } : {}), ...(d.p ? { p: [...d.p] } : {}) })) } : {}),
+});
 export const emptyGeo = (): SkGeo => ({ pts: [], ents: [] });
 export const ptMap = (g: SkGeo): Map<string, SkPt> => new Map(g.pts.map((p) => [p.id, p]));
 const dist = (a: V2, b: V2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -286,6 +309,15 @@ export function cleanup(g: SkGeo): void {
   const used = new Set<string>();
   for (const e of g.ents) { if (e.t !== 'line') used.add(e.c); if (e.t !== 'circle') { used.add(e.a); used.add(e.b); } }
   g.pts = g.pts.filter((p) => used.has(p.id));
+  pruneRefs(g);
+}
+
+/** 0.119 Beziehungen und Maße entfernen, deren Elemente oder Punkte es nicht mehr gibt */
+export function pruneRefs(g: SkGeo): void {
+  const ents = new Set(g.ents.map((e) => e.id)), pts = new Set([...g.pts.map((p) => p.id), ORIGIN]);
+  const ok = (x: { e?: string[]; p?: string[] }) => (x.e ?? []).every((id) => ents.has(id)) && (x.p ?? []).every((id) => pts.has(id));
+  if (g.cons) g.cons = g.cons.filter(ok);
+  if (g.dims) g.dims = g.dims.filter(ok);
 }
 
 /** Stück eines Elements um den Klick zwischen den nächsten Schnittpunkten: lo…hi (Kreis: Winkel, sonst 0…1); null = ganzes Element */
