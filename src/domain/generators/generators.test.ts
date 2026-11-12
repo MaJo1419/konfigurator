@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
 import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
-import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, num, paBounds, paInstances, paPrices, paShown, type PaDef } from './pa';
+import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, num, paPortDefs, paBounds, paInstances, paPrices, paShown, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -244,5 +244,22 @@ describe('Eigene PA – Drehung und Winkel (0.108)', () => {
     const d2: PaDef = { ...def, turn: undefined, elements: [{ ...def.elements[0], rotE: { x: num(0), y: num(0), z: { ref: 'w', op: '*', n: 1 } } }] };
     const b = paBounds(d2, { L: 2000, w: 90 })!;
     expect(b.max[0] - b.min[0]).toBeCloseTo(2000, 1);
+  });
+});
+
+describe('Eigene PA – Handpunkte mit Formeln (0.109)', () => {
+  const def: PaDef = { vars: [{ id: 'L', name: 'Länge', default: 2000, min: 500, max: 5000, step: 10 }], elements: [] };
+  it('rechnet Formeln je Position aus, feste Zahlen bleiben', () => {
+    const defs = [
+      { name: 'Auslauf', pos: [0, 0, 0] as [number, number, number], dir: 'vorne' as const, f: ['', 'Länge', ''] as [string, string, string] },
+      { name: 'Fest', pos: [10, 20, 30] as [number, number, number], dir: 'oben' as const },
+      { name: 'Kaputt', pos: [1, 2, 3] as [number, number, number], dir: 'oben' as const, f: ['', 'Länge +', ''] as [string, string, string] },
+    ];
+    const out = paPortDefs(defs, def, { L: 3500 })!;
+    expect(out[0].pos).toEqual([0, 3500, 0]);
+    expect(out[1].pos).toEqual([10, 20, 30]);
+    expect(out[2].pos).toEqual([1, 2, 3]);
+    const fixed = defs.slice(1, 2);
+    expect(paPortDefs(fixed, def, { L: 1 })).toBe(fixed);
   });
 });

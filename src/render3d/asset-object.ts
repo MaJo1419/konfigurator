@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Asset, ProjectItem } from '@/domain/catalog';
-import { genDerive, genOf } from '@/domain/generators';
+import { genDerive, genOf, PA_FAMILY_ID } from '@/domain/generators';
+import { paPortDefs } from '@/domain/generators/pa';
 import { buildGenerated } from './generators';
 import { fileUrl } from '@/data/model-storage';
 import { alignMatrix, defaultOrigin, originMatrix } from './origin';
@@ -17,12 +18,15 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   let content: THREE.Object3D | null = null;
   let portBox: THREE.Box3 | null = null;
   let turn: number[] | undefined;
+  let hand: Asset['ports'];
   const g = genOf(asset, item);
   if (g) {
     const ctx = { wwSeite: asset.wwSeite };
     content = buildGenerated(g.cfg, g.values, ctx);
     const d = content ? genDerive(g.cfg, g.values, ctx) : null;
     if (d) { portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max)); turn = d.turn; }
+    // 0.109: Handpunkte mit Formeln (eigene PA) mit den Maßen dieser Position
+    if (g.cfg.family === PA_FAMILY_ID) hand = paPortDefs(asset.ports, g.cfg.pa, g.values);
   }
   if (!content && asset.model) {
     try { content = await modelClone(asset.model.glbPath); } catch { content = null; }
@@ -47,6 +51,7 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   outer.userData.portBox = portBox ? portBox.clone().applyMatrix4(holder.matrix) : null;
   // 0.108: Drehung des ganzen Bauteils um den Nullpunkt – die Punkte am ungedrehten Kasten werden damit mitgedreht
   outer.userData.portTurn = genTurnMatrix(turn, holder.matrix);
+  outer.userData.handPorts = hand ?? null;
   return outer;
 }
 

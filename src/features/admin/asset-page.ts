@@ -10,7 +10,8 @@ import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
 import { bindFamilyCopy, familyCopyHtml } from './family-copy';
 import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
-import { genDerive, genValues } from '@/domain/generators';
+import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
+import { paPortDefs } from '@/domain/generators/pa';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'datei' | 'ngo';
@@ -145,6 +146,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       if (!calc || !v) return [];
       const g = genNow();
       const d = g ? genDerive(g.cfg, g.values, g.ctx) : null;
+      // 0.109: Handpunkte mit Formeln (eigene PA) mit den Standardwerten
+      if (g?.cfg.family === PA_FAMILY_ID) hand = paPortDefs(hand, g.cfg.pa, g.values) ?? hand;
       // Generator: Punkte am eigentlichen Förderer (ohne seitlichen Antrieb), Koordinatensysteme aus einem Modell gelten nicht
       return calc.turnPorts(calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
         d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null),

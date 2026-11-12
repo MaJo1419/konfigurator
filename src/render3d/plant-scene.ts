@@ -5,7 +5,7 @@ import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
-import { portLabel, type Port, type V3 } from '@/domain/ports';
+import { portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
@@ -664,7 +664,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (n.local.isEmpty()) n.local.set(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(500, 500, 1000));
     // 0.102: parametrische Bauteile haben einen eigenen Bezugskasten für die Punkte (ohne seitlichen Antrieb)
     const pb = obj.userData.portBox as THREE.Box3 | null | undefined;
-    n.ports = turnPorts(assetPorts(n.asset, pb && !pb.isEmpty() ? pb : n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null),
+    n.ports = turnPorts(assetPorts(n.asset, pb && !pb.isEmpty() ? pb : n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null,
+      (obj.userData.handPorts as PortDef[] | null | undefined) ?? undefined),
       (obj.userData.portTurn as THREE.Matrix4 | null | undefined) ?? null);
     applyPlace(n, true);
     return true;

@@ -9,7 +9,8 @@ import type { Viewer } from '@/render3d/viewer';
  * Zeigt automatische Punkte (Mitte jeder Seite), Punkte aus Solid Edge (DOCK…) und von Hand gesetzte.
  */
 export function portsTabHtml(a: Asset, insertExtra = ''): string {
-  return `<fieldset class="ports" data-ports>
+  const pa = a.gen?.family === 'pa';
+  return `<fieldset class="ports" data-ports ${pa ? 'data-pa-ports' : ''}>
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
@@ -37,7 +38,8 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <p class="muted small">Info je Punkt (z. B. „unten“, „baut nach links“) – erscheint in der Anlage in der Punkt-Auswahl und am ⊕.</p>
     <div data-ports-cad class="port-list">${Object.entries(a.portInfo ?? {}).map(([n, v]) => cadInfoHidden(n, v)).join('')}</div>
     <h3>Von Hand</h3>
-    <div data-ports-hand class="port-list">${(a.ports ?? []).map(handRowHtml).join('')}</div>
+    ${pa ? `<p class="muted small">Eigene PA: Statt einer Zahl kannst du bei X, Y und Z eine Formel mit den Variablen eintragen, z. B. <code>Länge</code> oder <code>Länge / 2 + 50</code>. Dann wandert der Punkt im Konfigurator mit den Maßen mit. Variablen: ${esc((a.gen?.pa?.vars ?? []).filter((v) => !v.toggle).map((v) => v.name).join(', ') || 'noch keine')}.</p>` : ''}
+    <div data-ports-hand class="port-list">${(a.ports ?? []).map((p, i) => handRowHtml(p, i, pa)).join('')}</div>
     <div class="row wrap">
       <button type="button" class="btn" data-add-port>＋ Punkt</button>
     </div>
@@ -45,8 +47,11 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
   </fieldset>`;
 }
 
-function handRowHtml(p: PortDef, i: number): string {
-  const n = (k: 0 | 1 | 2, ax: string) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${p.pos[k]}" /></label>`;
+function handRowHtml(p: PortDef, i: number, pa = false): string {
+  // 0.109: bei eigener PA Textfeld (Zahl oder Formel)
+  const n = (k: 0 | 1 | 2, ax: string) => (pa
+    ? `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="text" value="${esc(p.f?.[k] || String(p.pos[k]).replace('.', ','))}" title="Zahl oder Formel mit Variablen" /></label>`
+    : `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${p.pos[k]}" /></label>`);
   return `<div class="port-row" data-port-row>
     <label class="port-name">Name<input name="port-name" value="${esc(p.name)}" placeholder="Punkt ${i + 1}" /></label>
     ${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}
@@ -72,7 +77,16 @@ export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<str
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
   const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String), infos = d.getAll('port-info');
-  const ports = names.map((name, i) => cleanPortDef({ name, pos: [num(xs[i]), num(ys[i]), num(zs[i])], dir: dirs[i], info: infos[i] }, i));
+  // 0.109: Text, der keine Zahl ist, ist eine Formel (eigene PA); pos = 0 bis zum Ausrechnen
+  const isNum = (v: FormDataEntryValue | undefined) => /^\s*[-+]?\d*(?:[.,]\d+)?\s*$/.test(String(v ?? '')) && /\d/.test(String(v ?? ''));
+  const part = (v: FormDataEntryValue | undefined): [number, string] => {
+    const t = String(v ?? '').trim();
+    return !t || isNum(t) ? [num(t.replace(',', '.')), ''] : [0, t];
+  };
+  const ports = names.map((name, i) => {
+    const [x, fx] = part(xs[i]), [y, fy] = part(ys[i]), [z, fz] = part(zs[i]);
+    return cleanPortDef({ name, pos: [x, y, z], dir: dirs[i], info: infos[i], f: [fx, fy, fz] }, i);
+  });
   const r1 = (v: FormDataEntryValue | null) => Math.round(num(v) * 10) / 10 + 0;
   const auto = d.get('ins-auto') !== null;
   const insert = auto ? undefined : [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3;
@@ -131,7 +145,9 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     rows.forEach((row, i) => {
       let hit = row.querySelector<HTMLElement>('[data-name-hit]');
       if (!hit) { row.insertAdjacentHTML('beforeend', '<span data-name-hit class="name-hit"></span>'); hit = row.querySelector<HTMLElement>('[data-name-hit]')!; }
-      hit.innerHTML = hand[i] ? nameBadge(hand[i]) : '';
+      // 0.109: bei Formeln die ausgerechnete Lage (mit den Standardwerten) zeigen
+      const hasF = [...row.querySelectorAll<HTMLInputElement>('[name^=port-][type=text]')].some((x) => /^(?:port-[xyz])$/.test(x.name) && x.value.trim() !== '' && !/^\s*[-+]?\d*(?:[.,]\d+)?\s*$/.test(x.value));
+      hit.innerHTML = hand[i] ? `${hasF ? `<span class="muted small">= X ${fmt(hand[i].pos[0])} · Y ${fmt(hand[i].pos[1])} · Z ${fmt(hand[i].pos[2])}</span> ` : ''}${nameBadge(hand[i])}` : '';
     });
     const focused = rows.findIndex((row) => row.contains(document.activeElement));
     const offset = all.length - r.ports.length;
@@ -156,7 +172,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
 
   function add(p: [number, number, number] = [0, 0, 0]) {
     const i = handEl.querySelectorAll('[data-port-row]').length;
-    handEl.insertAdjacentHTML('beforeend', handRowHtml({ name: `Punkt ${i + 1}`, pos: p, dir: 'vorne' }, i));
+    handEl.insertAdjacentHTML('beforeend', handRowHtml({ name: `Punkt ${i + 1}`, pos: p, dir: 'vorne' }, i, box!.hasAttribute('data-pa-ports')));
     form.dispatchEvent(new Event('input', { bubbles: true }));
     refresh();
     handEl.querySelector<HTMLInputElement>('[data-port-row]:last-child [name=port-name]')?.focus();
