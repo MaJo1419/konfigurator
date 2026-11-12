@@ -4,13 +4,22 @@
  * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
  */
 import { AR_FAMILY } from './ar';
+import { PA_FAMILY_ID, paFamily } from './pa';
 import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenPartDef, GenValue, GenValues, ItemGen } from './types';
 
 export * from './types';
+export { PA_FAMILY_ID } from './pa';
 
 export const FAMILIES: GenFamily[] = [AR_FAMILY];
 
 export const genFamily = (id: string | undefined): GenFamily | undefined => FAMILIES.find((f) => f.id === id);
+
+/** 0.105: Familie einer Einstellung – feste Generatoren aus FAMILIES, eigene PA aus ihren Variablen und Elementen */
+export function familyOf(cfg: Pick<AssetGen, 'family' | 'pa'> | undefined): GenFamily | undefined {
+  if (!cfg) return undefined;
+  if (cfg.family === PA_FAMILY_ID) return paFamily(cfg.pa);
+  return genFamily(cfg.family);
+}
 
 /** Grenzen und Standard eines Werts bei dieser Maschine (Admin-Einstellung vor Familie) */
 export function paramLimits(p: GenParamDef, cfg?: GenParamCfg): { min: number; max: number; step: number } {
@@ -54,12 +63,13 @@ export function partValue(p: GenPartDef, cfg?: AssetGen): string {
  * Dazu der Aufbau (0.103) – immer aus der Einstellung, nie aus den Werten der Position.
  */
 export function genValues(cfg: AssetGen, values?: GenValues): GenValues {
-  const fam = genFamily(cfg.family);
+  const fam = familyOf(cfg);
   if (!fam) return {};
   const out: GenValues = {};
   for (const p of fam.params) {
     const c = cfg.params?.[p.key];
-    out[p.key] = c?.editable === false || values?.[p.key] === undefined ? paramDefault(p, c) : cleanValue(p, values[p.key], c);
+    const fixed = c?.editable === false || (p.kind === 'number' && p.editable === false);
+    out[p.key] = fixed || values?.[p.key] === undefined ? paramDefault(p, c) : cleanValue(p, values[p.key], c);
   }
   for (const p of fam.parts ?? []) out[p.key] = partValue(p, cfg);
   return out;
@@ -67,20 +77,20 @@ export function genValues(cfg: AssetGen, values?: GenValues): GenValues {
 
 /** 0.103: Aufbau als Text, z. B. „Rollen doppelkonisch · Kastenrahmen“ (nur was vom Standard abweicht, `all` = alles) */
 export function partsText(cfg: AssetGen, all = false): string {
-  const fam = genFamily(cfg.family);
+  const fam = familyOf(cfg);
   return (fam?.parts ?? []).filter((p) => all || partValue(p, cfg) !== p.default)
     .map((p) => `${p.label}: ${p.options.find((o) => o.id === partValue(p, cfg))?.label ?? ''}`).join(' · ');
 }
 
 /** Was an Generator-Daten für eine Position gilt: eigene Kopie, sonst wie im Katalog */
 export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cfg: AssetGen; values: GenValues } | null {
-  if (item?.gen && genFamily(item.gen.cfg.family)) return { cfg: item.gen.cfg, values: genValues(item.gen.cfg, item.gen.values) };
-  if (asset.gen && genFamily(asset.gen.family)) return { cfg: asset.gen, values: genValues(asset.gen) };
+  if (item?.gen && familyOf(item.gen.cfg)) return { cfg: item.gen.cfg, values: genValues(item.gen.cfg, item.gen.values) };
+  if (asset.gen && familyOf(asset.gen)) return { cfg: asset.gen, values: genValues(asset.gen) };
   return null;
 }
 
 export function genDerive(cfg: AssetGen, values: GenValues, ctx: GenContext): GenDerived | null {
-  const fam = genFamily(cfg.family);
+  const fam = familyOf(cfg);
   return fam ? fam.derive(genValues(cfg, values), ctx) : null;
 }
 
@@ -95,7 +105,7 @@ export function genExtraPrice(cfg: AssetGen, values: GenValues, ctx: GenContext)
 
 /** Kopie für eine neue Position (Werte = Standard) */
 export function snapshotGen(asset: { gen?: AssetGen }): ItemGen | undefined {
-  if (!asset.gen || !genFamily(asset.gen.family)) return undefined;
+  if (!asset.gen || !familyOf(asset.gen)) return undefined;
   return { cfg: JSON.parse(JSON.stringify(asset.gen)) as AssetGen, values: genValues(asset.gen), at: Date.now() };
 }
 
@@ -105,4 +115,4 @@ export function newAssetGen(family: GenFamily): AssetGen {
 }
 
 /** Schlüssel, der sich ändert, sobald sich die Form ändert (3D neu aufbauen) */
-export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}` : '');
+export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}:${JSON.stringify(g.cfg.parts ?? {})}:${JSON.stringify(g.cfg.pa ?? null)}` : '');

@@ -112,7 +112,9 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   onSetInsert?: (p: [number, number, number]) => void;
   /** 0.102: parametrisches Bauteil – 3D aus dem Generator (null = Bauart 3D-Modell) */
   generated?: () => Promise<import('three').Object3D | null>;
-} = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; reshow: () => Promise<void>; dispose: () => void } {
+  /** 0.105: Klick auf ein Teil in der 3D-Ansicht (PA-Editor) */
+  onPick?: (hit: import('three').Object3D | null) => void;
+} = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; reshow: (keepView?: boolean) => Promise<void>; dispose: () => void } {
   let current = asset;
   const box = dlg;
   const formEl = dlg instanceof HTMLFormElement ? dlg : dlg.querySelector('form')!;
@@ -131,7 +133,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   const originMod = import('@/render3d/origin');
   const viewerReady = import('@/render3d/viewer').then((m) => {
     viewerEl.innerHTML = '';
-    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort, onSetInsert: extra.onSetInsert }, align: { onChange: setAlign }, onFit: extra.onFit });
+    viewer = m.createViewer(viewerEl, { measure: { onSetOrigin: setOriginAt, onAddPort: extra.onAddPort, onSetInsert: extra.onSetInsert }, align: { onChange: setAlign }, onFit: extra.onFit, onPick: extra.onPick });
     return viewer;
   });
   /** Nullpunkt aus dem Formular in der Ansicht zeigen */
@@ -171,12 +173,12 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
 
   /** 0.102: zeigt die Ansicht gerade den Generator? */
   let genOn = false;
-  async function show() {
+  async function show(keepView = false) {
     const v = await viewerReady;
     const gen = await extra.generated?.();
     genOn = !!gen;
     if (gen) {
-      v.showObject(gen);
+      v.showObject(gen, keepView);
       setStatus('');
     } else if (current.model) {
       try {
@@ -310,7 +312,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   return {
     latest: () => current,
     viewer: () => viewer,
-    reshow: () => show(),
+    reshow: (keepView) => show(keepView),
     dispose: () => { disposed = true; viewer?.dispose(); void viewerReady.then((v) => { if (disposed) v.dispose(); }); },
   };
 }

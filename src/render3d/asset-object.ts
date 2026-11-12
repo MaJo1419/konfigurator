@@ -17,7 +17,7 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   const g = genOf(asset, item);
   if (g) {
     const ctx = { wwSeite: asset.wwSeite };
-    content = buildGenerated(g.cfg.family, g.values, ctx);
+    content = buildGenerated(g.cfg, g.values, ctx);
     const d = content ? genDerive(g.cfg, g.values, ctx) : null;
     if (d) portBox = new THREE.Box3(new THREE.Vector3(...d.portBox.min), new THREE.Vector3(...d.portBox.max));
   }

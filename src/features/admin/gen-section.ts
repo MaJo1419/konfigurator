@@ -1,5 +1,7 @@
 import { formatEuro, type Asset } from '@/domain/catalog';
-import { FAMILIES, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
+import { FAMILIES, PA_FAMILY_ID, familyOf, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
+import type { PaDef } from '@/domain/generators/pa';
+import { bindPaEditor, paEditorHtml } from './pa-editor';
 import { esc, num } from '@/ui/dom';
 
 /**
@@ -13,14 +15,29 @@ export function genTabHtml(a: Asset): string {
     <label>Wie entsteht das 3D?
       <select name="gen-family" data-gen-family>
         <option value="">3D-Modell (hochgeladen) bzw. Quader</option>
+        <option value="${PA_FAMILY_ID}" ${a.gen?.family === PA_FAMILY_ID ? 'selected' : ''}>Eigene PA (Variablen und Elemente)</option>
         ${FAMILIES.map((f) => `<option value="${esc(f.id)}" ${a.gen?.family === f.id ? 'selected' : ''}>Generator: ${esc(f.code)} – ${esc(f.name)}</option>`).join('')}
       </select></label>
     <p class="muted small">Beim Generator baut die App das 3D aus den Maßen, die man im Konfigurator je Position einstellt. Die nachfolgenden Maschinen rücken bei Längenänderung automatisch nach. Nullpunkt, Einfügepunkt und Anschlusspunkte legst du wie gewohnt fest; die automatischen Punkte und der Einfügepunkt wandern mit den Maßen mit.</p>
   </fieldset>
-  <div data-gen-body>${a.gen && genFamily(a.gen.family) ? bodyHtml(a.gen) : ''}</div>`;
+  <div data-gen-body>${a.gen && familyOf(a.gen) ? bodyHtml(a.gen) : ''}</div>`;
+}
+
+const emptyPa = (): AssetGen => ({ family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: { vars: [], elements: [] } });
+
+/** 0.105: eigene PA – Editor statt fester Tabelle */
+function paBodyHtml(cfg: AssetGen): string {
+  return `${paEditorHtml(cfg.pa ?? { vars: [], elements: [] })}
+  <fieldset>
+    <legend>Außenmaße und Preis</legend>
+    <p class="small" data-gen-summary></p>
+    <p class="small warn-text" data-gen-warn role="status"></p>
+    <p class="muted small">Preis = Grundpreis im Reiter „Allgemein“. Preise je Element kommen in einem späteren Schritt.</p>
+  </fieldset>`;
 }
 
 function bodyHtml(cfg: AssetGen): string {
+  if (cfg.family === PA_FAMILY_ID) return paBodyHtml(cfg);
   const fam = genFamily(cfg.family)!;
   const row = (p: GenParamDef) => {
     const c = cfg.params?.[p.key];
@@ -64,7 +81,14 @@ function bodyHtml(cfg: AssetGen): string {
 /** Einstellung aus dem Formular; null = Bauart 3D-Modell */
 export function readGen(form: HTMLFormElement): AssetGen | null {
   const d = new FormData(form);
-  const fam = genFamily(String(d.get('gen-family') ?? ''));
+  const id = String(d.get('gen-family') ?? '');
+  if (id === PA_FAMILY_ID) {
+    const raw = d.get('pa-json');
+    let pa: PaDef = { vars: [], elements: [] };
+    try { if (raw) pa = JSON.parse(String(raw)) as PaDef; } catch { /* leer lassen */ }
+    return { ...emptyPa(), pa };
+  }
+  const fam = genFamily(id);
   if (!fam) return null;
   const cfg = newAssetGen(fam);
   for (const p of fam.params) {
@@ -93,7 +117,10 @@ export function readGen(form: HTMLFormElement): AssetGen | null {
 /**
  * Verhalten: Familie wechseln zeigt deren Tabelle, jede Änderung aktualisiert Beschreibung, Preis und 3D (onChange).
  */
-export function bindGen(form: HTMLFormElement, asset: Asset, onChange: () => void): void {
+/** 0.105: gewähltes Element im PA-Editor (für die Hervorhebung in 3D) */
+export const paSelected = (form: HTMLFormElement): string | undefined => form.querySelector<HTMLInputElement>('[data-pa-json]')?.dataset.selected || undefined;
+
+export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView?: boolean) => void): void {
   const sel = form.querySelector<HTMLSelectElement>('[data-gen-family]');
   const body = form.querySelector<HTMLElement>('[data-gen-body]');
   if (!sel || !body) return;
@@ -104,14 +131,20 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: () => voi
     if (!cfg || !d || !sum) return;
     sum.textContent = `Standard: ${d.summary}`;
     body.querySelector('[data-gen-warn]')!.textContent = d.warnings.join(' ');
+    if (cfg.family === PA_FAMILY_ID) return;
     const fam = genFamily(cfg.family)!;
     const base = num(form.querySelector<HTMLInputElement>('[name="price"]')?.value ?? '');
     const extra = fam.prices.reduce((s, pr) => s + (d.counts[pr.key] ?? 0) * (cfg.prices[pr.key] || 0), 0);
     body.querySelector('[data-gen-price]')!.textContent = `Mit Standardmaßen: ${formatEuro(base)} Grundpreis + ${fam.prices.map((pr) => `${d.counts[pr.key] ?? 0} × ${pr.label.replace(/^je\s+/i, '')}`).join(' + ')} = ${formatEuro(base + extra)}`;
   };
+  const isPa = () => sel.value === PA_FAMILY_ID;
+  const bindPa = () => {
+    if (isPa()) bindPaEditor(body, { selected: () => onChange(true), values: (pa) => genValues({ ...emptyPa(), pa }) });
+  };
   sel.addEventListener('change', () => {
-    const fam = genFamily(sel.value);
-    body.innerHTML = fam ? bodyHtml(asset.gen?.family === fam.id ? asset.gen : newAssetGen(fam)) : '';
+    const fam = isPa() ? familyOf(emptyPa()) : genFamily(sel.value);
+    body.innerHTML = !fam ? '' : asset.gen?.family === sel.value ? bodyHtml(asset.gen) : isPa() ? bodyHtml(emptyPa()) : bodyHtml(newAssetGen(fam));
+    bindPa();
     // Nullpunkt: beim Generator dessen Ursprung (Einlaufkante, Mitte, Boden), solange keiner gespeichert ist
     const origin = form.querySelector<HTMLSelectElement>('[name="origin-preset"]');
     const cad = origin?.querySelector<HTMLOptionElement>('option[value="cad"]');
@@ -126,13 +159,14 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: () => voi
   let t = 0;
   form.addEventListener('input', (e) => {
     const el = e.target as HTMLElement;
-    if (el.closest('[data-gen-body]')) { clearTimeout(t); t = window.setTimeout(onChange, 150); }
+    if (el.closest('[data-gen-body]')) { clearTimeout(t); t = window.setTimeout(() => onChange(isPa()), 150); }
     if (el.closest('[data-gen-body]') || el.getAttribute('name') === 'price') info();
   });
   body.addEventListener('change', (e) => {
     const cb = e.target as HTMLInputElement;
     if (cb.name?.endsWith('-edit')) cb.closest('tr')?.classList.toggle('off', !cb.checked);
-    if (cb.tagName === 'SELECT') onChange();
+    if (cb.tagName === 'SELECT' && !isPa()) onChange();
   });
+  bindPa();
   info();
 }

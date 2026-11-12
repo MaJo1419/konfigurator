@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
-import { cleanValue, FAMILIES, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
+import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
+import { evalExpr, exprText, num, paBounds, paInstances, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -98,5 +99,49 @@ describe('Aufbau-Bausteine (0.103)', () => {
       const keys = [...f.params.map((p) => p.key), ...(f.parts ?? []).map((p) => p.key)];
       expect(new Set(keys).size).toBe(keys.length);
     }
+  });
+});
+
+describe('Eigene PA (0.105)', () => {
+  const def: PaDef = {
+    vars: [{ id: 'n', name: 'Anzahl Rollen', default: 13, min: 1, max: 40, step: 1 }, { id: 't', name: 'Teilung', default: 150, min: 100, max: 300, step: 10 }],
+    elements: [{
+      id: 'r', name: 'Rolle', shape: 'zylinder', axis: 'x', visible: true, color: '#cccccc',
+      size: { x: num(60), y: num(1000), z: num(0) }, pos: { x: num(0), y: { ref: 't', op: '*', n: 0.5 }, z: num(500) },
+      repeat: { count: { ref: 'n', op: '*', n: 1 }, pitch: { ref: 't', op: '*', n: 1 }, axis: 'y' },
+    }],
+  };
+  const cfg: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
+
+  it('rechnet Ausdrücke', () => {
+    expect(evalExpr({ ref: 't', op: '*', n: 2 }, { t: 150 })).toBe(300);
+    expect(evalExpr({ ref: 't', op: '-', n: 10 }, { t: 150 })).toBe(140);
+    expect(evalExpr({ ref: 'fehlt', op: '+', n: 5 }, {})).toBe(5);
+    expect(exprText({ ref: 't', op: '*', n: 2 }, def.vars)).toBe('Teilung × 2');
+  });
+  it('wiederholt entlang der Achse und misst die Außenmaße', () => {
+    const v = genValues(cfg);
+    expect(v).toEqual({ n: 13, t: 150 });
+    expect(paInstances(def, v)).toHaveLength(13);
+    const b = paBounds(def, v)!;
+    expect(b.min[1]).toBe(75 - 30);
+    expect(b.max[1]).toBe(75 + 12 * 150 + 30);
+    expect(b.max[0] - b.min[0]).toBe(1000);
+  });
+  it('Variablen sind im Konfigurator einstellbar, Grenzen gelten', () => {
+    const v = genValues(cfg, { n: 99, t: 200 });
+    expect(v).toEqual({ n: 40, t: 200 });
+    const d = genDerive(cfg, { n: 5, t: 200 }, {})!;
+    expect(d.dims.laenge).toBe(4 * 200 + 60);
+  });
+  it('ausgeblendete Elemente zählen nicht', () => {
+    const hidden: PaDef = { ...def, elements: [{ ...def.elements[0], visible: false }] };
+    expect(paBounds(hidden, { n: 3, t: 150 })).toBeNull();
+    expect(familyOf({ ...cfg, pa: hidden })!.derive({ n: 3, t: 150 }, {}).warnings[0]).toMatch(/keine sichtbaren/);
+  });
+  it('Drehung vergrößert den umschließenden Kasten', () => {
+    const q: PaDef = { vars: [], elements: [{ id: 'q', name: 'Q', shape: 'quader', visible: true, color: '#000000', size: { x: num(100), y: num(100), z: num(10) }, pos: { x: num(0), y: num(0), z: num(0) }, rot: [0, 0, 45] }] };
+    const b = paBounds(q, {})!;
+    expect(b.max[0]).toBeCloseTo(70.7, 1);
   });
 });

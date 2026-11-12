@@ -9,7 +9,7 @@ import { assetFormParts, bindAssetForm, openAssetWindow, readAssetForm, removeAs
 import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
 import { bindFamilyCopy, familyCopyHtml } from './family-copy';
-import { bindGen, genTabHtml, readGen } from './gen-section';
+import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
 import { genDerive, genValues } from '@/domain/generators';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
@@ -112,7 +112,13 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     generated: async () => {
       const g = genNow();
       if (!g) return null;
-      return (await import('@/render3d/generators')).buildGenerated(g.cfg.family, g.values, g.ctx);
+      return (await import('@/render3d/generators')).buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form) });
+    },
+    // 0.105: Klick auf ein Element der eigenen PA wählt es im Editor
+    onPick: (hit) => {
+      let o: import('three').Object3D | null = hit;
+      while (o && !o.userData.paEl) o = o.parent;
+      form.dispatchEvent(new CustomEvent('pa-pick', { detail: o?.userData.paEl ?? null }));
     },
     onFit: () => ports?.refresh(),
     onAddPort: (p) => { showTab('ports'); ports?.add(p); },
@@ -131,7 +137,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
     bindFamilyCopy(form, c, asset);
-    bindGen(form, asset, () => { void model.reshow(); });
+    bindGen(form, asset, (keepView) => { void model.reshow(keepView); });
     void import('@/render3d/ports').then((m) => { calc = m; ports?.refresh(); });
   }
 

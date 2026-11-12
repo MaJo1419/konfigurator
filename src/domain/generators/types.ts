@@ -12,7 +12,7 @@ export type GenValues = Record<string, GenValue>;
 
 /** Ein einstellbarer Wert einer Familie (Standard, Grenzen und Raster legt der Admin je Maschine fest) */
 export type GenParamDef =
-  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string }
+  | { key: string; label: string; kind: 'number'; unit?: string; default: number; min: number; max: number; step: number; hint?: string; /** 0.105 PA: false = nicht im Konfigurator einstellbar */ editable?: boolean }
   | { key: string; label: string; kind: 'choice'; default: string; options: { id: string; label: string }[]; hint?: string };
 
 /**
@@ -69,6 +69,8 @@ export interface AssetGen {
   parts?: Record<string, string>;
   /** Preise je Preisbaustein in € */
   prices: Record<string, number>;
+  /** 0.105: nur bei family 'pa' – eigene Variablen und Elemente */
+  pa?: import('./pa').PaDef;
 }
 
 /** ProjectItem.gen: Kopie beim Platzieren (Katalogänderungen ändern fertige Anlagen nicht) + eingestellte Werte */

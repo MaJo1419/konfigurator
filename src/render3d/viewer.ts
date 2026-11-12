@@ -18,7 +18,8 @@ import type { Drawing } from './drawing';
  */
 export interface Viewer {
   showBox(d: Dims): void;
-  showObject(obj: THREE.Object3D): void;
+  /** keepView = Kamera bleibt, wo sie ist (z. B. beim Bearbeiten im PA-Editor) */
+  showObject(obj: THREE.Object3D, keepView?: boolean): void;
   /**
    * Nullpunkt anzeigen: Funktion liefert aus den Außenmaßen (Modell-Koordinaten) die Umrechnung
    * in Asset-Koordinaten. Das Modell wird dann so gezeigt, wie es eingefügt wird, mit Achsenkreuz im Nullpunkt.
@@ -60,6 +61,8 @@ export interface ViewerOptions {
   align?: { onChange: (align: THREE.Matrix4 | null) => void };
   /** nach jedem Einpassen (neues Modell, anderer Nullpunkt) */
   onFit?: () => void;
+  /** 0.105: Klick (ohne Ziehen) auf ein Teil – userData des getroffenen Meshs bzw. seiner Eltern, null = ins Leere */
+  onPick?: (hit: THREE.Object3D | null) => void;
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -203,6 +206,23 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   }
   container.append(bar);
 
+  // 0.105: Klick-Auswahl (nur wenn kein Werkzeug aktiv ist und die Maus kaum bewegt wurde)
+  if (options.onPick) {
+    let down: { x: number; y: number } | null = null;
+    renderer.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (!down || !content) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (moved > 5 || tool?.button.classList.contains('on') || aligner?.button.classList.contains('on')) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+      const hit = ray.intersectObject(content, true).find((h) => (h.object as THREE.Mesh).isMesh);
+      options.onPick!(hit ? hit.object : null);
+    });
+  }
+
   let raf = 0;
   let lastT = performance.now();
   // 0.081: 3D-Maus – Taste = alles zeigen
@@ -231,13 +251,15 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   };
   loop();
 
-  function setContent(obj: THREE.Object3D) {
+  function setContent(obj: THREE.Object3D, keepView = false) {
     drawing?.dispose();
     drawing = null;
+    // Kamera nur behalten, wenn vorher schon etwas zu sehen war (leere PA → erst beim ersten Element einpassen)
+    const had = !!content && !new THREE.Box3().setFromObject(content, true).isEmpty();
     if (content) { holder.remove(content); disposeTree(content); }
     content = obj;
     holder.add(obj);
-    fit();
+    fit(!(keepView && had));
     if (drawingOn) void applyDrawing();
   }
 
@@ -271,6 +293,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
 
   function fit(moveCamera = true) {
     if (!content) return;
+    if (new THREE.Box3().setFromObject(content, true).isEmpty()) { if (grid) grid.visible = !drawingOn; return; }
     // bisherige Lage merken: bei geändertem Nullpunkt bleibt das Modell auf dem Bildschirm stehen
     const before = new THREE.Box3().setFromObject(content, true).getCenter(new THREE.Vector3());
     holder.matrix.copy(pre); // Außenmaße des ausgerichteten Modells
@@ -330,7 +353,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       g.position.z = (d.hoehe || 1000) / 2; // Einfügepunkt: Unterkante
       setContent(g);
     },
-    showObject: setContent,
+    showObject: (obj, keepView) => setContent(obj, keepView),
     setOrigin(fn, align) { originFn = fn; pre = align?.clone() ?? new THREE.Matrix4(); fit(false); },
     dims() { return content ? measure(holder) : null; },
     assetBox() { return content ? new THREE.Box3().setFromObject(holder, true) : null; },

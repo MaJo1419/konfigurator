@@ -1,5 +1,5 @@
 import { basePrice, formatEuro, kennung, type Asset, type ProjectItem } from '@/domain/catalog';
-import { cleanValue, genDerive, genFamily, genOf, paramLimits, partsText, type GenValues } from '@/domain/generators';
+import { cleanValue, familyOf, genDerive, genOf, paramLimits, partsText, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -17,10 +17,11 @@ export function openGenPopup(opts: {
 }): void {
   const { asset, item } = opts;
   const g = genOf(asset, item)!;
-  const fam = genFamily(g.cfg.family)!;
+  const fam = familyOf(g.cfg)!;
   const ctx = { wwSeite: asset.wwSeite };
-  const editable = fam.params.filter((p) => g.cfg.params?.[p.key]?.editable !== false);
-  const fixed = fam.params.filter((p) => g.cfg.params?.[p.key]?.editable === false);
+  const isFixed = (p: (typeof fam.params)[number]) => g.cfg.params?.[p.key]?.editable === false || (p.kind === 'number' && p.editable === false);
+  const editable = fam.params.filter((p) => !isFixed(p));
+  const fixed = fam.params.filter(isFixed);
 
   const field = (p: (typeof fam.params)[number]) => {
     const v = g.values[p.key];
@@ -110,7 +111,7 @@ export function openGenPopup(opts: {
     let timer = 0;
     preview = (values) => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg.family, values, ctx); if (o) v.showObject(o); }, 80);
+      timer = window.setTimeout(() => { const o = gens.buildGenerated(g.cfg, values, ctx); if (o) v.showObject(o); }, 80);
     };
     preview(read(form));
   });
