@@ -1343,3 +1343,29 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .edit-row .saving { border-color: var(--accent); }
 @media (max-width: 760px) { .edit-row .edit-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .edit-row .edit-info { grid-column: 1 / -1; } }
 .edit-row textarea { min-height: 36px; padding: 7px 10px; font: inherit; font-size: .9rem; line-height: 1.3; resize: vertical; color: var(--fg); }
+
+/* 0.128 Soft Lock: Lesemodus, wenn jemand anderes die Anlage bearbeitet */
+.lock-banner { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 12px;
+  flex-wrap: wrap; justify-content: center; max-width: min(760px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 14px;
+  background: #fffbeb; color: #78350f; border: 2px solid #f59e0b; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18); font-size: 0.92rem; }
+.lock-banner[hidden] { display: none; }
+.lock-banner .lock-tag { font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #f59e0b; color: #fff; white-space: nowrap; }
+.lock-banner .lock-tag.free { background: #16a34a; }
+.lock-banner .lock-text { flex: 1 1 240px; }
+.lock-banner .lock-text em { font-style: normal; font-weight: 600; }
+.lock-banner .lock-wait { font-weight: 600; white-space: nowrap; }
+.lock-banner .btn { white-space: nowrap; }
+:root[data-theme="dark"] .lock-banner { background: #2a1f05; color: #fde68a; border-color: #d97706; }
+.lock-dlg .lock-count { font-weight: 600; }
+.lock-dlg .lock-count span { font-size: 1.4rem; color: var(--accent, #2563eb); }
+.view-pop .my-name { display: grid; gap: 4px; font-weight: 400; font-size: 0.85rem; }
+.view-pop .my-name input { width: 100%; }
+/* im Lesemodus alles ausblenden, womit man etwas ändert */
+.plant.ro .plant-strip, .plant.ro .strip-expand, .plant.ro .plant-empty, .plant.ro .ps-plus, .plant.ro .ps-tools,
+.plant.ro [data-action=undo], .plant.ro [data-action=redo], .plant.ro .pos-grip, .plant.ro .pos-cut,
+.plant.ro .pos-row [data-action=remove], .plant.ro .area-head [data-action=area-menu], .plant.ro .quick-add, .plant.ro .port-menu { display: none !important; }
+.plant.ro .pos-nr, .plant.ro .pos-kurz, .plant.ro .pos-lock, .plant.ro .pos-check, .plant.ro .area-dot, .plant.ro .area-name,
+.plant.ro .ps-dims input, .plant.ro .ps-dims select, .plant.ro .ps-dims [data-lock] { pointer-events: none; }
+.plant.ro .pos-check { opacity: 0.5; }
+.lock-note { padding: 8px 12px; border-radius: 10px; background: #fffbeb; color: #78350f; border: 1px solid #f59e0b; font-weight: 600; }
+:root[data-theme="dark"] .lock-note { background: #2a1f05; color: #fde68a; }

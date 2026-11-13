@@ -25,4 +25,6 @@ export const COLLECTIONS = {
   parts: 'parts',
   /** Anlagen aus dem Konfigurator */
   projects: 'projects',
+  /** 0.128: Soft Lock – wer eine Anlage gerade bearbeitet (Dokument-ID = Anlagen-ID) */
+  locks: 'locks',
 } as const;
