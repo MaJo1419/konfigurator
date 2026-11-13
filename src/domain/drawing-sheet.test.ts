@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { alignedCoord, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { alignedCoord, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
-  it('A3 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
-    expect(SHEET_FORMATS.map((f) => f.id)).toEqual(['A3', 'A2', 'A1', 'A0', 'A0+250', 'A0+500', 'A0+750', 'A0+1000', 'A0+1250', 'A0+1500', 'A0+1750', 'A0+2000']);
+  it('A4 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
+    expect(SHEET_FORMATS.map((f) => f.id)).toEqual(['A4', 'A3', 'A2', 'A1', 'A0', 'A0+250', 'A0+500', 'A0+750', 'A0+1000', 'A0+1250', 'A0+1500', 'A0+1750', 'A0+2000']);
     expect(sheetFormat('A0+2000')).toMatchObject({ w: 3189, h: 841 });
     expect(sheetFormat('unbekannt').id).toBe('A3');
   });
@@ -158,5 +158,31 @@ describe('Europäische Projektion (0.136)', () => {
     expect(xB + (5000 - 4000) / 50).toBeCloseTo(100);
     const yB = alignedCoord('y', 80, 1000, 1500, 1, 100);
     expect(yB - (1000 - 1500) / 100).toBeCloseTo(80);
+  });
+});
+
+describe('0.140 Formate und Feldeinteilung (DIN EN ISO 216 / 5457)', () => {
+  it('Endformate stimmen', () => {
+    const d = Object.fromEntries(SHEET_FORMATS.map((f) => [f.id, [f.w, f.h]]));
+    expect(d.A4).toEqual([210, 297]);
+    expect(d.A3).toEqual([420, 297]);
+    expect(d.A2).toEqual([594, 420]);
+    expect(d.A1).toEqual([841, 594]);
+    expect(d.A0).toEqual([1189, 841]);
+    expect(d['A0+2000']).toEqual([3189, 841]);
+  });
+  it('Felder 50 mm ab Blattmitte, Anzahl wie in der Norm', () => {
+    const n = (id: string) => { const g = gridFields(sheetFormat(id)); return [g.cols.length, g.rows.length]; };
+    expect(n('A4')).toEqual([4, 6]);
+    expect(n('A3')).toEqual([8, 6]);
+    expect(n('A2')).toEqual([12, 8]);
+    expect(n('A1')).toEqual([16, 12]);
+    expect(n('A0')).toEqual([24, 16]);
+    const g = gridFields(sheetFormat('A3'));
+    expect(g.xTicks).toContain(210);
+    expect(g.yTicks).toContain(148.5);
+    expect(g.rows.map((r) => r.label).join('')).toBe('ABCDEF');
+    // Überlänge: Felder laufen weiter
+    expect(gridFields(sheetFormat('A0+2000')).cols.length).toBeGreaterThan(60);
   });
 });
