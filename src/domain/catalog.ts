@@ -64,6 +64,11 @@ export interface FieldDef {
   type: 'number' | 'text';
   unit?: string;
   sort: number;
+  /**
+   * 0.130: Wert gilt je Stück; Stückzahl = dieses andere Zahl-Infofeld (Schlüssel), z. B. Motorleistung je „Anzahl Motoren“.
+   * In der technischen Liste: Anzahl × je Stück = gesamt.
+   */
+  per?: string;
 }
 
 /**

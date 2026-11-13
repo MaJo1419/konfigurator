@@ -18,7 +18,7 @@ export function renderFieldsTab(panel: HTMLElement, c: Catalog): void {
         ${dragHandleHtml(`${esc(f.label)} verschieben`)}
         <button type="button" class="list-row" data-action="edit" data-id="${esc(f.key)}">
           <strong class="grow">${esc(f.label)}</strong>
-          <span class="muted">${f.type === 'number' ? 'Zahl' : 'Text'}${f.unit ? ` · ${esc(f.unit)}` : ''}</span>
+          <span class="muted">${f.type === 'number' ? 'Zahl' : 'Text'}${f.unit ? ` · ${esc(f.unit)}` : ''}${f.per ? ` · je ${esc(c.fields.find((x) => x.key === f.per)?.label ?? '?')}` : ''}</span>
         </button></div>`).join('') || '<p class="muted">Noch keine Infofelder.</p>'}
     </div>`;
   // Reihenfolge per Ziehen: neue Positionen 10, 20, 30 … speichern
@@ -58,6 +58,13 @@ function fieldDialog(c: Catalog, f: FieldDef | null): void {
         </select>
       </label>
       <label>Einheit (optional) <input name="unit" value="${esc(f?.unit ?? '')}" placeholder="z. B. kW" /></label>
+      <label>Wert gilt je Stück von (optional)
+        <select name="per">
+          <option value="">– nein, Wert gilt einmal –</option>
+          ${c.fields.filter((x) => x.type === 'number' && x.key !== f?.key && !x.per).map((x) => `<option value="${esc(x.key)}" ${f?.per === x.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+        </select>
+        <span class="muted small">Beispiel: „Motorleistung“ je „Anzahl Motoren“. Dann trägst du 200 (kW je Motor) und 2 (Motoren) ein; die Liste im Angebot zeigt Anzahl, je Motor und gesamt (400).</span>
+      </label>
       <label>Reihenfolge <input name="sort" type="number" inputmode="numeric" value="${f?.sort ?? (c.fields.length + 1) * 10}" /></label>`,
     danger: f ? { label: 'Löschen', onClick: () => deleteField(f.key) } : undefined,
     onSubmit: async (form) => {
@@ -70,6 +77,7 @@ function fieldDialog(c: Catalog, f: FieldDef | null): void {
       await saveField({
         key, label, type: d.get('type') === 'text' ? 'text' : 'number',
         unit: String(d.get('unit')).trim() || undefined, sort: num(d.get('sort')),
+        ...(d.get('type') !== 'text' && String(d.get('per') ?? '') ? { per: String(d.get('per')) } : {}),
       });
     },
   });

@@ -20,6 +20,9 @@ export interface InfoListRow {
   /** leer = Wert der Maschine selbst, sonst die Option, z. B. „Motoren: Motor 5,5 kW“ */
   option: string;
   value: number | string;
+  /** 0.130 nur bei „je Stück“: Anzahl und Wert je Stück (value = Anzahl × je Stück) */
+  qty?: number;
+  each?: number;
 }
 
 export interface InfoListSection {
@@ -35,6 +38,8 @@ export interface InfoList {
   label: string;
   unit?: string;
   numeric: boolean;
+  /** 0.130: Wert je Stück – Bezeichnung des Stückzahl-Felds (z. B. „Anzahl Motoren“) */
+  perLabel?: string;
   rows: InfoListRow[];
   /** nur bei Zahlen: Summe aller Zeilen */
   total: number;
@@ -58,6 +63,25 @@ function assetNumber(a: Asset, key: string, byId: Map<string, Asset>, seen = new
     if (child) sum += c.qty * assetNumber(child, key, byId, new Set(seen));
   }
   return sum;
+}
+
+/**
+ * 0.130 je Stück: Anzahl und Gesamtwert einer Maschine (Gruppen: Bestandteile × Menge).
+ * Ohne Anzahl gilt 1 Stück.
+ */
+function assetPer(a: Asset, key: string, per: string, byId: Map<string, Asset>, seen = new Set<string>()): { qty: number; total: number } {
+  if (seen.has(a.id)) return { qty: 0, total: 0 };
+  seen.add(a.id);
+  const each = Number(a.fields?.[key]) || 0;
+  const q = each ? Number(a.fields?.[per]) || 1 : 0;
+  let qty = q, total = q * each;
+  for (const c of a.components ?? []) {
+    const child = byId.get(c.assetId);
+    if (!child) continue;
+    const r = assetPer(child, key, per, byId, new Set(seen));
+    qty += c.qty * r.qty; total += c.qty * r.total;
+  }
+  return { qty, total };
 }
 
 /** gewählte Optionen einer Position mit ihren Infowerten */
@@ -116,9 +140,22 @@ export function infoLists(offer: Offer, items: ProjectItem[], c: Cat, areas?: Ar
   const out: InfoList[] = [];
   for (const f of [...c.fields].sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label))) {
     const numeric = f.type === 'number';
+    const perDef = numeric && f.per ? c.fields.find((x) => x.key === f.per && x.type === 'number') : undefined;
     const rows: InfoListRow[] = [];
     for (const p of offer.positions) {
       const base = { uid: p.uid, pos: p.pos, label: p.label, machine: kennung(p.asset) };
+      if (perDef) {
+        // 0.130: Anzahl × je Stück
+        const m = assetPer(p.asset, f.key, perDef.key, byId);
+        if (m.total) rows.push({ ...base, option: '', value: m.total, qty: m.qty, each: m.total / m.qty });
+        for (const o of options.get(p.uid) ?? []) {
+          const each = Number(o.fields[f.key]) || 0;
+          if (!each) continue;
+          const qty = Number(o.fields[perDef.key]) || 1;
+          rows.push({ ...base, option: o.text, value: qty * each, qty, each });
+        }
+        continue;
+      }
       const own = numeric ? assetNumber(p.asset, f.key, byId) : p.asset.fields?.[f.key];
       if (has(own, numeric)) rows.push({ ...base, option: '', value: numeric ? Number(own) : String(own).trim() });
       for (const o of options.get(p.uid) ?? []) {
@@ -140,7 +177,7 @@ export function infoLists(offer: Offer, items: ProjectItem[], c: Cat, areas?: Ar
       const rest = rows.filter((r) => !inAny.has(r));
       if (rest.length) sections.push({ title: 'Ohne Bereich', color: '#57606a', rows: rest, total: sum(rest) });
     }
-    out.push({ key: f.key, label: f.label, ...(f.unit ? { unit: f.unit } : {}), numeric, rows, total: sum(rows), ...(sections ? { sections } : {}) });
+    out.push({ key: f.key, label: f.label, ...(f.unit ? { unit: f.unit } : {}), numeric, ...(perDef ? { perLabel: perDef.label } : {}), rows, total: sum(rows), ...(sections ? { sections } : {}) });
   }
   return out;
 }
