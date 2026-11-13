@@ -41,6 +41,10 @@ service cloud.firestore {
     match /projects/{projectId} {
       allow read, write: if hasAccess();
     }
+    // 0.128 Soft Lock: wer eine Anlage gerade bearbeitet (ID = Anlagen-ID)
+    match /locks/{projectId} {
+      allow read, write: if hasAccess();
+    }
     // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
   }
 }

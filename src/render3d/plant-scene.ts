@@ -90,6 +90,8 @@ export interface PlantSceneOptions {
   onSelect(uid: string | null): void;
   /** Element wurde verschoben, gedreht oder angedockt; `moves` enthält auch die mitgewanderten Nachfolger (zuerst das Element selbst) */
   onMove(moves: SceneMove[], link?: SceneLink): void;
+  /** 0.128 Lesemodus: nur wählen und ansehen, nichts verschieben */
+  isReadOnly?(): boolean;
   /** Element ohne Lage wurde automatisch hinten angehängt */
   onAutoPlace(uid: string, place: Placement, link?: SceneLink): void;
   /** ⊕ an einem freien Anschlusspunkt angetippt */
@@ -1515,6 +1517,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const n = nodes.get(uid);
     if (!n?.place) return;
     // fixiertes erstes Element: nur wählen, die Kamera dreht weiter wie sonst
+    if (opts.isReadOnly?.()) { setSelected(uid); return; }
     if (n.locked) { setSelected(uid); lockedDown = { x: e.clientX, y: e.clientY, uid, told: false }; return; }
     e.stopImmediatePropagation(); // Kamera nicht drehen
     setSelected(uid);

@@ -16,6 +16,7 @@ import { openNgoPopup } from './ngo-popup';
 import { openGenPopup } from './gen-popup';
 import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
+import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -86,6 +87,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let selected: string | null = null;
   let scene: PlantScene | null = null;
   let strip: Strip | null = null;
+  /** 0.128 Soft Lock: Lesemodus, solange jemand anderes die Anlage bearbeitet */
+  let readOnly = false;
   let query = '';
   /** 0.057: Filter Maschinenart in der Kartenleiste (Typ-Kürzel, z. B. „PS“; null = alle) */
   let typeFilter: string | null = null;
@@ -156,6 +159,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
             <h4>Optionen (NGO)</h4>
             <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Optionen beim Platzieren automatisch öffnen (wenn die Maschine NGO hat)</label>
+            <h4>Dein Name</h4>
+            <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
@@ -837,10 +842,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
 
   function drawCards() {
-    stripEl.hidden = !strip;
-    plant.classList.toggle('strip-open', !!strip);
-    $('[data-action="expand-strip"]').hidden = !!strip;
-    if (!strip || !catalog) return;
+    // 0.128 Lesemodus: keine Maschinen-Auswahl
+    stripEl.hidden = !strip || readOnly;
+    plant.classList.toggle('strip-open', !!strip && !readOnly);
+    $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
+    if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
     let list = catalog.assets.slice();
     if (strip.kind === 'plus') list = list.filter(hasPorts);
@@ -1406,6 +1412,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onPanels: (p) => Object.assign(panels, p),
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
+      isReadOnly: () => readOnly,
     });
     scene.setGrid(grid);
     if (selected) scene.select(selected);
@@ -1423,6 +1430,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let saveTimer = 0;
   let pending: Project | null = null;
   const persist = (p: Project, o: { quiet?: boolean; history?: boolean } = {}) => {
+    // 0.128 Lesemodus: nichts speichern, Ansicht auf den gespeicherten Stand zurücksetzen
+    if (readOnly) { readOnlyHint(); drawProject(); return; }
     if (project && o.history !== false) {
       undoStack.push({ items: project.items, areas: project.areas ?? [] });
       if (undoStack.length > 100) undoStack.shift();
@@ -1445,6 +1454,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
       try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${(e as Error).message}`, 'err'); }
     }, o.quiet ? 400 : 60);
   };
+  /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
+  async function flushSave() {
+    clearTimeout(saveTimer);
+    const q = pending;
+    pending = null;
+    if (q) await saveProject(q);
+  }
+  let roToldAt = 0;
+  function readOnlyHint() {
+    if (Date.now() - roToldAt < 3000) return;
+    roToldAt = Date.now();
+    toast('Lesemodus – jemand anderes bearbeitet diese Anlage gerade. Änderungen sind gesperrt.', 'err');
+  }
   function updateItem(uid: string, patch: Partial<ProjectItem>, o?: { quiet?: boolean; history?: boolean }) {
     if (!project) return;
     persist({ ...project, items: project.items.map((x) => (x.uid === uid ? { ...x, ...patch } : x)) }, o);
@@ -1734,7 +1756,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopOthers = watchProjects((ps) => { others = ps; });
   function lineInfo(first = false) {
     if (!project) return;
-    openLineDialog({
+    const dlg = openLineDialog({
       title: first ? 'Verkaufs-Infos zur neuen Anlage' : 'Verkaufs-Infos',
       value: { name: project.name, line: project.line ?? {} },
       kinds: lineKinds(others),
@@ -1742,7 +1764,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       layout: catalog?.lineLayout,
       // 0.086: wird bei jeder Eingabe automatisch gespeichert
       onSave: ({ name, line }) => {
-        if (!project) return;
+        if (!project || readOnly) return;
         // Höhe geändert: die ganze Linie hebt/senkt sich mit
         const dz = (line.z ?? 0) - (project.line?.z ?? 0);
         const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
@@ -1755,6 +1777,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
         }
       },
     });
+    // 0.128 Lesemodus: nur ansehen
+    if (readOnly) {
+      dlg.querySelectorAll<HTMLInputElement>('.dlg-body input, .dlg-body select, .dlg-body textarea').forEach((el) => {
+        if (el.matches('select, [type=checkbox], [type=radio]')) el.disabled = true; else el.readOnly = true;
+      });
+      dlg.querySelector('.dlg-body')?.insertAdjacentHTML('afterbegin', '<p class="lock-note">🔒 Lesemodus – jemand anderes bearbeitet die Anlage gerade, hier nur ansehen.</p>');
+    }
   }
   let askedLine = false;
 
@@ -1766,9 +1795,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     // beim ersten Öffnen einer neuen, leeren Anlage ohne Verkaufs-Infos gleich danach fragen
-    if (!askedLine && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
+    if (!askedLine && !readOnly && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
     askedLine = true;
   });
+  // ---------- 0.128 Soft Lock ----------
+  const softLock = startSoftLock({
+    projectId: id,
+    host: plant,
+    flush: flushSave,
+    onMode: (m: LockMode) => {
+      readOnly = m === 'read';
+      plant.classList.toggle('ro', readOnly);
+      if (readOnly) {
+        undoStack.length = 0; redoStack.length = 0; drawUndo();
+        openStrip(null);
+        showMenu(false);
+      }
+      drawCards();
+      drawProject();
+    },
+  });
+  const nameIn = $<HTMLInputElement>('[data-my-name]');
+  const onNameChange = () => { setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`); };
+  nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;
     offActions();
@@ -1785,6 +1834,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     offSm();
     wideMq.removeEventListener('change', onWide);
     clearTimeout(posTimer);
+    softLock.stop();
+    nameIn.removeEventListener('change', onNameChange);
     stopCatalog(); stopProject(); stopOthers();
     scene?.dispose();
   };
