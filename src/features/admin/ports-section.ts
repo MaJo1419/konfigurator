@@ -1,6 +1,6 @@
 import { displayName, type Asset } from '@/domain/catalog';
 import { nameMatches } from '@/domain/rules';
-import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, portClass, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, portClass, WHERE_LABEL, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -56,8 +56,13 @@ function handRowHtml(p: PortDef, i: number, pa = false): string {
     <label class="port-name">Name<input name="port-name" value="${esc(p.name)}" placeholder="Punkt ${i + 1}" /></label>
     ${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}
     <label class="port-dir">Richtung<select name="port-dir">${PORT_DIRS.map((d) => `<option value="${d.id}" ${d.id === p.dir ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
-    <label class="port-info">Info<input name="port-info" value="${esc(p.info ?? '')}" maxlength="80" placeholder="frei, z. B. unten / baut nach links" /></label>
+    <label class="port-info">Info (Freitext)<input name="port-info" value="${esc(p.info ?? '')}" maxlength="80" placeholder="frei, z. B. baut nach links" /></label>
     <button type="button" class="icon-btn" data-remove-port aria-label="Punkt entfernen" title="Entfernen">✕</button>
+    <div class="port-where" role="group" aria-label="Info: Richtung">
+      <span class="muted small">Info Richtung:</span>
+      <input type="hidden" name="port-where" value="${esc((p.where ?? []).join(','))}" />
+      ${(Object.keys(WHERE_LABEL) as (keyof typeof WHERE_LABEL)[]).map((d) => `<label class="where-chip"><input type="checkbox" data-where="${d}" ${p.where?.includes(d) ? 'checked' : ''} /><span>${WHERE_LABEL[d]}</span></label>`).join('')}
+    </div>
   </div>`;
 }
 
@@ -76,7 +81,7 @@ function readCadInfo(d: FormData): Record<string, string> | undefined {
 export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<string, string> | undefined; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined } | undefined {
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
-  const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String), infos = d.getAll('port-info');
+  const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String), infos = d.getAll('port-info'), wheres = d.getAll('port-where').map(String);
   // 0.109: Text, der keine Zahl ist, ist eine Formel (eigene PA); pos = 0 bis zum Ausrechnen
   const isNum = (v: FormDataEntryValue | undefined) => /^\s*[-+]?\d*(?:[.,]\d+)?\s*$/.test(String(v ?? '')) && /\d/.test(String(v ?? ''));
   const part = (v: FormDataEntryValue | undefined): [number, string] => {
@@ -85,7 +90,7 @@ export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<str
   };
   const ports = names.map((name, i) => {
     const [x, fx] = part(xs[i]), [y, fy] = part(ys[i]), [z, fz] = part(zs[i]);
-    return cleanPortDef({ name, pos: [x, y, z], dir: dirs[i], info: infos[i], f: [fx, fy, fz] }, i);
+    return cleanPortDef({ name, pos: [x, y, z], dir: dirs[i], info: infos[i], where: wheres[i], f: [fx, fy, fz] }, i);
   });
   const r1 = (v: FormDataEntryValue | null) => Math.round(num(v) * 10) / 10 + 0;
   const auto = d.get('ins-auto') !== null;
@@ -197,6 +202,15 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
       if (inp.value === '') inp.value = String(ye?.pos[k] ?? 0);
     });
   });
+  // 0.124: Richtungs-Schalter je Punkt in das versteckte Feld der Zeile schreiben (vor dem Auffrischen)
+  const syncWhere = (e: Event) => {
+    const c = (e.target as HTMLElement).closest<HTMLInputElement>('[data-where]');
+    const row = c?.closest('[data-port-row]');
+    if (!row) return;
+    row.querySelector<HTMLInputElement>('[name=port-where]')!.value = [...row.querySelectorAll<HTMLInputElement>('[data-where]')].filter((x) => x.checked).map((x) => x.dataset.where).join(',');
+  };
+  box.addEventListener('input', syncWhere);
+  box.addEventListener('change', syncWhere);
   box.addEventListener('input', refresh);
   box.addEventListener('change', refresh);
   box.addEventListener('focusin', refresh);
