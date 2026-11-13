@@ -3,7 +3,7 @@ import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
-import { GRID_STEPS, itemLabels, normRot } from '@/domain/placement';
+import { GRID_STEPS, itemLabels, normalizeTag, normRot } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
@@ -376,24 +376,35 @@ export function renderProjectPage(root: HTMLElement): () => void {
     try { localStorage.setItem(ONLY_KEY, onlyAllowed ? '1' : '0'); } catch { /* egal */ }
     drawCards();
   });
-  // Positionsnummer von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
+  // Positionsnummer und Kurzzeichen (0.120) von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
+  const handField = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr], [data-pos-kurz]');
   itemsEl.addEventListener('keydown', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    const el = handField(e);
     if (!el) return;
     if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
     else if (e.key === 'Escape') { e.stopPropagation(); el.dataset.cancel = '1'; el.blur(); }
   });
   itemsEl.addEventListener('focusin', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    const el = handField(e);
     if (el) el.select();
   });
   itemsEl.addEventListener('focusout', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr]');
+    const el = handField(e);
     if (!el || !project) return;
-    const uid = el.dataset.posNr!;
+    const uid = el.dataset.posNr ?? el.dataset.posKurz!;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
     if (el.dataset.cancel) { delete el.dataset.cancel; drawProject(); return; }
+    if (el.dataset.posKurz) {
+      const auto = itemLabels(project.items.map((x) => (x.uid === uid ? { ...x, tag: undefined } : x)), maps().byId).get(uid);
+      let v = normalizeTag(el.value);
+      if (v === auto) v = ''; // das automatische Kurzzeichen eingetippt = bleibt automatisch
+      if (v === (it.tag ?? '')) { drawProject(); return; }
+      const clash = v && [...itemLabels(project.items, maps().byId).entries()].some(([u, l]) => u !== uid && l.toLowerCase() === v.toLowerCase());
+      updateItem(uid, { tag: v || undefined });
+      toast(!v ? 'Kurzzeichen wieder automatisch' : clash ? `${v} gibt es schon – die automatischen rücken weiter` : `Kurzzeichen jetzt ${v}`);
+      return;
+    }
     const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
     let v = normalizePos(el.value);
     if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
@@ -1031,8 +1042,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
+          <input class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" value="${esc(labels.get(it.uid))}" maxlength="12" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'}" />
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
-            <span class="kurz">${esc(labels.get(it.uid))}</span>
             <span class="grow one-line">${esc(displayName(a))}</span>
           </button>
           ${lock}

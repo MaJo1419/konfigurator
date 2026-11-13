@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemLabels, kurzPrefix, normalizeKurz, normRot, snapTo } from './placement';
+import { itemLabels, kurzPrefix, normalizeKurz, normalizeTag, normRot, snapTo } from './placement';
 import type { Asset, ProjectItem } from './catalog';
 
 const asset = (id: string, type: string, kurz?: string) => ({ id, type, kurz } as Asset);
@@ -25,6 +25,15 @@ describe('Kurzzeichen', () => {
     expect(l.get('c')).toBe('RT2');
     const l2 = itemLabels([item('c', 'FT-RG-0001')], byId);
     expect(l2.get('c')).toBe('RT1');
+  });
+  it('0.120: Kurzzeichen von Hand bleibt, Automatik überspringt vergebene Nummern', () => {
+    const l = itemLabels([item('a', 'FT-RG-0001'), { ...item('b', 'FT-RG-0001'), tag: 'RT7' }, item('c', 'FT-RG-0001'), { ...item('d', 'FT-RG-0001'), tag: 'RT2' }, item('e', 'FT-RG-0001')], byId);
+    expect([...l.values()]).toEqual(['RT1', 'RT7', 'RT3', 'RT2', 'RT4']);
+  });
+  it('0.120: Kurzzeichen von Hand bereinigen', () => {
+    expect(normalizeTag(' Ar 7 ')).toBe('Ar7');
+    expect(normalizeTag('Ar#7!')).toBe('Ar7');
+    expect(normalizeTag('')).toBe('');
   });
   it('nimmt das Typ-Kürzel, wenn kein Kurzzeichen gesetzt ist', () => {
     expect(kurzPrefix(asset('X', 'QF'))).toBe('QF');

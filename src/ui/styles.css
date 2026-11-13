@@ -1276,3 +1276,13 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .quick-item .q-txt strong, .quick-item .q-txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quick-item .q-ok { color: #16a34a; font-weight: 700; }
 .quick-foot { padding: 2px 4px 0; }
+
+/* 0.120: Kurzzeichen in der Positionsliste von Hand änderbar (wie die Positionsnummer) */
+.pos-kurz { width: 56px; min-width: 0; height: 32px; min-height: 0; align-self: center; text-align: center; font: inherit; font-weight: 700; font-size: .85rem;
+  color: var(--fg); cursor: text; }
+.pos-kurz:hover { border-color: var(--muted); }
+.pos-kurz:focus { outline: none; border-color: var(--accent); background: var(--surface); color: var(--fg); }
+.pos-kurz.manual { color: var(--accent); border-style: dashed; }
+.pos-row.on .pos-kurz.manual { color: var(--accent-fg); }
+.pos-row.on .pos-kurz:focus { background: var(--surface); color: var(--fg); }
+.pos-row.off .pos-kurz { opacity: .45; }

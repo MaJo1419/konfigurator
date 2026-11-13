@@ -483,6 +483,8 @@ export interface ProjectItem {
   parentPort?: string;
   /** Positionsnummer von Hand (0.044), z. B. „100“; fehlt = automatisch 010, 020 … (siehe domain/positions.ts) */
   pos?: string;
+  /** 0.120: Kurzzeichen von Hand, z. B. „Ar7“; fehlt = automatisch (Vorsilbe + laufende Nummer, siehe domain/placement.ts) */
+  tag?: string;
   /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
   area?: string;
   /**
