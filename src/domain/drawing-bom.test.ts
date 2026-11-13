@@ -53,7 +53,7 @@ describe('Stückliste', () => {
     expect(s.lines).toContain('data-bom="1"');
     expect(s.texts.some((x) => x.text === 'Stückliste')).toBe(true);
     expect(s.texts.some((x) => x.text === 'Rollgang')).toBe(true);
-    expect(s.texts.find((x) => x.text === '1')?.right).toBeGreaterThan(0);
+    expect(s.texts.filter((x) => x.text === '1').some((x) => (x.right ?? 0) > 0)).toBe(true);
   });
 
   it('ausgeschlossene Maschinen fehlen, gezogene Breite gilt', () => {

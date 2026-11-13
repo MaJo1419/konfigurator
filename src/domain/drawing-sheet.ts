@@ -8,8 +8,9 @@ import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
 export interface SheetFormat { id: string; label: string; w: number; h: number }
 
 const A0 = { w: 1189, h: 841 };
-/** A3, A2, A1, A0 und A0 mit Überlänge im 250-mm-Raster bis +2000 mm */
+/** Endformate nach DIN EN ISO 216 (A4 hoch, A3–A0 quer) und A0 mit Überlänge im 250-mm-Raster bis +2000 mm */
 export const SHEET_FORMATS: SheetFormat[] = [
+  { id: 'A4', label: 'A4 (210 × 297)', w: 210, h: 297 },
   { id: 'A3', label: 'A3 (420 × 297)', w: 420, h: 297 },
   { id: 'A2', label: 'A2 (594 × 420)', w: 594, h: 420 },
   { id: 'A1', label: 'A1 (841 × 594)', w: 841, h: 594 },
@@ -23,7 +24,7 @@ export const SCALES = [1, 10, 50, 100, 200] as const;
 export const scaleText = (s: number) => `1:${s}`;
 
 export function sheetFormat(id: string | undefined): SheetFormat {
-  return SHEET_FORMATS.find((f) => f.id === id) ?? SHEET_FORMATS[0];
+  return SHEET_FORMATS.find((f) => f.id === id) ?? SHEET_FORMATS.find((f) => f.id === 'A3')!;
 }
 
 export const FRAME = { left: 20, top: 10, right: 10, bottom: 10 };
@@ -33,6 +34,33 @@ export const TITLE_H = 58;
 export interface Rect { x: number; y: number; w: number; h: number }
 export function frameRect(f: SheetFormat): Rect {
   return { x: FRAME.left, y: FRAME.top, w: f.w - FRAME.left - FRAME.right, h: f.h - FRAME.top - FRAME.bottom };
+}
+/** 0.140 Feldeinteilung nach DIN EN ISO 5457: Feldlänge 50 mm, von den Mittenmarken aus nach außen;
+ *  Randfelder nehmen den Rest (unter 20 mm wird zusammengelegt). Ziffern 1, 2, … von links, Buchstaben A, B, … (ohne I und O) von oben. */
+export const GRID_FIELD = 50;
+const GRID_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const gridLetter = (i: number) => (i < GRID_LETTERS.length ? GRID_LETTERS[i] : GRID_LETTERS[Math.floor(i / GRID_LETTERS.length) - 1] + GRID_LETTERS[i % GRID_LETTERS.length]);
+function gridTicks(from: number, to: number, mid: number): number[] {
+  const t: number[] = [];
+  // Randfeld unter 20 mm fällt mit dem Nachbarfeld zusammen (ergibt die Feldanzahl der Norm)
+  for (let p = mid; p >= from + 20; p -= GRID_FIELD) t.unshift(p);
+  for (let p = mid + GRID_FIELD; p <= to - 20; p += GRID_FIELD) t.push(p);
+  return t;
+}
+export function gridFields(f: SheetFormat): {
+  xTicks: number[]; yTicks: number[];
+  cols: { a: number; b: number; label: string }[];
+  rows: { a: number; b: number; label: string }[];
+} {
+  const fr = frameRect(f);
+  const xTicks = gridTicks(fr.x, fr.x + fr.w, f.w / 2);
+  const yTicks = gridTicks(fr.y, fr.y + fr.h, f.h / 2);
+  const span = (ticks: number[], a: number, b: number) => [a, ...ticks, b].slice(0, -1).map((p, i, arr) => ({ a: p, b: i + 1 < arr.length ? arr[i + 1] : b }));
+  return {
+    xTicks, yTicks,
+    cols: span(xTicks, fr.x, fr.x + fr.w).map((c, i) => ({ ...c, label: String(i + 1) })),
+    rows: span(yTicks, fr.y, fr.y + fr.h).map((r, i) => ({ ...r, label: gridLetter(i) })),
+  };
 }
 export function titleRect(f: SheetFormat): Rect {
   const fr = frameRect(f);
@@ -563,6 +591,21 @@ export function buildSheet(o: {
   rect(fr, 0.7);
   line(f.w / 2, 0, f.w / 2, fr.y, 0.7); line(f.w / 2, fr.y + fr.h, f.w / 2, f.h, 0.7);
   line(0, f.h / 2, fr.x, f.h / 2, 0.7); line(fr.x + fr.w, f.h / 2, f.w, f.h / 2, 0.7);
+  // 0.140 Feldeinteilung nach DIN EN ISO 5457: Felder 50 mm ab Blattmitte, Ziffern oben/unten, Buchstaben links/rechts
+  const grid = gridFields(f);
+  const gridT: SheetText[] = [];
+  for (const x of grid.xTicks) { line(x, fr.y - 5, x, fr.y, 0.35); line(x, fr.y + fr.h, x, fr.y + fr.h + 5, 0.35); }
+  for (const y of grid.yTicks) { line(fr.x - 5, y, fr.x, y, 0.35); line(fr.x + fr.w, y, fr.x + fr.w + 5, y, 0.35); }
+  for (const c of grid.cols) {
+    gridT.push({ x: c.a, y: fr.y - 1.6, size: 3.5, text: c.label, center: c.b - c.a });
+    gridT.push({ x: c.a, y: fr.y + fr.h + 5, size: 3.5, text: c.label, center: c.b - c.a });
+  }
+  for (const r of grid.rows) {
+    const ym = (r.a + r.b) / 2 + 1.25;
+    gridT.push({ x: fr.x - 5, y: ym, size: 3.5, text: r.label, center: 5 });
+    gridT.push({ x: fr.x + fr.w, y: ym, size: 3.5, text: r.label, center: 5 });
+  }
+  T.push(...gridT);
 
   // Schriftkopf: 4 Zeilen
   const head: SheetText[] = [];
@@ -700,7 +743,7 @@ export function buildSheet(o: {
   const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
-    svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${head.map((x) => textEl(x)).join('')}</g>`
+    svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${[...gridT, ...head].map((x) => textEl(x)).join('')}</g>`
       + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG)}</g>`
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
     lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf)}</svg>`,
