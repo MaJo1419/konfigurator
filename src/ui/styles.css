@@ -1293,3 +1293,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .quick-item .q-info-btn:hover, .quick-item .q-info-btn.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .q-info { margin: 2px 6px 6px 56px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
   font-size: .82rem; line-height: 1.4; white-space: pre-line; color: var(--fg); }
+
+/* 0.122/0.123: Punkt-Auswahl – Vorschlag hervorgehoben, übrige ausgegraut (aber wählbar), Richtungswechsel */
+.port-menu-item.fav { outline: 2px solid #16a34a; outline-offset: -2px; background: color-mix(in srgb, #16a34a 10%, transparent); }
+.port-menu-item.fav strong { font-weight: 800; }
+.port-menu-item .fav-tag { margin-left: 6px; font-size: .72rem; font-weight: 700; color: #16a34a; }
+.port-menu-item.dim { opacity: .55; }
+.port-menu-item.dim:hover, .port-menu-item.dim:focus-visible { opacity: 1; }
+.port-menu-item .turn { font-size: .78rem; font-weight: 700; color: #d97706; }

@@ -8,7 +8,7 @@ import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, type Port, type PortDir } from '@/domain/ports';
-import { relationAt } from '@/domain/rules';
+import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
@@ -454,11 +454,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return `<span class="pcard-tag pick" data-pick-port="${esc(g.assetId)}" role="button" tabindex="0"
       title="${g.count} passende Punkte – antippen zeigt die Liste"><span class="pick-txt">${g.count} Punkte</span><b class="pick-ico" aria-hidden="true">▾</b></span>`;
   }
+  /** 0.123: Richtungswechsel gegenüber dem Vorschlag (bzw. dem Element am Punkt), leer = gleiche Richtung */
+  const turnWord = (turn: number, base: number): string => {
+    const d = (((turn - base) % 360) + 360) % 360;
+    return d === 90 ? '↶ dreht 90° nach links' : d === 270 ? '↷ dreht 90° nach rechts' : d === 180 ? '⟲ dreht 180° (läuft zurück)' : '';
+  };
   /** Richtung eines Punkts in Worten (wie die Maschine dort weiterbaut) */
   const DIR_WORD: Record<PortDir, string> = { vorne: 'nach vorne (+Y)', hinten: 'nach hinten (−Y)', rechts: 'nach rechts (+X)', links: 'nach links (−X)', oben: 'nach oben', unten: 'nach unten' };
   const dirWord = (p: Port) => DIR_WORD[nearestDir(p.dir)];
 
-  interface Choice { cls: string; name: string; info?: string; sub: string; hl?: PortRef; /** Nummer wie im Bild (sonst laufend) */ num?: string }
+  interface Choice {
+    cls: string; name: string; info?: string; sub: string; hl?: PortRef; /** Nummer wie im Bild (sonst laufend) */ num?: string;
+    /** 0.123: Favorit (hervorgehoben) bzw. ausgegraut, aber wählbar */ fav?: boolean; dim?: boolean;
+    /** 0.123: Richtungswechsel, z. B. „↶ dreht 90° nach links“ */ turn?: string;
+  }
   /**
    * Liste zum Auswählen (0.050): klappt am Symbol auf (nach unten, wenn Platz ist, sonst nach oben).
    * Ergebnis = Nummer des Eintrags, null = daneben getippt / Esc.
@@ -477,9 +486,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function chooseFrom(anchor: DOMRect, head: string, list: Choice[], hint?: PortRef[]): Promise<number | null> {
     closePortMenu();
     menuEl.innerHTML = `<div class="port-menu-head">${esc(head)}</div>
-      ${list.map((c, i) => `<button type="button" class="port-menu-item" data-port-pick="${i}" role="menuitem">
+      ${list.map((c, i) => `<button type="button" class="port-menu-item${c.fav ? ' fav' : ''}${c.dim ? ' dim' : ''}" data-port-pick="${i}" role="menuitem">
           <span class="num ${c.cls}">${esc(c.num ?? String(i + 1))}</span>
-          <span class="txt"><strong>${esc(c.name)}</strong>${c.info ? `<span class="info">${esc(c.info)}</span>` : ''}<span class="muted small">${esc(c.sub)}</span></span>
+          <span class="txt"><strong>${esc(c.name)}${c.fav ? ' <span class="fav-tag">★ Vorschlag</span>' : ''}</strong>${c.info ? `<span class="info">${esc(c.info)}</span>` : ''}<span class="muted small">${esc(c.sub)}</span>${c.turn ? `<span class="turn">${esc(c.turn)}</span>` : ''}</span>
         </button>`).join('')}`;
     menuEl.hidden = false;
     const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
@@ -494,7 +503,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const hl = b ? list[Number(b.dataset.portPick)]?.hl : undefined;
       scene?.setActivePlus(hl ?? (strip?.kind === 'plus' ? strip.target : null));
     };
-    menuEl.querySelector<HTMLElement>('[data-port-pick]')?.focus({ preventScroll: true });
+    (menuEl.querySelector<HTMLElement>('.port-menu-item.fav') ?? menuEl.querySelector<HTMLElement>('[data-port-pick]'))?.focus({ preventScroll: true });
     return new Promise((resolve) => {
       menuDone = resolve;
       menuEl.onclick = (e) => {
@@ -956,10 +965,27 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const opts = await scene!.ownOptions(t, src);
       let own: number | undefined;
       if (opts.length > 1) {
-        const i = await chooseFrom(anchor, `Mit welchem Punkt von ${displayName(a)}?`,
-          opts.map((o, k) => ({ cls: o.port.source, name: o.port.name, info: o.port.info, sub: `eigener Punkt · baut ${dirWord(o.port)}${k === 0 ? ' · Vorschlag' : ''}` })));
-        if (i === null) return false;
-        own = opts[i].own;
+        // 0.122/0.123: genau ein passender Punkt (Regel/Name) → ohne Nachfrage; Gleichstand oder kein Treffer → Auswahl
+        const tp = scene!.portOf(t), host = assetOfItem(t.uid);
+        const rel = tp ? relate(t.uid, tp, a.id) : null;
+        const hits = host ? ownMatches(host, rel, opts.map((o) => o.port.name)) : [];
+        if (hits.length === 1) own = opts[hits[0]].own;
+        else {
+          const tie = hits.length > 1;
+          // Favoriten oben: bei Gleichstand die gleich guten, sonst der Einfügepunkt YE
+          const favs = tie ? hits : opts.map((o, k) => (o.port.source === 'ins' || o.port.name === INSERT_NAME ? k : -1)).filter((k) => k >= 0).slice(0, 1);
+          const order = [...favs, ...opts.map((_, k) => k).filter((k) => !favs.includes(k))];
+          const base = favs.length ? opts[favs[0]].turn : 0;
+          const i = await chooseFrom(anchor,
+            tie ? `${hits.length} Punkte von ${displayName(a)} passen gleich gut – welcher?` : `Kein Punkt passt per Name – mit welchem Punkt von ${displayName(a)} ansetzen?`,
+            order.map((k) => {
+              const o = opts[k], fav = favs.includes(k);
+              return { cls: o.port.source, name: o.port.name, info: o.port.info, fav, dim: !fav,
+                sub: `${o.port.source === 'ins' ? 'Einfügepunkt' : 'eigener Punkt'} · baut ${dirWord(o.port)}`, turn: turnWord(o.turn, base) };
+            }));
+          if (i === null) return false;
+          own = opts[order[i]].own;
+        }
       }
       place = (await scene!.attachPlace(t, src, own)) ?? undefined;
       const p = scene!.portOf(t);

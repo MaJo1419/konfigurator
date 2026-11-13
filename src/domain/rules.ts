@@ -171,6 +171,23 @@ export function relationAt(a: Named, port: Pick<Port, 'name' | 'dir'> & Partial<
   return { ...list[0], preferred: !list[0].at };
 }
 
+/**
+ * 0.122/0.123: Welche eigenen Punkte der neuen Maschine passen laut Regel/Name zum Zielpunkt?
+ * `names` = Namen der eigenen Punkte (in Reihenfolge), Ergebnis = deren Nummern.
+ *  - genau einer → wird ohne Nachfrage genommen
+ *  - mehrere gleich gute (Gleichstand, z. B. zwei Punkte „VZO“) → Auswahl, diese hervorgehoben (0.122)
+ *  - keiner (kein Namens-Treffer, keine Regel) → Auswahl mit YE als Favorit (0.123)
+ */
+export function ownMatches(host: Pick<Ident, 'name'>, rel: Pick<Relation, 'own' | 'reverse' | 'byName'> | null, names: string[]): number[] {
+  if (!rel) return [];
+  const idx = names.map((n, i) => ({ n, i }));
+  if (rel.reverse && rel.byName) {
+    const len = keyLen(rel.byName);
+    return idx.filter(({ n }) => { const k = portKey(n); return !!k && keyLen(k) === len && nameHas(host.name, k); }).map((x) => x.i);
+  }
+  return idx.filter(({ n }) => n === rel.own).map((x) => x.i);
+}
+
 /** Umkehrungen für die Anzeige im Admin: Regeln anderer Maschinen, die diese Maschine betreffen */
 export function reverseRules(self: Ident, all: Named[]): { from: Named; rule: Rule }[] {
   const out: { from: Named; rule: Rule }[] = [];

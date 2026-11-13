@@ -138,3 +138,14 @@ describe('genauerer Name gewinnt (0.043)', () => {
     expect(relationAt({ ...a, ports: [{ name: 'VZO' }] }, hand('VZO'), v460)?.byName).toBe('VZO');
   });
 });
+
+describe('0.122/0.123 eigene Punkte der neuen Maschine', () => {
+  it('ein Treffer, Gleichstand, kein Treffer', async () => {
+    const { ownMatches } = await import('./rules');
+    const host = { name: 'VZO 760' };
+    expect(ownMatches(host, { own: 'YE', reverse: false, byName: 'VZO' }, ['YE', 'Seite'])).toEqual([0]);
+    expect(ownMatches(host, { own: 'VZO', reverse: true, byName: 'VZO' }, ['YE', 'VZO', 'VZO', 'Ar'])).toEqual([1, 2]);
+    expect(ownMatches(host, { own: 'DOCK_VZO', reverse: true, byName: 'VZO' }, ['YE', 'DOCK_VZO', 'Ar'])).toEqual([1]);
+    expect(ownMatches(host, null, ['YE', 'Ar'])).toEqual([]);
+  });
+});

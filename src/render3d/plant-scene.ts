@@ -142,7 +142,7 @@ export interface PlantScene {
   /** Lage, in der ein neues Element an einem Anschlusspunkt sitzt (mit Abstand aus dem Regelwerk); `own` = eigener Punkt (Index), sonst der beste */
   attachPlace(target: PortRef, src: NewSource, own?: number): Promise<Placement | null>;
   /** 0.053: eigene Punkte des neuen Elements, die an diesen Zielpunkt passen (egal wie sie heißen), der beste zuerst; weniger als 2 = keine Wahl */
-  ownOptions(target: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]>;
+  ownOptions(target: PortRef, src: NewSource): Promise<{ own: number; port: Port; /** 0.123: Drehung gegenüber dem Element am Zielpunkt (0/90/180/270) */ turn: number }[]>;
   /** 0.053: freie eigene Punkte (nicht grau-automatisch) eines Elements, wie sie als ⊕ gezeigt werden */
   freePoints(uid: string): PortRef[];
   /**
@@ -1521,11 +1521,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return i === undefined ? null : placeAt(r.ports, i, r.wp, r.rel);
   }
 
-  async function ownOptions(t: PortRef, src: NewSource): Promise<{ own: number; port: Port }[]> {
+  async function ownOptions(t: PortRef, src: NewSource): Promise<{ own: number; port: Port; turn: number }[]> {
     const r = await prepare(t, src);
     if (!r) return [];
     // 0.053: alle eigenen Punkte, die hier andocken können – egal wie sie heißen; der beste zuerst
-    return r.order.filter((i) => r.ports[i].source !== 'auto').map((i) => ({ own: i, port: r.ports[i] }));
+    // 0.123: mit Drehung gegenüber dem Element, an das angesetzt wird (für die Anzeige „dreht 90°“)
+    const host = nodes.get(t.uid)?.place?.rot ?? 0;
+    return r.order.filter((i) => r.ports[i].source !== 'auto').map((i) => {
+      const pl = placeAt(r.ports, i, r.wp, r.rel);
+      return { own: i, port: r.ports[i], turn: pl ? normRot(pl.rot - host) : 0 };
+    });
   }
 
   /**
