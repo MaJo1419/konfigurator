@@ -3,7 +3,7 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { readPorts } from './ports-section';
-import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten } from '@/data/catalog-repo';
+import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
   GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
@@ -11,11 +11,59 @@ import {
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
 import { navigate } from '@/core/router';
-import { esc, num, onAction } from '@/ui/dom';
+import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
+
+/**
+ * 0.127: Zustand der Liste über das Neuzeichnen hinweg (jede Katalog-Änderung zeichnet neu):
+ * Bearbeiten entsperrt, Suche, Filter und das Feld, in dem gerade getippt wird.
+ */
+const listState: Record<'assets' | 'groups', { edit: boolean; q: string; f: string; focus: string | null }> = {
+  assets: { edit: false, q: '', f: '', focus: null },
+  groups: { edit: false, q: '', f: '', focus: null },
+};
+
+/** Eine Zeile im Bearbeiten-Modus: Name, Kurzzeichen, WW-Seite, Eigenpreis, Info direkt änderbar */
+function editRowHtml(a: Asset, groups: boolean, sub: string): string {
+  const id = esc(a.id);
+  const f = (field: string) => `data-edit-id="${id}" data-edit-field="${field}"`;
+  return `<div class="list-row edit-row" data-edit-row="${id}">
+    <div class="edit-head"><strong>${esc(a.id)}</strong><span class="muted small">${sub}</span></div>
+    <div class="edit-fields${groups ? ' group' : ''}">
+      <label>Name<input ${f('name')} value="${esc(a.name)}" autocomplete="off" /></label>
+      ${groups ? '' : `<label>Kurzzeichen<input ${f('kurz')} value="${esc(a.kurz ?? '')}" maxlength="6" autocomplete="off" /></label>
+      <label>WW-Seite<select ${f('wwSeite')}><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
+      ${a.gen || groups ? '' : `<label>Eigenpreis €<input ${f('price')} type="number" inputmode="decimal" step="any" min="0" value="${a.price ?? 0}" /></label>`}
+      <label class="edit-info">Info<textarea ${f('description')} rows="${Math.min(4, Math.max(1, (a.description ?? '').split('\n').length))}">${esc(a.description ?? '')}</textarea></label>
+    </div>
+  </div>`;
+}
+
+/** 0.127: ein Feld aus der Liste speichern (liest frisch und ändert nur dieses Feld) */
+async function saveListField(id: string, field: string, raw: string, el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): Promise<void> {
+  let value: unknown;
+  if (field === 'name') { value = raw.trim(); if (!value) { toast('Der Name darf nicht leer sein.', 'err'); return; } }
+  else if (field === 'kurz') { value = normalizeKurz(raw); if (!value) { toast('Kurzzeichen: nur Buchstaben, z. B. ZD.', 'err'); return; } el.value = String(value); }
+  else if (field === 'wwSeite') value = asWwSeite(raw);
+  else if (field === 'price') value = Math.max(0, num(raw.replace(',', '.')));
+  else if (field === 'description') value = raw.trim();
+  else return;
+  el.classList.add('saving');
+  try {
+    await patchAsset(id, (a) => {
+      const next = { ...a } as Record<string, unknown>;
+      if (value === undefined) delete next[field]; else next[field] = value;
+      return next as unknown as Asset;
+    });
+    toast('Gespeichert');
+  } catch (e) {
+    toast(`Speichern fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`, 'err');
+  } finally { el.classList.remove('saving'); }
+}
 
 /** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
 export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
+  const st = listState[groups ? 'groups' : 'assets'];
   const byId = new Map(c.assets.map((a) => [a.id, a]));
   const items = c.assets.filter((a) => isGroup(a) === groups);
   const cats = c.categories.filter((x) => (x.code === GROUP_CATEGORY) === groups);
@@ -27,8 +75,11 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <input type="search" class="grow" placeholder="Suchen nach ID, Name, WWR/WWL oder Info" aria-label="Suchen" data-search />
       ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
+      <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
+        title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Liste ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
+    ${st.edit ? '<p class="small edit-note">🔓 Bearbeiten ist offen: Änderungen werden beim Verlassen eines Felds sofort gespeichert. Zum Sperren oben auf 🔓 tippen.</p>' : ''}
     ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}
     <div class="list" data-list></div>`;
   if (!groups) void drawStorage(panel.querySelector<HTMLElement>('[data-storage]')!, c);
@@ -40,6 +91,18 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     const q = search.value.trim().toLowerCase();
     const f = filter?.value ?? '';
     const rows = items.filter((a) => (!f || a.category === f) && (!q || [kennung(a), a.description].some((x) => x.toLowerCase().includes(q))));
+    st.q = search.value; st.f = filter?.value ?? '';
+    const subOf = (a: Asset) => `${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}`;
+    if (st.edit) {
+      list.innerHTML = rows.map((a) => `<div class="list-row-split">${editRowHtml(a, groups, subOf(a))}
+        <button type="button" class="btn open-win" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button></div>`).join('')
+        || `<p class="muted">${items.length ? 'Nichts gefunden.' : 'Noch nichts angelegt.'}</p>`;
+      if (st.focus) {
+        const [fid, ff] = st.focus.split('|');
+        list.querySelector<HTMLElement>(`[data-edit-id="${CSS.escape(fid)}"][data-edit-field="${CSS.escape(ff)}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     list.innerHTML = rows.map((a) => `
       <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
@@ -50,11 +113,41 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       </div>`).join('')
       || `<p class="muted">${items.length ? 'Nichts gefunden.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</p>`;
   };
+  search.value = st.q;
+  if (filter) filter.value = st.f;
   search.addEventListener('input', draw);
   filter?.addEventListener('change', draw);
   draw();
+  // 0.127: Bearbeiten in der Liste – speichern beim Verlassen des Felds (bzw. sofort bei der Auswahl), Enter = fertig, Esc = verwerfen
+  list.addEventListener('focusin', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-edit-field]');
+    st.focus = el ? `${el.dataset.editId}|${el.dataset.editField}` : null;
+  });
+  list.addEventListener('focusout', (e) => {
+    const was = e.target as HTMLElement;
+    // beim Neuzeichnen verschwindet das Feld – dann nichts vergessen; nur echtes Verlassen löscht den Merker
+    setTimeout(() => {
+      if (was.isConnected && !(document.activeElement as HTMLElement | null)?.closest?.('[data-edit-field]')) st.focus = null;
+    }, 0);
+  });
+  list.addEventListener('change', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[data-edit-field]');
+    // erst nach dem Fokuswechsel speichern, damit das Neuzeichnen das neue Feld wieder fokussiert
+    if (el) setTimeout(() => void saveListField(el.dataset.editId!, el.dataset.editField!, el.value, el), 0);
+  });
+  list.addEventListener('keydown', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-edit-field]');
+    if (!el) return;
+    if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+    else if (e.key === 'Escape') { el.value = el.defaultValue; el.blur(); }
+  });
 
   onAction(panel, {
+    'edit-lock': () => {
+      st.edit = !st.edit;
+      st.focus = null;
+      renderAssetsTab(panel, c, groups);
+    },
     new: () => newAssetDialog(c, groups),
     'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
