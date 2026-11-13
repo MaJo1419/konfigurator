@@ -65,11 +65,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   el.className = 'drw';
   el.innerHTML = `
     <header class="drw-top">
-      <button type="button" class="pill-btn round" data-drw="close" title="Zurück zur Anlage" aria-label="Zurück zur Anlage">←</button>
-      <div class="drw-title"><b>Zeichnung</b><span class="muted small">${esc(o.plantName)}</span></div>
+      <button type="button" class="drw-back" data-drw="close" title="Zurück zur Anlage" aria-label="Zurück zur Anlage">${ICONS.back}</button>
+      <div class="drw-title"><span class="drw-title-ic">${ICONS.sheet}</span><b>Zeichnung</b><span class="drw-title-sep">/</span><span class="drw-title-plant">${esc(o.plantName)}</span></div>
       <span class="spacer"></span>
-      <span class="muted small" data-drw-status></span>
-      ${o.readOnly ? '<span class="badge">Lesemodus</span>' : ''}
+      <span class="drw-status" data-drw-status></span>
+      ${o.readOnly ? '<span class="drw-ro">Lesemodus</span>' : ''}
+      <button type="button" class="drw-collapse" data-drw="ribbon-toggle" title="Menüleiste kleiner / größer" aria-label="Menüleiste kleiner oder größer">${ICONS.chevron}</button>
     </header>
     <nav class="drw-ribbon" data-drw-ribbon aria-label="Werkzeuge"></nav>
     <div class="drw-main">
@@ -85,6 +86,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const ribbon = $('[data-drw-ribbon]');
   const busy = $('[data-drw-busy]');
   const status = $('[data-drw-status]');
+  /** 0.139 Menüleiste klein (nur Icons) – je Browser gemerkt */
+  const setCompact = (on: boolean) => {
+    el.classList.toggle('compact', on);
+    try { localStorage.setItem('drw-compact', on ? '1' : ''); } catch { /* egal */ }
+    requestAnimationFrame(applyCam);
+  };
+  try { if (localStorage.getItem('drw-compact')) el.classList.add('compact'); } catch { /* egal */ }
 
   let doc: DrawingDoc = newDrawingDoc(o.projectId);
   /** 0.136 aktuelles Blatt */
@@ -583,26 +591,27 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const used = new Map(pg().views.filter((v) => v.kind !== 'section').map((v) => [v.kind, v]));
     const one = picked.length === 1 ? picked[0] : null;
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
-    const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean } = {}) =>
-      `<button type="button" class="drw-rb${opt.on ? ' on' : ''}" ${attrs} title="${esc(title)}"${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}>${ICONS[icon] ?? ''}<span>${esc(label)}</span></button>`;
-    const group = (label: string, inner: string) => `<div class="drw-grp"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
+    const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean; cls?: string } = {}) =>
+      `<button type="button" class="drw-rb${opt.on ? ' on' : ''}${opt.cls ? ` ${opt.cls}` : ''}" ${attrs} title="${esc(title)}" aria-label="${esc(label)}"${opt.on ? ' aria-pressed="true"' : ''}${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}><span class="drw-ic">${ICONS[icon] ?? ''}</span><span class="drw-lb">${esc(label)}</span></button>`;
+    const group = (label: string, inner: string) => `<div class="drw-grp" role="group" aria-label="${esc(label)}"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
     ribbon.innerHTML = [
-      group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false })
+      group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false, cls: 'drw-primary' })
         + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false })),
       group('Blatt', `<div class="drw-grp-col">
-          <div class="drw-pages">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}" title="Blatt ${i + 1} zeigen">${i + 1}</button>`).join('')}
+          <div class="drw-pages" role="tablist" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}" title="Blatt ${i + 1} zeigen">${i + 1}</button>`).join('')}
             <button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋</button>
             ${doc.pages.length > 1 ? `<button type="button" class="drw-page-x" data-drw="page-remove" title="Blatt ${pageIdx + 1} entfernen"${dis()}>✕</button>` : ''}</div>
           <div class="drw-rb-row">
-            <select data-drw-format title="Format"${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.id)}</option>`).join('')}</select>
-            <select data-drw-scalesel title="Maßstab des Blatts (gilt für Ansichten ohne eigenen Maßstab)"${dis()}>${SCALES.map((x) => `<option value="${x}"${x === pg().scale ? ' selected' : ''}>${scaleText(x)}</option>`).join('')}</select>
+            <label class="drw-sel"><span>Format</span><select data-drw-format title="Format"${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.id)}</option>`).join('')}</select></label>
+            <label class="drw-sel"><span>Maßstab</span><select data-drw-scalesel title="Maßstab des Blatts (gilt für Ansichten ohne eigenen Maßstab)"${dis()}>${SCALES.map((x) => `<option value="${x}"${x === pg().scale ? ' selected' : ''}>${scaleText(x)}</option>`).join('')}</select></label>
           </div></div>`
         + btn('data-drw="best"', 'scale', 'Maßstab passend', 'Größten Maßstab wählen, bei dem die Draufsicht auf dieses Blatt passt', { off: !box })
         + btn('data-drw="suggest"', 'magic', 'Vorschlag', 'Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt', { off: !box })),
       group('Ansichten', VIEW_KINDS.map((k) => {
         const v = used.get(k.kind);
-        return v ? btn(`data-drw-pick-view="${esc(v.id)}"`, `v-${k.kind}`, k.label.replace('Seitenansicht ', 'Seite '), `${k.label} – auf dem Blatt (antippen = einstellen)`, { on: sv?.id === v.id, edit: false })
-          : btn(`data-drw-add-view="${k.kind}" data-new`, `v-${k.kind}`, k.label.replace('Seitenansicht ', 'Seite '), `＋ ${k.label} aufs Blatt (${k.hint})`, { off: false });
+        const short = { top: 'Oben', right: 'Rechts', left: 'Links', front: 'Vorne', back: 'Hinten' }[k.kind];
+        return v ? btn(`data-drw-pick-view="${esc(v.id)}"`, `v-${k.kind}`, short, `${k.label} – auf dem Blatt (antippen = einstellen)`, { on: sv?.id === v.id, edit: false })
+          : btn(`data-drw-add-view="${k.kind}"`, `v-${k.kind}`, short, `＋ ${k.label} aufs Blatt (${k.hint})`, { off: false, cls: 'drw-new' });
       }).join('') + btn('data-drw="recalc"', 'recalc', 'Neu berechnen', 'Linien neu aus dem 3D-Modell berechnen', { edit: false })),
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
@@ -610,7 +619,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       group('Bearbeiten', (sv ? (sv.align ? btn('data-drw="align-off"', 'unlink', 'Lösen', 'Ausrichtung lösen – dann frei verschiebbar') : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Nach europäischer Projektion ausrichten'))
         : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Erst eine Ansicht markieren', { off: true }))
         + btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
-        + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length })),
+        + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length, cls: 'drw-rb-del' })),
     ].join('');
   }
 
@@ -653,15 +662,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (redrawSide) drawSide();
     if (o.readOnly) return;
     dirty = true;
-    status.textContent = 'Änderungen …';
+    status.textContent = 'Änderungen …'; status.dataset.s = 'busy';
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(save, 600);
   }
   async function save() {
     if (!dirty || o.readOnly) return;
     dirty = false;
-    try { await saveDrawing(doc); if (!closed) status.textContent = 'Gespeichert'; }
-    catch (e) { status.textContent = 'Nicht gespeichert'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
+    try { await saveDrawing(doc); if (!closed) { status.textContent = 'Gespeichert'; status.dataset.s = 'ok'; } }
+    catch (e) { status.textContent = 'Nicht gespeichert'; status.dataset.s = 'err'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
   }
 
   const curView = () => (sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined);
@@ -757,6 +766,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     switch (d.drw) {
       case 'close': close(); break;
       case 'fit': fitCam(); break;
+      case 'ribbon-toggle': setCompact(!el.classList.contains('compact')); break;
       case 'pdf': void pdf(b); break;
       case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
