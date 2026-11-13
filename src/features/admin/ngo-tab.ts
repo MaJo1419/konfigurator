@@ -1,6 +1,6 @@
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
-import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, type Asset, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, type Asset, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -12,6 +12,33 @@ function summary(n: Ngo): string {
   }
   if (n.kind === 'bool') return `Aufpreis ${formatEuro(n.surcharge)}`;
   return `${formatEuro(n.unitPrice)} je ${n.unit || 'Stück'}`;
+}
+
+/** 0.129: Infofelder des Katalogs – je Baustein eintragbar (z. B. Motorleistung), fürs Angebot */
+let FIELDS: FieldDef[] = [];
+
+/** 0.129: eingetragene Infowerte eines Bausteins lesen (leer = keine) */
+function readFields(row: Element): InfoValues | undefined {
+  const out: InfoValues = {};
+  row.querySelectorAll<HTMLInputElement>('[data-ff]').forEach((x) => {
+    const v = x.value.trim();
+    if (v !== '') out[x.dataset.ff!] = x.type === 'number' ? num(v) : v;
+  });
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 0.129: Eingabefelder für die Infowerte (Name `prefix` + key, sonst data-ff) */
+function fieldInputs(values: InfoValues | undefined, prefix?: string): string {
+  return FIELDS.map((f) => `<label>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}
+    <input ${prefix ? `name="${prefix}${esc(f.key)}"` : `data-ff="${esc(f.key)}"`} ${f.type === 'number' ? 'type="number" inputmode="decimal" step="any"' : ''} value="${esc(values?.[f.key] ?? '')}" /></label>`).join('');
+}
+
+/** 0.129: Infowerte-Feld eines Bausteins ein-/ausklappen */
+function toggleFields(row: Element): void {
+  const box = row.querySelector<HTMLElement>('.entry-fields');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (!box.hidden) box.querySelector<HTMLInputElement>('input')?.focus();
 }
 
 /** 0.092: welche Vorlage gerade offen ist (leer = Liste); gilt bis zum Neuladen */
@@ -37,6 +64,7 @@ function rerender(panel: HTMLElement, c: Catalog): void {
  * Offene Vorlage: Bausteine mit Überschriften bearbeiten, darunter die Matrix zum Zuordnen.
  */
 export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
+  FIELDS = c.fields;
   const t = c.ngoTemplates.find((x) => x.id === openTplId);
   if (!t) { openTplId = ''; renderList(panel, c); return; }
   const ngos = t.ngos ?? [];
@@ -268,9 +296,11 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     } else if (el.closest('[data-remove-head]')) {
       setFold(row, false);
       row.remove(); changed();
+    } else if (el.closest('[data-ff-toggle]')) {
+      toggleFields(row);
     } else if (el.closest('[data-copy]')) {
       const v = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
-      insert(choiceRow(members, null, { label: v('label'), info: v('info'), surcharge: num(v('price')) })
+      insert(choiceRow(members, null, { label: v('label'), info: v('info'), surcharge: num(v('price')), fields: readFields(row) })
         .replace('class="entry-row sortable"', 'class="entry-row sortable tpl-row" data-kind="e"'), row)
         .querySelector<HTMLInputElement>('[data-f=price]')!.select();
     } else if (el.closest('[data-remove]')) {
@@ -302,9 +332,11 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       const info = f('info')!.value.trim();
       const idEl = f('id') as HTMLInputElement;
       if (!idEl.value) idEl.value = newId('opt');
+      const fields = readFields(row);
       groups[groups.length - 1].choices.push({
         id: idEl.value, label, surcharge: num(f('price')!.value),
         ...(info ? { info } : {}),
+        ...(fields ? { fields } : {}),
         ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
       });
     }
@@ -551,6 +583,7 @@ function usage(members: Asset[], ngoId: string, key: string): string[] {
 function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): string {
   const key = ch ? choiceKey(ch) : '';
   const used = ngoId && key ? usage(members, ngoId, key) : [];
+  const nf = Object.keys(ch?.fields ?? {}).length;
   return `<div class="entry-row sortable" data-entry>
     ${dragHandleHtml('Eintrag verschieben')}
     <input type="hidden" data-f="id" value="${esc(ch?.id ?? (ch && ngoId ? key : ''))}" />
@@ -560,13 +593,16 @@ function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): stri
     <label class="entry-price"><input data-f="price" type="number" inputmode="decimal" step="any" value="${ch?.surcharge ?? 0}" aria-label="Preis in €" /><span>€</span></label>
     <span class="entry-used muted small" title="${esc(used.join('\n'))}" data-used="${used.length}">${used.length ? `bei ${used.length} Masch.` : 'nicht zugewiesen'}</span>
     <span class="entry-btns">
+      ${FIELDS.length ? `<button type="button" class="icon-btn${nf ? ' has-fields' : ''}" data-ff-toggle aria-label="Infowerte (technische Listen im Angebot)" title="Infowerte für die technischen Listen im Angebot (z. B. Motorleistung)${nf ? ` · ${nf} eingetragen` : ''}">ℹ${nf ? `<small>${nf}</small>` : ''}</button>` : ''}
       <button type="button" class="icon-btn" data-copy aria-label="Eintrag kopieren (z. B. gleicher Motor, anderer Preis)" title="Kopieren (gleiche Bezeichnung, anderer Preis)">⧉</button>
       <button type="button" class="icon-btn" data-remove aria-label="Eintrag entfernen" title="Entfernen">✕</button>
     </span>
+    ${FIELDS.length ? `<div class="entry-fields" hidden><span class="muted small">Infowerte dieses Bausteins – kommen in die technischen Listen im Angebot (leer = nichts):</span>${fieldInputs(ch?.fields)}</div>` : ''}
   </div>`;
 }
 
 function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
+  FIELDS = c.fields;
   const members = membersOf(c, t);
   const kind = n?.kind ?? 'choice';
   const dlg = openDialog({
@@ -595,6 +631,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
       <fieldset data-kind="bool">
         <legend>Aufpreis bei „Ja“</legend>
         <label>Aufpreis in € <input name="surcharge" type="number" inputmode="decimal" step="any" value="${n?.kind === 'bool' ? n.surcharge : 0}" /></label>
+        ${FIELDS.length ? `<p class="muted small">Infowerte bei „Ja“ – kommen in die technischen Listen im Angebot (leer = nichts):</p><div class="grid2">${fieldInputs(n?.kind === 'bool' ? n.fields : undefined, 'bf-')}</div>` : ''}
       </fieldset>
       <fieldset data-kind="number">
         <legend>Zahl mit Preis je Einheit</legend>
@@ -628,16 +665,23 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           const f = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!;
           const label = f('label').value.replace(/\s+$/, '').replace(/^\s*\n/, '');
           const info = f('info').value.trim();
+          const fields = readFields(row);
           return {
             id: f('id').value || newId('opt'), label, surcharge: num(f('price').value),
             ...(info ? { info } : {}),
+            ...(fields ? { fields } : {}),
             ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
           };
         }).filter((x) => x.label.trim());
         if (!choices.length) fail('Bitte mindestens einen Eintrag mit Bezeichnung eintragen.');
         ngo = { id, name, kind: 'choice', choices };
       } else if (k === 'bool') {
-        ngo = { id, name, kind: 'bool', surcharge: num(d.get('surcharge')) };
+        const fields: InfoValues = {};
+        for (const fd of FIELDS) {
+          const raw = String(d.get(`bf-${fd.key}`) ?? '').trim();
+          if (raw !== '') fields[fd.key] = fd.type === 'number' ? num(raw) : raw;
+        }
+        ngo = { id, name, kind: 'bool', surcharge: num(d.get('surcharge')), ...(Object.keys(fields).length ? { fields } : {}) };
       } else {
         ngo = { id, name, kind: 'number', unit: String(d.get('unit')).trim() || undefined, unitPrice: num(d.get('unitPrice')),
           min: optNum('min'), max: optNum('max'), default: optNum('default') };
@@ -685,10 +729,11 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
     if (!row) return;
     if (t.closest('[data-copy]')) {
       const val = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
-      const copy = add(choiceRow(members, null, { label: val('label'), info: val('info'), surcharge: num(val('price')) }), row);
+      const copy = add(choiceRow(members, null, { label: val('label'), info: val('info'), surcharge: num(val('price')), fields: readFields(row) }), row);
       copy.querySelector<HTMLInputElement>('[data-f="price"]')!.select();
       return;
     }
+    if (t.closest('[data-ff-toggle]')) { toggleFields(row); return; }
     if (t.closest('[data-remove]')) {
       const used = Number(row.querySelector<HTMLElement>('[data-used]')!.dataset.used);
       if (used && !confirm(`Dieser Eintrag ist bei ${used} Maschine(n) zugewiesen und wird dort entfernt (erst beim Speichern). Trotzdem entfernen?`)) return;

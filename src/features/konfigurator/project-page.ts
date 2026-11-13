@@ -44,6 +44,16 @@ const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: tr
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
 const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
+/** 0.129: zuletzt gewählte Abschnitte und Listen fürs Angebot (je Browser) */
+const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
+type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
+const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details'; label: string; hint: string; def: boolean }[] = [
+  { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
+  { key: 'summary', label: 'Zusammenfassung', hint: 'Verkaufs-Infos, Preise, Technik gesamt', def: true },
+  { key: 'table', label: 'Positionsübersicht', hint: 'Tabelle aller Positionen mit Preisen', def: true },
+  { key: 'picture', label: 'Gesamtansicht mit Positionsnummern', hint: 'Bild der Anlage, eigene Seite', def: false },
+  { key: 'details', label: 'Positionen im Detail', hint: 'Je Position ein Kasten mit Optionen und Preisen', def: true },
+];
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
   { k: 'auto', color: 'linear-gradient(90deg,#dc2626 33%,#eab308 33% 66%,#94a3b8 66%)', text: 'automatisch (Flächenmitten): rot rechts/links · gelb vorne/hinten · grau oben/unten' },
   { k: 'cad', color: '#8b5cf6', text: 'lila · aus Solid Edge (DOCK_…)' },
@@ -1589,12 +1599,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
     },
     'offer-go': () => {
       const withAreas = !!popEl.querySelector<HTMLInputElement>('[data-offer-areas]')?.checked;
-      const withPics = !!popEl.querySelector<HTMLInputElement>('[data-offer-pics]')?.checked;
+      const checked = (sel: string) => !!popEl.querySelector<HTMLInputElement>(sel)?.checked;
+      const parts = Object.fromEntries(OFFER_PARTS.map((x) => [x.key, checked(`[data-offer-part="${x.key}"]`)])) as Record<(typeof OFFER_PARTS)[number]['key'], boolean>;
+      const withPics = parts.details && checked('[data-offer-pics]');
       const pics = new Set<string>();
       if (withPics) popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { if (c.checked) pics.add(c.dataset.offerPic!); });
-      try { localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0'); } catch { /* egal */ }
+      const lists: Record<string, boolean> = {};
+      popEl.querySelectorAll<HTMLInputElement>('[data-offer-list]').forEach((c) => { lists[c.dataset.offerList!] = c.checked; });
+      try {
+        if (parts.details) localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0');
+        const prev = loadOfferChoice();
+        localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
+      } catch { /* egal */ }
       closePop();
-      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), withAreas, pics);
+      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
+    },
+    'offer-all': (el) => {
+      const on = el.dataset.on === '1';
+      popEl.querySelectorAll<HTMLInputElement>('[data-offer-part], [data-offer-list]').forEach((c) => { c.checked = on; });
+      syncOfferPop();
     },
     'line-info': () => lineInfo(),
     'area-toggle': (el) => {
@@ -1612,16 +1635,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
+  function loadOfferChoice(): OfferChoice {
+    try {
+      const v = JSON.parse(localStorage.getItem(OFFER_PARTS_KEY) ?? 'null') as OfferChoice | null;
+      if (v && typeof v === 'object') return { parts: v.parts ?? {}, lists: v.lists ?? {} };
+    } catch { /* egal */ }
+    return { parts: {}, lists: {} };
+  }
+
   /**
-   * Vor dem Angebot fragen (0.052): Bereiche anzeigen (nur wenn es Bereiche gibt) und Vorschaubilder.
-   * Vorschaubilder: ein Haken für alle (Standard aus, der Browser merkt sich die letzte Wahl),
-   * darunter je Maschine einzeln abwählbar.
+   * Vor dem Angebot fragen (0.052, erweitert 0.129): welche Abschnitte und welche technischen Listen.
+   * Listen gibt es für jedes Infofeld, das in dieser Anlage einen Wert hat (Maschine oder gewählte Option).
+   * Vorschaubilder: ein Haken für alle (Standard aus), darunter je Maschine einzeln abwählbar.
+   * Der Browser merkt sich die letzte Wahl.
    */
   async function offerMenu(el: HTMLElement) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     const { buildOffer } = await import('@/domain/offer');
+    const { infoLists } = await import('@/domain/offer-lists');
     const offer = buildOffer(project.items, catalog);
+    const lists = infoLists(offer, project.items, catalog);
+    const empty = catalog.fields.filter((f) => !lists.some((l) => l.key === f.key));
+    const saved = loadOfferChoice();
     let picsOn = false;
     try { picsOn = localStorage.getItem(OFFER_PICS_KEY) === '1'; } catch { /* egal */ }
     const rows = offer.positions.map((p) => {
@@ -1629,50 +1665,83 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return `<label class="offer-pic"><input type="checkbox" data-offer-pic="${esc(p.uid)}" checked />
         <span><b>${esc(p.pos)}</b> ${esc(p.label)} <span class="muted small">${esc(displayName(p.asset))}</span>${has ? '' : '<br /><span class="muted small">kein 3D-Modell · Platzhalter</span>'}</span></label>`;
     }).join('');
+    const fmtN = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+    const partRow = (x: (typeof OFFER_PARTS)[number]) => `<label><input type="checkbox" data-offer-part="${x.key}"${(saved.parts[x.key] ?? x.def) ? ' checked' : ''} />
+      <span><b>${esc(x.label)}</b><br /><span class="muted small">${esc(x.hint)}</span></span></label>`;
     openPop(`
       <div class="offer-pop">
-        ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Bereiche anzeigen</b><br /><span class="muted small">Überschrift je Bereich und Zwischensumme. Aus = Angebot wie bisher.</span></span></label>` : ''}
-        <label><input type="checkbox" data-offer-pics${picsOn ? ' checked' : ''} /> <span><b>Vorschaubilder anzeigen</b><br /><span class="muted small">Bild der Maschine bei jeder Position. Aus = ohne Bilder.</span></span></label>
-        <div class="offer-piclist" data-offer-piclist${picsOn ? '' : ' hidden'}>
-          <div class="offer-piclist-head"><span class="muted small">Bild bei</span>
-            <button type="button" class="link small" data-action="offer-pics-all" data-on="1">alle</button>
-            <button type="button" class="link small" data-action="offer-pics-all" data-on="0">keine</button></div>
-          <div class="offer-piclist-rows">${rows}</div>
+        <div class="offer-pop-head"><b>Angebot erstellen</b><span class="spacer"></span>
+          <button type="button" class="link small" data-action="offer-all" data-on="1">alle</button>
+          <button type="button" class="link small" data-action="offer-all" data-on="0">keine</button></div>
+        <div class="offer-pop-body">
+        <div class="offer-sec">Abschnitte</div>
+        ${OFFER_PARTS.filter((x) => x.key !== 'details').map(partRow).join('')}
+        ${partRow(OFFER_PARTS.find((x) => x.key === 'details')!)}
+        <div class="offer-sub" data-offer-detail-opts>
+          <label><input type="checkbox" data-offer-pics${picsOn ? ' checked' : ''} /> <span><b>Vorschaubilder</b><br /><span class="muted small">Bild der Maschine bei jeder Position</span></span></label>
+          <div class="offer-piclist" data-offer-piclist${picsOn ? '' : ' hidden'}>
+            <div class="offer-piclist-head"><span class="muted small">Bild bei</span>
+              <button type="button" class="link small" data-action="offer-pics-all" data-on="1">alle</button>
+              <button type="button" class="link small" data-action="offer-pics-all" data-on="0">keine</button></div>
+            <div class="offer-piclist-rows">${rows}</div>
+          </div>
+        </div>
+        ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Nach Bereichen gliedern</b><br /><span class="muted small">Zwischensummen je Bereich; im Detail beginnt jeder Bereich auf einer neuen Seite</span></span></label>` : ''}
+        <div class="offer-sec">Technische Listen <span class="muted small">je eine Seite</span></div>
+        ${lists.map((l) => `<label><input type="checkbox" data-offer-list="${esc(l.key)}"${saved.lists[l.key] === false ? '' : ' checked'} />
+          <span><b>${esc(l.label)}</b><br /><span class="muted small">${l.rows.length} ${l.rows.length === 1 ? 'Eintrag' : 'Einträge'}${l.numeric ? ` · gesamt ${esc(fmtN(l.total))}${l.unit ? ` ${esc(l.unit)}` : ''}` : ''}</span></span></label>`).join('')
+          || '<p class="muted small offer-note">Keine Infowerte in dieser Anlage. Infofelder legt der Admin an (Reiter „Infofelder“), die Werte stehen bei den Maschinen und Optionen.</p>'}
+        ${empty.length ? `<p class="muted small offer-note">Ohne Werte in dieser Anlage: ${empty.map((f) => esc(f.label)).join(', ')}</p>` : ''}
         </div>
         <button type="button" class="btn accent" data-action="offer-go">PDF erzeugen</button>
       </div>`, el.getBoundingClientRect());
+    syncOfferPop();
   }
 
-  // Haken „Vorschaubilder anzeigen“ blendet die Liste je Maschine ein/aus
+  /** Unteroptionen nur zeigen, wenn der Abschnitt an ist */
+  function syncOfferPop() {
+    const det = popEl.querySelector<HTMLInputElement>('[data-offer-part="details"]');
+    const opts = popEl.querySelector<HTMLElement>('[data-offer-detail-opts]');
+    if (det && opts) opts.hidden = !det.checked;
+    const pics = popEl.querySelector<HTMLInputElement>('[data-offer-pics]');
+    const list = popEl.querySelector<HTMLElement>('[data-offer-piclist]');
+    if (pics && list) list.hidden = !pics.checked;
+  }
+
   popEl.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
-    if (!t.matches('[data-offer-pics]')) return;
-    const list = popEl.querySelector<HTMLElement>('[data-offer-piclist]');
-    if (list) list.hidden = !t.checked;
+    if (t.matches('[data-offer-pics], [data-offer-part]')) syncOfferPop();
   });
 
-  /** Angebot als PDF: Positionen 010, 020 …, Gesamtbild der Linie, Vorschaubilder der gewählten Maschinen (`pics` = uids) */
-  async function makeOffer(btn: HTMLButtonElement, withAreas: boolean, pics: Set<string>) {
+  /**
+   * Angebot als PDF (0.040, neu 0.129): Deckblatt mit Zeichnung, Zusammenfassung, Positionsübersicht,
+   * Gesamtansicht, Positionen im Detail und technische Listen – je nach Auswahl.
+   */
+  async function makeOffer(btn: HTMLButtonElement, o: { withAreas: boolean; pics: Set<string>; parts: Record<(typeof OFFER_PARTS)[number]['key'], boolean>; lists: Set<string> }) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
     toast('Angebot wird erstellt …');
     try {
-      const { buildOffer } = await import('@/domain/offer');
+      const { buildOffer, offerSections, offerHead } = await import('@/domain/offer');
+      const { infoLists } = await import('@/domain/offer-lists');
       const offer = buildOffer(project.items, catalog);
       const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
-      const overview = scene?.overview(1600, 900, tags, withAreas) ?? null;
-      const { offerSections } = await import('@/domain/offer');
-      const sections = withAreas ? offerSections(offer, project.items, project.areas ?? []) : undefined;
+      const areas = o.withAreas ? project.areas ?? [] : undefined;
+      const overview = o.parts.picture ? scene?.overview(1600, 900, tags, o.withAreas) ?? null : null;
+      const drawing = o.parts.cover ? scene?.drawing(2000, 1500) ?? null : null;
+      const sections = areas ? offerSections(offer, project.items, areas) : undefined;
+      const lists = infoLists(offer, project.items, catalog, areas).filter((l) => o.lists.has(l.key));
+      const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
       const images = new Map<string, string>();
-      await Promise.all(offer.positions.filter((p) => pics.has(p.uid)).map(async (p) => {
+      if (o.parts.details) await Promise.all(offer.positions.filter((p) => o.pics.has(p.uid)).map(async (p) => {
         const url = await previewOf(p.asset);
         const data = url ? await imageData(url) : null;
         if (data) images.set(p.uid, data);
       }));
       const { downloadOfferPdf } = await import('./offer-pdf');
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
-      await downloadOfferPdf({ plantName: project.name, offer, overview, images, pictures: pics, sections }, `${name}.pdf`);
+      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${(e as Error).message}`, 'err');

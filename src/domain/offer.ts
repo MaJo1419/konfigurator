@@ -12,6 +12,9 @@ import { itemLabels } from './placement';
 import { positionNumbers } from './positions';
 import { areaGroups, rangeText, type Area } from './areas';
 import { genDerive, genOf } from './generators';
+import type { LineFieldDef, LineInfo } from './catalog';
+import { layoutFields, type LineFieldView, type LineLayout } from './line-layout';
+import { computeAutoValues, varText } from './line-vars';
 
 export interface OfferAccessory {
   /** NGO-Art, z. B. „Motoren“ */
@@ -130,4 +133,38 @@ export function offerSections(offer: Offer, items: ProjectItem[], areas: Area[])
     });
   }
   return out;
+}
+
+export interface OfferLineRow { label: string; value: string }
+export interface OfferHead {
+  /** Deckblatt-Überschrift: Kunde + Standort (fehlt beides: Name der Anlage) */
+  title: string;
+  /** Layoutnummer (leer = keine) */
+  layout: string;
+  /** Verkaufs-Infos mit Wert, in der Reihenfolge des Layouts (für die Zusammenfassung) */
+  rows: OfferLineRow[];
+}
+
+/**
+ * 0.129: Kopfdaten fürs Angebot aus den Verkaufs-Infos der Anlage.
+ * Standort = eigenes Verkaufs-Feld, dessen Bezeichnung „Standort“ enthält (gibt es keins, nur der Kunde).
+ */
+export function offerHead(name: string, line: LineInfo | undefined, fields: LineFieldDef[], layout: LineLayout | null): OfferHead {
+  const views = layoutFields(layout, fields);
+  const l = (line ?? {}) as Record<string, unknown>;
+  const raw: Record<string, unknown> = { ...l, ...(line?.extra ?? {}), name };
+  const auto = computeAutoValues(views, raw);
+  const text = (f: LineFieldView): string => {
+    if (f.key in auto) return auto[f.key];
+    const v = raw[f.key];
+    if (v === undefined || v === null || v === '') return '';
+    if (f.key === 'ww') return WW_TEXT[String(v)] ?? String(v);
+    if (typeof v === 'number') return `${v.toLocaleString('de-DE')}${f.unit ? ` ${f.unit}` : ''}`;
+    return String(v).trim();
+  };
+  const standort = views.find((f) => /standort/i.test(f.label));
+  const customer = varText(line?.customer);
+  const title = [customer, standort ? text(standort) : ''].filter(Boolean).join(' · ') || name;
+  const rows = views.filter((f) => f.key !== 'name' && f.key !== 'z').map((f) => ({ label: f.label, value: text(f) })).filter((r) => r.value);
+  return { title, layout: varText(line?.layout), rows };
 }

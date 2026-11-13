@@ -171,6 +171,8 @@ export interface PlantScene {
   portTitle(t: PortRef): string;
   /** Gesamtbild der Anlage (schräg von oben, weißer Hintergrund) mit Beschriftung je Element, als JPEG-Daten-URL */
   overview(width: number, height: number, tags: Map<string, string>, withAreas?: boolean): string | null;
+  /** 0.129: Anlage als Zeichnung (helle Flächen, dunkle Kanten), ohne Beschriftung und ohne Bereiche – fürs Deckblatt */
+  drawing(width: number, height: number): string | null;
   dispose(): void;
 }
 
@@ -360,7 +362,66 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
 
   /** Gesamtbild für das Angebot: eigene Kamera, ohne Raster und Auswahlrahmen */
-  function overview(width: number, height: number, tags: Map<string, string>, withAreas = false): string | null {
+  /**
+   * 0.129 Zeichnung: 1. Durchgang einheitlich helle Flächen (nur Licht und Schatten), 2. Durchgang Flächennormalen;
+   * wo sich die Normale sprunghaft ändert (Kante, Umriss), wird eine dunkle Linie gezeichnet.
+   */
+  function drawingPasses(g: CanvasRenderingContext2D, cam: THREE.Camera, width: number, height: number): [number, number, number, number] | null {
+    const clear = renderer.getClearColor(new THREE.Color());
+    const alpha = renderer.getClearAlpha();
+    const before = scene.overrideMaterial;
+    const fill = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const normal = new THREE.MeshNormalMaterial();
+    const grab = () => {
+      const c = document.createElement('canvas');
+      c.width = width; c.height = height;
+      const x = c.getContext('2d', { willReadFrequently: true })!;
+      x.drawImage(renderer.domElement, 0, 0, width, height);
+      return x.getImageData(0, 0, width, height);
+    };
+    try {
+      renderer.setClearColor(0xffffff, 1);
+      scene.overrideMaterial = fill;
+      renderer.render(scene, cam);
+      const shade = grab();
+      renderer.setClearColor(0x000000, 1);
+      scene.overrideMaterial = normal;
+      renderer.render(scene, cam);
+      const nrm = grab();
+      const s = shade.data, n = nrm.data;
+      const edge = new Uint8Array(width * height);
+      const diff = (i: number, j: number) => Math.abs(n[i] - n[j]) + Math.abs(n[i + 1] - n[j + 1]) + Math.abs(n[i + 2] - n[j + 2]);
+      let x0 = width, y0 = height, x1 = -1, y1 = -1;
+      for (let y = 0; y < height - 1; y++) {
+        for (let x = 0; x < width - 1; x++) {
+          const i = (y * width + x) * 4;
+          if (diff(i, i + 4) > 60 || diff(i, i + width * 4) > 60) {
+            edge[y * width + x] = 1; edge[y * width + x + 1] = 1;
+            if (x < x0) x0 = x; if (x + 1 > x1) x1 = x + 1; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+      }
+      for (let p = 0, i = 0; p < width * height; p++, i += 4) {
+        if (edge[p]) { s[i] = 40; s[i + 1] = 44; s[i + 2] = 52; s[i + 3] = 255; continue; }
+        // Flächen aufhellen: Schattierung nur angedeutet
+        const l = (s[i] + s[i + 1] + s[i + 2]) / 3;
+        const v = Math.round(255 - (255 - l) * 0.35);
+        s[i] = v; s[i + 1] = v; s[i + 2] = Math.min(255, v + 3); s[i + 3] = 255;
+      }
+      g.putImageData(shade, 0, 0);
+      return x1 < 0 ? null : [x0, y0, x1, y1];
+    } finally {
+      scene.overrideMaterial = before;
+      renderer.setClearColor(clear, alpha);
+      fill.dispose(); normal.dispose();
+    }
+  }
+
+  function drawing(width: number, height: number): string | null {
+    return overview(width, height, new Map(), false, true);
+  }
+
+  function overview(width: number, height: number, tags: Map<string, string>, withAreas = false, asDrawing = false): string | null {
     const list = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && n.uid !== '__new');
     if (!list.length) return null;
     const box = sceneBox();
@@ -398,17 +459,32 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
-    renderer.render(scene, cam);
     const out = document.createElement('canvas');
     out.width = width; out.height = height;
     const g = out.getContext('2d')!;
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, width, height);
-    g.drawImage(renderer.domElement, 0, 0, width, height);
+    let crop: [number, number, number, number] | null = null;
+    if (asDrawing) crop = drawingPasses(g, cam, width, height);
+    else {
+      renderer.render(scene, cam);
+      g.drawImage(renderer.domElement, 0, 0, width, height);
+    }
     hidden.forEach((o) => { o.visible = true; });
     renderer.setPixelRatio(oldRatio);
     renderer.setSize(old.x, old.y, false);
     resize();
+    if (asDrawing) {
+      drawAreas(container.clientWidth, container.clientHeight);
+      if (!crop) return out.toDataURL('image/jpeg', 0.95);
+      // weißen Rand abschneiden, damit die Zeichnung das Deckblatt füllt
+      const pad = Math.round(Math.min(width, height) * 0.02);
+      const [cx0, cy0, cx1, cy1] = [Math.max(0, crop[0] - pad), Math.max(0, crop[1] - pad), Math.min(width, crop[2] + pad), Math.min(height, crop[3] + pad)];
+      const cut = document.createElement('canvas');
+      cut.width = cx1 - cx0; cut.height = cy1 - cy0;
+      cut.getContext('2d')!.drawImage(out, cx0, cy0, cut.width, cut.height, 0, 0, cut.width, cut.height);
+      return cut.toDataURL('image/jpeg', 0.95);
+    }
 
     // Beschriftung über jedem Element
     const fs = Math.round(height / 26);
@@ -1882,6 +1958,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
     overview,
+    drawing,
     dispose() {
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);

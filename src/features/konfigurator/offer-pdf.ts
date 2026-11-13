@@ -1,26 +1,52 @@
 /**
- * Angebot als PDF (0.040). Wird erst beim Klick nachgeladen und komplett im Browser erzeugt (kostenlos, kein Server).
- * Aufbau: Titel, Gesamtbild der Linie, Zusammenfassung, danach je Maschine ein Kasten, am Ende die Summe.
+ * Angebot als PDF (0.040, neu gestaltet 0.129). Wird erst beim Klick nachgeladen und komplett im Browser erzeugt
+ * (kostenlos, kein Server).
+ *
+ * Aufbau 0.129 (Basti, 2026-11-13), jeder Teil im Auswahlfenster an/aus:
+ *  1. Deckblatt: Anlage als Zeichnung (ohne Kurzzeichen und Overlays), Überschrift Kunde + Standort, darunter Layoutnummer
+ *  2. Zusammenfassung + Positionsübersicht auf einer Seite; passt die Übersicht nicht mehr drauf, beginnt sie auf einer neuen Seite
+ *  3. Gesamtansicht mit Positionsnummern (eigene Seite)
+ *  4. Positionen im Detail; nach Bereichen gegliedert beginnt jeder Bereich auf einer neuen Seite
+ *  5. Technische Listen (je Infofeld eine Seite): einzeln, je Bereich und gesamt
  */
-import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
+import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interfaces';
 import { formatEuro, kennung } from '@/domain/catalog';
-import type { Offer, OfferPosition, OfferSection } from '@/domain/offer';
+import type { Offer, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
+import type { InfoList, InfoListRow } from '@/domain/offer-lists';
 
 const ACCENT = '#2563eb';
+const INK = '#1f2328';
 const MUTED = '#57606a';
 const LINE = '#d0d7de';
+const SOFT = '#f6f8fa';
+const HEAD_BG = '#eef2f7';
+
+/** Welche Teile ins Angebot kommen (0.129) */
+export interface OfferParts {
+  cover: boolean;
+  summary: boolean;
+  table: boolean;
+  picture: boolean;
+  details: boolean;
+}
 
 export interface OfferPdfInput {
   plantName: string;
+  head: OfferHead;
   offer: Offer;
-  /** Gesamtbild der Linie (JPEG/PNG-Daten-URL) */
+  parts: OfferParts;
+  /** Deckblatt: Anlage als Zeichnung (Daten-URL) */
+  drawing: string | null;
+  /** Gesamtbild der Linie mit Positionsnummern (JPEG/PNG-Daten-URL) */
   overview: string | null;
   /** Vorschaubild je Position (uid → Daten-URL) */
   images: Map<string, string>;
   /** Positionen (uid), bei denen ein Bild stehen soll (0.052); ohne geladenes Bild kommt ein Platzhalter */
   pictures?: Set<string>;
-  /** Bereiche mit Zwischensumme (0.046, beim Angebot eingeschaltet); fehlt = eine Liste wie bisher */
+  /** Bereiche mit Zwischensumme (0.046, beim Angebot eingeschaltet); fehlt = eine Liste */
   sections?: OfferSection[];
+  /** technische Listen (schon nach Auswahl gefiltert) */
+  lists: InfoList[];
 }
 
 export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
@@ -31,96 +57,218 @@ export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): 
 }
 
 const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const fmt = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+const withUnit = (n: number, unit?: string) => `${fmt(n)}${unit ? ` ${unit}` : ''}`;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function offerDocument({ plantName, offer, overview, images, pictures, sections }: OfferPdfInput): TDocumentDefinitions {
-  const box = (p: OfferPosition) => positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid));
-  const thin = { hLineWidth: () => 0.5, vLineWidth: () => 0, hLineColor: () => LINE, paddingTop: () => 4, paddingBottom: () => 4 };
+/** Seitenbreite A4 minus Ränder */
+const WIDTH = 595.28 - 2 * 48;
 
-  const row = (p: OfferPosition) => [
-    p.pos, p.label, kennung(p.asset),
-    { text: formatEuro(p.machinePrice), alignment: 'right' },
-    { text: formatEuro(p.accessoryPrice), alignment: 'right' },
-    { text: formatEuro(p.total), alignment: 'right' },
-  ];
+export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
+  const { plantName, head, offer, parts, drawing, overview, images, pictures, sections, lists } = input;
   const grouped = sections?.length ? sections : null;
-  /** Zeilen-Art für die Hintergrundfarbe: Kopf, Bereichs-Überschrift, Zwischensumme */
-  const kinds: string[] = ['head'];
-  const summaryRows: unknown[][] = [];
-  if (grouped) {
-    for (const sec of grouped) {
-      summaryRows.push([{ text: `${sec.title}   ·   Pos. ${sec.range}`, colSpan: 6, bold: true, color: sec.color, fontSize: 9.5, margin: [0, 4, 0, 0] }, '', '', '', '', '']);
-      kinds.push('area');
-      for (const p of sec.positions) { summaryRows.push(row(p)); kinds.push('row'); }
-      summaryRows.push([{ text: `Zwischensumme ${sec.title}`, colSpan: 5, bold: true, alignment: 'right' }, '', '', '', '', { text: formatEuro(sec.total), bold: true, alignment: 'right' }]);
-      kinds.push('sub');
-    }
-  } else for (const p of offer.positions) { summaryRows.push(row(p)); kinds.push('row'); }
-  const head = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
+  const content: Content[] = [];
+  /** neuer Teil; `page` = beginnt auf einer neuen Seite (außer ganz vorne) */
+  const part = (page: boolean, ...c: Content[]) => {
+    if (page && content.length) c[0] = { stack: [c[0]], pageBreak: 'before' } as Content;
+    content.push(...c);
+  };
 
-  const content: Content[] = [
-    { text: 'Angebot', style: 'h1' },
-    { text: plantName, style: 'plant', margin: [0, 0, 0, 10] },
-  ];
-  if (overview) {
-    content.push({ image: overview, width: 475, margin: [0, 0, 0, 4] });
-    content.push({ text: 'Gesamtansicht der Linie mit Positionsnummern', style: 'caption', margin: [0, 0, 0, 14] });
+  if (parts.cover) part(false, cover(head, plantName, drawing));
+  if (parts.summary) part(true, summary(head, offer, grouped, lists));
+  if (parts.table) part(!parts.summary, overviewTable(offer, grouped, parts.summary));
+  if (parts.picture && overview) {
+    part(true, title('Gesamtansicht', 'Anlage mit Positionsnummern'), { image: overview, fit: [WIDTH, 640], alignment: 'center', margin: [0, 6, 0, 0] });
   }
-  content.push({ text: 'ZUSAMMENFASSUNG', style: 'h2' });
-  content.push({
-    table: {
-      headerRows: 1,
-      widths: [30, 34, '*', 70, 64, 72],
-      body: [
-        [head('Pos.'), head('Kurzz.'), head('Maschine'), head('Maschine', true), head('Optionen', true), head('Gesamt', true)],
-        ...summaryRows,
-      ],
-    },
-    layout: { ...thin, fillColor: (r: number) => (kinds[r] === 'head' ? '#f1f3f5' : kinds[r] === 'sub' ? '#f6f8fa' : null) },
-    fontSize: 9,
-  } as Content);
-  content.push(sumLine(offer));
-  if (offer.missing) content.push({ text: `${offer.missing} Position(en) ohne Maschine im Katalog wurden weggelassen.`, style: 'caption', margin: [0, 6, 0, 0] });
-
-  content.push({ text: 'POSITIONEN', style: 'h2', pageBreak: 'before' });
-  if (grouped) {
-    for (const sec of grouped) {
-      content.push(areaHead(sec));
-      for (const p of sec.positions) content.push(box(p));
-      content.push(subLine(sec));
-    }
-  } else for (const p of offer.positions) content.push(box(p));
-  content.push(sumLine(offer));
+  if (parts.details) {
+    const box = (p: OfferPosition) => positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid));
+    if (grouped) {
+      grouped.forEach((sec, i) => {
+        part(true, ...(i === 0 ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec));
+      });
+    } else part(true, title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
+    content.push(sumLine(offer));
+  }
+  for (const l of lists) part(true, ...infoListContent(l));
+  if (!content.length) content.push({ text: 'Keine Abschnitte gewählt.', style: 'muted' });
 
   return {
     pageSize: 'A4',
-    pageMargins: [50, 50, 50, 55],
-    info: { title: `Angebot ${plantName}` },
-    defaultStyle: { font: 'Roboto', fontSize: 10, color: '#1f2328', lineHeight: 1.15 },
+    pageMargins: [48, 58, 48, 56],
+    info: { title: `Angebot ${head.title}`, subject: plantName },
+    defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
     styles: {
-      h1: { fontSize: 22, bold: true },
-      plant: { fontSize: 13, color: MUTED },
-      h2: { fontSize: 11, bold: true, color: ACCENT, characterSpacing: 1, margin: [0, 6, 0, 6] },
-      th: { bold: true, color: MUTED, fontSize: 8.5 },
-      caption: { fontSize: 8, color: MUTED },
+      kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
+      h1: { fontSize: 18, bold: true, color: INK },
+      sub: { fontSize: 9.5, color: MUTED },
+      th: { bold: true, color: MUTED, fontSize: 8 },
+      caption: { fontSize: 7.5, color: MUTED },
       muted: { color: MUTED },
+      label: { fontSize: 8, color: MUTED },
     },
-    footer: (page: number, pages: number) => ({
-      margin: [50, 20, 50, 0],
+    pageBreakBefore: (node, q) =>
+      // Positionsübersicht passt nicht mehr unter die Zusammenfassung → auf eine neue Seite
+      node.id === 'pos-overview' && node.pageNumbers.length > 1 && q.getPreviousNodesOnPage().length > 0,
+    header: (page: number) => (parts.cover && page === 1 ? null : {
+      margin: [48, 24, 48, 0],
+      columns: [
+        { text: head.title, style: 'caption', bold: true },
+        { text: head.layout ? `Layout ${head.layout}` : plantName, style: 'caption', alignment: 'right' },
+      ],
+    }),
+    footer: (page: number, pages: number) => (parts.cover && page === 1 ? {
+      margin: [48, 4, 48, 0],
+      columns: [
+        { stack: [{ text: 'Datum', style: 'label' }, { text: date(), bold: true, fontSize: 9.5 }] },
+        { stack: [{ text: 'Erstellt mit', style: 'label' }, { text: `Konfigurator ${__APP_VERSION__}`, fontSize: 9.5 }], alignment: 'right' },
+      ],
+    } : {
+      margin: [48, 22, 48, 0],
       columns: [
         { text: `Angebot · ${plantName}`, style: 'caption' },
         { text: `${date()} · Konfigurator ${__APP_VERSION__}`, style: 'caption', alignment: 'center' },
         { text: `Seite ${page} von ${pages}`, style: 'caption', alignment: 'right' },
       ],
     }),
+    background: (page: number) => (parts.cover && page === 1
+      ? { canvas: [{ type: 'rect', x: 0, y: 0, w: 595.28, h: 10, color: ACCENT }, { type: 'rect', x: 0, y: 831.89, w: 595.28, h: 10, color: HEAD_BG }] }
+      : { canvas: [{ type: 'rect', x: 0, y: 0, w: 595.28, h: 4, color: ACCENT }] }) as Content,
     content,
   };
 }
 
+/** Überschrift eines Teils: kleine Kennzeile, großer Titel, dünne Linie */
+function title(text: string, sub?: string): Content {
+  return {
+    margin: [0, 0, 0, 12],
+    stack: [
+      { text: text.toUpperCase(), style: 'kicker' },
+      ...(sub ? [{ text: sub, style: 'sub', margin: [0, 2, 0, 0] }] : []),
+      { canvas: [{ type: 'line', x1: 0, y1: 6, x2: WIDTH, y2: 6, lineWidth: 0.8, lineColor: LINE }] },
+    ],
+  } as Content;
+}
+
+// ---------- Deckblatt ----------
+
+function cover(head: OfferHead, plantName: string, drawing: string | null): Content {
+  const lines: Content[] = [
+    { text: 'ANGEBOT', style: 'kicker', fontSize: 10, margin: [0, 18, 0, 10] },
+    { text: head.title, fontSize: 28, bold: true, lineHeight: 1.05 },
+  ];
+  if (head.layout) lines.push({ text: [{ text: 'Layout  ', color: MUTED }, { text: head.layout, bold: true }], fontSize: 15, margin: [0, 8, 0, 0] });
+  if (plantName && plantName !== head.title) lines.push({ text: plantName, fontSize: 11, color: MUTED, margin: [0, 6, 0, 0] });
+  const pic: Content = drawing
+    ? { image: drawing, fit: [WIDTH, 520], alignment: 'center', margin: [0, 60, 0, 0] }
+    : { text: 'Keine Zeichnung (Anlage ohne 3D-Modelle)', style: 'muted', alignment: 'center', margin: [0, 200, 0, 0] };
+  return {
+    stack: [
+      ...lines,
+      pic,
+    ],
+  } as Content;
+}
+
+// ---------- Zusammenfassung ----------
+
+function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, lists: InfoList[]): Content {
+  const machines = offer.positions.reduce((s, p) => s + p.machinePrice, 0);
+  const options = offer.positions.reduce((s, p) => s + p.accessoryPrice, 0);
+  const tile = (label: string, value: string, accent = false): Content => ({
+    table: { widths: ['*'], body: [[{ stack: [{ text: label, style: 'label' }, { text: value, fontSize: accent ? 14 : 13, bold: true, color: accent ? ACCENT : INK, margin: [0, 2, 0, 0] }], margin: [8, 6, 8, 6] }]] },
+    layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => (accent ? '#eaf1ff' : SOFT), paddingLeft: () => 0, paddingRight: () => 0 },
+  } as Content);
+  const tiles: Content[] = [
+    tile('Positionen', String(offer.positions.length)),
+    ...(grouped ? [tile('Bereiche', String(grouped.length))] : []),
+    tile('Gesamtpreis netto', formatEuro(offer.total), true),
+  ];
+  const kv = (rows: [string, string, boolean?][]): Content => ({
+    table: { widths: ['auto', '*'], body: rows.map(([k, v, b]) => [{ text: k, style: 'muted' }, { text: v, bold: !!b, alignment: 'right' }]) },
+    layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 3.5, paddingBottom: () => 3.5 },
+  } as Content);
+  const prices: [string, string, boolean?][] = [
+    ['Maschinen', formatEuro(machines)],
+    ['Optionen', formatEuro(options)],
+    ...(grouped ? grouped.map((s) => [s.title, formatEuro(s.total)] as [string, string]) : []),
+  ];
+  const left: Content[] = [{ text: 'Anlage', bold: true, margin: [0, 0, 0, 4] }];
+  left.push(head.rows.length ? kv(head.rows.map((r) => [r.label, r.value])) : { text: 'Keine Verkaufs-Infos eingetragen.', style: 'muted' });
+  const right: Content[] = [{ text: 'Preise', bold: true, margin: [0, 0, 0, 4] }, kv(prices), {
+    margin: [0, 4, 0, 0],
+    table: { widths: ['*', 'auto'], body: [[{ text: 'Summe netto', bold: true }, { text: formatEuro(offer.total), bold: true, alignment: 'right' }]] },
+    layout: { hLineWidth: (i: number) => (i === 0 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => INK, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 4 },
+  } as Content];
+  const sums = lists.filter((l) => l.numeric);
+  if (sums.length) {
+    right.push({ text: 'Technik gesamt', bold: true, margin: [0, 14, 0, 4] });
+    right.push(kv(sums.map((l) => [l.label, withUnit(l.total, l.unit)])));
+  }
+  if (offer.missing) right.push({ text: `${offer.missing} Position(en) ohne Maschine im Katalog wurden weggelassen.`, style: 'caption', margin: [0, 6, 0, 0] });
+  return {
+    stack: [
+      title('Zusammenfassung', head.layout ? `${head.title} · Layout ${head.layout}` : head.title),
+      { columns: tiles.map((t) => ({ width: '*', stack: [t] })), columnGap: 8, margin: [0, 0, 0, 16] },
+      { columns: [{ width: '*', stack: left }, { width: '*', stack: right }], columnGap: 24, margin: [0, 0, 0, 22] },
+    ],
+  } as Content;
+}
+
+// ---------- Positionsübersicht ----------
+
+function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummary: boolean): Content {
+  const row = (p: OfferPosition) => [
+    { text: p.pos, bold: true }, p.label, kennung(p.asset),
+    { text: formatEuro(p.machinePrice), alignment: 'right' },
+    { text: formatEuro(p.accessoryPrice), alignment: 'right' },
+    { text: formatEuro(p.total), alignment: 'right', bold: true },
+  ];
+  const kinds: string[] = ['head'];
+  const body: unknown[][] = [];
+  if (grouped) {
+    for (const sec of grouped) {
+      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   Pos. ${sec.range}`, color: MUTED, bold: false, fontSize: 8 }], colSpan: 6, bold: true, fontSize: 9.5, margin: [0, 3, 0, 0] }, '', '', '', '', '']);
+      kinds.push('area');
+      for (const p of sec.positions) { body.push(row(p)); kinds.push('row'); }
+      body.push([{ text: `Zwischensumme ${sec.title}`, colSpan: 5, bold: true, alignment: 'right' }, '', '', '', '', { text: formatEuro(sec.total), bold: true, alignment: 'right' }]);
+      kinds.push('sub');
+    }
+  } else for (const p of offer.positions) { body.push(row(p)); kinds.push('row'); }
+  body.push([{ text: `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`, colSpan: 5, bold: true, fontSize: 10.5 }, '', '', '', '', { text: formatEuro(offer.total), bold: true, fontSize: 10.5, alignment: 'right' }]);
+  kinds.push('total');
+  const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
+  const last = kinds.length - 1;
+  return {
+    id: 'pos-overview',
+    stack: [
+      title('Positionsübersicht', afterSummary ? undefined : plural(offer.positions.length, 'Position', 'Positionen')),
+      {
+        table: {
+          headerRows: 1,
+          dontBreakRows: true,
+          widths: [26, 34, '*', 66, 60, 70],
+          body: [[th('Pos.'), th('Kurzz.'), th('Maschine'), th('Maschine', true), th('Optionen', true), th('Gesamt', true)], ...body],
+        },
+        layout: {
+          hLineWidth: (i: number) => (i === last ? 1.2 : i === 0 ? 0 : 0.5),
+          vLineWidth: () => 0,
+          hLineColor: (i: number) => (i === last ? INK : LINE),
+          paddingTop: () => 4, paddingBottom: () => 4,
+          fillColor: (r: number) => (kinds[r] === 'head' ? HEAD_BG : kinds[r] === 'sub' ? SOFT : null),
+        },
+        fontSize: 8.5,
+      },
+    ],
+  } as Content;
+}
+
+// ---------- Positionen im Detail ----------
+
 function areaHead(sec: OfferSection): Content {
   return {
-    margin: [0, 6, 0, 8],
-    table: { widths: ['*', 'auto'], body: [[{ text: sec.title, bold: true, fontSize: 13, color: sec.color }, { text: `Pos. ${sec.range}`, style: 'muted', fontSize: 9, margin: [0, 3, 0, 0] }]] },
-    layout: { hLineWidth: (i: number) => (i === 1 ? 1.5 : 0), vLineWidth: () => 0, hLineColor: () => sec.color, paddingLeft: () => 0, paddingRight: () => 0 },
+    margin: [0, 0, 0, 10],
+    table: { widths: [4, '*', 'auto'], body: [[{ text: '', fillColor: sec.color }, { text: sec.title, bold: true, fontSize: 14, margin: [6, 1, 0, 1] }, { text: `Pos. ${sec.range}`, style: 'muted', fontSize: 9, margin: [0, 5, 0, 0] }]] },
+    layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 0 },
   } as Content;
 }
 
@@ -128,7 +276,7 @@ function subLine(sec: OfferSection): Content {
   return {
     margin: [0, 0, 0, 14],
     table: { widths: ['*', 'auto'], body: [[{ text: `Zwischensumme ${sec.title}`, bold: true }, { text: formatEuro(sec.total), bold: true, alignment: 'right' }]] },
-    layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => '#f1f3f5', paddingTop: () => 5, paddingBottom: () => 5 },
+    layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => HEAD_BG, paddingTop: () => 5, paddingBottom: () => 5 },
   } as Content;
 }
 
@@ -138,7 +286,7 @@ function sumLine(offer: Offer): Content {
     table: {
       widths: ['*', 'auto'],
       body: [[
-        { text: `Summe Linie (netto, ${offer.positions.length} Position${offer.positions.length === 1 ? '' : 'en'})`, bold: true, fontSize: 12 },
+        { text: `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`, bold: true, fontSize: 12 },
         { text: formatEuro(offer.total), bold: true, fontSize: 12, alignment: 'right' },
       ]],
     },
@@ -185,7 +333,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
     ? { image, fit: [130, 110] }
     : {
       table: { widths: [126], heights: [96], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 36, 0, 0] }]] },
-      layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => '#f6f8fa', hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
+      layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => SOFT, hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
     } as Content;
 
   return {
@@ -195,9 +343,9 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
       widths: ['*'],
       body: [
         [{
-          fillColor: '#f6f8fa',
+          fillColor: HEAD_BG,
           columns: [
-            { width: 'auto', table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT }]] }, layout: 'noBorders' },
+            { width: 'auto', table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' },
             { width: 'auto', text: p.label, bold: true, margin: [4, 2, 0, 0] },
             { width: '*', text: kennung(p.asset), margin: [4, 2, 0, 0] },
           ],
@@ -224,4 +372,65 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
     },
     layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 5, paddingBottom: () => 5 },
   } as Content;
+}
+
+// ---------- Technische Listen ----------
+
+function infoListContent(l: InfoList): Content[] {
+  const unit = l.unit ? ` (${l.unit})` : '';
+  const rows = l.rows.length;
+  const sub = l.numeric
+    ? `${plural(rows, 'Eintrag', 'Einträge')} · gesamt ${withUnit(l.total, l.unit)}`
+    : plural(rows, 'Eintrag', 'Einträge');
+  const kinds: string[] = ['head'];
+  const body: unknown[][] = [];
+  const line = (r: InfoListRow) => [
+    { text: r.pos, bold: true }, r.label,
+    r.option ? { stack: [{ text: r.machine, color: MUTED, fontSize: 7.5 }, { text: r.option }] } : r.machine,
+    { text: r.option ? 'Option' : 'Maschine', color: r.option ? ACCENT : MUTED, fontSize: 7.5 },
+    { text: typeof r.value === 'number' ? fmt(r.value) : r.value, alignment: l.numeric ? 'right' : 'left', bold: l.numeric },
+  ];
+  const sumRow = (label: string, value: number, kind: string) => {
+    body.push([{ text: label, colSpan: 4, bold: true, alignment: 'right' }, '', '', '', { text: withUnit(value, l.unit), bold: true, alignment: 'right', noWrap: true }]);
+    kinds.push(kind);
+  };
+  if (l.sections?.length) {
+    for (const s of l.sections) {
+      body.push([{ text: [{ text: '■ ', color: s.color }, { text: s.title }], colSpan: 5, bold: true, margin: [0, 3, 0, 0] }, '', '', '', '']);
+      kinds.push('area');
+      for (const r of s.rows) { body.push(line(r)); kinds.push('row'); }
+      if (l.numeric) sumRow(`Summe ${s.title}`, s.total, 'sub');
+    }
+  } else for (const r of l.rows) { body.push(line(r)); kinds.push('row'); }
+  if (l.numeric) sumRow(`Gesamt ${l.label}`, l.total, 'total');
+  const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
+  const last = kinds.length - 1;
+  const out: Content[] = [
+    title(`Technische Liste · ${l.label}${unit}`, sub),
+    {
+      table: {
+        headerRows: 1,
+        dontBreakRows: true,
+        widths: [26, 34, '*', 44, l.numeric ? 70 : 150],
+        body: [[th('Pos.'), th('Kurzz.'), th('Maschine / Option'), th('Herkunft'), th(`${l.label}${unit}`, l.numeric)], ...body],
+      },
+      layout: {
+        hLineWidth: (i: number) => (l.numeric && i === last ? 1.2 : i === 0 ? 0 : 0.5),
+        vLineWidth: () => 0,
+        hLineColor: (i: number) => (l.numeric && i === last ? INK : LINE),
+        paddingTop: () => 3.5, paddingBottom: () => 3.5,
+        fillColor: (r: number) => (kinds[r] === 'head' ? HEAD_BG : kinds[r] === 'sub' ? SOFT : null),
+      },
+      fontSize: 8.5,
+    } as Content,
+  ];
+  // Zahlen je Bereich zusätzlich als kurze Übersicht
+  if (l.numeric && l.sections && l.sections.length > 1) {
+    out.push({ unbreakable: true, stack: [{ text: 'Je Bereich', bold: true, margin: [0, 16, 0, 4] }, {
+      table: { widths: ['*', 'auto', 80], body: l.sections.map((s) => [{ text: [{ text: '■ ', color: s.color }, s.title] }, { text: plural(s.rows.length, 'Eintrag', 'Einträge'), style: 'muted' }, { text: withUnit(s.total, l.unit), alignment: 'right', bold: true }]) },
+      layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingTop: () => 3, paddingBottom: () => 3 },
+      fontSize: 9,
+    }] } as Content);
+  }
+  return out;
 }
