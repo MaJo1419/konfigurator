@@ -1,6 +1,6 @@
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
-  autoRot, autoViewCenter, bestScale, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
+  autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind,
@@ -13,8 +13,8 @@ export interface DrawingEditorOptions {
   plantName: string;
   /** Schriftkopf automatisch (aus den Verkaufs-Infos) */
   autoTitle: Partial<Record<TitleKey, string>>;
-  /** Kurzzeichen und Positionsnummer je Maschine (uid) */
-  marks: Map<string, { tag: string; pos: string }>;
+  /** Kurzzeichen, Positionsnummer und Bereich (0.133) je Maschine (uid), in Listen-Reihenfolge */
+  marks: Map<string, { tag: string; pos: string; area?: { id: string; title: string; color: string } }>;
   /** Ansicht aus dem 3D-Modell berechnen */
   computeView: (kind: ViewKind) => Promise<ProjectedView | null>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
@@ -23,7 +23,32 @@ export interface DrawingEditorOptions {
 }
 
 type Sel = { type: 'view' | 'text'; id: string } | null;
-interface ViewGeo { box: ModelBox; path: string; hiddenPath: string; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[] }
+interface ViewGeo {
+  box: ModelBox; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[];
+  /** gedrehte Linien (Welt-mm) mit Besitzer je Linie */
+  segs: Float32Array; hidden: Float32Array; segOwner: Uint16Array; hiddenOwner: Uint16Array; uids: string[];
+  /** fertige Pfade je Farbzuordnung */
+  paths: Map<string, { paths: { d: string; color: string }[]; hiddenPaths: { d: string; color: string }[] }>;
+}
+const BLACK = '#000000';
+
+/** Linien nach Farbe aufteilen und je Farbe einen Pfad bauen (schwarz zuerst, farbige darüber) */
+function colorPaths(segs: Float32Array, owners: Uint16Array, colorOf: (i: number) => string, box: ModelBox, scale: number, minLen?: number) {
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < owners.length; i++) {
+    const c = colorOf(owners[i]);
+    let g = groups.get(c);
+    if (!g) groups.set(c, (g = []));
+    g.push(i);
+  }
+  const order = [...groups.keys()].sort((a, b) => (a === BLACK ? -1 : b === BLACK ? 1 : 0));
+  return order.map((color) => {
+    const idx = groups.get(color)!;
+    const sub = new Float32Array(idx.length * 4);
+    idx.forEach((i, k) => { sub[k * 4] = segs[i * 4]; sub[k * 4 + 1] = segs[i * 4 + 1]; sub[k * 4 + 2] = segs[i * 4 + 2]; sub[k * 4 + 3] = segs[i * 4 + 3]; });
+    return { d: viewPath(sub, box, scale, minLen), color };
+  });
+}
 
 /**
  * Zeichnung (0.131 Schritt 1, 0.132 Schritt 2+3): Blatt A3 … A0 + Überlänge, Maßstab, mehrere Ansichten aus dem 3D-Modell
@@ -84,16 +109,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const p = proj.get(v.kind);
     if (!p || (!p.segs.length && !p.hidden.length)) return null;
     const rot = rotOf(v);
-    const key = `${v.kind}|${rot}|${doc.scale}|${v.hidden ? 1 : 0}`;
+    const key = `${v.kind}|${rot}|${doc.scale}`;
     let g = geoCache.get(key);
     if (!g) {
       const r = rotateTop(p.segs, p.box, rot);
-      const h = v.hidden ? rotateTop(p.hidden, p.box, rot).segs : new Float32Array(0);
       const cx = (r.box.minX + r.box.maxX) / 2, cy = (r.box.minY + r.box.maxY) / 2;
       g = {
         box: r.box,
-        path: viewPath(r.segs, r.box, doc.scale),
-        hiddenPath: v.hidden ? viewPath(h, r.box, doc.scale, 0.3) : '',
+        segs: r.segs, hidden: rotateTop(p.hidden, p.box, rot).segs, segOwner: p.segOwner, hiddenOwner: p.hiddenOwner, uids: p.uids,
+        paths: new Map(),
         size: viewSize(r.box, doc.scale),
         anchors: p.anchors.map((a) => {
           const [u, w] = rotPoint(a.u, a.v, rot);
@@ -103,6 +127,44 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       geoCache.set(key, g);
     }
     return g;
+  }
+
+  /** 0.133: Farbe einer Maschine in dieser Ansicht */
+  function colorFn(v: SheetView): (uid: string) => string {
+    const mode = v.color ?? 'none';
+    if (mode === 'area') return (uid) => o.marks.get(uid)?.area?.color ?? BLACK;
+    if (mode === 'pos') return (uid) => doc.colors[uid] ?? BLACK;
+    return () => BLACK;
+  }
+  /** Pfade einer Ansicht in ihren Farben (zwischengespeichert je Farbzuordnung) */
+  function pathsOf(v: SheetView, g: ViewGeo) {
+    const cf = colorFn(v);
+    const cols = g.uids.map(cf);
+    const key = `${v.hidden ? 1 : 0}|${cols.join()}`;
+    let r = g.paths.get(key);
+    if (!r) {
+      r = {
+        paths: colorPaths(g.segs, g.segOwner, (i) => cols[i], g.box, doc.scale),
+        hiddenPaths: v.hidden ? colorPaths(g.hidden, g.hiddenOwner, (i) => cols[i], g.box, doc.scale, 0.3) : [],
+      };
+      if (g.paths.size > 12) g.paths.clear();
+      g.paths.set(key, r);
+    }
+    return r;
+  }
+  /** Legende: Bereiche bzw. eingefärbte Positionen, die in der Ansicht vorkommen */
+  function legendOf(v: SheetView, g: ViewGeo): { color: string; text: string }[] {
+    const mode = v.color ?? 'none';
+    if (mode === 'none' || v.legend === false) return [];
+    const present = new Set(g.uids);
+    const out: { color: string; text: string }[] = [];
+    const seen = new Set<string>();
+    for (const [uid, m] of o.marks) {
+      if (!present.has(uid)) continue;
+      if (mode === 'area' && m.area && !seen.has(m.area.id)) { seen.add(m.area.id); out.push({ color: m.area.color, text: m.area.title }); }
+      if (mode === 'pos' && doc.colors[uid]) out.push({ color: doc.colors[uid], text: [m.pos, m.tag].filter(Boolean).join(' ') });
+    }
+    return out;
   }
 
   /** Mitte jeder Ansicht (automatische Lage, solange nicht verschoben) */
@@ -133,8 +195,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         const text = m ? (v.labels === 'tag' ? m.tag : m.pos) : '';
         return text ? [{ x: a.x, y: a.y, text, kind: v.labels as 'tag' | 'pos' }] : [];
       });
-      views.push({ id: v.id, title: viewLabel(v.kind), center: cs.get(v.id)!, size: g.size, path: g.path, hiddenPath: g.hiddenPath,
-        line: v.line, hiddenW: v.hiddenW, marks });
+      views.push({ id: v.id, title: viewLabel(v.kind), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
+        line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g) });
     }
     return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__ });
   }
@@ -192,8 +254,34 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         <div class="drw-row"><span>Verdeckte Kanten</span>
           <label class="drw-inline"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /> gestrichelt zeigen</label>
           ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
+        ${colorPanel(v)}
         <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch auf einen freien Platz setzen">Automatisch platzieren</button></div>
       </div>`;
+  }
+
+  /** 0.133 Einfärben: Modus, Legende und (je Position) die Farbe jeder Maschine */
+  function colorPanel(v: SheetView): string {
+    const mode = v.color ?? 'none';
+    const hasAreas = [...o.marks.values()].some((m) => m.area);
+    let body = '';
+    if (mode === 'area') {
+      body = hasAreas ? '<p class="muted small">Farben wie die Bereiche der Anlage (in der Positionsliste änderbar).</p>'
+        : '<p class="small drw-warn">Diese Anlage hat noch keine Bereiche. Bereiche legst du in der Positionsliste an („＋ Neuer Bereich ab hier“).</p>';
+    } else if (mode === 'pos') {
+      const rows = [...o.marks.entries()].map(([uid, m]) => {
+        const cur = doc.colors[uid];
+        return `<div class="drw-pcol"><span class="drw-pcol-name"><b>${esc(m.pos)}</b> ${esc(m.tag)}</span>
+          <div class="drw-swatches">${DRAW_COLORS.map(([c, n]) => `<button type="button" class="drw-sw${cur === c ? ' on' : ''}" style="--c:${c}" data-drw-pcol="${esc(uid)}" data-c="${c}" title="${esc(n)}" aria-label="${esc(n)}"${dis()}></button>`).join('')}
+          <button type="button" class="drw-sw none${cur ? '' : ' on'}" data-drw-pcol="${esc(uid)}" data-c="" title="schwarz (nicht eingefärbt)" aria-label="schwarz"${dis()}></button></div></div>`;
+      }).join('');
+      body = `<p class="muted small">Farbe je Position (gilt für alle Ansichten mit „je Position“).</p>
+        <div class="drw-actions">${hasAreas ? `<button type="button" class="btn small" data-drw="colors-area"${dis()} title="Jede Position bekommt die Farbe ihres Bereichs">Wie Bereiche</button>` : ''}
+          <button type="button" class="btn small" data-drw="colors-reset"${dis()}>Alle schwarz</button></div>
+        <div class="drw-pcols">${rows}</div>`;
+    }
+    return `<div class="drw-row"><span>Einfärben</span>${seg('data-drw-color', COLOR_MODES.map((x) => ({ v: x.mode, label: x.label })), mode)}</div>
+      ${mode !== 'none' ? `<label class="drw-inline"><input type="checkbox" data-drw-legend${v.legend === false ? '' : ' checked'}${dis()} /> Legende unter der Ansicht</label>` : ''}
+      ${body}`;
   }
 
   function textPanel(t: FreeText): string {
@@ -286,6 +374,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
+    else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
   let inputTimer = 0;
@@ -312,6 +401,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (d.drwScale) { doc.scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
     if (d.drwRot && v) { v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null; changed(); return; }
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
+    if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
+    if (d.drwPcol) {
+      if (d.c) doc.colors[d.drwPcol] = d.c; else delete doc.colors[d.drwPcol];
+      const keep = side.querySelector('.drw-pcols')?.scrollTop ?? 0;
+      const sideScroll = side.scrollTop;
+      changed();
+      side.scrollTop = sideScroll;
+      const pc = side.querySelector('.drw-pcols'); if (pc) pc.scrollTop = keep;
+      return;
+    }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwTextSize) { const ft = curText(); if (ft) { ft.size = Number(d.drwTextSize); changed(); } return; }
     if (d.drwPickView) { select({ type: 'view', id: d.drwPickView }); return; }
@@ -328,6 +427,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'view-remove': if (v) { doc.views = doc.views.filter((x) => x !== v); sel = null; changed(); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'colors-reset': doc.colors = {}; changed(); break;
+      case 'colors-area': {
+        const next: Record<string, string> = {};
+        for (const [uid, m] of o.marks) if (m.area) next[uid] = m.area.color;
+        doc.colors = next; changed(); break;
+      }
       case 'text-remove': { const ft = curText(); if (ft) { doc.texts = doc.texts.filter((x) => x !== ft); sel = null; changed(); } break; }
     }
   });

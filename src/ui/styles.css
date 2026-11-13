@@ -1434,3 +1434,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-svg [data-view], .drw-svg [data-text] { cursor: move; }
 .drw-canvas.moving .sel path { stroke: var(--accent); }
 .drw-sub-head .link { border: 0; background: none; color: var(--err); padding: 4px 2px; min-height: 0; cursor: pointer; font: inherit; font-size: .85rem; }
+/* 0.133 Einfärben */
+.drw-pcols { max-height: 320px; overflow-y: auto; margin: 6px 0; border-top: 1px solid var(--border); }
+.drw-pcol { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.drw-pcol-name { display: block; font-size: 0.85rem; margin-bottom: 4px; }
+.drw-swatches { display: flex; flex-wrap: wrap; gap: 4px; }
+.drw-sw { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; box-shadow: 0 0 0 1px var(--border); }
+.drw-sw.on { border-color: var(--surface); box-shadow: 0 0 0 2px var(--fg); }
+.drw-sw.none { background: #000; }

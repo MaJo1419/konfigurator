@@ -64,6 +64,19 @@ export const LABEL_MODES: { mode: LabelMode; label: string }[] = [
   { mode: 'pos', label: 'Pos.-Nr.' },
 ];
 
+/** 0.133 Einfärben je Ansicht: aus, nach Bereich (Farben der Anlage) oder je Position (Farben der Zeichnung) */
+export type ColorMode = 'none' | 'area' | 'pos';
+export const COLOR_MODES: { mode: ColorMode; label: string }[] = [
+  { mode: 'none', label: 'aus' },
+  { mode: 'area', label: 'nach Bereich' },
+  { mode: 'pos', label: 'je Position' },
+];
+/** Farben zum Einfärben (wie bei den Bereichen) */
+export const DRAW_COLORS: [string, string][] = [
+  ['#2563eb', 'Blau'], ['#dc2626', 'Rot'], ['#16a34a', 'Grün'], ['#ca8a04', 'Gelb'], ['#7c3aed', 'Violett'], ['#ea580c', 'Orange'],
+  ['#0891b2', 'Türkis'], ['#db2777', 'Pink'], ['#92400e', 'Braun'], ['#65a30d', 'Hellgrün'], ['#64748b', 'Grau'],
+];
+
 export interface SheetView {
   id: string;
   kind: ViewKind;
@@ -80,6 +93,10 @@ export interface SheetView {
   line: { w: number; dash: LineDash };
   /** Breite der verdeckten Kanten */
   hiddenW: number;
+  /** 0.133 Einfärben (fehlt = aus) */
+  color?: ColorMode;
+  /** 0.133 Legende unter der Ansicht, wenn eingefärbt (fehlt = an) */
+  legend?: boolean;
 }
 
 export interface FreeText {
@@ -101,6 +118,8 @@ export interface DrawingDoc {
   scale: number;
   views: SheetView[];
   texts: FreeText[];
+  /** 0.133: Farbe je Position (uid → #rrggbb) für „je Position“ einfärben */
+  colors: Record<string, string>;
   /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos) */
   title: Record<string, string>;
   updatedAt: number;
@@ -114,7 +133,7 @@ export function newView(kind: ViewKind, id: string, f: SheetFormat): SheetView {
 }
 
 export function newDrawingDoc(id: string): DrawingDoc {
-  return { id, format: 'A3', scale: 100, views: [newView('top', 'v1', sheetFormat('A3'))], texts: [], title: {}, updatedAt: Date.now() };
+  return { id, format: 'A3', scale: 100, views: [newView('top', 'v1', sheetFormat('A3'))], texts: [], colors: {}, title: {}, updatedAt: Date.now() };
 }
 
 /** Gespeicherten Stand lesen; Zeichnungen aus 0.131 (nur Draufsicht: view, rot) werden übernommen */
@@ -127,6 +146,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     scale: SCALES.includes(raw.scale as never) ? (raw.scale as number) : 100,
     views: [],
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
+    colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
     title: (raw.title as Record<string, string>) ?? {},
     updatedAt: Number(raw.updatedAt) || 0,
   };
@@ -335,10 +355,13 @@ export interface SheetViewDraw {
   title: string;
   center: { x: number; y: number };
   size: { w: number; h: number };
-  path: string;
-  hiddenPath: string;
+  /** sichtbare Linien je Farbe (#000000 = schwarz) */
+  paths: { d: string; color: string }[];
+  hiddenPaths: { d: string; color: string }[];
   line: { w: number; dash: LineDash };
   hiddenW: number;
+  /** 0.133 Legende unter der Beschriftung */
+  legend?: { color: string; text: string }[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
   marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
 }
@@ -403,9 +426,10 @@ export function buildSheet(o: {
     const { x: cx, y: cy } = v.center;
     const own: SheetText[] = [];
     const g: string[] = [];
-    if (v.hiddenPath) g.push(`<path d="${v.hiddenPath}" stroke-width="${v.hiddenW}" stroke-dasharray="${dashArray('dashed', v.hiddenW)}"/>`);
+    const col = (c: string) => (c.toLowerCase() === '#000000' ? '' : ` stroke="${escXml(c)}"`);
+    for (const h of v.hiddenPaths) if (h.d) g.push(`<path d="${h.d}"${col(h.color)} stroke-width="${v.hiddenW}" stroke-dasharray="${dashArray('dashed', v.hiddenW)}"/>`);
     const da = dashArray(v.line.dash, v.line.w);
-    if (v.path) g.push(`<path d="${v.path}" stroke-width="${v.line.w}"${da ? ` stroke-dasharray="${da}"` : ''}/>`);
+    for (const p of v.paths) if (p.d) g.push(`<path d="${p.d}"${col(p.color)} stroke-width="${v.line.w}"${da ? ` stroke-dasharray="${da}"` : ''}/>`);
     for (const m of v.marks) {
       if (m.kind === 'pos') {
         const r = Math.max(2.6, m.text.length * 1.05 + 0.9);
@@ -413,7 +437,29 @@ export function buildSheet(o: {
         own.push({ x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 });
       } else own.push({ x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true });
     }
-    own.push({ x: cx - 60, y: cy + v.size.h / 2 + 8, size: 3.5, text: `${v.title}  ${scaleText(scale)}`, center: 120 });
+    const ly = cy + v.size.h / 2 + 8;
+    own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(scale)}`, center: 120 });
+    // Legende: Linienstück in der Farbe + Text, mittig unter der Beschriftung, bei Bedarf mehrzeilig
+    if (v.legend?.length) {
+      const items = v.legend.map((e) => ({ ...e, w: 7 + e.text.length * 2.5 * 0.55 + 5 }));
+      const maxW = Math.max(120, v.size.w);
+      const rows: (typeof items)[] = [[]];
+      let rw = 0;
+      for (const it of items) {
+        if (rw + it.w > maxW && rows[rows.length - 1].length) { rows.push([]); rw = 0; }
+        rows[rows.length - 1].push(it); rw += it.w;
+      }
+      rows.forEach((row, ri) => {
+        const total = row.reduce((a, b) => a + b.w, 0);
+        let x = -total / 2;
+        const yy = ly - cy + 6 + ri * 5;
+        for (const it of row) {
+          g.push(`<line x1="${n2(x)}" y1="${n2(yy - 0.9)}" x2="${n2(x + 5)}" y2="${n2(yy - 0.9)}" stroke="${escXml(it.color)}" stroke-width="1"/>`);
+          own.push({ x: cx + x + 6.5, y: cy + yy, size: 2.5, text: it.text });
+          x += it.w;
+        }
+      });
+    }
     T.push(...own);
     const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
     const open = `<g data-view="${escXml(v.id)}" transform="translate(${n2(cx)} ${n2(cy)})">`;

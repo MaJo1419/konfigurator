@@ -22,6 +22,10 @@ export interface ProjectedView {
   segs: Float32Array;
   /** verdeckte Kanten */
   hidden: Float32Array;
+  /** 0.133: zu welcher Maschine jede Linie gehört (Index in `uids`) */
+  segOwner: Uint16Array;
+  hiddenOwner: Uint16Array;
+  uids: string[];
   box: { minX: number; minY: number; maxX: number; maxY: number };
   /** Mitte jeder Maschine in der Ansicht (für Kurzzeichen/Positionsnummer) */
   anchors: ViewAnchor[];
@@ -73,8 +77,10 @@ function meshesOf(roots: THREE.Object3D[]): THREE.Mesh[] {
 }
 
 /** Kanten in Ansichtskoordinaten: je 6 Zahlen u1, v1, c1, u2, v2, c2 (c = Nähe zum Betrachter) */
-function viewEdges(meshes: THREE.Mesh[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3): Float32Array {
+function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3): { e: Float32Array; own: Uint16Array } {
   const out: number[] = [];
+  const own: number[] = [];
+  let cur = 0;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n1 = new THREE.Vector3(), n2 = new THREE.Vector3();
   const nm = new THREE.Matrix3();
   const add = () => {
@@ -82,8 +88,11 @@ function viewEdges(meshes: THREE.Mesh[], R: THREE.Vector3, U: THREE.Vector3, D: 
     const du = u2 - u1, dv = v2 - v1;
     if (du * du + dv * dv < 0.01) return; // in Blickrichtung nur ein Punkt
     out.push(u1, v1, -a.dot(D), u2, v2, -b.dot(D));
+    own.push(cur);
   };
-  for (const m of meshes) {
+  for (let mi = 0; mi < meshes.length; mi++) {
+    const m = meshes[mi];
+    cur = owner[mi];
     const e = edgesCached(m.geometry);
     const mw = m.matrixWorld;
     nm.getNormalMatrix(mw);
@@ -103,7 +112,7 @@ function viewEdges(meshes: THREE.Mesh[], R: THREE.Vector3, U: THREE.Vector3, D: 
       add();
     }
   }
-  return new Float32Array(out);
+  return { e: new Float32Array(out), own: new Uint16Array(own) };
 }
 
 /** schreibt die Nähe zum Betrachter (−p·D) als 24-Bit-Zahl in RGB; Alpha 1 = Fläche getroffen */
@@ -134,10 +143,12 @@ function closeMaterial(D: THREE.Vector3, c0: number, c1: number) {
 }
 
 export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, items: { uid: string; obj: THREE.Object3D }[], kind: ViewKind): ProjectedView | null {
-  const meshes = meshesOf(items.map((x) => x.obj));
+  const meshes: THREE.Mesh[] = [];
+  const owner: number[] = [];
+  items.forEach((it, i) => { for (const m of meshesOf([it.obj])) { meshes.push(m); owner.push(i); } });
   if (!meshes.length) return null;
   const { D, U, R } = viewBasis(kind);
-  const e = viewEdges(meshes, R, U, D);
+  const { e, own } = viewEdges(meshes, owner, R, U, D);
 
   // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -266,6 +277,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
 
   // ---------- sichtbare und verdeckte Stücke ----------
   const shown: number[] = [], hidden: number[] = [];
+  const shownOwn: number[] = [], hiddenOwn: number[] = [];
   for (let i = 0; i < nSeg; i++) {
     const k = i * 6, s0 = start[i], cnt = start[i + 1] - s0;
     const x1 = e[k], y1 = e[k + 1], x2 = e[k + 3], y2 = e[k + 4];
@@ -275,10 +287,15 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       // Lauf [runStart, j) mit gleicher Sichtbarkeit; Grenzen auf halbem Weg zwischen den Abtastpunkten
       const a = runStart === 0 ? 0 : (runStart - 0.5) / (cnt - 1);
       const b = j === cnt ? 1 : (j - 0.5) / (cnt - 1);
-      const out = vis[s0 + runStart] ? shown : hidden;
-      if (b - a > 1e-6) out.push(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b);
+      const v = vis[s0 + runStart];
+      const out = v ? shown : hidden;
+      if (b - a > 1e-6) {
+        out.push(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b);
+        (v ? shownOwn : hiddenOwn).push(own[i]);
+      }
       runStart = j;
     }
   }
-  return { kind, segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors };
+  return { kind, segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors,
+    segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid) };
 }
