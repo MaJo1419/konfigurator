@@ -8,6 +8,7 @@ import {
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
+import { ICONS } from './drawing-icons';
 
 export interface DrawingEditorOptions {
   projectId: string;
@@ -69,10 +70,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       <span class="spacer"></span>
       <span class="muted small" data-drw-status></span>
       ${o.readOnly ? '<span class="badge">Lesemodus</span>' : ''}
-      <button type="button" class="pill-btn" data-drw="add-text" title="Freitext aufs Blatt setzen"${o.readOnly ? ' disabled' : ''}>T<span class="hide-sm"> Text</span></button>
-      <button type="button" class="pill-btn round" data-drw="fit" title="Ganzes Blatt zeigen" aria-label="Ganzes Blatt zeigen">⤢</button>
-      <button type="button" class="pill-btn" data-drw="pdf" title="Zeichnung als PDF herunterladen">📄<span class="hide-sm"> PDF</span></button>
     </header>
+    <nav class="drw-ribbon" data-drw-ribbon aria-label="Werkzeuge"></nav>
     <div class="drw-main">
       <div class="drw-canvas" data-drw-canvas>
         <div class="drw-busy" data-drw-busy><span data-drw-busy-text>Ansicht wird berechnet …</span></div>
@@ -83,6 +82,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const $ = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector<T>(s)!;
   const canvas = $('[data-drw-canvas]');
   const side = $('[data-drw-side]');
+  const ribbon = $('[data-drw-ribbon]');
   const busy = $('[data-drw-busy]');
   const status = $('[data-drw-status]');
 
@@ -105,6 +105,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   let sel: Sel = null;
   /** 0.137 Mehrfachauswahl (Rahmen, Shift/Strg + Klick); bei mehr als einem Element ist sel = null */
   let picked: NonNullable<Sel>[] = [];
+  /** 0.138 Eigenschaften-Feld rechts: Schriftkopf (über die Leiste geöffnet) */
+  let panel: 'title' | null = null;
   const keyOf = (x: NonNullable<Sel>) => `${x.type}:${x.id}`;
   let svg: SVGSVGElement | null = null;
   /** sichtbarer Ausschnitt des Blatts (mm): Mitte und Breite */
@@ -397,6 +399,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   }
   /** 0.137 Auswahl setzen (ein Element → dessen Einstellungen, mehrere → Sammelfeld) */
   function pick(list: NonNullable<Sel>[]) {
+    if (list.length) panel = null;
     const seen = new Set<string>();
     picked = list.filter((x) => { const k = keyOf(x); if (seen.has(k)) return false; seen.add(k); return true; });
     sel = picked.length === 1 ? picked[0] : null;
@@ -573,58 +576,73 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       </div>`;
   }
 
-  function drawSide() {
+  /** 0.138 Menüleiste oben wie im CAD: Gruppen mit Icons (Datei, Blatt, Ansichten, Einfügen, Bearbeiten) */
+  function drawRibbon() {
     const f = fmt();
     const box = topBox();
-    const used = new Set(pg().views.map((v) => v.kind));
-    const sv = sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined;
-    const st = sel?.type === 'text' ? pg().texts.find((t) => t.id === sel!.id) : undefined;
-    const multi = picked.length > 1 ? `<section class="drw-multi">
-        <h3>${picked.length} Elemente markiert</h3>
+    const used = new Map(pg().views.filter((v) => v.kind !== 'section').map((v) => [v.kind, v]));
+    const one = picked.length === 1 ? picked[0] : null;
+    const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
+    const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean } = {}) =>
+      `<button type="button" class="drw-rb${opt.on ? ' on' : ''}" ${attrs} title="${esc(title)}"${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}>${ICONS[icon] ?? ''}<span>${esc(label)}</span></button>`;
+    const group = (label: string, inner: string) => `<div class="drw-grp"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
+    ribbon.innerHTML = [
+      group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false })
+        + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false })),
+      group('Blatt', `<div class="drw-grp-col">
+          <div class="drw-pages">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}" title="Blatt ${i + 1} zeigen">${i + 1}</button>`).join('')}
+            <button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋</button>
+            ${doc.pages.length > 1 ? `<button type="button" class="drw-page-x" data-drw="page-remove" title="Blatt ${pageIdx + 1} entfernen"${dis()}>✕</button>` : ''}</div>
+          <div class="drw-rb-row">
+            <select data-drw-format title="Format"${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.id)}</option>`).join('')}</select>
+            <select data-drw-scalesel title="Maßstab des Blatts (gilt für Ansichten ohne eigenen Maßstab)"${dis()}>${SCALES.map((x) => `<option value="${x}"${x === pg().scale ? ' selected' : ''}>${scaleText(x)}</option>`).join('')}</select>
+          </div></div>`
+        + btn('data-drw="best"', 'scale', 'Maßstab passend', 'Größten Maßstab wählen, bei dem die Draufsicht auf dieses Blatt passt', { off: !box })
+        + btn('data-drw="suggest"', 'magic', 'Vorschlag', 'Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt', { off: !box })),
+      group('Ansichten', VIEW_KINDS.map((k) => {
+        const v = used.get(k.kind);
+        return v ? btn(`data-drw-pick-view="${esc(v.id)}"`, `v-${k.kind}`, k.label.replace('Seitenansicht ', 'Seite '), `${k.label} – auf dem Blatt (antippen = einstellen)`, { on: sv?.id === v.id, edit: false })
+          : btn(`data-drw-add-view="${k.kind}" data-new`, `v-${k.kind}`, k.label.replace('Seitenansicht ', 'Seite '), `＋ ${k.label} aufs Blatt (${k.hint})`, { off: false });
+      }).join('') + btn('data-drw="recalc"', 'recalc', 'Neu berechnen', 'Linien neu aus dem 3D-Modell berechnen', { edit: false })),
+      group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
+        + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
+        + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
+      group('Bearbeiten', (sv ? (sv.align ? btn('data-drw="align-off"', 'unlink', 'Lösen', 'Ausrichtung lösen – dann frei verschiebbar') : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Nach europäischer Projektion ausrichten'))
+        : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Erst eine Ansicht markieren', { off: true }))
+        + btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
+        + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length })),
+    ].join('');
+  }
+
+  /** Eigenschaften rechts: was markiert ist (Ansicht, Text, Stückliste, mehrere) oder der Schriftkopf; sonst ausgeblendet */
+  function drawSide() {
+    drawRibbon();
+    const one = picked.length === 1 ? picked[0] : null;
+    const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
+    const st = one?.type === 'text' ? pg().texts.find((t) => t.id === one.id) : undefined;
+    const head = (title: string) => `<div class="drw-props-head"><h3>${esc(title)}</h3><button type="button" class="drw-x" data-drw="panel-close" title="Schließen" aria-label="Schließen">✕</button></div>`;
+    let html = '';
+    if (picked.length > 1) {
+      html = `<section class="drw-multi">${head(`${picked.length} Elemente markiert`)}
         <p class="muted small">${[['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · ')}<br />
           Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>
         <div class="drw-actions"><button type="button" class="btn small" data-drw="pick-none">Markierung aufheben</button>
           <button type="button" class="btn small drw-danger-btn" data-drw="pick-remove"${dis()}>🗑 Löschen (Entf)</button></div>
-      </section>` : '';
-    side.innerHTML = `${multi}
-      <section>
-        <h3>Blatt</h3>
-        <div class="drw-row"><span>Blätter</span><div class="drw-seg" role="group" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}">Blatt ${i + 1}</button>`).join('')}<button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋ Blatt</button></div></div>
-        ${doc.pages.length > 1 ? `<div class="drw-actions"><button type="button" class="link small drw-danger" data-drw="page-remove"${dis()}>Blatt ${pageIdx + 1} entfernen</button></div>` : ''}
-        <label class="drw-row"><span>Format</span>
-          <select data-drw-format${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-        <div class="drw-row"><span>Maßstab des Blatts (Ansichten ohne eigenen Maßstab)</span>
-          <div class="drw-seg" role="group" aria-label="Maßstab">${SCALES.map((s) => `<button type="button" data-drw-scale="${s}" aria-pressed="${s === pg().scale}"${dis()}>${scaleText(s)}</button>`).join('')}</div></div>
-        <div class="drw-actions">
-          <button type="button" class="btn small" data-drw="best"${dis()}${box ? '' : ' disabled'} title="Größten Maßstab wählen, bei dem die Draufsicht auf dieses Blatt passt">Maßstab passend</button>
-          <button type="button" class="btn small" data-drw="suggest"${dis()}${box ? '' : ' disabled'} title="Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt">Blatt + Maßstab vorschlagen</button>
-        </div>
-      </section>
-      <section>
-        <h3>Ansichten</h3>
-        <div class="drw-list">${pg().views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(titleOf(v))}</button>`).join('')
-          || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>'}</div>
-        ${VIEW_KINDS.some((k) => !used.has(k.kind)) ? `<div class="drw-add">${VIEW_KINDS.filter((k) => !used.has(k.kind)).map((k) =>
-          `<button type="button" class="btn small" data-drw-add-view="${k.kind}" title="${esc(k.hint)}"${dis()}>＋ ${esc(k.label)}</button>`).join('')}</div>` : ''}
-        ${sv ? viewPanel(sv) : pg().views.length ? '<p class="muted small">Ansicht antippen (hier oder auf dem Blatt), um sie einzustellen. Ziehen verschiebt sie.</p>' : ''}
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="recalc" title="Linien neu aus dem 3D-Modell berechnen">↻ Neu berechnen</button></div>
-      </section>
-      <section>
-        <h3>Texte</h3>
-        <div class="drw-list">${pg().texts.map((t) => `<button type="button" class="drw-item${st?.id === t.id ? ' on' : ''}" data-drw-pick-text="${esc(t.id)}">${esc(t.text.split('\n')[0] || '(leer)')}</button>`).join('')}</div>
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="add-text"${dis()}>＋ Text</button></div>
-        ${st ? textPanel(st) : ''}
-      </section>
-      <section>
-        <h3>Stückliste</h3>
-        ${bomPanel()}
-      </section>
-      <section>
-        <h3>Schriftkopf</h3>
-        <p class="muted small">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt).</p>
+      </section>`;
+    } else if (sv) html = `<section>${head('Eigenschaften')}${viewPanel(sv)}</section>`;
+    else if (st) html = `<section>${head('Eigenschaften')}${textPanel(st)}</section>`;
+    else if (one?.type === 'bom' && pg().bom) html = `<section>${head('Stückliste')}${bomPanel()}</section>`;
+    else if (panel === 'title') {
+      html = `<section>${head('Schriftkopf')}
+        <p class="muted small">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt). Gilt für alle Blätter.</p>
         ${TITLE_FIELDS.map((x) => `<label class="drw-field"><span>${esc(x.label)}</span>
           <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`).join('')}
       </section>`;
+    }
+    const wasHidden = side.hidden;
+    side.hidden = !html;
+    side.innerHTML = html;
+    if (wasHidden !== side.hidden) requestAnimationFrame(applyCam);
   }
 
   // ---------- Speichern ----------
@@ -657,10 +675,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   }
 
   // ---------- Bedienung ----------
-  side.addEventListener('change', (e) => {
+  el.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     const v = curView();
     if (t.matches('[data-drw-format]')) { pg().format = t.value; changed(); fitCam(); }
+    else if (t.matches('[data-drw-scalesel]')) { pg().scale = Number(t.value); geoCache.clear(); changed(); }
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
@@ -682,7 +701,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
   let inputTimer = 0;
-  side.addEventListener('input', (e) => {
+  el.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-drw-title]')) {
       const k = t.dataset.drwTitle!;
@@ -771,6 +790,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); } else pick([{ type: 'bom', id: '1' }]); } break;
+      case 'title-panel': panel = panel === 'title' ? null : 'title'; sel = null; picked = []; markSel(); drawSide(); break;
+      case 'panel-close': panel = null; pick([]); break;
+      case 'pick-all': pick(items().map((x) => x.it)); break;
       case 'pick-none': pick([]); break;
       case 'pick-remove': removePicked(); break;
       case 'bom-add': pinCenters(); pg().bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
