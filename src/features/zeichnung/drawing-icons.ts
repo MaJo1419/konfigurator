@@ -24,5 +24,8 @@ export const ICONS: Record<string, string> = {
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   unlink: svg('<path d="M15.7 14l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M8.3 10l-3 3a4 4 0 0 0 5.7 5.7l1-1"/><path d="M4 4l16 16"/>'),
   all: svg('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><rect x="7" y="7" width="5" height="4"/><rect x="13" y="12" width="4" height="5"/>'),
+  back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  sheet: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6M7 9h4M7 12h3"/>'),
+  chevron: svg('<path d="M6 15l6-6 6 6"/>'),
   trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>'),
 };
