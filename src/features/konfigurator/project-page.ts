@@ -488,7 +488,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     menuEl.innerHTML = `<div class="port-menu-head">${esc(head)}</div>
       ${list.map((c, i) => `<button type="button" class="port-menu-item${c.fav ? ' fav' : ''}${c.dim ? ' dim' : ''}" data-port-pick="${i}" role="menuitem">
           <span class="num ${c.cls}">${esc(c.num ?? String(i + 1))}</span>
-          <span class="txt"><strong>${esc(c.name)}${c.fav ? ' <span class="fav-tag">★ Vorschlag</span>' : ''}</strong>${c.info ? `<span class="info">${esc(c.info)}</span>` : ''}<span class="muted small">${esc(c.sub)}</span>${c.turn ? `<span class="turn">${esc(c.turn)}</span>` : ''}</span>
+          <span class="txt"><strong>${esc(c.name)}${c.fav ? ' <span class="fav-tag">★ Vorschlag</span>' : ''}</strong><span class="muted small">${esc(c.sub)}</span>${c.turn ? `<span class="turn">${esc(c.turn)}</span>` : ''}${c.info ? `<span class="info pm-info" data-pm-info-text hidden>${esc(c.info)}</span>` : ''}</span>
+          ${c.info ? '<span class="pm-info-btn" data-pm-info role="button" aria-expanded="false" aria-label="Info zum Punkt" title="Info – antippen lässt sie offen">ℹ</span>' : ''}
         </button>`).join('')}`;
     menuEl.hidden = false;
     const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
@@ -498,7 +499,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const below = anchor.bottom + 6;
     menuEl.style.top = `${below + h <= vh - 8 ? below : Math.max(8, anchor.top - h - 6)}px`;
     if (hint && hint.length > 1) scene?.setHint(hint);
+    // 0.125: Maus über dem ℹ zeigt die Info, solange sie drauf ist
+    const pmText = (el: HTMLElement) => el.closest('[data-port-pick]')?.querySelector<HTMLElement>('[data-pm-info-text]');
+    menuEl.onpointerout = (e) => {
+      const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+      if (!inf || e.pointerType !== 'mouse' || inf.contains(e.relatedTarget as HTMLElement | null) || inf.classList.contains('on')) return;
+      const t = pmText(inf);
+      if (t) t.hidden = true;
+    };
     menuEl.onpointerover = (e) => {
+      const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+      if (inf && e.pointerType === 'mouse') { const t = pmText(inf); if (t) t.hidden = false; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-port-pick]');
       const hl = b ? list[Number(b.dataset.portPick)]?.hl : undefined;
       scene?.setActivePlus(hl ?? (strip?.kind === 'plus' ? strip.target : null));
@@ -509,6 +520,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
       menuEl.onclick = (e) => {
         const b = (e.target as HTMLElement).closest<HTMLElement>('[data-port-pick]');
         if (!b) return;
+        // 0.125: ℹ antippen/klicken heftet die Info an bzw. löst sie – wählt den Punkt nicht
+        const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+        if (inf) {
+          const on = !inf.classList.contains('on');
+          inf.classList.toggle('on', on);
+          inf.setAttribute('aria-expanded', String(on));
+          b.querySelector<HTMLElement>('[data-pm-info-text]')!.hidden = !on;
+          return;
+        }
         menuDone = null;
         closePortMenu();
         resolve(Number(b.dataset.portPick));
@@ -557,13 +577,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const pool = byName.length ? byName : byRule.length ? byRule : all;
     const fitting = pool !== all;
     const hay = (a: Asset) => [displayName(a), kennung(a), a.kurz ?? '', a.type ?? '', a.id, a.description ?? ''].join(' ').toLowerCase();
-    let hits = pool.filter((x) => words.every((w) => hay(x.a).includes(w)));
+    // 0.126: ohne Eingabe nur die passende Gruppe (z. B. alle CSMK am Punkt „CSMK“); mit Eingabe wird überall gesucht –
+    // Treffer aus der passenden Gruppe stehen oben, danach alle übrigen
+    const inPool = new Set(pool.map((x) => x.a.id));
+    let hits = (words.length ? all : pool).filter((x) => words.every((w) => hay(x.a).includes(w)));
     if (wws) hits = hits.filter((x) => !x.a.wwSeite || x.a.wwSeite === wws);
     if (!fitting && !words.length) return { list: [], total: 0, fitting };
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
     const fine = (x: { r: ReturnType<typeof relate> }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
     const starts = (a: Asset) => (words[0] && displayName(a).toLowerCase().startsWith(words[0]) ? 0 : 1);
-    hits.sort((x, y) => Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
+    hits.sort((x, y) => Number(!inPool.has(x.a.id)) - Number(!inPool.has(y.a.id)) || Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
       || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
@@ -612,7 +635,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const q = quickInput.value.trim();
     $('[data-quick-foot]').textContent = !list.length
       ? (q ? 'Nichts gefunden, das hier passt.' : 'Hier passt keine Maschine per Name – Suchbegriff eingeben.')
-      : total > list.length ? `${total - list.length} weitere passende in der Leiste unten · Enter setzt an`
+      : total > list.length ? `${total - list.length} weitere Treffer – genauer tippen oder Leiste unten · Enter setzt an`
       : fitting ? 'Antippen oder Enter setzt an · Pfeiltasten wählen' : 'Antippen oder Enter setzt an';
     // die Leiste unten sucht mit
     const sEl = $<HTMLInputElement>('[data-search]');
