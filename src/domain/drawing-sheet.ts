@@ -38,23 +38,110 @@ export function titleRect(f: SheetFormat): Rect {
   return { x: fr.x + fr.w - TITLE_W, y: fr.y + fr.h - TITLE_H, w: TITLE_W, h: TITLE_H };
 }
 
+// ---------- Ansichten (0.132) ----------
+export type ViewKind = 'top' | 'front' | 'back' | 'left' | 'right';
+export const VIEW_KINDS: { kind: ViewKind; label: string; hint: string }[] = [
+  { kind: 'top', label: 'Draufsicht', hint: 'von oben' },
+  { kind: 'right', label: 'Seitenansicht rechts', hint: 'von +X, Förderrichtung zeigt nach rechts' },
+  { kind: 'left', label: 'Seitenansicht links', hint: 'von −X, Förderrichtung zeigt nach links' },
+  { kind: 'front', label: 'Vorderansicht', hint: 'Blick in Förderrichtung' },
+  { kind: 'back', label: 'Rückansicht', hint: 'Blick gegen die Förderrichtung' },
+];
+export const viewLabel = (k: ViewKind) => VIEW_KINDS.find((v) => v.kind === k)?.label ?? k;
+
+export type LineDash = 'solid' | 'dashed' | 'dashdot';
+export const LINE_DASHES: { dash: LineDash; label: string }[] = [
+  { dash: 'solid', label: 'Volllinie' },
+  { dash: 'dashed', label: 'Strichlinie' },
+  { dash: 'dashdot', label: 'Strichpunkt' },
+];
+/** Linienbreiten nach ISO 128 (mm) */
+export const LINE_WIDTHS = [0.13, 0.18, 0.25, 0.35, 0.5, 0.7];
+export type LabelMode = 'none' | 'tag' | 'pos';
+export const LABEL_MODES: { mode: LabelMode; label: string }[] = [
+  { mode: 'none', label: 'nichts' },
+  { mode: 'tag', label: 'Kurzzeichen' },
+  { mode: 'pos', label: 'Pos.-Nr.' },
+];
+
+export interface SheetView {
+  id: string;
+  kind: ViewKind;
+  /** Mitte auf dem Blatt (mm, oben links = 0/0); null = automatisch */
+  x: number | null;
+  y: number | null;
+  /** nur Draufsicht: 0 = Förderrichtung nach oben, 90 = nach rechts; fehlt = automatisch */
+  rot?: 0 | 90;
+  /** Beschriftung je Maschine */
+  labels: LabelMode;
+  /** verdeckte Kanten gestrichelt zeigen */
+  hidden: boolean;
+  /** sichtbare Kanten */
+  line: { w: number; dash: LineDash };
+  /** Breite der verdeckten Kanten */
+  hiddenW: number;
+}
+
+export interface FreeText {
+  id: string;
+  /** Grundlinie der ersten Zeile, linker Rand (Blatt-mm) */
+  x: number; y: number;
+  text: string;
+  /** Schrifthöhe mm */
+  size: number;
+  bold?: boolean;
+}
+export const TEXT_SIZES = [2.5, 3.5, 5, 7, 10, 14];
+
 /** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
 export interface DrawingDoc {
   /** = Anlagen-ID (jede Version ist eine eigene Anlage) */
   id: string;
   format: string;
   scale: number;
-  /** Mitte der Draufsicht auf dem Blatt (mm, oben links = 0/0); null = automatisch mittig */
-  view: { x: number; y: number } | null;
-  /** Ausrichtung: 0 = Förderrichtung (Y) nach oben, 90 = nach rechts; fehlt = automatisch (lange Seite waagrecht) */
-  rot?: 0 | 90;
+  views: SheetView[];
+  texts: FreeText[];
   /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos) */
   title: Record<string, string>;
   updatedAt: number;
 }
 
+export const defaultLineW = (f: SheetFormat) => (f.w >= 841 ? 0.35 : 0.25);
+
+export function newView(kind: ViewKind, id: string, f: SheetFormat): SheetView {
+  const w = defaultLineW(f);
+  return { id, kind, x: null, y: null, labels: 'none', hidden: false, line: { w, dash: 'solid' }, hiddenW: w <= 0.25 ? 0.18 : 0.25 };
+}
+
 export function newDrawingDoc(id: string): DrawingDoc {
-  return { id, format: 'A3', scale: 100, view: null, title: {}, updatedAt: Date.now() };
+  return { id, format: 'A3', scale: 100, views: [newView('top', 'v1', sheetFormat('A3'))], texts: [], title: {}, updatedAt: Date.now() };
+}
+
+/** Gespeicherten Stand lesen; Zeichnungen aus 0.131 (nur Draufsicht: view, rot) werden übernommen */
+export function normalizeDrawing(raw: Record<string, unknown> | null, id: string): DrawingDoc | null {
+  if (!raw) return null;
+  const f = sheetFormat(raw.format as string);
+  const base: DrawingDoc = {
+    id,
+    format: f.id,
+    scale: SCALES.includes(raw.scale as never) ? (raw.scale as number) : 100,
+    views: [],
+    texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
+    title: (raw.title as Record<string, string>) ?? {},
+    updatedAt: Number(raw.updatedAt) || 0,
+  };
+  if (Array.isArray(raw.views)) {
+    base.views = (raw.views as Partial<SheetView>[]).filter((v) => v && VIEW_KINDS.some((k) => k.kind === v.kind)).map((v, i) => ({
+      ...newView(v.kind!, v.id || `v${i + 1}`, f), ...v,
+    } as SheetView));
+  } else {
+    const old = raw.view as { x: number; y: number } | null | undefined;
+    const top = newView('top', 'v1', f);
+    if (old) { top.x = old.x; top.y = old.y; }
+    if (raw.rot === 0 || raw.rot === 90) top.rot = raw.rot;
+    base.views = [top];
+  }
+  return base;
 }
 
 // ---------- Schriftkopf ----------
@@ -144,12 +231,48 @@ export function autoViewCenter(f: SheetFormat, v: { w: number; h: number }): { x
   return { x: fr.x + fr.w / 2, y: fr.y + fr.h / 2 };
 }
 
+/** Punkt der Draufsicht drehen wie rotateTop */
+export const rotPoint = (u: number, v: number, rot: 0 | 90): [number, number] => (rot === 90 ? [v, -u] : [u, v]);
+
+const overlap = (a: Rect, b: Rect, gap = 0) =>
+  a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+export const rectAt = (c: { x: number; y: number }, s: { w: number; h: number }): Rect => ({ x: c.x - s.w / 2, y: c.y - s.h / 2, w: s.w, h: s.h });
+
+/**
+ * 0.132: freier Platz für eine weitere Ansicht: im Rahmen, nicht auf dem Schriftkopf und nicht auf anderen Ansichten
+ * (mit Abstand für die Beschriftung). Bevorzugt nah an der ersten Ansicht. Kein Platz: Blattmitte.
+ */
+export function freeSpot(f: SheetFormat, size: { w: number; h: number }, taken: Rect[]): { x: number; y: number } {
+  const fr = frameRect(f);
+  const tb = titleRect(f);
+  const gap = 12;
+  const near = taken[0] ? { x: taken[0].x + taken[0].w / 2, y: taken[0].y + taken[0].h / 2 } : { x: fr.x + fr.w / 2, y: fr.y + fr.h / 2 };
+  let best: { x: number; y: number } | null = null, bestD = Infinity;
+  const x0 = fr.x + MARGIN + size.w / 2, x1 = fr.x + fr.w - MARGIN - size.w / 2;
+  const y0 = fr.y + MARGIN + size.h / 2, y1 = fr.y + fr.h - MARGIN - size.h / 2;
+  for (let y = y0; y <= y1 + 1e-6; y += 5) for (let x = x0; x <= x1 + 1e-6; x += 5) {
+    const r = rectAt({ x, y }, size);
+    if (overlap(r, tb, 6) || taken.some((t) => overlap(r, t, gap))) continue;
+    const d = Math.hypot(x - near.x, (y - near.y) * 1.2);
+    if (d < bestD) { bestD = d; best = { x: Math.round(x), y: Math.round(y) }; }
+  }
+  return best ?? { x: fr.x + fr.w / 2, y: fr.y + fr.h / 2 };
+}
+
+/** liegt die Ansicht ganz im Rahmen? */
+export function insideFrame(f: SheetFormat, r: Rect): boolean {
+  const fr = frameRect(f);
+  return r.x >= fr.x - 0.01 && r.y >= fr.y - 0.01 && r.x + r.w <= fr.x + fr.w + 0.01 && r.y + r.h <= fr.y + fr.h + 0.01;
+}
+
 // ---------- SVG ----------
 export interface SheetText {
   x: number; y: number; size: number; text: string;
   bold?: boolean;
   /** Breite des Felds, wenn mittig ausgerichtet (x = linker Rand) */
   center?: number;
+  /** weißer Hintergrund (Beschriftung in der Ansicht) */
+  halo?: boolean;
 }
 export interface SheetSvg {
   /** komplettes Blatt mit Text (Bildschirm) */
@@ -161,21 +284,41 @@ export interface SheetSvg {
 
 const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
 
-/** Linien der Draufsicht relativ zur Mitte, in Blatt-mm (Y nach unten) */
-export function viewPath(segs: Float32Array, box: ModelBox, scale: number): string {
+/**
+ * Linien einer Ansicht relativ zur Mitte des Kastens, in Blatt-mm (Y nach unten).
+ * Gleiche Linien (z. B. Kanten zweier Teile übereinander) kommen nur einmal; kürzer als `minLen` (Blatt-mm) fällt weg.
+ */
+export function viewPath(segs: Float32Array, box: ModelBox, scale: number, minLen = 0.05): string {
   const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
   const parts: string[] = [];
-  let lx = NaN, ly = NaN;
+  const seen = new Set<string>();
+  const min2 = minLen * minLen;
+  let lx = '', ly = '';
   for (let i = 0; i < segs.length; i += 4) {
-    const x1 = n2((segs[i] - cx) / scale), y1 = n2(-(segs[i + 1] - cy) / scale);
-    const x2 = n2((segs[i + 2] - cx) / scale), y2 = n2(-(segs[i + 3] - cy) / scale);
+    const ax = (segs[i] - cx) / scale, ay = -(segs[i + 1] - cy) / scale;
+    const bx = (segs[i + 2] - cx) / scale, by = -(segs[i + 3] - cy) / scale;
+    if ((bx - ax) ** 2 + (by - ay) ** 2 < min2) continue;
+    const x1 = n2(ax), y1 = n2(ay), x2 = n2(bx), y2 = n2(by);
     if (x1 === x2 && y1 === y2) continue;
+    // doppelte Linien (auf 0,1 mm genau, Richtung egal) nur einmal
+    const k1 = `${Math.round(ax * 10)},${Math.round(ay * 10)}`, k2 = `${Math.round(bx * 10)},${Math.round(by * 10)}`;
+    const key = k1 < k2 ? `${k1};${k2}` : `${k2};${k1}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     // an die letzte Linie anschließen, wenn sie hier endet
-    if (String(lx) === x1 && String(ly) === y1) parts.push(`L${x2} ${y2}`);
+    if (lx === x1 && ly === y1) parts.push(`L${x2} ${y2}`);
     else parts.push(`M${x1} ${y1}L${x2} ${y2}`);
-    lx = Number(x2); ly = Number(y2);
+    lx = x2; ly = y2;
   }
   return parts.join('');
+}
+
+/** Strichmuster nach ISO 128 (Vielfache der Linienbreite) */
+export function dashArray(dash: LineDash, w: number): string | null {
+  const d = Math.max(w, 0.25);
+  if (dash === 'dashed') return `${n2(12 * d)} ${n2(3 * d)}`;
+  if (dash === 'dashdot') return `${n2(24 * d)} ${n2(3 * d)} ${n2(0.5 * d)} ${n2(3 * d)}`;
+  return null;
 }
 
 const escXml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -186,26 +329,41 @@ function fitSize(text: string, size: number, width: number): number {
   return need <= width ? size : Math.max(1.6, (size * width) / need);
 }
 
+/** Eine Ansicht fürs Blatt, fertig umgerechnet */
+export interface SheetViewDraw {
+  id: string;
+  title: string;
+  center: { x: number; y: number };
+  size: { w: number; h: number };
+  path: string;
+  hiddenPath: string;
+  line: { w: number; dash: LineDash };
+  hiddenW: number;
+  /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
+  marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
+}
+
 export function buildSheet(o: {
   format: SheetFormat; scale: number;
-  /** Mitte der Ansicht auf dem Blatt */
-  center: { x: number; y: number };
-  /** Pfad aus viewPath (leer = keine Ansicht) */
-  path: string;
-  view: { w: number; h: number } | null;
+  views: SheetViewDraw[];
+  texts: FreeText[];
   title: Record<TitleKey, string>;
   appVersion: string;
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
   const tb = titleRect(f);
-  const big = f.w >= 841;
-  const edge = big ? 0.35 : 0.25;
   const L: string[] = [];
+  /** Schrift fürs PDF (absolut) */
   const T: SheetText[] = [];
   const line = (x1: number, y1: number, x2: number, y2: number, w: number) =>
     L.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke-width="${w}"/>`);
   const rect = (r: Rect, w: number) => L.push(`<rect x="${n2(r.x)}" y="${n2(r.y)}" width="${n2(r.w)}" height="${n2(r.h)}" fill="none" stroke-width="${w}"/>`);
+  const textEl = (x: SheetText, dx = 0, dy = 0) => {
+    const anchor = x.center ? ' text-anchor="middle"' : '';
+    const halo = x.halo ? ' stroke="#ffffff" stroke-width="0.8" paint-order="stroke" stroke-linejoin="round"' : '';
+    return `<text x="${n2((x.center ? x.x + x.center / 2 : x.x) - dx)}" y="${n2(x.y - dy)}" font-size="${n2(x.size)}"${x.bold ? ' font-weight="bold"' : ''}${anchor}${halo}>${escXml(x.text)}</text>`;
+  };
 
   // Blattkante (Beschnitt) dünn, Rahmen breit, Mittenmarken
   rect({ x: 0, y: 0, w: f.w, h: f.h }, 0.18);
@@ -214,15 +372,12 @@ export function buildSheet(o: {
   line(0, f.h / 2, fr.x, f.h / 2, 0.7); line(fr.x + fr.w, f.h / 2, f.w, f.h / 2, 0.7);
 
   // Schriftkopf: 4 Zeilen
+  const head: SheetText[] = [];
   rect(tb, 0.7);
-  const rows = [12, 14, 12, 10];
   let y = tb.y;
   const cell = (x: number, w: number, h: number, label: string, value: string, size = 3.5, bold = false) => {
-    T.push({ x: x + 1.5, y: y + 3, size: 2.2, text: label });
-    if (value) {
-      const s = fitSize(value, size, w - 3);
-      T.push({ x: x + 1.5, y: y + h - 2.2, size: s, text: value, bold });
-    }
+    head.push({ x: x + 1.5, y: y + 3, size: 2.2, text: label });
+    if (value) head.push({ x: x + 1.5, y: y + h - 2.2, size: fitSize(value, size, w - 3), text: value, bold });
   };
   const cols = (h: number, list: [number, string, string, number?, boolean?][]) => {
     let x = tb.x;
@@ -235,30 +390,56 @@ export function buildSheet(o: {
     if (y < tb.y + tb.h - 0.01) line(tb.x, y, tb.x + tb.w, y, 0.35);
   };
   const t = o.title;
-  cols(rows[0], [[100, 'Kunde', t.customer], [80, 'Standort', t.site]]);
-  cols(rows[1], [[180, 'Anlage', t.plant, 5, true]]);
-  cols(rows[2], [[50, 'Layoutnummer', t.layout], [25, 'Version', t.version], [35, 'Datum', t.date], [35, 'Maßstab', scaleText(scale)], [35, 'Format', f.id]]);
-  cols(rows[3], [[75, 'Gezeichnet', t.drawnBy], [70, 'Erstellt mit', `Konfigurator ${o.appVersion}`, 3], [35, 'Blatt', '1 / 1']]);
+  cols(12, [[100, 'Kunde', t.customer], [80, 'Standort', t.site]]);
+  cols(14, [[180, 'Anlage', t.plant, 5, true]]);
+  cols(12, [[50, 'Layoutnummer', t.layout], [25, 'Version', t.version], [35, 'Datum', t.date], [35, 'Maßstab', scaleText(scale)], [35, 'Format', f.id]]);
+  cols(10, [[75, 'Gezeichnet', t.drawnBy], [70, 'Erstellt mit', `Konfigurator ${o.appVersion}`, 3], [35, 'Blatt', '1 / 1']]);
+  T.push(...head);
 
-  // Ansicht + Beschriftung darunter
-  let viewEl = '';
-  if (o.path && o.view) {
-    viewEl = `<g data-view="1" transform="translate(${n2(o.center.x)} ${n2(o.center.y)})"><path d="${o.path}" stroke-width="${edge}"/>`
-      + `<rect data-view-hit="1" x="${n2(-o.view.w / 2)}" y="${n2(-o.view.h / 2)}" width="${n2(o.view.w)}" height="${n2(o.view.h)}" fill="transparent" stroke="none"/></g>`;
-    const label = `Draufsicht  ${scaleText(scale)}`;
-    T.push({ x: o.center.x - 60, y: o.center.y + o.view.h / 2 + 8, size: 3.5, text: label, center: 120 });
+  // Ansichten: Gruppe je Ansicht (verschiebbar), Inhalt relativ zur Mitte
+  const groups: string[] = [];
+  const groupsPdf: string[] = [];
+  for (const v of o.views) {
+    const { x: cx, y: cy } = v.center;
+    const own: SheetText[] = [];
+    const g: string[] = [];
+    if (v.hiddenPath) g.push(`<path d="${v.hiddenPath}" stroke-width="${v.hiddenW}" stroke-dasharray="${dashArray('dashed', v.hiddenW)}"/>`);
+    const da = dashArray(v.line.dash, v.line.w);
+    if (v.path) g.push(`<path d="${v.path}" stroke-width="${v.line.w}"${da ? ` stroke-dasharray="${da}"` : ''}/>`);
+    for (const m of v.marks) {
+      if (m.kind === 'pos') {
+        const r = Math.max(2.6, m.text.length * 1.05 + 0.9);
+        g.push(`<circle cx="${n2(m.x)}" cy="${n2(m.y)}" r="${n2(r)}" fill="#ffffff" stroke-width="0.25"/>`);
+        own.push({ x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 });
+      } else own.push({ x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true });
+    }
+    own.push({ x: cx - 60, y: cy + v.size.h / 2 + 8, size: 3.5, text: `${v.title}  ${scaleText(scale)}`, center: 120 });
+    T.push(...own);
+    const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
+    const open = `<g data-view="${escXml(v.id)}" transform="translate(${n2(cx)} ${n2(cy)})">`;
+    groupsPdf.push(`${open}${g.join('')}</g>`);
+    groups.push(`${open}${hit}${g.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g></g>`);
   }
 
-  const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
-  const body = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`
-    + `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${L.join('')}${viewEl}</g>`;
-  const text = T.map((x) => {
-    const anchor = x.center ? ` text-anchor="middle"` : '';
-    return `<text x="${n2(x.center ? x.x + x.center / 2 : x.x)}" y="${n2(x.y)}" font-size="${n2(x.size)}"${x.bold ? ' font-weight="bold"' : ''}${anchor}>${escXml(x.text)}</text>`;
-  }).join('');
+  // Freitexte (mehrzeilig)
+  const free: string[] = [];
+  for (const ft of o.texts) {
+    const lines = ft.text.split('\n');
+    const items = lines.map((l, i) => ({ x: ft.x, y: ft.y + i * ft.size * 1.4, size: ft.size, text: l, bold: ft.bold }));
+    T.push(...items.filter((x) => x.text));
+    const wMax = Math.max(4, ...lines.map((l) => l.length * ft.size * 0.55));
+    const hit = `<rect data-text-hit="1" x="${n2(ft.x - 1)}" y="${n2(ft.y - ft.size)}" width="${n2(wMax + 2)}" height="${n2(lines.length * ft.size * 1.4 + 0.5)}" fill="transparent" stroke="none"/>`;
+    free.push(`<g data-text="${escXml(ft.id)}">${hit}${items.map((x) => textEl(x)).join('')}</g>`);
+  }
+
+  const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
+  const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
+  const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
-    svg: `${head}${body}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${text}</g></svg>`,
-    lines: `${head}${body}</svg>`,
+    svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${head.map((x) => textEl(x)).join('')}</g>`
+      + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join(''))}</g>`
+      + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join(''))}</svg>`,
     texts: T,
   };
 }

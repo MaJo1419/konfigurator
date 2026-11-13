@@ -1,9 +1,11 @@
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
-  autoRot, autoViewCenter, bestScale, buildSheet, newDrawingDoc, rotateTop, scaleText, SCALES, sheetFormat, SHEET_FORMATS,
-  suggestSheet, TITLE_FIELDS, titleValues, viewFits, viewPath, viewSize, type DrawingDoc, type ModelBox, type TitleKey,
+  autoRot, autoViewCenter, bestScale, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
+  rectAt, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
+  VIEW_KINDS, viewLabel, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
+  type SheetViewDraw, type TitleKey, type ViewKind,
 } from '@/domain/drawing-sheet';
-import type { TopView } from '@/render3d/top-view';
+import type { ProjectedView } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
 
 export interface DrawingEditorOptions {
@@ -11,17 +13,22 @@ export interface DrawingEditorOptions {
   plantName: string;
   /** Schriftkopf automatisch (aus den Verkaufs-Infos) */
   autoTitle: Partial<Record<TitleKey, string>>;
-  /** Draufsicht aus dem 3D-Modell berechnen */
-  computeTop: () => Promise<TopView | null>;
+  /** Kurzzeichen und Positionsnummer je Maschine (uid) */
+  marks: Map<string, { tag: string; pos: string }>;
+  /** Ansicht aus dem 3D-Modell berechnen */
+  computeView: (kind: ViewKind) => Promise<ProjectedView | null>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
   readOnly: boolean;
   onClose?: () => void;
 }
 
+type Sel = { type: 'view' | 'text'; id: string } | null;
+interface ViewGeo { box: ModelBox; path: string; hiddenPath: string; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[] }
+
 /**
- * 0.131 Zeichnung (Schritt 1): Blatt A3 … A0 + Überlänge, Maßstab, Draufsicht aus dem 3D-Modell, Schriftkopf, PDF.
- * Vollbild über der Anlage. Der Stand (Blatt, Maßstab, Lage der Ansicht, Schriftkopf) wird je Anlage gespeichert;
- * die Linien selbst kommen bei jedem Öffnen frisch aus dem 3D-Modell.
+ * Zeichnung (0.131 Schritt 1, 0.132 Schritt 2+3): Blatt A3 … A0 + Überlänge, Maßstab, mehrere Ansichten aus dem 3D-Modell
+ * (sichtbare + verdeckte Kanten), Beschriftung je Ansicht, Linienart/-stärke, Freitexte, Schriftkopf, PDF.
+ * Vollbild über der Anlage. Der Stand wird je Anlage gespeichert; die Linien kommen bei jedem Öffnen frisch aus dem 3D-Modell.
  */
 export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const el = document.createElement('div');
@@ -33,12 +40,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       <span class="spacer"></span>
       <span class="muted small" data-drw-status></span>
       ${o.readOnly ? '<span class="badge">Lesemodus</span>' : ''}
+      <button type="button" class="pill-btn" data-drw="add-text" title="Freitext aufs Blatt setzen"${o.readOnly ? ' disabled' : ''}>T<span class="hide-sm"> Text</span></button>
       <button type="button" class="pill-btn round" data-drw="fit" title="Ganzes Blatt zeigen" aria-label="Ganzes Blatt zeigen">⤢</button>
       <button type="button" class="pill-btn" data-drw="pdf" title="Zeichnung als PDF herunterladen">📄<span class="hide-sm"> PDF</span></button>
     </header>
     <div class="drw-main">
       <div class="drw-canvas" data-drw-canvas>
-        <div class="drw-busy" data-drw-busy><span>Draufsicht wird berechnet …</span></div>
+        <div class="drw-busy" data-drw-busy><span data-drw-busy-text>Ansicht wird berechnet …</span></div>
       </div>
       <aside class="drw-side" data-drw-side></aside>
     </div>`;
@@ -50,36 +58,85 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const status = $('[data-drw-status]');
 
   let doc: DrawingDoc = newDrawingDoc(o.projectId);
-  let top: TopView | null = null;
-  const current = () => top;
-  /** gedrehte Linien und fertiger Pfad je (Drehung, Maßstab) */
-  let cacheKey = '';
-  let cache: { box: ModelBox; path: string } | null = null;
+  const proj = new Map<ViewKind, ProjectedView | null>();
+  const geoCache = new Map<string, ViewGeo>();
+  let sel: Sel = null;
   let svg: SVGSVGElement | null = null;
   /** sichtbarer Ausschnitt des Blatts (mm): Mitte und Breite */
   let cam = { x: 0, y: 0, w: 0 };
   let closed = false;
 
   const fmt = () => sheetFormat(doc.format);
-  const rot = (): 0 | 90 => doc.rot ?? (top ? autoRot(top.box) : 0);
-  function geometry(): { box: ModelBox; path: string } | null {
-    if (!top || !top.segs.length) return null;
-    const key = `${rot()}|${doc.scale}`;
-    if (key !== cacheKey || !cache) {
-      const r = rotateTop(top.segs, top.box, rot());
-      cache = { box: r.box, path: viewPath(r.segs, r.box, doc.scale) };
-      cacheKey = key;
+  const newId = (p: string, list: { id: string }[]) => { let i = list.length + 1; while (list.some((x) => x.id === `${p}${i}`)) i++; return `${p}${i}`; };
+  const rotOf = (v: SheetView): 0 | 90 => {
+    if (v.kind !== 'top') return 0;
+    const p = proj.get('top');
+    return v.rot ?? (p ? autoRot(p.box) : 0);
+  };
+  const topBox = (): ModelBox | null => {
+    const v = doc.views.find((x) => x.kind === 'top');
+    const p = proj.get('top') ?? [...proj.values()].find(Boolean);
+    if (!p) return null;
+    return rotateTop(new Float32Array(0), p.box, v ? rotOf(v) : 0).box;
+  };
+
+  function geometry(v: SheetView): ViewGeo | null {
+    const p = proj.get(v.kind);
+    if (!p || (!p.segs.length && !p.hidden.length)) return null;
+    const rot = rotOf(v);
+    const key = `${v.kind}|${rot}|${doc.scale}|${v.hidden ? 1 : 0}`;
+    let g = geoCache.get(key);
+    if (!g) {
+      const r = rotateTop(p.segs, p.box, rot);
+      const h = v.hidden ? rotateTop(p.hidden, p.box, rot).segs : new Float32Array(0);
+      const cx = (r.box.minX + r.box.maxX) / 2, cy = (r.box.minY + r.box.maxY) / 2;
+      g = {
+        box: r.box,
+        path: viewPath(r.segs, r.box, doc.scale),
+        hiddenPath: v.hidden ? viewPath(h, r.box, doc.scale, 0.3) : '',
+        size: viewSize(r.box, doc.scale),
+        anchors: p.anchors.map((a) => {
+          const [u, w] = rotPoint(a.u, a.v, rot);
+          return { uid: a.uid, x: (u - cx) / doc.scale, y: -(w - cy) / doc.scale };
+        }),
+      };
+      geoCache.set(key, g);
     }
-    return cache;
+    return g;
   }
-  const rotBox = (): ModelBox | null => (top ? rotateTop(new Float32Array(0), top.box, rot()).box : null);
+
+  /** Mitte jeder Ansicht (automatische Lage, solange nicht verschoben) */
+  function centers(): Map<string, { x: number; y: number }> {
+    const out = new Map<string, { x: number; y: number }>();
+    const taken: Rect[] = [];
+    const f = fmt();
+    doc.views.forEach((v, i) => {
+      const g = geometry(v);
+      const size = g?.size ?? { w: 40, h: 20 };
+      let c = v.x !== null && v.y !== null ? { x: v.x, y: v.y } : null;
+      if (!c) c = i === 0 ? autoViewCenter(f, size) : freeSpot(f, size, taken);
+      out.set(v.id, c);
+      taken.push(rectAt(c, size));
+    });
+    return out;
+  }
 
   function sheet() {
-    const g = geometry();
     const f = fmt();
-    const size = g ? viewSize(g.box, doc.scale) : null;
-    const center = doc.view ?? (size ? autoViewCenter(f, size) : { x: f.w / 2, y: f.h / 2 });
-    return buildSheet({ format: f, scale: doc.scale, center, path: g?.path ?? '', view: size, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__ });
+    const cs = centers();
+    const views: SheetViewDraw[] = [];
+    for (const v of doc.views) {
+      const g = geometry(v);
+      if (!g) continue;
+      const marks = v.labels === 'none' ? [] : g.anchors.flatMap((a) => {
+        const m = o.marks.get(a.uid);
+        const text = m ? (v.labels === 'tag' ? m.tag : m.pos) : '';
+        return text ? [{ x: a.x, y: a.y, text, kind: v.labels as 'tag' | 'pos' }] : [];
+      });
+      views.push({ id: v.id, title: viewLabel(v.kind), center: cs.get(v.id)!, size: g.size, path: g.path, hiddenPath: g.hiddenPath,
+        line: v.line, hiddenW: v.hiddenW, marks });
+    }
+    return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__ });
   }
 
   // ---------- Zeichnen ----------
@@ -90,15 +147,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     svg = canvas.querySelector('svg')!;
     svg.removeAttribute('width'); svg.removeAttribute('height');
     svg.classList.add('drw-svg');
-    svg.querySelectorAll('text[text-anchor="middle"]').forEach((t) => t.setAttribute('data-label', ''));
+    markSel();
     applyCam();
+  }
+  function markSel() {
+    svg?.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+    if (sel) svg?.querySelector(`[data-${sel.type}="${CSS.escape(sel.id)}"]`)?.classList.add('sel');
   }
   function fitCam() {
     const f = fmt();
     const r = canvas.getBoundingClientRect();
     const aspect = r.width / Math.max(1, r.height);
-    const w = Math.max(f.w, f.h * aspect) * 1.06;
-    cam = { x: f.w / 2, y: f.h / 2, w };
+    cam = { x: f.w / 2, y: f.h / 2, w: Math.max(f.w, f.h * aspect) * 1.06 };
     applyCam();
   }
   function applyCam() {
@@ -108,105 +168,204 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     svg.setAttribute('viewBox', `${cam.x - cam.w / 2} ${cam.y - h / 2} ${cam.w} ${h}`);
   }
 
+  const dis = () => (o.readOnly ? ' disabled' : '');
+  const seg = <T extends string | number>(attr: string, list: { v: T; label: string; title?: string }[], cur: T) =>
+    `<div class="drw-seg" role="group">${list.map((x) => `<button type="button" ${attr}="${x.v}" aria-pressed="${x.v === cur}"${x.title ? ` title="${esc(x.title)}"` : ''}${dis()}>${esc(x.label)}</button>`).join('')}</div>`;
+  const mmTxt = (v: number) => Math.round(v).toLocaleString('de-DE');
+
+  function viewPanel(v: SheetView): string {
+    const g = geometry(v);
+    const p = proj.get(v.kind);
+    const cs = centers();
+    const out = g ? !insideFrame(fmt(), rectAt(cs.get(v.id)!, g.size)) : false;
+    return `
+      <div class="drw-sub">
+        <div class="drw-sub-head"><b>${esc(viewLabel(v.kind))}</b><span class="spacer"></span>
+          <button type="button" class="link small" data-drw="view-remove"${dis()}>Entfernen</button></div>
+        <p class="small ${out ? 'drw-warn' : 'muted'}">${g ? `${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm${out ? ' – ragt über den Rahmen' : ''}`
+          : p === undefined ? 'wird berechnet …' : 'Keine Kanten gefunden.'}</p>
+        ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
+        <div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
+        <div class="drw-row"><span>Sichtbare Kanten</span>
+          ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
+          <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
+        <div class="drw-row"><span>Verdeckte Kanten</span>
+          <label class="drw-inline"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /> gestrichelt zeigen</label>
+          ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch auf einen freien Platz setzen">Automatisch platzieren</button></div>
+      </div>`;
+  }
+
+  function textPanel(t: FreeText): string {
+    return `
+      <div class="drw-sub">
+        <div class="drw-sub-head"><b>Text</b><span class="spacer"></span>
+          <button type="button" class="link small" data-drw="text-remove"${dis()}>Entfernen</button></div>
+        <textarea rows="3" data-drw-text-value${dis()}>${esc(t.text)}</textarea>
+        <div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-text-size', TEXT_SIZES.map((s) => ({ v: s, label: `${s.toLocaleString('de-DE')}` })), t.size)}</div>
+        <label class="drw-inline"><input type="checkbox" data-drw-text-bold${t.bold ? ' checked' : ''}${dis()} /> fett</label>
+        <p class="muted small">Verschieben: Text auf dem Blatt anfassen und ziehen.</p>
+      </div>`;
+  }
+
   function drawSide() {
     const f = fmt();
-    const box = rotBox();
-    const g = geometry();
-    const size = g ? viewSize(g.box, doc.scale) : null;
-    const ok = box ? viewFits(f, box, doc.scale) : true;
-    const t = titleValues(o.autoTitle, doc.title);
-    const dis = o.readOnly ? ' disabled' : '';
-    const mm = (v: number) => Math.round(v).toLocaleString('de-DE');
+    const box = topBox();
+    const used = new Set(doc.views.map((v) => v.kind));
+    const sv = sel?.type === 'view' ? doc.views.find((v) => v.id === sel!.id) : undefined;
+    const st = sel?.type === 'text' ? doc.texts.find((t) => t.id === sel!.id) : undefined;
     side.innerHTML = `
       <section>
         <h3>Blatt</h3>
         <label class="drw-row"><span>Format</span>
-          <select data-drw-format${dis}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-        <div class="drw-row"><span>Maßstab</span>
-          <div class="drw-seg" role="group" aria-label="Maßstab">${SCALES.map((s) => {
-            const fit = box ? viewFits(f, box, s) : true;
-            return `<button type="button" data-drw-scale="${s}" aria-pressed="${s === doc.scale}" class="${fit ? '' : 'nofit'}"
-              title="${fit ? 'passt aufs Blatt' : 'zu groß für dieses Blatt'}"${dis}>${scaleText(s)}</button>`;
-          }).join('')}</div></div>
+          <select data-drw-format${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+        <div class="drw-row"><span>Maßstab (gilt für alle Ansichten)</span>
+          <div class="drw-seg" role="group" aria-label="Maßstab">${SCALES.map((s) => `<button type="button" data-drw-scale="${s}" aria-pressed="${s === doc.scale}"${dis()}>${scaleText(s)}</button>`).join('')}</div></div>
         <div class="drw-actions">
-          <button type="button" class="btn small" data-drw="best"${dis} title="Größten Maßstab wählen, der auf dieses Blatt passt">Maßstab passend</button>
-          <button type="button" class="btn small" data-drw="suggest"${dis} title="Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt">Blatt + Maßstab vorschlagen</button>
+          <button type="button" class="btn small" data-drw="best"${dis()}${box ? '' : ' disabled'} title="Größten Maßstab wählen, bei dem die Draufsicht auf dieses Blatt passt">Maßstab passend</button>
+          <button type="button" class="btn small" data-drw="suggest"${dis()}${box ? '' : ' disabled'} title="Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt">Blatt + Maßstab vorschlagen</button>
         </div>
       </section>
       <section>
-        <h3>Draufsicht</h3>
-        <div class="drw-row"><span>Förderrichtung</span>
-          <div class="drw-seg" role="group" aria-label="Ausrichtung">
-            <button type="button" data-drw-rot="90" aria-pressed="${rot() === 90}"${dis} title="Förderrichtung (Y) zeigt nach rechts">→ rechts</button>
-            <button type="button" data-drw-rot="0" aria-pressed="${rot() === 0}"${dis} title="Förderrichtung (Y) zeigt nach oben">↑ oben</button>
-          </div></div>
-        <p class="small ${ok ? 'muted' : 'drw-warn'}">${size
-          ? `Ansicht ${mm(size.w)} × ${mm(size.h)} mm auf dem Blatt${ok ? '' : ' – passt nicht aufs Blatt. Größeres Format oder kleineren Maßstab wählen.'}`
-          : top ? 'Keine Kanten gefunden.' : 'Noch keine Maschinen in der Anlage.'}</p>
-        <p class="muted small">Ansicht verschieben: auf dem Blatt anfassen und ziehen.</p>
-        <div class="drw-actions">
-          <button type="button" class="btn small" data-drw="center"${dis}>Mittig setzen</button>
-          <button type="button" class="btn small" data-drw="recalc" title="Linien neu aus dem 3D-Modell berechnen">↻ Neu berechnen</button>
-        </div>
+        <h3>Ansichten</h3>
+        <div class="drw-list">${doc.views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(viewLabel(v.kind))}</button>`).join('')
+          || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>'}</div>
+        ${VIEW_KINDS.some((k) => !used.has(k.kind)) ? `<div class="drw-add">${VIEW_KINDS.filter((k) => !used.has(k.kind)).map((k) =>
+          `<button type="button" class="btn small" data-drw-add-view="${k.kind}" title="${esc(k.hint)}"${dis()}>＋ ${esc(k.label)}</button>`).join('')}</div>` : ''}
+        ${sv ? viewPanel(sv) : doc.views.length ? '<p class="muted small">Ansicht antippen (hier oder auf dem Blatt), um sie einzustellen. Ziehen verschiebt sie.</p>' : ''}
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="recalc" title="Linien neu aus dem 3D-Modell berechnen">↻ Neu berechnen</button></div>
+      </section>
+      <section>
+        <h3>Texte</h3>
+        <div class="drw-list">${doc.texts.map((t) => `<button type="button" class="drw-item${st?.id === t.id ? ' on' : ''}" data-drw-pick-text="${esc(t.id)}">${esc(t.text.split('\n')[0] || '(leer)')}</button>`).join('')}</div>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="add-text"${dis()}>＋ Text</button></div>
+        ${st ? textPanel(st) : ''}
       </section>
       <section>
         <h3>Schriftkopf</h3>
         <p class="muted small">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt).</p>
         ${TITLE_FIELDS.map((x) => `<label class="drw-field"><span>${esc(x.label)}</span>
-          <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis} /></label>`).join('')}
-        <p class="muted small">Maßstab und Format kommen vom Blatt. Im Kopf steht: ${esc(t.plant || '–')}.</p>
+          <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`).join('')}
       </section>`;
   }
 
   // ---------- Speichern ----------
   let saveTimer = 0;
+  let dirty = false;
   function changed(redrawSide = true) {
     drawSheet();
     if (redrawSide) drawSide();
     if (o.readOnly) return;
+    dirty = true;
     status.textContent = 'Änderungen …';
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(async () => {
-      try { await saveDrawing(doc); if (!closed) status.textContent = 'Gespeichert'; }
-      catch (e) { status.textContent = 'Nicht gespeichert'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
-    }, 600);
+    saveTimer = window.setTimeout(save, 600);
   }
-  async function flush() {
-    if (!saveTimer || o.readOnly) return;
-    clearTimeout(saveTimer); saveTimer = 0;
-    try { await saveDrawing(doc); } catch { /* Meldung kam schon */ }
+  async function save() {
+    if (!dirty || o.readOnly) return;
+    dirty = false;
+    try { await saveDrawing(doc); if (!closed) status.textContent = 'Gespeichert'; }
+    catch (e) { status.textContent = 'Nicht gespeichert'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
+  }
+
+  const curView = () => (sel?.type === 'view' ? doc.views.find((v) => v.id === sel!.id) : undefined);
+  const curText = () => (sel?.type === 'text' ? doc.texts.find((t) => t.id === sel!.id) : undefined);
+  function select(s: Sel) { sel = s; markSel(); drawSide(); }
+
+  /** Ansicht an ihren jetzigen (automatischen) Platz festschreiben, damit andere sie nicht verschieben */
+  function pinCenters() {
+    const cs = centers();
+    for (const v of doc.views) if (v.x === null || v.y === null) { const c = cs.get(v.id)!; v.x = c.x; v.y = c.y; }
   }
 
   // ---------- Bedienung ----------
   side.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    const v = curView();
     if (t.matches('[data-drw-format]')) { doc.format = t.value; changed(); fitCam(); }
+    else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
+    else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
+    else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
+    else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
-  let titleTimer = 0;
+  let inputTimer = 0;
   side.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
-    if (!t.matches('[data-drw-title]')) return;
-    const k = t.dataset.drwTitle!;
-    if (t.value.trim()) doc.title[k] = t.value; else delete doc.title[k];
-    clearTimeout(titleTimer);
-    titleTimer = window.setTimeout(() => changed(false), 150);
+    if (t.matches('[data-drw-title]')) {
+      const k = t.dataset.drwTitle!;
+      if (t.value.trim()) doc.title[k] = t.value; else delete doc.title[k];
+    } else if (t.matches('[data-drw-text-value]')) {
+      const ft = curText();
+      if (!ft) return;
+      ft.text = t.value;
+      const item = side.querySelector(`[data-drw-pick-text="${CSS.escape(ft.id)}"]`);
+      if (item) item.textContent = ft.text.split('\n')[0] || '(leer)';
+    } else return;
+    clearTimeout(inputTimer);
+    inputTimer = window.setTimeout(() => changed(false), 150);
   });
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!b || b.disabled) return;
-    if (b.dataset.drwScale) { doc.scale = Number(b.dataset.drwScale); changed(); return; }
-    if (b.dataset.drwRot) { doc.rot = b.dataset.drwRot === '90' ? 90 : 0; doc.view = null; changed(); return; }
-    const box = rotBox();
-    switch (b.dataset.drw) {
+    const d = b.dataset;
+    const v = curView();
+    if (d.drwScale) { doc.scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
+    if (d.drwRot && v) { v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null; changed(); return; }
+    if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
+    if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
+    if (d.drwTextSize) { const ft = curText(); if (ft) { ft.size = Number(d.drwTextSize); changed(); } return; }
+    if (d.drwPickView) { select({ type: 'view', id: d.drwPickView }); return; }
+    if (d.drwPickText) { select({ type: 'text', id: d.drwPickText }); return; }
+    if (d.drwAddView) { void addView(d.drwAddView as ViewKind); return; }
+    const box = topBox();
+    switch (d.drw) {
       case 'close': close(); break;
       case 'fit': fitCam(); break;
       case 'pdf': void pdf(b); break;
       case 'best': if (box) { doc.scale = bestScale(fmt(), box); changed(); } break;
-      case 'suggest': if (box) { Object.assign(doc, suggestSheet(box)); doc.view = null; changed(); fitCam(); } break;
-      case 'center': doc.view = null; changed(); break;
-      case 'recalc': void compute(); break;
+      case 'suggest': if (box) { Object.assign(doc, suggestSheet(box)); doc.views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
+      case 'view-auto': if (v) { v.x = v.y = null; pinOthers(v.id); changed(); } break;
+      case 'view-remove': if (v) { doc.views = doc.views.filter((x) => x !== v); sel = null; changed(); } break;
+      case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
+      case 'add-text': addText(); break;
+      case 'text-remove': { const ft = curText(); if (ft) { doc.texts = doc.texts.filter((x) => x !== ft); sel = null; changed(); } break; }
     }
   });
+
+  /** alle anderen Ansichten bleiben, wo sie gerade sind */
+  function pinOthers(id: string) {
+    const cs = centers();
+    for (const x of doc.views) if (x.id !== id && (x.x === null || x.y === null)) { const c = cs.get(x.id)!; x.x = c.x; x.y = c.y; }
+  }
+
+  async function addView(kind: ViewKind) {
+    pinCenters();
+    const v = newView(kind, newId('v', doc.views), fmt());
+    // gleiche Linien wie die erste Ansicht
+    if (doc.views[0]) { v.line = { ...doc.views[0].line }; v.hiddenW = doc.views[0].hiddenW; }
+    doc.views.push(v);
+    sel = { type: 'view', id: v.id };
+    if (!proj.has(kind)) await computeKinds([kind]);
+    if (closed) return;
+    // jetzt mit echter Größe einen freien Platz suchen
+    v.x = v.y = null;
+    const c = centers().get(v.id)!;
+    v.x = c.x; v.y = c.y;
+    changed();
+  }
+
+  function addText() {
+    if (o.readOnly) return;
+    const r = canvas.getBoundingClientRect();
+    const h = cam.w * (r.height / Math.max(1, r.width));
+    const f = fmt();
+    const t: FreeText = { id: newId('t', doc.texts), x: Math.round(Math.min(f.w - 60, Math.max(25, cam.x - 20))), y: Math.round(Math.min(f.h - 20, Math.max(20, cam.y - h / 4))), text: 'Text', size: 5 };
+    doc.texts.push(t);
+    sel = { type: 'text', id: t.id };
+    changed();
+    const ta = side.querySelector<HTMLTextAreaElement>('[data-drw-text-value]');
+    ta?.focus(); ta?.select();
+  }
 
   async function pdf(b: HTMLButtonElement) {
     b.disabled = true;
@@ -223,7 +382,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     } finally { b.disabled = false; }
   }
 
-  // Ziehen (Ansicht verschieben oder Blatt schieben), Mausrad/zwei Finger zoomen
+  // Ziehen (Ansicht/Text verschieben oder Blatt schieben), Mausrad/zwei Finger zoomen
   const toSheet = (cx: number, cy: number) => {
     const m = svg?.getScreenCTM();
     if (!m || !svg) return { x: 0, y: 0 };
@@ -231,7 +390,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return { x: p.x, y: p.y };
   };
   const pts = new Map<number, { x: number; y: number }>();
-  let drag: { kind: 'view'; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean } | { kind: 'pan'; last: { x: number; y: number } } | null = null;
+  type Drag =
+    | { kind: 'move'; what: 'view' | 'text'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
+    | { kind: 'pan'; last: { x: number; y: number }; moved: boolean };
+  let drag: Drag | null = null;
   let pinch: { dist: number; w: number } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
     if (!svg || e.button > 0) return;
@@ -243,14 +405,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       drag = null;
       return;
     }
-    const onView = (e.target as Element).closest('[data-view]');
-    const g = geometry();
-    if (onView && g && !o.readOnly) {
-      const f = fmt();
-      const from = doc.view ?? autoViewCenter(f, viewSize(g.box, doc.scale));
-      drag = { kind: 'view', start: toSheet(e.clientX, e.clientY), from: { ...from }, moved: false };
+    const target = e.target as Element;
+    const tEl = target.closest('[data-text]');
+    const vEl = target.closest('[data-view]');
+    if (tEl || vEl) {
+      const what = tEl ? 'text' : 'view';
+      const id = (tEl ?? vEl)!.getAttribute(`data-${what}`)!;
+      if (sel?.type !== what || sel.id !== id) select({ type: what, id });
+      if (o.readOnly) { drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true }; return; }
+      let from: { x: number; y: number };
+      if (what === 'text') { const t = doc.texts.find((x) => x.id === id)!; from = { x: t.x, y: t.y }; }
+      else from = { ...centers().get(id)! };
+      drag = { kind: 'move', what, id, start: toSheet(e.clientX, e.clientY), from, moved: false, el: (tEl ?? vEl)! };
       canvas.classList.add('moving');
-    } else drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY } };
+    } else drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId)) return;
@@ -265,23 +433,34 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (drag.kind === 'pan') {
       const r = canvas.getBoundingClientRect();
       const k = cam.w / r.width;
-      cam.x -= (e.clientX - drag.last.x) * k; cam.y -= (e.clientY - drag.last.y) * k;
+      const dx = e.clientX - drag.last.x, dy = e.clientY - drag.last.y;
+      if (Math.abs(dx) + Math.abs(dy) > 0) drag.moved = true;
+      cam.x -= dx * k; cam.y -= dy * k;
       drag.last = { x: e.clientX, y: e.clientY };
       applyCam();
       return;
     }
     const p = toSheet(e.clientX, e.clientY);
     const nx = Math.round(drag.from.x + p.x - drag.start.x), ny = Math.round(drag.from.y + p.y - drag.start.y);
-    drag.moved = true;
-    doc.view = { x: nx, y: ny };
-    const dx = nx - drag.from.x, dy = ny - drag.from.y;
-    svg.querySelector('[data-view]')?.setAttribute('transform', `translate(${nx} ${ny})`);
-    svg.querySelectorAll('[data-label]').forEach((t) => t.setAttribute('transform', `translate(${dx} ${dy})`));
+    if (!drag.moved && nx === drag.from.x && ny === drag.from.y) return;
+    const d = drag;
+    if (!d.moved && d.what === 'view') pinOthers(d.id);
+    d.moved = true;
+    if (d.what === 'view') {
+      const v = doc.views.find((x) => x.id === d.id);
+      if (v) { v.x = nx; v.y = ny; }
+      drag.el.setAttribute('transform', `translate(${nx} ${ny})`);
+    } else {
+      const t = doc.texts.find((x) => x.id === d.id);
+      if (t) { t.x = nx; t.y = ny; }
+      drag.el.setAttribute('transform', `translate(${nx - drag.from.x} ${ny - drag.from.y})`);
+    }
   });
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
-    if (drag?.kind === 'view' && drag.moved) changed(false);
+    if (drag?.kind === 'move' && drag.moved) changed(drag.what === 'view');
+    if (drag?.kind === 'pan' && !drag.moved && sel) select(null);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }
   };
   canvas.addEventListener('pointerup', up);
@@ -300,24 +479,33 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const ro = new ResizeObserver(() => applyCam());
   ro.observe(canvas);
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && !(e.target as HTMLElement).closest('input, select')) { e.stopPropagation(); close(); }
+    const inField = !!(e.target as HTMLElement).closest('input, select, textarea');
+    if (e.key === 'Escape' && !inField) { e.stopPropagation(); if (sel) select(null); else close(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && !o.readOnly && sel?.type === 'text') {
+      e.preventDefault();
+      doc.texts = doc.texts.filter((x) => x.id !== sel!.id); sel = null; changed();
+    }
   };
   document.addEventListener('keydown', onKey, true);
 
-  // ---------- Laden ----------
-  async function compute() {
+  // ---------- Berechnen und Laden ----------
+  async function computeKinds(kinds: ViewKind[]) {
     busy.hidden = false;
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
-    try {
-      top = await o.computeTop();
-    } catch (e) {
-      top = null;
-      toast(`Draufsicht fehlgeschlagen: ${(e as Error).message}`, 'err');
+    for (const k of kinds) {
+      if (closed) return;
+      $('[data-drw-busy-text]').textContent = `${viewLabel(k)} wird berechnet …`;
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
+      try { proj.set(k, await o.computeView(k)); } catch (e) {
+        proj.set(k, null);
+        toast(`${viewLabel(k)} fehlgeschlagen: ${(e as Error).message}`, 'err');
+      }
     }
-    cacheKey = '';
-    if (closed) return;
-    busy.hidden = true;
-    drawSheet(); drawSide();
+    for (const key of [...geoCache.keys()]) if (kinds.some((k) => key.startsWith(`${k}|`))) geoCache.delete(key);
+    if (!closed) busy.hidden = true;
+  }
+  async function computeAll() {
+    await computeKinds([...new Set(doc.views.map((v) => v.kind))]);
+    if (!closed) { drawSheet(); drawSide(); }
   }
 
   void (async () => {
@@ -325,25 +513,29 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     let stored: DrawingDoc | null = null;
     try { stored = await loadDrawing(o.projectId); } catch (e) { toast(`Zeichnung nicht geladen: ${(e as Error).message}`, 'err'); }
     if (closed) return;
+    if (stored) doc = stored;
     status.textContent = stored ? 'Gespeicherter Stand' : 'Neue Zeichnung';
     drawSheet(); fitCam(); drawSide();
-    await compute();
+    await computeAll();
     if (closed) return;
-    if (stored) doc = { ...newDrawingDoc(o.projectId), ...stored, title: { ...(stored.title ?? {}) } };
-    else if (current()) {
+    const top = proj.get('top');
+    if (!stored && top) {
       // neue Zeichnung: Ausrichtung, Blatt und Maßstab passend vorschlagen
-      const box = current()!.box;
-      doc.rot = autoRot(box);
-      Object.assign(doc, suggestSheet(rotateTop(new Float32Array(0), box, doc.rot).box));
-      if (!o.readOnly) changed();
+      const v = doc.views[0];
+      v.rot = autoRot(top.box);
+      Object.assign(doc, suggestSheet(rotateTop(new Float32Array(0), top.box, v.rot).box));
+      const w = newView('top', 'x', fmt());
+      v.line = w.line; v.hiddenW = w.hiddenW;
+      geoCache.clear();
+      if (!o.readOnly) changed(); else { drawSheet(); drawSide(); }
     }
-    cacheKey = '';
-    drawSheet(); fitCam(); drawSide();
+    fitCam();
   })();
 
   function close() {
     if (closed) return;
-    void flush();
+    clearTimeout(saveTimer);
+    void save();
     closed = true;
     ro.disconnect();
     document.removeEventListener('keydown', onKey, true);

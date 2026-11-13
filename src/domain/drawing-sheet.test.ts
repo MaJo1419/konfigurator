@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
   it('A3 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
@@ -52,15 +52,22 @@ describe('SVG', () => {
     const p = viewPath(segs, { minX: 0, minY: 0, maxX: 1000, maxY: 500 }, 100);
     expect(p).toBe('M-5 2.5L5 2.5L5 -2.5');
   });
-  it('Blatt mit Rahmen, Schriftkopf und Text', () => {
+  it('Blatt mit Rahmen, Schriftkopf, Ansichten, Beschriftung und Freitext', () => {
     const f = sheetFormat('A3');
-    const s = buildSheet({ format: f, scale: 100, center: { x: 200, y: 120 }, path: 'M0 0L1 1', view: { w: 10, h: 5 },
-      title: { customer: 'A & B', site: '', plant: 'Linie', layout: '', version: '', date: '', drawnBy: '' }, appVersion: '0.131' });
+    const s = buildSheet({ format: f, scale: 100,
+      views: [{ id: 'v1', title: 'Draufsicht', center: { x: 200, y: 120 }, size: { w: 10, h: 5 }, path: 'M0 0L1 1', hiddenPath: 'M0 1L1 0',
+        line: { w: 0.35, dash: 'dashdot' }, hiddenW: 0.18, marks: [{ x: 0, y: 0, text: 'RT1', kind: 'tag' }, { x: 2, y: 0, text: '3', kind: 'pos' }] }],
+      texts: [{ id: 't1', x: 30, y: 30, text: 'Hallo\nWelt', size: 5 }],
+      title: { customer: 'A & B', site: '', plant: 'Linie', layout: '', version: '', date: '', drawnBy: '' }, appVersion: '0.132' });
     expect(s.svg).toContain('viewBox="0 0 420 297"');
     expect(s.svg).toContain('A &amp; B');
     expect(s.lines).not.toContain('<text');
+    expect(s.lines).toContain('stroke-dasharray="3 0.75"'); // verdeckt: 12d 3d, mindestens wie 0,25
+    expect(s.lines).toContain('<circle');
     expect(s.texts.some((t) => t.text === '1:100')).toBe(true);
-    expect(s.texts.some((t) => t.text.startsWith('Draufsicht'))).toBe(true);
+    expect(s.texts.some((t) => t.text === 'Draufsicht  1:100')).toBe(true);
+    expect(s.texts.find((t) => t.text === 'RT1')).toMatchObject({ halo: true, bold: true });
+    expect(s.texts.filter((t) => t.text === 'Hallo' || t.text === 'Welt').map((t) => t.y)).toEqual([30, 37]);
   });
 });
 
@@ -71,5 +78,26 @@ describe('Ausrichtung', () => {
     expect(r.box).toEqual({ minX: 0, minY: -10, maxX: 100, maxY: -0 });
     expect(autoRot({ minX: 0, minY: 0, maxX: 10, maxY: 100 })).toBe(90);
     expect(autoRot({ minX: 0, minY: 0, maxX: 100, maxY: 10 })).toBe(0);
+  });
+});
+
+describe('Ansichten (0.132)', () => {
+  it('alte Zeichnung (0.131) wird übernommen', () => {
+    const d = normalizeDrawing({ format: 'A2', scale: 50, view: { x: 100, y: 80 }, rot: 90, title: { customer: 'X' } }, 'anl1')!;
+    expect(d.views).toHaveLength(1);
+    expect(d.views[0]).toMatchObject({ kind: 'top', x: 100, y: 80, rot: 90, labels: 'none', hidden: false });
+    expect(d.texts).toEqual([]);
+    expect(normalizeDrawing(null, 'x')).toBeNull();
+  });
+  it('freier Platz neben der ersten Ansicht, nicht auf dem Schriftkopf', () => {
+    const f = sheetFormat('A3');
+    const first = rectAt({ x: 215, y: 100 }, { w: 300, h: 80 });
+    const c = freeSpot(f, { w: 300, h: 40 }, [first]);
+    const r = rectAt(c, { w: 300, h: 40 });
+    expect(r.y >= first.y + first.h + 12 || r.y + r.h <= first.y - 12).toBe(true);
+  });
+  it('Strichmuster', () => {
+    expect(dashArray('solid', 0.35)).toBeNull();
+    expect(dashArray('dashed', 0.25)).toBe('3 0.75');
   });
 });

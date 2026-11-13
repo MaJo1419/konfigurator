@@ -1640,11 +1640,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
   async function openDrawing() {
     if (!project || !catalog || !scene) return;
-    const [{ openDrawingEditor }, { lineTexts }, { autoTitle }] = await Promise.all([
+    const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }] = await Promise.all([
       import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet')]);
     const p = project, cat = catalog, sc = scene;
     const auto = { ...autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout)), drawnBy: storedName() };
-    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, computeTop: () => sc.topView(), readOnly });
+    // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
+    const tags = itemLabels(p.items, maps().byId);
+    const pos = new Map(buildOffer(p.items, cat).positions.map((x) => [x.uid, x.pos]));
+    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '' }]));
+    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, computeView: (k) => sc.projectView(k), readOnly });
   }
 
   function loadOfferChoice(): OfferChoice {

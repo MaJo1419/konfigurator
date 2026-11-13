@@ -9,8 +9,8 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
-export type { TopView } from './top-view';
-import { projectTop, type TopView } from './top-view';
+export type { ProjectedView, ViewKind } from './view-projection';
+import { projectView, type ProjectedView, type ViewKind } from './view-projection';
 
 /**
  * Anlage in 3D (0.030 „Neue Platzierung“).
@@ -175,8 +175,8 @@ export interface PlantScene {
   overview(width: number, height: number, tags: Map<string, string>, withAreas?: boolean): string | null;
   /** 0.129: Anlage als Zeichnung (helle Flächen, dunkle Kanten), ohne Beschriftung und ohne Bereiche – fürs Deckblatt */
   drawing(width: number, height: number): string | null;
-  /** 0.131 Zeichnung: Draufsicht als 2D-Linien (wartet, bis alle Modelle geladen sind) */
-  topView(): Promise<TopView | null>;
+  /** 0.131/0.132 Zeichnung: Ansicht als 2D-Linien, sichtbar + verdeckt (wartet, bis alle Modelle geladen sind) */
+  projectView(kind: ViewKind): Promise<ProjectedView | null>;
   dispose(): void;
 }
 
@@ -421,14 +421,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
-  async function topView(): Promise<TopView | null> {
+  async function viewOf(kind: ViewKind): Promise<ProjectedView | null> {
     // bis zu 30 s warten, bis alle Modelle aufgebaut sind
     for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) {
       await new Promise((r) => setTimeout(r, 250));
     }
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
-    const roots = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => n.obj!);
-    return projectTop(renderer, scene, roots);
+    const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
+    return projectView(renderer, scene, items, kind);
   }
 
   function drawing(width: number, height: number): string | null {
@@ -1973,7 +1973,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     portTitle,
     overview,
     drawing,
-    topView,
+    projectView: viewOf,
     dispose() {
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);
