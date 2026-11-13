@@ -1,9 +1,10 @@
 import { PLANE_AXES, type PaAxis, type PaSketch } from '@/domain/generators/pa';
 import {
   addRect, allIntersections, arcFrom3, arcInfo, arcTangent, cleanGeoForSave, cloneGeo, entMid, entPoints, filletAt, filletCorners, geoBounds,
-  nearestOn, profileArea, profileOf, ptAt, ptMap, sketchGeoOf, skId, trimAt, trimPiece,
-  type SkEnt, type SkGeo, type SkLine, type SkProfile, type SkPt, type V2,
+  nearestOn, ORIGIN, profileArea, profileOf, pruneRefs, ptAt, ptMap, sketchGeoOf, skId, trimAt, trimPiece,
+  type SkCons, type SkConsKind, type SkDim, type SkEnt, type SkGeo, type SkLine, type SkProfile, type SkPt, type V2,
 } from '@/domain/sketch/geo';
+import { addRule, freedom, measure, solveSketch } from '@/domain/sketch/solve';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -13,9 +14,12 @@ import { esc } from '@/ui/dom';
  * Fang: Endpunkt, Mittelpunkt, Kreismitte, Schnittpunkt, auf Linie, waagerecht/senkrecht, Flucht zu Punkten, Raster.
  * Hilfslinien werden nicht extrudiert. Geschlossene Bereiche werden selbst gefunden, innere Bereiche sind Löcher.
  * Rückgängig/Wiederholen (Strg+Z / Strg+Y). Leere Fläche ziehen = Ansicht schieben, Umschalt+ziehen = Rahmen-Auswahl.
+ * 0.119 Beziehungen (horizontal, vertikal, parallel, rechtwinklig, gleich, tangential, gleiche X/Y, fest) und
+ * Bemaßung mit änderbarem Wert (Länge, Abstand, waagerecht/senkrecht, Winkel, Radius, Durchmesser); ein Löser hält alles stimmig.
  */
 
-type Tool = 'select' | 'line' | 'poly' | 'arc3' | 'arcT' | 'circle' | 'rect' | 'trim' | 'fillet';
+type Tool = 'select' | 'line' | 'poly' | 'arc3' | 'arcT' | 'circle' | 'rect' | 'trim' | 'fillet' | 'dim' | 'rel';
+type DimMode = 'auto' | 'dx' | 'dy';
 type SnapKind = 'end' | 'center' | 'mid' | 'cross' | 'on' | 'grid' | 'free';
 interface Snap { p: V2; kind: SnapKind; ptId?: string; h?: V2; v?: V2; hv?: 'h' | 'v' }
 
@@ -31,7 +35,21 @@ const TOOLS: { id: Tool; icon: string; label: string; key: string; hint: string 
   { id: 'rect', icon: '▭', label: 'Rechteck', key: 'R', hint: 'Eine Ecke klicken, dann die gegenüberliegende Ecke klicken (oder ziehen).' },
   { id: 'trim', icon: '✂', label: 'Trimmen', key: 'T', hint: 'Auf das Stück klicken, das weg soll. Es wird bis zu den nächsten Schnittpunkten entfernt (rot = Vorschau).' },
   { id: 'fillet', icon: '◜', label: 'Rundung', key: 'F', hint: 'Radius eingeben, dann auf eine Ecke zwischen zwei Linien klicken (Kreise zeigen die möglichen Ecken).' },
+  { id: 'dim', icon: '↔', label: 'Bemaßen', key: 'M', hint: 'Linie anklicken, dann daneben klicken = Länge (oder eine zweite Linie = Winkel). Zwei Punkte = Abstand. Kreis = Durchmesser, Bogen = Radius. Den Wert dann rechts eintippen.' },
 ];
+/** 0.119 Beziehungen: Zeichen, Name, Hinweis */
+const REL: { k: SkConsKind; icon: string; label: string; hint: string }[] = [
+  { k: 'h', icon: '—', label: 'Horizontal', hint: 'Eine Linie anklicken (oder zwei Punkte): sie liegt dann waagerecht.' },
+  { k: 'v', icon: '|', label: 'Vertikal', hint: 'Eine Linie anklicken (oder zwei Punkte): sie steht dann senkrecht.' },
+  { k: 'par', icon: '∥', label: 'Parallel', hint: 'Zwei Linien nacheinander anklicken.' },
+  { k: 'perp', icon: '⊥', label: 'Rechtwinklig', hint: 'Zwei Linien nacheinander anklicken: sie stehen im rechten Winkel zueinander.' },
+  { k: 'eq', icon: '=', label: 'Gleich', hint: 'Zwei Linien (gleich lang) oder zwei Kreise/Bögen (gleicher Radius) anklicken.' },
+  { k: 'tan', icon: '◡', label: 'Tangential', hint: 'Eine Linie und einen Kreis oder Bogen anklicken: sie berühren sich glatt.' },
+  { k: 'ax', icon: '⇅', label: 'Gleiche', hint: 'Zwei Punkte anklicken: sie liegen genau übereinander (gleicher Wert nach rechts). Der rote Nullpunkt geht auch.' },
+  { k: 'ay', icon: '⇄', label: 'Gleiche', hint: 'Zwei Punkte anklicken: sie liegen auf gleicher Höhe. Der rote Nullpunkt geht auch.' },
+  { k: 'fix', icon: '⚓', label: 'Fest', hint: 'Einen Punkt anklicken: er bleibt an seiner Stelle.' },
+];
+const DIM_LABEL: Record<SkDim['k'], string> = { len: 'Länge', dist: 'Abstand', dx: 'Abstand waagerecht', dy: 'Abstand senkrecht', ang: 'Winkel', rad: 'Radius', dia: 'Durchmesser' };
 const SNAP_LABEL: Record<SnapKind, string> = { end: 'Endpunkt', center: 'Mitte', mid: 'Mittelpunkt', cross: 'Schnittpunkt', on: 'auf Linie', grid: 'Raster', free: '' };
 const fmt = (x: number) => (Math.round(x * 100) / 100).toLocaleString('de-DE');
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -52,15 +70,22 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   let cur: Snap | null = null;
   let hoverEnt: string | null = null;
   let msg = '';
+  let hoverPt: string | null = null;
+  // 0.119 Beziehungen und Maße
+  let relK: SkConsKind = 'h';
+  let relPick: { e: string[]; p: string[] } = { e: [], p: [] };
+  let dimMode: DimMode = 'auto';
+  let dimPick: { e?: string; p?: string; at?: V2 } | null = null;
   const undo: string[] = [], redo: string[] = [];
   const snapshot = () => { undo.push(JSON.stringify(g)); if (undo.length > 200) undo.shift(); redo.length = 0; ver++; };
   let ver = 0;
   // zwischengespeicherte Auswertung (neu, sobald sich ver ändert)
-  let cacheVer = -1, prof: SkProfile = profileOf(g), cross: V2[] = [], corners: V2[] = [];
+  let cacheVer = -1, prof: SkProfile = profileOf(g), cross: V2[] = [], corners: V2[] = [], dof = 0;
   const calc = () => {
     if (cacheVer === ver) return;
-    cacheVer = ver; prof = profileOf(g); cross = allIntersections(g); corners = filletCorners(g);
+    cacheVer = ver; prof = profileOf(g); cross = allIntersections(g); corners = filletCorners(g); dof = freedom(g);
   };
+  const relLabel = (r: (typeof REL)[number]) => (r.k === 'ax' ? `Gleiche ${ax.u.toUpperCase()}` : r.k === 'ay' ? `Gleiche ${ax.v.toUpperCase()}` : r.label);
 
   const dlg = openDialog({
     title: 'Skizze zeichnen',
@@ -69,13 +94,18 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     body: `<div class="sk">
       <div class="sk-bar" role="toolbar" aria-label="Werkzeuge">
         ${TOOLS.map((t) => `<button type="button" class="btn small sk-tool" data-tool="${t.id}" aria-pressed="false" title="${esc(`${t.label} (${t.key}) – ${t.hint}`)}"><span class="sk-ic">${t.icon}</span> ${t.label}</button>`).join('')}
-        <label class="sk-grid sk-fr" data-fillet-box hidden>Radius <input type="number" inputmode="decimal" min="0" step="any" data-fillet value="${filletR}" /> mm</label>
+      </div>
+      <div class="sk-bar sk-bar2" role="toolbar" aria-label="Beziehungen">
+        <span class="small muted sk-barlbl">Beziehungen:</span>
+        ${REL.map((r) => `<button type="button" class="btn small sk-tool" data-rel="${r.k}" aria-pressed="false" title="${esc(`${relLabel(r)} – ${r.hint}`)}"><span class="sk-ic">${r.icon}</span> ${esc(relLabel(r))}</button>`).join('')}
       </div>
       <div class="sk-bar sk-bar2">
         <button type="button" class="btn small" data-act="undo" title="Rückgängig (Strg+Z)">↶</button>
         <button type="button" class="btn small" data-act="redo" title="Wiederholen (Strg+Y)">↷</button>
         <button type="button" class="btn small" data-act="aux" title="Gewählte Elemente zu Hilfslinien machen (werden nicht extrudiert) oder zurück (H)">┄ Hilfslinie</button>
         <button type="button" class="btn small" data-act="del" title="Gewählte Elemente löschen (Entf)">🗑 Löschen</button>
+        <label class="sk-grid sk-fr" data-fillet-box hidden>Radius <input type="number" inputmode="decimal" min="0" step="any" data-fillet value="${filletR}" /> mm</label>
+        <label class="sk-grid sk-fr" data-dim-box hidden>Richtung <select data-dimmode><option value="auto">automatisch</option><option value="dx">waagerecht</option><option value="dy">senkrecht</option></select></label>
         <span class="sk-sep"></span>
         <label class="sk-grid check"><input type="checkbox" data-snap ${snapOn ? 'checked' : ''}/> Fang</label>
         <label class="sk-grid check"><input type="checkbox" data-gridon ${gridOn ? 'checked' : ''}/> Raster</label>
@@ -108,6 +138,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   const hint = dlg.querySelector<HTMLElement>('[data-hint]')!;
   const cursorOut = dlg.querySelector<HTMLElement>('[data-cursor]')!;
   const filletBox = dlg.querySelector<HTMLElement>('[data-fillet-box]')!;
+  const dimBox = dlg.querySelector<HTMLElement>('[data-dim-box]')!;
 
   // ---------- Ansicht: Mitte in mm, Maßstab Pixel je mm ----------
   let cx = 0, cy = 0, k = 1, W = 600, H = 420;
@@ -187,11 +218,13 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     for (const e of g.ents) { const n = nearestOn(e, m, p); if (n.d < d) { d = n.d; best = e.id; } }
     return best;
   };
-  const hitPt = (x: number, y: number, px = 9): string | null => {
+  const hitPt = (x: number, y: number, px = 9, withOrigin = false): string | null => {
     let best: string | null = null, d = px;
     for (const p of g.pts) { const [sx, sy] = toScr([p.x, p.y]); const dd = Math.hypot(sx - x, sy - y); if (dd < d) { d = dd; best = p.id; } }
+    if (withOrigin && !best) { const [sx, sy] = toScr([0, 0]); if (Math.hypot(sx - x, sy - y) < px) best = ORIGIN; }
     return best;
   };
+  const ptPos = (id: string, m = pm()): V2 => { const p = m.get(id); return p ? [p.x, p.y] : [0, 0]; };
 
   // ---------- Zeichnen ----------
   const gridLines = () => {
@@ -263,8 +296,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       const d = prof.regions.map((r) => [r.outer, ...r.holes].map((L) => `M${L.map(S).join('L')}Z`).join('')).join('');
       s += `<path d="${d}" class="sk-fill" fill-rule="evenodd"/>`;
     }
+    const picked = new Set([...relPick.e, ...(dimPick?.e ? [dimPick.e] : [])]);
     for (const e of g.ents) {
-      const on = sel.has(e.id), hv = hoverEnt === e.id && tool !== 'trim';
+      const on = sel.has(e.id) || picked.has(e.id), hv = hoverEnt === e.id && tool !== 'trim';
       s += entSvg(e, m, `sk-ent${e.aux ? ' aux' : ''}${on ? ' on' : ''}${hv ? ' hv' : ''}${prof.crossing ? ' bad' : ''}`);
     }
     if (trimPrev.length > 1) s += `<polyline points="${trimPrev.map(S).join(' ')}" class="sk-trim"/>`;
@@ -276,6 +310,8 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       else s += `<circle cx="${x}" cy="${y}" r="${selPt === p.id ? 5 : 3}" class="sk-pt${selPt === p.id ? ' on' : ''}"/>`;
     }
     for (const b of prof.bad) { const [x, y] = toScr(b); s += `<circle cx="${x}" cy="${y}" r="6" class="sk-badpt"/>`; }
+    for (const id of [...relPick.p, ...(dimPick?.p ? [dimPick.p] : []), ...(hoverPt ? [hoverPt] : [])]) { const [x, y] = toScr(ptPos(id, m)); s += `<circle cx="${x}" cy="${y}" r="7" class="sk-ptpick"/>`; }
+    s += dimsSvg(m) + glyphsSvg(m);
     if (tool === 'fillet') for (const c of corners) { const [x, y] = toScr(c); s += `<circle cx="${x}" cy="${y}" r="9" class="sk-corner"/>`; }
     s += previewSvg();
     for (const q of pick) { const [x, y] = toScr(q.p); s += `<circle cx="${x}" cy="${y}" r="4" class="sk-pick"/>`; }
@@ -291,7 +327,87 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     const [ox, oy] = toScr([0, 0]);
     s += `<circle cx="${ox}" cy="${oy}" r="4" class="sk-origin"/>`;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.innerHTML = s;
+    svg.innerHTML = `<defs><marker id="skArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1L10,5L0,9z" class="sk-arrow"/></marker></defs>${s}`;
+  };
+
+  // ---------- 0.119 Maße und Beziehungen zeichnen ----------
+  const ln = (a: V2, b: V2, cls: string, extra = '') => { const [x1, y1] = toScr(a), [x2, y2] = toScr(b); return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="${cls}" ${extra}/>`; };
+  const dimText = (d: SkDim, p: V2, txt: string) => { const [x, y] = toScr(p); return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" class="sk-dimt${sel.has(d.id) ? ' on' : ''}" data-dim="${d.id}">${esc(txt)}</text>`; };
+  /** Endpunkte einer Strecke, die ein Maß misst */
+  const dimEnds = (d: SkDim, m: Map<string, SkPt>): [V2, V2] | null => {
+    if (d.k === 'len') { const e = g.ents.find((x) => x.id === d.e?.[0]); return e?.t === 'line' ? [ptPos(e.a, m), ptPos(e.b, m)] : null; }
+    if (d.p?.length === 2) return [ptPos(d.p[0], m), ptPos(d.p[1], m)];
+    return null;
+  };
+  const dimsSvg = (m: Map<string, SkPt>): string => {
+    let out = '';
+    for (const d of g.dims ?? []) {
+      const val = d.k === 'ang' ? `${fmt(d.v)}°` : d.k === 'rad' ? `R ${fmt(d.v)}` : d.k === 'dia' ? `⌀ ${fmt(d.v)}` : fmt(d.v);
+      const cls = `sk-dimln${sel.has(d.id) ? ' on' : ''}`;
+      if (d.k === 'len' || d.k === 'dist' || d.k === 'dx' || d.k === 'dy') {
+        const ends = dimEnds(d, m);
+        if (!ends) continue;
+        const [A, B] = ends;
+        const off = d.off ?? 30 / k;
+        let a1: V2, b1: V2;
+        if (d.k === 'dx') { a1 = [A[0], A[1] + off]; b1 = [B[0], A[1] + off]; }
+        else if (d.k === 'dy') { a1 = [A[0] + off, A[1]]; b1 = [A[0] + off, B[1]]; }
+        else { const L = dist(A, B) || 1, n: V2 = [-(B[1] - A[1]) / L, (B[0] - A[0]) / L]; a1 = [A[0] + n[0] * off, A[1] + n[1] * off]; b1 = [B[0] + n[0] * off, B[1] + n[1] * off]; }
+        out += ln(A, a1, 'sk-dimext') + ln(B, b1, 'sk-dimext') + ln(a1, b1, cls, 'marker-start="url(#skArr)" marker-end="url(#skArr)"');
+        out += dimText(d, [(a1[0] + b1[0]) / 2, (a1[1] + b1[1]) / 2], val);
+      } else if (d.k === 'rad' || d.k === 'dia') {
+        const e = g.ents.find((x) => x.id === d.e?.[0]);
+        if (!e || e.t === 'line') continue;
+        const { c, r } = arcInfo(e, m);
+        const a = d.off ?? Math.PI / 4, u: V2 = [Math.cos(a), Math.sin(a)];
+        const edge: V2 = [c[0] + u[0] * r, c[1] + u[1] * r], outer: V2 = [c[0] + u[0] * (r + 28 / k), c[1] + u[1] * (r + 28 / k)];
+        const from: V2 = d.k === 'dia' ? [c[0] - u[0] * r, c[1] - u[1] * r] : c;
+        out += ln(from, edge, cls, `marker-end="url(#skArr)"${d.k === 'dia' ? ' marker-start="url(#skArr)"' : ''}`) + ln(edge, outer, 'sk-dimext');
+        out += dimText(d, [outer[0] + u[0] * 14 / k, outer[1] + u[1] * 10 / k], val);
+      } else if (d.k === 'ang') {
+        const [e1, e2] = (d.e ?? []).map((id) => g.ents.find((x) => x.id === id));
+        if (e1?.t !== 'line' || e2?.t !== 'line') continue;
+        const A1 = ptPos(e1.a, m), B1 = ptPos(e1.b, m), A2 = ptPos(e2.a, m), B2 = ptPos(e2.b, m);
+        const r1: V2 = [B1[0] - A1[0], B1[1] - A1[1]], r2v: V2 = [B2[0] - A2[0], B2[1] - A2[1]];
+        const den = r1[0] * r2v[1] - r1[1] * r2v[0];
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((A2[0] - A1[0]) * r2v[1] - (A2[1] - A1[1]) * r2v[0]) / den;
+        const I: V2 = [A1[0] + t * r1[0], A1[1] + t * r1[1]];
+        const rho = d.off ?? 40 / k;
+        const f1 = d.f?.[0] ?? 1, f2 = d.f?.[1] ?? 1;
+        const q1: V2 = [f1 * r1[0], f1 * r1[1]], q2: V2 = [f2 * r2v[0], f2 * r2v[1]];
+        const a0 = Math.atan2(q1[1], q1[0]);
+        const th = Math.atan2(q1[0] * q2[1] - q1[1] * q2[0], q1[0] * q2[0] + q1[1] * q2[1]);
+        const n = Math.max(6, Math.ceil(Math.abs(th) / 0.1));
+        const pts = Array.from({ length: n + 1 }, (_, i) => { const w = a0 + (th * i) / n; return S([I[0] + rho * Math.cos(w), I[1] + rho * Math.sin(w)]); });
+        out += `<polyline points="${pts.join(' ')}" class="${cls}" fill="none" marker-start="url(#skArr)" marker-end="url(#skArr)"/>`;
+        const wm = a0 + th / 2;
+        out += dimText(d, [I[0] + (rho + 16 / k) * Math.cos(wm), I[1] + (rho + 16 / k) * Math.sin(wm)], val);
+      }
+    }
+    return out;
+  };
+  const GLYPH: Record<SkConsKind, string> = { h: '—', v: '|', par: '∥', perp: '⊥', eq: '=', tan: '◡', ax: '⇅', ay: '⇄', fix: '⚓' };
+  const glyphsSvg = (m: Map<string, SkPt>): string => {
+    const count = new Map<string, number>();
+    let out = '';
+    for (const c of g.cons ?? []) {
+      const anchors: { key: string; p: V2 }[] = [];
+      for (const id of c.e ?? []) {
+        const e = g.ents.find((x) => x.id === id);
+        if (!e) continue;
+        const q = entMid(e, m) ?? (e.t === 'circle' ? [arcInfo(e, m).c[0], arcInfo(e, m).c[1] + e.r] as V2 : null);
+        if (q) anchors.push({ key: id, p: q });
+      }
+      for (const id of c.p ?? []) anchors.push({ key: id, p: ptPos(id, m) });
+      for (const a of anchors) {
+        const n = count.get(a.key) ?? 0;
+        count.set(a.key, n + 1);
+        const [x, y] = toScr(a.p);
+        out += `<text x="${(x + 8 + n * 15).toFixed(1)}" y="${(y - 8).toFixed(1)}" class="sk-glyph${sel.has(c.id) ? ' on' : ''}" data-cons="${c.id}">${GLYPH[c.k]}</text>`;
+      }
+    }
+    return out;
   };
 
   // ---------- Seitenleiste: gewählte Elemente genau eingeben, Zustand ----------
@@ -323,7 +439,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       }
     } else if (ents.length > 1) {
       html += `<h4 class="pa-h">${ents.length} Elemente gewählt</h4><p class="muted small">Entf löscht sie, „Hilfslinie“ schaltet um.</p>`;
-    } else {
+    } else if ((g.cons ?? []).some((c) => sel.has(c.id))) {
+      html += '<h4 class="pa-h">Beziehung gewählt</h4><p class="muted small">Entf löscht sie.</p>';
+    } else if (!(g.dims ?? []).some((d) => sel.has(d.id))) {
       html += `<h4 class="pa-h">So geht's</h4><ul class="sk-help small">
         <li>Werkzeug oben wählen (oder Taste in Klammern im Tooltip).</li>
         <li>Der Fang rastet an Endpunkten, Mittelpunkten, Kreismitten und Schnittpunkten ein. Gestrichelte Linien zeigen die Flucht zu anderen Punkten.</li>
@@ -331,7 +449,19 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         <li>Ein geschlossener Bereich in einem anderen wird ein Loch.</li>
         <li>Hilfslinien (gestrichelt) helfen beim Konstruieren und werden nicht extrudiert.</li>
         <li>Mausrad zoomt, leere Fläche ziehen schiebt. Strg+Z / Strg+Y.</li>
+        <li>Mit Beziehungen (unten in der Leiste) und ↔ Bemaßen legst du die Form fest. Maße änderst du hier rechts.</li>
         <li>Der rote Punkt ist der Nullpunkt der Skizze.</li></ul>`;
+    }
+    // Beziehungen des gewählten Elements/Punkts
+    const mine = (g.cons ?? []).filter((c) => (selPt && c.p?.includes(selPt)) || (c.e ?? []).some((id) => sel.has(id)));
+    if (mine.length) {
+      html += `<h4 class="pa-h">Beziehungen</h4><ul class="sk-rels small">${mine.map((c) => { const r = REL.find((x) => x.k === c.k)!; return `<li>${r.icon} ${esc(relLabel(r))} <button type="button" class="icon-btn" data-consdel="${c.id}" title="Beziehung löschen" aria-label="Beziehung löschen">🗑</button></li>`; }).join('')}</ul>`;
+    }
+    // alle Maße zum Eintippen
+    if (g.dims?.length) {
+      html += `<h4 class="pa-h">Maße</h4><div class="sk-dims">${g.dims.map((d) => `<div class="sk-dimrow${sel.has(d.id) ? ' on' : ''}">
+        <label>${DIM_LABEL[d.k]}${d.k === 'ang' ? ' °' : ' mm'}<input type="number" inputmode="decimal" step="any" ${d.k === 'ang' ? '' : 'min="0"'} data-dimv="${d.id}" value="${r2(d.v)}"/></label>
+        <button type="button" class="icon-btn" data-dimdel="${d.id}" title="Maß löschen" aria-label="Maß löschen">🗑</button></div>`).join('')}</div>`;
     }
     // Zustand
     const nR = prof.regions.length, nH = prof.regions.reduce((s, r) => s + r.holes.length, 0);
@@ -342,22 +472,28 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     else if (!nR) state = '<p class="small muted">Noch keine geschlossene Fläche.</p>';
     else state = `<p class="small ok-text">✓ ${nR} Fläche${nR === 1 ? '' : 'n'}${nH ? `, ${nH} Loch${nH === 1 ? '' : 'löcher'}` : ''}</p>`;
     if (b && nR) state += `<p class="small muted">${fmt(b.u1 - b.u0)} × ${fmt(b.v1 - b.v0)} mm (${U} × ${V}) · Fläche ${fmt(profileArea(prof) / 100)} cm²</p>`;
+    if (g.ents.length) state += dof === 0 ? '<p class="small ok-text">✓ Voll bestimmt (alle Maße und Lagen festgelegt)</p>'
+      : `<p class="small muted">Noch ${dof} Freiheitsgrad${dof === 1 ? '' : 'e'} offen (${(g.cons ?? []).length} Beziehungen, ${(g.dims ?? []).length} Maße)</p>`;
     side.innerHTML = `${html}<h4 class="pa-h">Zustand</h4>${state}`;
   };
 
   const setMsg = (t: string) => { msg = t; drawHint(); };
   const drawHint = () => {
-    const t = TOOLS.find((x) => x.id === tool)!;
-    hint.innerHTML = msg ? `<span class="warn-text">${esc(msg)}</span>` : `<strong>${t.icon} ${t.label}:</strong> ${esc(t.hint)}`;
+    const r = REL.find((x) => x.k === relK)!;
+    const t = tool === 'rel' ? { icon: r.icon, label: relLabel(r), hint: r.hint } : TOOLS.find((x) => x.id === tool)!;
+    hint.innerHTML = msg ? `<span class="warn-text">${esc(msg)}</span>` : `<strong>${t.icon} ${esc(t.label)}:</strong> ${esc(t.hint)}`;
   };
-  const cancelOp = () => { pick = []; polyFirst = null; trimPrev = []; };
+  const cancelOp = () => { pick = []; polyFirst = null; trimPrev = []; relPick = { e: [], p: [] }; dimPick = null; };
+  const busy = () => pick.length > 0 || relPick.e.length > 0 || relPick.p.length > 0 || !!dimPick;
   const setTool = (t: Tool) => {
     cancelOp();
     tool = t;
     msg = '';
     if (t !== 'select') { sel.clear(); selPt = null; }
     dlg.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+    dlg.querySelectorAll<HTMLButtonElement>('[data-rel]').forEach((b) => b.setAttribute('aria-pressed', String(t === 'rel' && b.dataset.rel === relK)));
     filletBox.hidden = t !== 'fillet';
+    dimBox.hidden = t !== 'dim';
     canvas.dataset.mode = t;
     drawHint(); render(); drawSide();
   };
@@ -394,18 +530,22 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     g.ents.push({ id, t: 'line', a: ia, b: ib });
     return ib;
   };
+  /** 0.119 Beziehung automatisch setzen (beim Zeichnen); überflüssige/widersprüchliche werden still übergangen */
+  const autoRel = (k: SkConsKind, e: string[]) => { addRule(g, { cons: { id: skId('c'), k, e } }); };
+  const lastLine = () => g.ents[g.ents.length - 1]?.id;
   /** Klick mit einem Zeichenwerkzeug; true = Befehl fertig */
   const clickDraw = (s: Snap): void => {
     switch (tool) {
       case 'line':
         if (!pick.length) { pick = [s]; break; }
-        snapshot(); addLine(pick[0], s); pick = []; all(); break;
+        snapshot(); if (addLine(pick[0], s) && s.hv) autoRel(s.hv, [lastLine()]); pick = []; all(); break;
       case 'poly': {
         if (!pick.length) { pick = [s]; polyFirst = null; break; }
         snapshot();
         const id = addLine(pick[pick.length - 1], s);
         if (!id) { undo.pop(); break; }
         polyFirst ??= (g.ents[g.ents.length - 1] as SkLine).a;
+        if (s.hv) autoRel(s.hv, [lastLine()]);
         // geschlossen, wenn der Klick auf den ersten Punkt trifft
         if (id === polyFirst) { cancelOp(); all(); break; }
         pick = [{ p: s.p, kind: 'end', ptId: id }];
@@ -415,7 +555,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         if (!pick.length) { pick = [s]; break; }
         const a = pick[0].p;
         if (Math.abs(a[0] - s.p[0]) < 1e-6 || Math.abs(a[1] - s.p[1]) < 1e-6) break;
-        snapshot(); addRect(g, a, s.p); pick = []; all(); break;
+        snapshot();
+        { const ids = addRect(g, a, s.p); ids.forEach((id, i) => autoRel(i % 2 ? 'v' : 'h', [id])); }
+        pick = []; all(); break;
       }
       case 'circle': {
         if (!pick.length) { pick = [s]; break; }
@@ -442,7 +584,10 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         if (!f) { setMsg('Dieser Endpunkt liegt genau in Verlängerung der Linie – bitte daneben klicken.'); break; }
         snapshot();
         const a = place(pick[0]), b = place(s), c = ptAt(g, f.c);
-        g.ents.push(f.ccw ? { id: skId('e'), t: 'arc', c, a, b } : { id: skId('e'), t: 'arc', c, a: b, b: a });
+        const arcId = skId('e');
+        g.ents.push(f.ccw ? { id: arcId, t: 'arc', c, a, b } : { id: arcId, t: 'arc', c, a: b, b: a });
+        // glatter Anschluss an die Linie bleibt als Beziehung erhalten
+        { const from = g.ents.find((x) => x.t === 'line' && (x.a === a || x.b === a)); if (from) autoRel('tan', [from.id, arcId]); }
         // gleich weiter: nächster Bogen setzt am Ende an
         pick = [{ p: s.p, kind: 'end', ptId: b }];
         all(); break;
@@ -451,18 +596,125 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     }
   };
 
-  /** Nach dem Verschieben von Punkten Bögen stimmig halten (Ende auf dem Radius) */
-  const fixArcs = (moved: Set<string>) => {
-    const m = pm();
-    for (const e of g.ents) {
-      if (e.t !== 'arc') continue;
-      const c = m.get(e.c)!, a = m.get(e.a)!, b = m.get(e.b)!;
-      const [lead, follow] = moved.has(e.b) && !moved.has(e.a) ? [b, a] : moved.has(e.a) && !moved.has(e.b) ? [a, b] : [null, null];
-      if (!lead || !follow) continue;
-      const r = Math.hypot(lead.x - c.x, lead.y - c.y), d = Math.hypot(follow.x - c.x, follow.y - c.y);
-      if (d < 1e-9 || r < 1e-9) continue;
-      follow.x = c.x + ((follow.x - c.x) * r) / d; follow.y = c.y + ((follow.y - c.y) * r) / d;
+  /**
+   * 0.119 Nach einer Änderung Beziehungen und Maße (und Bögen) wieder erfüllen. fixed = Punkte, die bleiben.
+   * Gelingt es nicht, wird der Stand `backup` zurückgeholt (false).
+   */
+  const settle = (fixed: Set<string>, backup: string): boolean => {
+    if (!g.cons?.length && !g.dims?.length && !g.ents.some((e) => e.t === 'arc')) return true;
+    if (solveSketch(g, fixed)) return true;
+    g = JSON.parse(backup) as SkGeo;
+    return false;
+  };
+  /** Maße und „gleich“ an Elementen vergessen, deren Größe sich durch Trimmen/Runden ändert */
+  const forgetSizes = (ids: string[]) => {
+    const set = new Set(ids);
+    if (g.dims) g.dims = g.dims.filter((d) => d.k !== 'len' || !(d.e ?? []).some((id) => set.has(id)));
+    if (g.cons) g.cons = g.cons.filter((c) => !(c.k === 'eq' && (c.e ?? []).some((id) => set.has(id))));
+  };
+
+  /** 0.119 Klick mit dem Werkzeug „Beziehung“ */
+  const clickRel = (x: number, y: number) => {
+    const pointRel = relK === 'ax' || relK === 'ay' || relK === 'fix';
+    const pid = hitPt(x, y, 9, relK !== 'fix');
+    const eid = hitEnt(x, y);
+    const en = eid ? g.ents.find((q) => q.id === eid) : undefined;
+    if (pointRel || ((relK === 'h' || relK === 'v') && (relPick.p.length || (pid && !(en?.t === 'line' && !relPick.p.length && hitPt(x, y, 5) === null))))) {
+      if (!pid) { setMsg('Bitte einen Punkt anklicken.'); return; }
+      if (!relPick.p.includes(pid)) relPick.p.push(pid);
+    } else {
+      if (!en) { setMsg('Bitte eine Linie, einen Bogen oder einen Kreis anklicken.'); return; }
+      if (!relPick.e.includes(en.id)) relPick.e.push(en.id);
     }
+    const E = relPick.e.map((id) => g.ents.find((q) => q.id === id)!);
+    const lines = E.filter((q) => q.t === 'line').length, curves = E.length - lines;
+    let ready = false, bad = '';
+    switch (relK) {
+      case 'h': case 'v': ready = (E.length === 1 && lines === 1) || relPick.p.length === 2; if (E.length && !lines) bad = 'Horizontal/Vertikal geht nur mit einer Linie oder zwei Punkten.'; break;
+      case 'par': case 'perp': if (curves) bad = 'Bitte zwei Linien anklicken.'; ready = lines === 2; break;
+      case 'eq': if (lines && curves) bad = 'Gleich geht nur für zwei Linien oder zwei Kreise/Bögen.'; ready = E.length === 2; break;
+      case 'tan': if (lines > 1 || curves > 1) bad = 'Tangential braucht eine Linie und einen Kreis oder Bogen.'; ready = lines === 1 && curves === 1; break;
+      case 'ax': case 'ay': ready = relPick.p.length === 2; break;
+      case 'fix': ready = relPick.p.length === 1; break;
+    }
+    if (bad) { relPick = { e: [], p: [] }; setMsg(bad); render(); return; }
+    if (!ready) { render(); return; }
+    const cons: SkCons = { id: skId('c'), k: relK, ...(relPick.e.length ? { e: [...relPick.e] } : {}), ...(relPick.p.length ? { p: [...relPick.p] } : {}) };
+    if (relK === 'fix') { const q = ptPos(relPick.p[0]); cons.x = q[0]; cons.y = q[1]; }
+    relPick = { e: [], p: [] };
+    snapshot();
+    const err = addRule(g, { cons });
+    if (err) { undo.pop(); setMsg(err); render(); return; }
+    all();
+  };
+
+  /** 0.119 neues Maß anlegen (Wert = aktuell gemessen) und das Eingabefeld rechts öffnen */
+  const makeDim = (d: SkDim) => {
+    const mv = measure(g, d);
+    d.v = r2(mv.v); d.s = mv.s;
+    if (!(d.v > 0) && d.k !== 'ang') { setMsg('Das Maß wäre 0 – bitte andere Punkte wählen.'); return; }
+    snapshot();
+    const err = addRule(g, { dim: d });
+    if (err) { undo.pop(); setMsg(err); render(); return; }
+    sel.clear(); sel.add(d.id); selPt = null;
+    all();
+    focusDim(d.id);
+  };
+  const focusDim = (id: string) => {
+    // erst nach dem Mausklick (sonst nimmt der Klick den Fokus wieder weg)
+    setTimeout(() => {
+      const inp = side.querySelector<HTMLInputElement>(`[data-dimv="${id}"]`);
+      if (inp) { inp.focus(); inp.select(); inp.scrollIntoView({ block: 'nearest' }); }
+    }, 0);
+  };
+  /** 0.119 Klick mit dem Werkzeug „Bemaßen“ */
+  const clickDim = (x: number, y: number) => {
+    const pid = hitPt(x, y, 9, true);
+    const eid = pid ? null : hitEnt(x, y);
+    const en = eid ? g.ents.find((q) => q.id === eid) : undefined;
+    const P = toMm(x, y);
+    if (!dimPick) {
+      if (pid) { dimPick = { p: pid }; render(); return; }
+      if (!en) return;
+      if (en.t === 'circle') { makeDim({ id: skId('d'), k: 'dia', e: [en.id], v: 0 }); return; }
+      if (en.t === 'arc') { makeDim({ id: skId('d'), k: 'rad', e: [en.id], v: 0 }); return; }
+      dimPick = { e: en.id, at: P }; render(); return;
+    }
+    const first = dimPick;
+    dimPick = null;
+    const offFor = (A: V2, B: V2, k0: SkDim['k']): number => {
+      if (k0 === 'dx') return P[1] - A[1];
+      if (k0 === 'dy') return P[0] - A[0];
+      const L = dist(A, B) || 1;
+      return (-(B[1] - A[1]) / L) * (P[0] - A[0]) + ((B[0] - A[0]) / L) * (P[1] - A[1]);
+    };
+    if (first.p) {
+      if (!pid || pid === first.p) { setMsg('Für einen Abstand bitte einen zweiten Punkt anklicken.'); render(); return; }
+      const A = ptPos(first.p), B = ptPos(pid);
+      const kind: SkDim['k'] = dimMode === 'dx' ? 'dx' : dimMode === 'dy' ? 'dy' : Math.abs(A[1] - B[1]) < 1e-6 ? 'dx' : Math.abs(A[0] - B[0]) < 1e-6 ? 'dy' : 'dist';
+      const off = kind === 'dx' ? Math.max(A[1], B[1]) - A[1] + 30 / k : kind === 'dy' ? Math.max(A[0], B[0]) - A[0] + 30 / k : 30 / k;
+      makeDim({ id: skId('d'), k: kind, p: [first.p, pid], v: 0, off });
+      return;
+    }
+    const L1 = g.ents.find((q) => q.id === first.e);
+    if (L1?.t !== 'line') { render(); return; }
+    if (en?.t === 'line' && en.id !== L1.id) {
+      // Winkel zwischen den Strahlen vom Schnittpunkt zu den angeklickten Stellen
+      const A1 = ptPos(L1.a), B1 = ptPos(L1.b), A2 = ptPos(en.a), B2 = ptPos(en.b);
+      const r1: V2 = [B1[0] - A1[0], B1[1] - A1[1]], r2v: V2 = [B2[0] - A2[0], B2[1] - A2[1]];
+      const den = r1[0] * r2v[1] - r1[1] * r2v[0];
+      if (Math.abs(den) < 1e-9) { setMsg('Die Linien sind parallel – dafür gibt es keinen Winkel. Für den Abstand zwei Punkte anklicken.'); render(); return; }
+      const t = ((A2[0] - A1[0]) * r2v[1] - (A2[1] - A1[1]) * r2v[0]) / den;
+      const I: V2 = [A1[0] + t * r1[0], A1[1] + t * r1[1]];
+      const c1 = first.at ?? P;
+      const f1 = (c1[0] - I[0]) * r1[0] + (c1[1] - I[1]) * r1[1] < 0 ? -1 : 1;
+      const f2 = (P[0] - I[0]) * r2v[0] + (P[1] - I[1]) * r2v[1] < 0 ? -1 : 1;
+      makeDim({ id: skId('d'), k: 'ang', e: [L1.id, en.id], v: 0, f: [f1, f2] });
+      return;
+    }
+    const A = ptPos(L1.a), B = ptPos(L1.b);
+    if (dimMode === 'auto') makeDim({ id: skId('d'), k: 'len', e: [L1.id], v: 0, off: offFor(A, B, 'len') });
+    else makeDim({ id: skId('d'), k: dimMode, p: [L1.a, L1.b], v: 0, off: offFor(A, B, dimMode) });
   };
 
   // ---------- Maus / Finger ----------
@@ -481,12 +733,20 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     svg.setPointerCapture(e.pointerId);
     if (e.button === 1 || e.button === 2) {
       // rechte Taste: laufenden Befehl beenden; sonst Ansicht schieben
-      if (e.button === 2 && pick.length) { cancelOp(); render(); return; }
+      if (e.button === 2 && busy()) { cancelOp(); render(); return; }
       drag = { kind: 'pan', x: e.clientX, y: e.clientY, cx, cy }; return;
     }
     if (e.button !== 0) return;
     const [x, y] = local(e);
     msg && setMsg('');
+    // Klick auf eine Maßzahl: Maß wählen und Wert rechts eintippen; Klick auf ein Beziehungszeichen: wählen
+    const tgt = e.target as Element;
+    const dimEl = tgt.closest?.('[data-dim]');
+    if (dimEl && (tool === 'select' || tool === 'dim')) { sel.clear(); selPt = null; sel.add(dimEl.getAttribute('data-dim')!); render(); drawSide(); focusDim(dimEl.getAttribute('data-dim')!); return; }
+    const consEl = tgt.closest?.('[data-cons]');
+    if (consEl && tool === 'select') { if (!e.shiftKey) { sel.clear(); selPt = null; } sel.add(consEl.getAttribute('data-cons')!); render(); drawSide(); return; }
+    if (tool === 'rel') { clickRel(x, y); return; }
+    if (tool === 'dim') { clickDim(x, y); return; }
     if (tool === 'select') {
       const pid = hitPt(x, y);
       const eid = pid ? null : hitEnt(x, y);
@@ -519,7 +779,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       const eid = hitEnt(x, y);
       if (!eid) return;
       snapshot();
+      forgetSizes([eid]);
       trimAt(g, eid, toMm(x, y));
+      solveSketch(g);
       trimPrev = []; all(); return;
     }
     if (tool === 'fillet') {
@@ -529,9 +791,16 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       for (const c of corners) if (dist(c, p) < d) { d = dist(c, p); best = c; }
       if (!best) { setMsg('Bitte genauer auf eine Ecke zwischen zwei Linien klicken (Kreise markieren die Ecken).'); return; }
       const trial = cloneGeo(g);
+      const tm = ptMap(trial);
+      const corner = best;
+      const touched = trial.ents.filter((q) => q.t === 'line' && [q.a, q.b].some((id) => dist(ptPos(id, tm), corner) < 1e-3)).map((q) => q.id);
       const err = filletAt(trial, best, filletR);
       if (err) { setMsg(err); return; }
-      snapshot(); g = trial; all(); return;
+      snapshot(); g = trial;
+      forgetSizes(touched);
+      // die Rundung schließt glatt an beide Linien an
+      { const arc = g.ents[g.ents.length - 1]; for (const id of touched) autoRel('tan', [id, arc.id]); }
+      all(); return;
     }
     // Zeichnen: Klick setzt einen Punkt; Ziehen und Loslassen setzt den nächsten
     const s = snapAt(x, y, { anchor: anchor() });
@@ -547,6 +816,13 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       if (tool === 'select') { const h = hitPt(x, y) ? null : hitEnt(x, y); if (h !== hoverEnt) { hoverEnt = h; render(); } showCursor(toMm(x, y)); return; }
       if (tool === 'trim') { const h = hitEnt(x, y); hoverEnt = h; trimPrev = h ? trimPiece(g, h, toMm(x, y)) : []; render(); showCursor(toMm(x, y)); return; }
       if (tool === 'fillet') { showCursor(toMm(x, y)); return; }
+      if (tool === 'rel' || tool === 'dim') {
+        const wantPt = tool === 'dim' || relK === 'ax' || relK === 'ay' || relK === 'fix' || relK === 'h' || relK === 'v';
+        const hp = wantPt ? hitPt(x, y, 9, !(tool === 'rel' && relK === 'fix')) : null;
+        const he = hp ? null : hitEnt(x, y);
+        if (hp !== hoverPt || he !== hoverEnt) { hoverPt = hp; hoverEnt = he; render(); }
+        showCursor(toMm(x, y)); return;
+      }
       cur = snapAt(x, y, { anchor: anchor() });
       showCursor(cur.p); render(); return;
     }
@@ -560,7 +836,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         if (en?.t !== 'circle') return;
         const c = pm().get(en.c)!;
         const s = snapAt(x, y, { skip: new Set([en.c]), noEnt: true });
+        const backup = JSON.stringify(g);
         en.r = Math.max(0.1, r2(Math.hypot(s.p[0] - c.x, s.p[1] - c.y)));
+        if (!settle(new Set(), backup)) { setMsg('Größe ist durch Maße oder Beziehungen festgelegt.'); return; }
         dr.moved = true; cur = s; all(); return;
       }
       case 'pts': {
@@ -576,9 +854,11 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
           delta = [p[0] - d.start[0], p[1] - d.start[1]];
           if (gridOn) delta = [Math.round(delta[0] / grid) * grid, Math.round(delta[1] / grid) * grid];
         }
+        const backup = JSON.stringify(g);
         const m = pm();
-        for (const [id, o] of d.orig) { const q = m.get(id)!; q.x = r2(o[0] + delta[0]); q.y = r2(o[1] + delta[1]); }
-        fixArcs(new Set(d.ids));
+        for (const [id, o] of d.orig) { const q = m.get(id); if (q) { q.x = r2(o[0] + delta[0]); q.y = r2(o[1] + delta[1]); } }
+        if (!settle(new Set(d.ids), backup)) { setMsg('Weiter geht es nicht – Maße oder Beziehungen halten diese Stelle fest.'); render(); return; }
+        if (msg) setMsg('');
         d.moved = true;
         showCursor(d.one ? cur!.p : null);
         all(); return;
@@ -603,6 +883,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
           }
           g.ents = g.ents.filter((en) => !(en.t === 'line' && en.a === en.b));
           g.pts = g.pts.filter((q) => q.id !== d.one);
+          for (const c of g.cons ?? []) if (c.p) c.p = c.p.map((id) => (id === d.one ? other.id : id));
+          for (const dm of g.dims ?? []) if (dm.p) dm.p = dm.p.map((id) => (id === d.one ? other.id : id));
+          pruneRefs(g);
           selPt = other.id;
         }
       }
@@ -623,7 +906,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
-  svg.addEventListener('pointerleave', () => { if (!drag) { cur = null; hoverEnt = null; trimPrev = []; showCursor(null); render(); } });
+  svg.addEventListener('pointerleave', () => { if (!drag) { cur = null; hoverEnt = null; hoverPt = null; trimPrev = []; showCursor(null); render(); } });
   svg.addEventListener('contextmenu', (e) => e.preventDefault());
   svg.addEventListener('dblclick', () => { if (tool === 'poly') { cancelOp(); render(); } });
   svg.addEventListener('wheel', (e) => {
@@ -639,10 +922,22 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   // ---------- Seitenleiste: Eingaben ----------
   side.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
-    const key = t.dataset.k;
     const n = Number(t.value.replace(',', '.'));
-    if (!key || !Number.isFinite(n) || t.value.trim() === '') return;
+    if (!Number.isFinite(n) || t.value.trim() === '') return;
+    // 0.119 Maß geändert: Wert setzen und alles nachziehen
+    if (t.dataset.dimv) {
+      const d = g.dims?.find((x) => x.id === t.dataset.dimv);
+      if (!d || (d.k !== 'ang' && !(n > 0))) return;
+      snapshot();
+      const backup = undo[undo.length - 1];
+      d.v = n;
+      if (!settle(new Set(), backup)) { undo.pop(); setMsg('Dieser Wert passt nicht zu den anderen Maßen und Beziehungen.'); }
+      all(); return;
+    }
+    const key = t.dataset.k;
+    if (!key) return;
     snapshot();
+    const backup = undo[undo.length - 1];
     const m = pm();
     const moved = new Set<string>();
     const setP = (id: string, x: number | null, y: number | null) => { const p = m.get(id)!; if (x !== null) p.x = x; if (y !== null) p.y = y; moved.add(id); };
@@ -654,7 +949,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         const L = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
         if (key === 'a.x' || key === 'a.y') setP(en.a, key === 'a.x' ? n : null, key === 'a.y' ? n : null);
         if (key === 'b.x' || key === 'b.y') setP(en.b, key === 'b.x' ? n : null, key === 'b.y' ? n : null);
-        if (key === 'len' && n > 0) setP(en.b, r2(a.x + n * Math.cos(ang)), r2(a.y + n * Math.sin(ang)));
+        const lenDim = g.dims?.find((d) => d.k === 'len' && d.e?.[0] === en.id);
+        if (key === 'len' && n > 0 && lenDim) lenDim.v = n;
+        else if (key === 'len' && n > 0) setP(en.b, r2(a.x + n * Math.cos(ang)), r2(a.y + n * Math.sin(ang)));
         if (key === 'ang') { const w = (n * Math.PI) / 180; setP(en.b, r2(a.x + L * Math.cos(w)), r2(a.y + L * Math.sin(w))); }
       } else {
         const c = m.get(en.c)!;
@@ -663,13 +960,24 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
           const ids = en.t === 'arc' ? [en.c, en.a, en.b] : [en.c];
           for (const id of ids) { const p = m.get(id)!; setP(id, r2(p.x + dx), r2(p.y + dy)); }
         }
-        if (key === 'dia' && en.t === 'circle' && n > 0) en.r = n / 2;
-        if (key === 'rad' && en.t === 'arc' && n > 0) {
+        const sizeDim = g.dims?.find((d) => (d.k === 'dia' || d.k === 'rad') && d.e?.[0] === en.id);
+        if ((key === 'dia' || key === 'rad') && n > 0 && sizeDim) sizeDim.v = sizeDim.k === (key === 'dia' ? 'dia' : 'rad') ? n : key === 'dia' ? n / 2 : n * 2;
+        else if (key === 'dia' && en.t === 'circle' && n > 0) en.r = n / 2;
+        else if (key === 'rad' && en.t === 'arc' && n > 0) {
           for (const id of [en.a, en.b]) { const p = m.get(id)!; const d = Math.hypot(p.x - c.x, p.y - c.y) || 1; setP(id, r2(c.x + ((p.x - c.x) * n) / d), r2(c.y + ((p.y - c.y) * n) / d)); }
         }
       }
     }
-    fixArcs(moved);
+    if (!settle(moved, backup)) { undo.pop(); setMsg('Das geht nicht – Maße oder Beziehungen legen diese Stelle fest.'); }
+    all();
+  });
+  side.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-dimdel],[data-consdel]');
+    if (!b) return;
+    e.preventDefault();
+    snapshot();
+    if (b.dataset.dimdel) g.dims = (g.dims ?? []).filter((d) => d.id !== b.dataset.dimdel);
+    if (b.dataset.consdel) g.cons = (g.cons ?? []).filter((c) => c.id !== b.dataset.consdel);
     all();
   });
   // Enter in der Seitenleiste soll das Fenster nicht schließen
@@ -677,7 +985,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
 
   // ---------- Knöpfe und Tasten ----------
   const doUndo = () => {
-    if (pick.length) { cancelOp(); render(); return; }
+    if (busy()) { cancelOp(); render(); return; }
     const u = undo.pop();
     if (!u) return;
     redo.push(JSON.stringify(g)); g = JSON.parse(u) as SkGeo; sel.clear(); selPt = null; all();
@@ -693,20 +1001,24 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     g.ents = g.ents.filter((en) => !sel.has(en.id) && !(selPt && (en.t === 'line' ? en.a === selPt || en.b === selPt : en.t === 'arc' ? en.a === selPt || en.b === selPt || en.c === selPt : en.c === selPt)));
     const used = new Set(g.ents.flatMap((en) => (en.t === 'line' ? [en.a, en.b] : en.t === 'arc' ? [en.a, en.b, en.c] : [en.c])));
     g.pts = g.pts.filter((p) => used.has(p.id));
+    if (g.cons) g.cons = g.cons.filter((c) => !sel.has(c.id));
+    if (g.dims) g.dims = g.dims.filter((d) => !sel.has(d.id));
+    pruneRefs(g);
     sel.clear(); selPt = null; all();
   };
   const doAux = () => {
-    if (!sel.size) { setMsg('Erst mit ⬚ Auswählen eine oder mehrere Linien wählen.'); return; }
+    if (!g.ents.some((en) => sel.has(en.id))) { setMsg('Erst mit ⬚ Auswählen eine oder mehrere Linien wählen.'); return; }
     snapshot();
     const on = !g.ents.filter((en) => sel.has(en.id)).every((en) => en.aux);
     for (const en of g.ents) if (sel.has(en.id)) { if (on) en.aux = true; else delete en.aux; }
     all();
   };
   dlg.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool],[data-act]');
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tool],[data-act],[data-rel]');
     if (!b || !dlg.contains(b)) return;
     e.preventDefault();
     if (b.dataset.tool) { setTool(b.dataset.tool as Tool); return; }
+    if (b.dataset.rel) { relK = b.dataset.rel as SkConsKind; setTool('rel'); return; }
     switch (b.dataset.act) {
       case 'undo': doUndo(); return;
       case 'redo': doRedo(); return;
@@ -718,6 +1030,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       case 'clear': if (g.ents.length && !confirm('Ganze Skizze löschen und neu zeichnen?')) return; snapshot(); g = { pts: [], ents: [] }; sel.clear(); selPt = null; setTool('rect'); all(); return;
     }
   });
+  dlg.querySelector<HTMLSelectElement>('[data-dimmode]')!.addEventListener('change', (e) => { dimMode = (e.target as HTMLSelectElement).value as DimMode; });
   dlg.querySelector<HTMLSelectElement>('[data-grid]')!.addEventListener('change', (e) => { grid = Number((e.target as HTMLSelectElement).value) || 10; });
   dlg.querySelector<HTMLInputElement>('[data-gridon]')!.addEventListener('change', (e) => { gridOn = (e.target as HTMLInputElement).checked; });
   dlg.querySelector<HTMLInputElement>('[data-snap]')!.addEventListener('change', (e) => { snapOn = (e.target as HTMLInputElement).checked; });
@@ -732,10 +1045,10 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     if ((e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); doUndo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); doDelete(); return; }
-    if (e.key === 'Enter' && pick.length) { e.preventDefault(); cancelOp(); render(); return; }
+    if (e.key === 'Enter' && busy()) { e.preventDefault(); cancelOp(); render(); return; }
     // Esc beendet erst den Befehl, dann das Werkzeug, dann die Auswahl – erst danach schließt das Fenster
     if (e.key === 'Escape') {
-      if (pick.length) { e.preventDefault(); e.stopPropagation(); cancelOp(); render(); return; }
+      if (busy()) { e.preventDefault(); e.stopPropagation(); cancelOp(); render(); return; }
       if (tool !== 'select') { e.preventDefault(); e.stopPropagation(); setTool('select'); return; }
       if (sel.size || selPt) { e.preventDefault(); e.stopPropagation(); sel.clear(); selPt = null; render(); drawSide(); return; }
       return;
