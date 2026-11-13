@@ -135,6 +135,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
+        <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">📐<span class="hide-sm"> Zeichnung</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -1593,6 +1594,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fit: () => scene?.fitAll(),
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
+    drawing: () => { void openDrawing(); },
     'offer-pics-all': (el) => {
       const on = el.dataset.on === '1';
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { c.checked = on; });
@@ -1634,6 +1636,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
+
+  /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
+  async function openDrawing() {
+    if (!project || !catalog || !scene) return;
+    const [{ openDrawingEditor }, { lineTexts }, { autoTitle }] = await Promise.all([
+      import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet')]);
+    const p = project, cat = catalog, sc = scene;
+    const auto = { ...autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout)), drawnBy: storedName() };
+    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, computeTop: () => sc.topView(), readOnly });
+  }
 
   function loadOfferChoice(): OfferChoice {
     try {

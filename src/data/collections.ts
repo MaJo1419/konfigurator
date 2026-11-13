@@ -27,4 +27,6 @@ export const COLLECTIONS = {
   projects: 'projects',
   /** 0.128: Soft Lock – wer eine Anlage gerade bearbeitet (Dokument-ID = Anlagen-ID) */
   locks: 'locks',
+  /** 0.131: Zeichnung je Anlage (Dokument-ID = Anlagen-ID): Blatt, Maßstab, Lage der Ansicht, Schriftkopf */
+  drawings: 'drawings',
 } as const;

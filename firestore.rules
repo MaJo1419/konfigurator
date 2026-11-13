@@ -45,6 +45,10 @@ service cloud.firestore {
     match /locks/{projectId} {
       allow read, write: if hasAccess();
     }
+    // 0.131 Zeichnung je Anlage (ID = Anlagen-ID)
+    match /drawings/{projectId} {
+      allow read, write: if hasAccess();
+    }
     // Weitere Collections hier ergänzen (siehe src/data/collections.ts)
   }
 }
