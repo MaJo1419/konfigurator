@@ -17,7 +17,7 @@ export async function downloadDrawingPdf(format: SheetFormat, sheet: SheetSvg, f
     const size = t.size * PT;
     // SVG-Grundlinie → Oberkante der Textzeile (Roboto: Oberlänge ≈ 0,93 em)
     const top = (t.y * PT) - size * 0.93;
-    const node = { text: t.text, fontSize: size, bold: !!t.bold, lineHeight: 1 };
+    const node = { text: t.text, fontSize: size, bold: !!t.bold, lineHeight: 1, ...(t.halo ? { background: '#ffffff' } : {}) };
     return t.center
       ? { absolutePosition: { x: t.x * PT, y: top }, columns: [{ width: t.center * PT, ...node, alignment: 'center' as const }] }
       : { absolutePosition: { x: t.x * PT, y: top }, ...node };

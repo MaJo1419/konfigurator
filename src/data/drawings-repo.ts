@@ -1,12 +1,12 @@
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import type { DrawingDoc } from '@/domain/drawing-sheet';
+import { normalizeDrawing, type DrawingDoc } from '@/domain/drawing-sheet';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
 /** 0.131: Zeichnung einer Anlage (Dokument-ID = Anlagen-ID, jede Version ist eine eigene Anlage) */
 export async function loadDrawing(projectId: string): Promise<DrawingDoc | null> {
   const s = await getDoc(doc(getFirebase().db, COLLECTIONS.drawings, projectId));
-  return s.exists() ? (s.data() as DrawingDoc) : null;
+  return s.exists() ? normalizeDrawing(s.data(), projectId) : null;
 }
 
 export const saveDrawing = (d: DrawingDoc) =>

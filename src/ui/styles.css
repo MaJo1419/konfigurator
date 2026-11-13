@@ -1420,3 +1420,17 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   .drw-main { flex-direction: column; }
   .drw-side { width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--border); }
 }
+/* 0.132 Ansichten, Texte, Auswahl */
+.drw-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.drw-item { min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 0.9rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drw-item.on { border-color: var(--accent); color: var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.drw-add { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.drw-sub { margin: 10px 0; padding: 10px 12px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--surface-2); }
+.drw-sub-head { display: flex; align-items: center; gap: 8px; }
+.drw-sub textarea { width: 100%; margin: 8px 0; font: inherit; }
+.drw-inline { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; margin: 4px 0; }
+.drw-inline select { width: auto; min-height: 36px; }
+.drw-svg .sel > [data-view-hit], .drw-svg .sel > [data-text-hit] { stroke: var(--accent); stroke-width: 0.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; }
+.drw-svg [data-view], .drw-svg [data-text] { cursor: move; }
+.drw-canvas.moving .sel path { stroke: var(--accent); }
+.drw-sub-head .link { border: 0; background: none; color: var(--err); padding: 4px 2px; min-height: 0; cursor: pointer; font: inherit; font-size: .85rem; }

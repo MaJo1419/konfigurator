@@ -2,26 +2,48 @@ import * as THREE from 'three';
 import { edgesOf } from './drawing';
 
 /**
- * 0.131 Zeichnung: Draufsicht (von oben, Blick in −Z) der Anlage als 2D-Linien.
+ * 0.131/0.132 Zeichnung: Ansicht der Anlage (Parallelprojektion) als 2D-Linien.
+ *
+ * Ansichten: oben (Draufsicht), vorne/hinten (Blick entlang Y = Förderrichtung), links/rechts (Blick entlang X).
+ * Blattkoordinaten: u nach rechts, v nach oben (mm in der Welt).
  *
  * 1. Kanten je Netz: Körperkanten (Knick > 25°, offene Ränder) und Umrisslinien runder Flächen,
- *    an denen die Fläche von oben gesehen „umkippt“ (eine Normale zeigt nach oben, die andere nach unten).
- * 2. Sichtbarkeit: Höhenbild von oben (je Pixel die oberste Fläche, in Kacheln gerendert).
- *    Jede Kante wird in Pixelschritten abgetastet; ein Stück ist sichtbar, wenn darüber nichts Höheres liegt.
- *    Verdeckte Stücke fallen weg (kommen später gestrichelt).
- *
- * Ergebnis in Welt-Millimetern (X rechts, Y = Förderrichtung oben).
+ *    an denen die Fläche in Blickrichtung „umkippt“.
+ * 2. Sichtbarkeit: Tiefenbild in Blickrichtung (je Pixel die vorderste Fläche, in Kacheln gerendert).
+ *    Jede Kante wird in Pixelschritten abgetastet; ein Stück ist sichtbar, wenn davor nichts liegt,
+ *    sonst verdeckt (wird gestrichelt gezeichnet, wenn gewünscht).
  */
-export interface TopView {
-  /** je 4 Zahlen: x1, y1, x2, y2 (mm) */
+export type ViewKind = 'top' | 'front' | 'back' | 'left' | 'right';
+
+export interface ViewAnchor { uid: string; u: number; v: number }
+export interface ProjectedView {
+  kind: ViewKind;
+  /** sichtbare Kanten: je 4 Zahlen u1, v1, u2, v2 (mm) */
   segs: Float32Array;
-  /** Ausdehnung der Anlage von oben (mm) */
+  /** verdeckte Kanten */
+  hidden: Float32Array;
   box: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Mitte jeder Maschine in der Ansicht (für Kurzzeichen/Positionsnummer) */
+  anchors: ViewAnchor[];
+}
+
+/** Blickrichtung D (in die Szene hinein) und „oben“ auf dem Blatt U; rechts R = U × (−D) */
+const DIRS: Record<ViewKind, { d: [number, number, number]; u: [number, number, number] }> = {
+  top: { d: [0, 0, -1], u: [0, 1, 0] },
+  front: { d: [0, 1, 0], u: [0, 0, 1] }, // Blick in Förderrichtung (von −Y)
+  back: { d: [0, -1, 0], u: [0, 0, 1] }, // Blick gegen die Förderrichtung (von +Y)
+  left: { d: [1, 0, 0], u: [0, 0, 1] }, // von −X
+  right: { d: [-1, 0, 0], u: [0, 0, 1] }, // von +X: Förderrichtung zeigt nach rechts
+};
+export function viewBasis(kind: ViewKind) {
+  const D = new THREE.Vector3(...DIRS[kind].d);
+  const U = new THREE.Vector3(...DIRS[kind].u);
+  const R = U.clone().cross(D.clone().negate());
+  return { D, U, R };
 }
 
 const KANTEN_WINKEL = 25;
 const LAYER = 7;
-/** Pixel insgesamt fürs Höhenbild (Kacheln) – bestimmt die Feinheit der Sichtbarkeitsprüfung */
 const MAX_PIXELS = 24e6;
 const TILE = 2048;
 const MIN_PIXEL = 1; // mm
@@ -34,7 +56,6 @@ function edgesCached(g: THREE.BufferGeometry): Edges {
   return e;
 }
 
-/** Netze, die zur Anlage gehören (sichtbar, keine Hilfskörper) */
 function meshesOf(roots: THREE.Object3D[]): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
   const visible = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false; return true; };
@@ -51,15 +72,16 @@ function meshesOf(roots: THREE.Object3D[]): THREE.Mesh[] {
   return out;
 }
 
-/** Kanten aller Netze in Weltkoordinaten (3D, je 6 Zahlen), senkrechte Kanten (von oben ein Punkt) fallen weg */
-function worldEdges(meshes: THREE.Mesh[]): Float32Array {
+/** Kanten in Ansichtskoordinaten: je 6 Zahlen u1, v1, c1, u2, v2, c2 (c = Nähe zum Betrachter) */
+function viewEdges(meshes: THREE.Mesh[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3): Float32Array {
   const out: number[] = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n1 = new THREE.Vector3(), n2 = new THREE.Vector3();
   const nm = new THREE.Matrix3();
   const add = () => {
-    const dx = b.x - a.x, dy = b.y - a.y;
-    if (dx * dx + dy * dy < 0.01) return; // kürzer als 0,1 mm von oben
-    out.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    const u1 = a.dot(R), v1 = a.dot(U), u2 = b.dot(R), v2 = b.dot(U);
+    const du = u2 - u1, dv = v2 - v1;
+    if (du * du + dv * dv < 0.01) return; // in Blickrichtung nur ein Punkt
+    out.push(u1, v1, -a.dot(D), u2, v2, -b.dot(D));
   };
   for (const m of meshes) {
     const e = edgesCached(m.geometry);
@@ -75,7 +97,7 @@ function worldEdges(meshes: THREE.Mesh[]): Float32Array {
     for (let i = 0; i < n.length; i += 6) {
       n1.set(n[i], n[i + 1], n[i + 2]).applyMatrix3(nm);
       n2.set(n[i + 3], n[i + 4], n[i + 5]).applyMatrix3(nm);
-      if ((n1.z < 0) === (n2.z < 0)) continue;
+      if ((n1.dot(D) < 0) === (n2.dot(D) < 0)) continue;
       a.set(s[i], s[i + 1], s[i + 2]).applyMatrix4(mw);
       b.set(s[i + 3], s[i + 4], s[i + 5]).applyMatrix4(mw);
       add();
@@ -84,24 +106,25 @@ function worldEdges(meshes: THREE.Mesh[]): Float32Array {
   return new Float32Array(out);
 }
 
-/** schreibt die Welthöhe (Z) als 24-Bit-Zahl in RGB; Alpha 1 = Fläche getroffen */
-function heightMaterial(z0: number, z1: number) {
+/** schreibt die Nähe zum Betrachter (−p·D) als 24-Bit-Zahl in RGB; Alpha 1 = Fläche getroffen */
+function closeMaterial(D: THREE.Vector3, c0: number, c1: number) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { z0: { value: z0 }, z1: { value: z1 } },
+    uniforms: { c0: { value: c0 }, c1: { value: c1 }, dir: { value: D.clone() } },
     vertexShader: /* glsl */`
-      varying highp float vz;
+      uniform vec3 dir;
+      varying highp float vc;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
-        vz = w.z;
+        vc = -dot(w.xyz, dir);
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */`
       precision highp float;
-      uniform float z0; uniform float z1;
-      varying highp float vz;
+      uniform float c0; uniform float c1;
+      varying highp float vc;
       void main() {
-        float v = clamp((vz - z0) / (z1 - z0), 0.0, 1.0) * 255.0;
+        float v = clamp((vc - c0) / (c1 - c0), 0.0, 1.0) * 255.0;
         float r = floor(v); v = fract(v) * 255.0;
         float g = floor(v); v = fract(v) * 255.0;
         float b = floor(v);
@@ -110,24 +133,48 @@ function heightMaterial(z0: number, z1: number) {
   });
 }
 
-export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, roots: THREE.Object3D[]): TopView | null {
-  const meshes = meshesOf(roots);
+export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, items: { uid: string; obj: THREE.Object3D }[], kind: ViewKind): ProjectedView | null {
+  const meshes = meshesOf(items.map((x) => x.obj));
   if (!meshes.length) return null;
-  const box = new THREE.Box3();
-  for (const m of meshes) box.union(new THREE.Box3().setFromObject(m, true));
-  if (box.isEmpty()) return null;
-  const e = worldEdges(meshes);
-  const bx = { minX: box.min.x, minY: box.min.y, maxX: box.max.x, maxY: box.max.y };
+  const { D, U, R } = viewBasis(kind);
+  const e = viewEdges(meshes, R, U, D);
 
-  // ---------- Höhenbild ----------
-  const W = Math.max(1, box.max.x - box.min.x), H = Math.max(1, box.max.y - box.min.y);
+  // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, c0 = Infinity, c1 = -Infinity;
+  const p = new THREE.Vector3();
+  const anchors: ViewAnchor[] = [];
+  for (const it of items) {
+    const b = new THREE.Box3();
+    for (const m of meshesOf([it.obj])) b.union(new THREE.Box3().setFromObject(m, true));
+    if (b.isEmpty()) continue;
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+      p.set(x, y, z);
+      const u = p.dot(R), v = p.dot(U), c = -p.dot(D);
+      minX = Math.min(minX, u); maxX = Math.max(maxX, u); minY = Math.min(minY, v); maxY = Math.max(maxY, v);
+      c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+    }
+    b.getCenter(p);
+    anchors.push({ uid: it.uid, u: p.dot(R), v: p.dot(U) });
+  }
+  if (!Number.isFinite(minX)) return null;
+  // genauer: Ausdehnung der Kanten (gedrehte Teile haben lockere Kästen)
+  if (e.length) {
+    minX = minY = Infinity; maxX = maxY = -Infinity;
+    for (let i = 0; i < e.length; i += 3) {
+      minX = Math.min(minX, e[i]); maxX = Math.max(maxX, e[i]);
+      minY = Math.min(minY, e[i + 1]); maxY = Math.max(maxY, e[i + 1]);
+    }
+  }
+  const box = { minX, minY, maxX, maxY };
+  c0 -= 10; c1 += 10;
+
+  // ---------- Tiefenbild ----------
+  const W = Math.max(1, maxX - minX), H = Math.max(1, maxY - minY);
   const px = Math.max(MIN_PIXEL, Math.sqrt((W * H) / MAX_PIXELS));
   const nx = Math.ceil(W / px) + 2, ny = Math.ceil(H / px) + 2;
-  const ox = box.min.x - px, oy = box.min.y - px; // 1 Pixel Rand
-  const z0 = box.min.z - 10, z1 = box.max.z + 10;
-  const tol = Math.max(1.5, (z1 - z0) * 1e-4);
+  const ox = minX - px, oy = minY - px;
+  const tol = Math.max(1.5, (c1 - c0) * 1e-4);
 
-  // Abtastpunkte je Kante
   const nSeg = e.length / 6;
   const start = new Uint32Array(nSeg + 1);
   let total = 0;
@@ -151,7 +198,6 @@ export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   }
   const vis = new Uint8Array(total).fill(1);
 
-  // Kacheln: jeder Abtastpunkt braucht seine 3×3-Nachbarschaft → Kachel mit 1 Pixel Überlappung
   const tilesX = Math.ceil(nx / TILE), tilesY = Math.ceil(ny / TILE);
   const bucket = new Int32Array(tilesX * tilesY + 1);
   const tileOf = new Int32Array(total);
@@ -164,11 +210,13 @@ export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   const byTile = new Int32Array(total);
   for (let i = 0; i < total; i++) byTile[fillPos[tileOf[i]]++] = i;
 
-  const mat = heightMaterial(z0, z1);
-  const cam = new THREE.OrthographicCamera(0, 1, 1, 0, 1, (z1 - z0) + 2000);
-  cam.position.set(0, 0, z1 + 1000);
-  cam.up.set(0, 1, 0);
-  cam.lookAt(0, 0, z1 - 1000);
+  const mat = closeMaterial(D, c0, c1);
+  // Kamera auf der Linie durch den Nullpunkt: Kamera-x = u, Kamera-y = v
+  const K = c1 + 1000;
+  const cam = new THREE.OrthographicCamera(0, 1, 1, 0, 1, (c1 - c0) + 2000);
+  cam.position.copy(D).multiplyScalar(-K);
+  cam.up.copy(U);
+  cam.lookAt(0, 0, 0);
   cam.layers.set(LAYER);
   cam.updateMatrixWorld(true);
   const rt = new THREE.WebGLRenderTarget(TILE + 2, TILE + 2, { depthBuffer: true, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
@@ -184,7 +232,6 @@ export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
       const t = ty * tilesX + tx;
       if (bucket[t] === bucket[t + 1]) continue;
-      // Kachel deckt Pixel [px0-1, px0+TILE+1) ab
       const px0 = tx * TILE - 1, py0 = ty * TILE - 1;
       const size = TILE + 2;
       cam.left = ox + px0 * px; cam.right = cam.left + size * px;
@@ -193,18 +240,18 @@ export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       renderer.clear();
       renderer.render(scene, cam);
       renderer.readRenderTargetPixels(rt, 0, 0, size, size, buf);
-      const height = (ix: number, iy: number) => {
+      const close = (ix: number, iy: number) => {
         const lx = ix - px0, ly = iy - py0;
         if (lx < 0 || ly < 0 || lx >= size || ly >= size) return -Infinity;
-        const p = (ly * size + lx) * 4;
-        if (!buf[p + 3]) return -Infinity;
-        return z0 + ((buf[p] + buf[p + 1] / 255 + buf[p + 2] / 65025) / 255) * (z1 - z0);
+        const q = (ly * size + lx) * 4;
+        if (!buf[q + 3]) return -Infinity;
+        return c0 + ((buf[q] + buf[q + 1] / 255 + buf[q + 2] / 65025) / 255) * (c1 - c0);
       };
       for (let q = bucket[t]; q < bucket[t + 1]; q++) {
         const i = byTile[q];
-        // niedrigste Höhe in der Nachbarschaft: Kanten am Rand einer höheren Fläche bleiben sichtbar
+        // am wenigsten nahe Fläche in der Nachbarschaft: Kanten am Rand einer vorderen Fläche bleiben sichtbar
         let low = Infinity;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) low = Math.min(low, height(sx[i] + dx, sy[i] + dy));
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) low = Math.min(low, close(sx[i] + dx, sy[i] + dy));
         if (low > sz[i] + tol) vis[i] = 0;
       }
     }
@@ -217,22 +264,21 @@ export function projectTop(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     rt.dispose(); mat.dispose();
   }
 
-  // ---------- sichtbare Stücke ----------
-  const out: number[] = [];
+  // ---------- sichtbare und verdeckte Stücke ----------
+  const shown: number[] = [], hidden: number[] = [];
   for (let i = 0; i < nSeg; i++) {
     const k = i * 6, s0 = start[i], cnt = start[i + 1] - s0;
     const x1 = e[k], y1 = e[k + 1], x2 = e[k + 3], y2 = e[k + 4];
-    let runStart = -1;
-    for (let j = 0; j <= cnt; j++) {
-      const v = j < cnt && vis[s0 + j];
-      if (v && runStart < 0) runStart = j;
-      if (!v && runStart >= 0) {
-        const a = runStart === 0 ? 0 : (runStart - 0.5) / (cnt - 1);
-        const b = j === cnt ? 1 : (j - 0.5) / (cnt - 1);
-        if (j - runStart > 1 || cnt === 2) out.push(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * Math.min(1, b), y1 + (y2 - y1) * Math.min(1, b));
-        runStart = -1;
-      }
+    let runStart = 0;
+    for (let j = 1; j <= cnt; j++) {
+      if (j < cnt && vis[s0 + j] === vis[s0 + runStart]) continue;
+      // Lauf [runStart, j) mit gleicher Sichtbarkeit; Grenzen auf halbem Weg zwischen den Abtastpunkten
+      const a = runStart === 0 ? 0 : (runStart - 0.5) / (cnt - 1);
+      const b = j === cnt ? 1 : (j - 0.5) / (cnt - 1);
+      const out = vis[s0 + runStart] ? shown : hidden;
+      if (b - a > 1e-6) out.push(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b);
+      runStart = j;
     }
   }
-  return { segs: new Float32Array(out), box: bx };
+  return { kind, segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors };
 }
