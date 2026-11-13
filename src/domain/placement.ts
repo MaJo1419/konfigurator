@@ -23,17 +23,28 @@ export function normalizeKurz(raw: string): string {
 /**
  * Kurzzeichen aller Positionen, z. B. RT1, RT2, MA1.
  * Gezählt wird je Vorsilbe in der Reihenfolge der Positionen; wird eine gelöscht, rücken die folgenden nach.
+ * 0.120: Kurzzeichen von Hand (`ProjectItem.tag`, z. B. „Ar7“) bleibt stehen; die Automatik überspringt
+ * Nummern, die von Hand schon vergeben sind (Ar1, [Ar2 von Hand], Ar3 …).
  */
 export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<string, string> {
+  const taken = new Set(items.map((it) => it.tag?.trim()).filter((t): t is string => !!t).map((t) => t.toLowerCase()));
   const count = new Map<string, number>();
   const out = new Map<string, string>();
   for (const it of items) {
+    const own = it.tag?.trim();
+    if (own) { out.set(it.uid, own); continue; }
     const p = kurzPrefix(byId.get(it.assetId));
-    const n = (count.get(p) ?? 0) + 1;
+    let n = (count.get(p) ?? 0) + 1;
+    while (taken.has(`${p}${n}`.toLowerCase())) n++;
     count.set(p, n);
     out.set(it.uid, `${p}${n}`);
   }
   return out;
+}
+
+/** 0.120: Kurzzeichen von Hand bereinigen: Buchstaben, Ziffern, „-“ „_“ „.“, höchstens 12 Zeichen. Leer = automatisch */
+export function normalizeTag(raw: string): string {
+  return raw.replace(/\s+/g, '').replace(/[^A-Za-z0-9ÄÖÜäöüß\-_.]/g, '').slice(0, 12);
 }
 
 /** Wert auf das Raster runden (Raster ≤ 0 = auf 1 mm) */
