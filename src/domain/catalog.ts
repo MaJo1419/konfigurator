@@ -54,6 +54,9 @@ export function bestTemplate(machineName: string, templates: NgoTemplate[]): Ngo
   return templates.filter((t) => nameMatches(t.name, machineName)).sort((x, y) => y.name.trim().length - x.name.trim().length)[0];
 }
 
+/** 0.129: Werte der Infofelder (Schlüssel = FieldDef.key) */
+export type InfoValues = Record<string, string | number>;
+
 /** Zusätzliches Infofeld (Gewicht, Schmierstellen …). Im Admin erweiterbar. */
 export interface FieldDef {
   key: string;
@@ -71,7 +74,7 @@ export interface FieldDef {
  */
 export type Ngo =
   | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
-  | { id: string; name: string; kind: 'bool'; surcharge: number }
+  | { id: string; name: string; kind: 'bool'; surcharge: number; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
   | { id: string; name: string; kind: 'number'; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
 export type NgoValue = string | boolean | number;
@@ -87,6 +90,8 @@ export interface NgoChoice {
   surcharge: number;
   /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
   info?: string;
+  /** 0.129: Infowerte dieses Eintrags (z. B. Motorleistung 5,5 kW), Schlüssel = FieldDef.key; kommen in die technischen Listen des Angebots */
+  fields?: InfoValues;
   /** 0.087: Standard-Haken in der NGO-Vorlage der Maschinenart (gilt, wenn die Maschine keinen eigenen Standard hat) */
   isDefault?: boolean;
 }
