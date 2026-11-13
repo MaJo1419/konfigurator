@@ -577,13 +577,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const pool = byName.length ? byName : byRule.length ? byRule : all;
     const fitting = pool !== all;
     const hay = (a: Asset) => [displayName(a), kennung(a), a.kurz ?? '', a.type ?? '', a.id, a.description ?? ''].join(' ').toLowerCase();
-    let hits = pool.filter((x) => words.every((w) => hay(x.a).includes(w)));
+    // 0.126: ohne Eingabe nur die passende Gruppe (z. B. alle CSMK am Punkt „CSMK“); mit Eingabe wird überall gesucht –
+    // Treffer aus der passenden Gruppe stehen oben, danach alle übrigen
+    const inPool = new Set(pool.map((x) => x.a.id));
+    let hits = (words.length ? all : pool).filter((x) => words.every((w) => hay(x.a).includes(w)));
     if (wws) hits = hits.filter((x) => !x.a.wwSeite || x.a.wwSeite === wws);
     if (!fitting && !words.length) return { list: [], total: 0, fitting };
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
     const fine = (x: { r: ReturnType<typeof relate> }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
     const starts = (a: Asset) => (words[0] && displayName(a).toLowerCase().startsWith(words[0]) ? 0 : 1);
-    hits.sort((x, y) => Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
+    hits.sort((x, y) => Number(!inPool.has(x.a.id)) - Number(!inPool.has(y.a.id)) || Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
       || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
@@ -632,7 +635,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const q = quickInput.value.trim();
     $('[data-quick-foot]').textContent = !list.length
       ? (q ? 'Nichts gefunden, das hier passt.' : 'Hier passt keine Maschine per Name – Suchbegriff eingeben.')
-      : total > list.length ? `${total - list.length} weitere passende in der Leiste unten · Enter setzt an`
+      : total > list.length ? `${total - list.length} weitere Treffer – genauer tippen oder Leiste unten · Enter setzt an`
       : fitting ? 'Antippen oder Enter setzt an · Pfeiltasten wählen' : 'Antippen oder Enter setzt an';
     // die Leiste unten sucht mit
     const sEl = $<HTMLInputElement>('[data-search]');
