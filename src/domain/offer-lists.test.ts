@@ -77,3 +77,22 @@ describe('Kopfdaten (0.129)', () => {
     expect(offerHead('Linie 1', undefined, [], null).title).toBe('Linie 1');
   });
 });
+
+describe('je Stück (0.130)', () => {
+  it('Anzahl × kW je Motor = gesamt, ohne Anzahl 1 Stück', () => {
+    const f: FieldDef[] = [
+      { key: 'anz', label: 'Anzahl Motoren', type: 'number', sort: 10 },
+      { key: 'kw', label: 'Motorleistung', type: 'number', unit: 'kW', sort: 20, per: 'anz' },
+    ];
+    const m: Ngo = { id: 'mot', name: 'Motoren', kind: 'choice', choices: [{ id: 'a', label: '2 x 200 kW', surcharge: 0, fields: { anz: 2, kw: 200 } }] };
+    const c = { ...cat, fields: f, ngoTemplates: [{ id: 't', name: 'M', ngos: [m] }],
+      assets: [asset('00001', { kw: 11 }), asset('00002', {}, { ngoIds: [], ngoTemplate: undefined, components: [{ assetId: '00001', qty: 3 }] })] };
+    const its: ProjectItem[] = [{ uid: 'p1', assetId: '00001', selections: {} }, { uid: 'p2', assetId: '00002', selections: {} }];
+    const kw = infoLists(buildOffer(its, c), its, c).find((l) => l.key === 'kw')!;
+    expect(kw.perLabel).toBe('Anzahl Motoren');
+    expect(kw.rows.map((r) => [r.option, r.qty, r.each, r.value])).toEqual([
+      ['', 1, 11, 11], ['Motoren: 2 x 200 kW', 2, 200, 400], ['', 3, 11, 33],
+    ]);
+    expect(kw.total).toBe(444);
+  });
+});

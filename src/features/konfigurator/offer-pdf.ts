@@ -380,29 +380,37 @@ function infoListContent(l: InfoList): Content[] {
   const unit = l.unit ? ` (${l.unit})` : '';
   const rows = l.rows.length;
   const sub = l.numeric
-    ? `${plural(rows, 'Eintrag', 'Einträge')} · gesamt ${withUnit(l.total, l.unit)}`
+    ? `${plural(rows, 'Eintrag', 'Einträge')}${l.perLabel ? ` · ${l.perLabel} ${fmt(l.rows.reduce((x, r) => x + (r.qty ?? 1), 0))}` : ''} · gesamt ${withUnit(l.total, l.unit)}`
     : plural(rows, 'Eintrag', 'Einträge');
   const kinds: string[] = ['head'];
   const body: unknown[][] = [];
+  // 0.130 je Stück: zusätzliche Spalten Anzahl und je Stück
+  const per = !!l.perLabel;
+  const n = per ? 7 : 5;
+  const pad = (k: number) => Array.from({ length: k }, () => '');
   const line = (r: InfoListRow) => [
     { text: r.pos, bold: true }, r.label,
     r.option ? { stack: [{ text: r.machine, color: MUTED, fontSize: 7.5 }, { text: r.option }] } : r.machine,
     { text: r.option ? 'Option' : 'Maschine', color: r.option ? ACCENT : MUTED, fontSize: 7.5 },
+    ...(per ? [{ text: fmt(r.qty ?? 1), alignment: 'right' }, { text: fmt(r.each ?? Number(r.value)), alignment: 'right' }] : []),
     { text: typeof r.value === 'number' ? fmt(r.value) : r.value, alignment: l.numeric ? 'right' : 'left', bold: l.numeric },
   ];
-  const sumRow = (label: string, value: number, kind: string) => {
-    body.push([{ text: label, colSpan: 4, bold: true, alignment: 'right' }, '', '', '', { text: withUnit(value, l.unit), bold: true, alignment: 'right', noWrap: true }]);
+  const sumRow = (label: string, value: number, kind: string, qty: number) => {
+    body.push([{ text: label, colSpan: per ? 4 : n - 1, bold: true, alignment: 'right' }, ...pad((per ? 4 : n - 1) - 1),
+      ...(per ? [{ text: fmt(qty), bold: true, alignment: 'right' }, ''] : []),
+      { text: withUnit(value, l.unit), bold: true, alignment: 'right', noWrap: true }]);
     kinds.push(kind);
   };
+  const qtyOf = (rs: InfoListRow[]) => rs.reduce((x, r) => x + (r.qty ?? 1), 0);
   if (l.sections?.length) {
     for (const s of l.sections) {
-      body.push([{ text: [{ text: '■ ', color: s.color }, { text: s.title }], colSpan: 5, bold: true, margin: [0, 3, 0, 0] }, '', '', '', '']);
+      body.push([{ text: [{ text: '■ ', color: s.color }, { text: s.title }], colSpan: n, bold: true, margin: [0, 3, 0, 0] }, ...pad(n - 1)]);
       kinds.push('area');
       for (const r of s.rows) { body.push(line(r)); kinds.push('row'); }
-      if (l.numeric) sumRow(`Summe ${s.title}`, s.total, 'sub');
+      if (l.numeric) sumRow(`Summe ${s.title}`, s.total, 'sub', qtyOf(s.rows));
     }
   } else for (const r of l.rows) { body.push(line(r)); kinds.push('row'); }
-  if (l.numeric) sumRow(`Gesamt ${l.label}`, l.total, 'total');
+  if (l.numeric) sumRow(`Gesamt ${l.label}`, l.total, 'total', qtyOf(l.rows));
   const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
   const last = kinds.length - 1;
   const out: Content[] = [
@@ -411,8 +419,9 @@ function infoListContent(l: InfoList): Content[] {
       table: {
         headerRows: 1,
         dontBreakRows: true,
-        widths: [26, 34, '*', 44, l.numeric ? 70 : 150],
-        body: [[th('Pos.'), th('Kurzz.'), th('Maschine / Option'), th('Herkunft'), th(`${l.label}${unit}`, l.numeric)], ...body],
+        widths: per ? [26, 34, '*', 40, 44, 56, 64] : [26, 34, '*', 44, l.numeric ? 70 : 150],
+        body: [[th('Pos.'), th('Kurzz.'), th('Maschine / Option'), th('Herkunft'),
+          ...(per ? [th(l.perLabel!, true), th(`je Stück${unit}`, true), th(`gesamt${unit}`, true)] : [th(`${l.label}${unit}`, l.numeric)])], ...body],
       },
       layout: {
         hLineWidth: (i: number) => (l.numeric && i === last ? 1.2 : i === 0 ? 0 : 0.5),
