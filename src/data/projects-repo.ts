@@ -3,6 +3,7 @@ import type { LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { newId } from './catalog-repo';
+import { copyDrawing } from './drawings-repo';
 
 export function watchProjects(cb: (p: Project[]) => void): () => void {
   const q = query(collection(getFirebase().db, COLLECTIONS.projects), orderBy('updatedAt', 'desc'));
@@ -23,7 +24,11 @@ export async function createProject(name: string, line?: LineInfo): Promise<Proj
 export const saveProject = (p: Project) =>
   setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), { ...p, updatedAt: Date.now() });
 
-export const deleteProject = (id: string) => deleteDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
+export async function deleteProject(id: string): Promise<void> {
+  await deleteDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
+  // 0.131: Zeichnung der Anlage mit weg
+  await deleteDoc(doc(getFirebase().db, COLLECTIONS.drawings, id)).catch(() => {});
+}
 
 /**
  * 0.099 „Neue Version anlegen“: Kopie einer Anlage mit allen Positionen und Bereichen,
@@ -33,5 +38,6 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
   const now = Date.now();
   const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
+  await copyDrawing(src.id, p.id);
   return p;
 }

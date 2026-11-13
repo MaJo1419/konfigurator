@@ -96,7 +96,7 @@ export function createDrawing(content: THREE.Object3D): Drawing {
 }
 
 /** Kanten eines Netzes einteilen: Körperkanten (fest) und glatte Kanten mit ihren beiden Flächennormalen */
-function edgesOf(geometry: THREE.BufferGeometry, cos: number) {
+export function edgesOf(geometry: THREE.BufferGeometry, cos: number) {
   // gleiche Punkte zusammenführen (Normalen/UV trennen sonst die Flächen)
   const attr = geometry.attributes.position;
   const src = geometry.index;

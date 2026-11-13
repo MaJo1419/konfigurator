@@ -150,6 +150,16 @@ export interface OfferHead {
  * Standort = eigenes Verkaufs-Feld, dessen Bezeichnung „Standort“ enthält (gibt es keins, nur der Kunde).
  */
 export function offerHead(name: string, line: LineInfo | undefined, fields: LineFieldDef[], layout: LineLayout | null): OfferHead {
+  const all = lineTexts(name, line, fields, layout);
+  const standort = all.find((f) => /standort/i.test(f.label));
+  const customer = varText(line?.customer);
+  const title = [customer, standort?.value ?? ''].filter(Boolean).join(' · ') || name;
+  const rows = all.filter((f) => f.key !== 'name' && f.key !== 'z').map((f) => ({ label: f.label, value: f.value })).filter((r) => r.value);
+  return { title, layout: varText(line?.layout), rows };
+}
+
+/** 0.131: alle Verkaufs-Infos der Anlage als Text (Reihenfolge des Layouts, auch leere), z. B. für den Schriftkopf der Zeichnung */
+export function lineTexts(name: string, line: LineInfo | undefined, fields: LineFieldDef[], layout: LineLayout | null): { key: string; label: string; value: string }[] {
   const views = layoutFields(layout, fields);
   const l = (line ?? {}) as Record<string, unknown>;
   const raw: Record<string, unknown> = { ...l, ...(line?.extra ?? {}), name };
@@ -162,9 +172,5 @@ export function offerHead(name: string, line: LineInfo | undefined, fields: Line
     if (typeof v === 'number') return `${v.toLocaleString('de-DE')}${f.unit ? ` ${f.unit}` : ''}`;
     return String(v).trim();
   };
-  const standort = views.find((f) => /standort/i.test(f.label));
-  const customer = varText(line?.customer);
-  const title = [customer, standort ? text(standort) : ''].filter(Boolean).join(' · ') || name;
-  const rows = views.filter((f) => f.key !== 'name' && f.key !== 'z').map((f) => ({ label: f.label, value: text(f) })).filter((r) => r.value);
-  return { title, layout: varText(line?.layout), rows };
+  return views.map((f) => ({ key: f.key, label: f.label, value: text(f) }));
 }
