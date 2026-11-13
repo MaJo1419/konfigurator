@@ -1640,18 +1640,42 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
   async function openDrawing() {
     if (!project || !catalog || !scene) return;
-    const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }] = await Promise.all([
-      import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet')]);
+    const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }, { infoLists }] = await Promise.all([
+      import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet'), import('@/domain/offer-lists')]);
     const p = project, cat = catalog, sc = scene;
     const auto = { ...autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout)), drawnBy: storedName() };
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
     const tags = itemLabels(p.items, maps().byId);
-    const pos = new Map(buildOffer(p.items, cat).positions.map((x) => [x.uid, x.pos]));
+    const offer = buildOffer(p.items, cat);
+    const pos = new Map(offer.positions.map((x) => [x.uid, x.pos]));
     // 0.133: Bereich je Maschine (Name + Farbe) zum Einfärben
     const areaBy = new Map<string, { id: string; title: string; color: string }>();
     for (const g of groups()) for (const uid of g.uids) areaBy.set(uid, { id: g.area.id, title: g.title, color: g.area.color });
     const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid) }]));
-    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, computeView: (k) => sc.projectView(k), readOnly });
+    // 0.135 Stückliste: Positionen mit Name, Art, Maße, Zubehör, Preis und den Infofeldern (wie technische Listen)
+    const lists = infoLists(offer, p.items, cat);
+    const fieldText = new Map<string, Record<string, string>>();
+    for (const l of lists) {
+      const per = new Map<string, (number | string)[]>();
+      for (const r of l.rows) { let a = per.get(r.uid); if (!a) per.set(r.uid, (a = [])); a.push(r.value); }
+      for (const [uid, vals] of per) {
+        const txt = l.numeric
+          ? `${vals.reduce<number>((s, v) => s + (Number(v) || 0), 0).toLocaleString('de-DE', { maximumFractionDigits: 2 })}${l.unit ? ` ${l.unit}` : ''}`
+          : [...new Set(vals.map(String))].join(', ');
+        let f = fieldText.get(uid); if (!f) fieldText.set(uid, (f = {}));
+        f[l.key] = txt;
+      }
+    }
+    const bom = {
+      fields: lists.map((l) => ({ key: l.key, label: l.label })),
+      rows: offer.positions.map((x) => {
+        const acc = x.accessories.map((a) => firstLine(a.text)).join(', ');
+        const fields = fieldText.get(x.uid) ?? {};
+        return { uid: x.uid, pos: x.pos, tag: x.label, name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
+          area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
+      }),
+    };
+    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly });
   }
 
   function loadOfferChoice(): OfferChoice {

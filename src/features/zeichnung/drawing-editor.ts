@@ -1,10 +1,11 @@
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
-  rectAt, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
+  rectAt, bomRect, titleRect, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind,
 } from '@/domain/drawing-sheet';
+import { bomColumns, bomLines, bomTable, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
 
@@ -15,6 +16,8 @@ export interface DrawingEditorOptions {
   autoTitle: Partial<Record<TitleKey, string>>;
   /** Kurzzeichen, Positionsnummer und Bereich (0.133) je Maschine (uid), in Listen-Reihenfolge */
   marks: Map<string, { tag: string; pos: string; area?: { id: string; title: string; color: string } }>;
+  /** 0.135 Stückliste: Positionen (Listen-Reihenfolge) und wählbare Infofelder */
+  bom: { rows: BomRow[]; fields: BomField[] };
   /** Ansicht aus dem 3D-Modell berechnen */
   computeView: (spec: ViewSpec) => Promise<ProjectedView | null>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
@@ -22,7 +25,7 @@ export interface DrawingEditorOptions {
   onClose?: () => void;
 }
 
-type Sel = { type: 'view' | 'text'; id: string } | null;
+type Sel = { type: 'view' | 'text' | 'bom'; id: string } | null;
 interface ViewGeo {
   box: ModelBox; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[];
   /** gedrehte Linien (Welt-mm) mit Besitzer je Linie */
@@ -177,16 +180,33 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return out;
   }
 
+  /** 0.135 Stückliste: Tabelle und Lage (nur wenn eingeschaltet und Spalten gewählt) */
+  function bomInfo() {
+    const c = doc.bom;
+    if (!c?.on) return null;
+    const table = bomTable(o.bom.rows, o.bom.fields, c);
+    if (!table.cols.length) return null;
+    const r = bomRect(fmt(), table, c);
+    return { table, rect: r, outer: { x: r.x, y: r.y - table.size * 1.4 - 2.5, w: r.w, h: r.h + table.size * 1.4 + 2.5 } };
+  }
+
   /** Mitte jeder Ansicht (automatische Lage, solange nicht verschoben) */
   function centers(): Map<string, { x: number; y: number }> {
     const out = new Map<string, { x: number; y: number }>();
+    const b = bomInfo();
     const taken: Rect[] = [];
+    const avoid: Rect[] = b ? [b.outer] : [];
     const f = fmt();
     doc.views.forEach((v, i) => {
       const g = geometry(v);
       const size = g?.size ?? { w: 40, h: 20 };
       let c = v.x !== null && v.y !== null ? { x: v.x, y: v.y } : null;
-      if (!c) c = i === 0 ? autoViewCenter(f, size) : freeSpot(f, size, taken);
+      if (!c) {
+        // erste Ansicht in die Mitte – außer sie läge auf der Stückliste
+        const mid = autoViewCenter(f, size), r = rectAt(mid, size);
+        const hitsBom = avoid.some((t) => r.x < t.x + t.w + 6 && t.x < r.x + r.w + 6 && r.y < t.y + t.h + 6 && t.y < r.y + r.h + 6);
+        c = i === 0 && !hitsBom ? mid : freeSpot(f, size, taken, avoid);
+      }
       out.set(v.id, c);
       // Platz für Beschriftung, Legende und Schnittpfeile mit einrechnen
       const r = rectAt(c, size);
@@ -238,7 +258,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
         line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g) });
     }
-    return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__ });
+    const b = bomInfo();
+    return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__,
+      ...(b ? { bom: { table: b.table, at: { x: b.rect.x, y: b.rect.y } } } : {}) });
   }
 
   // ---------- Zeichnen ----------
@@ -340,6 +362,35 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       ${body}`;
   }
 
+  /** 0.135 Stückliste: an/aus, Spalten, zusammenfassen, Schrift, freie Spalte ausfüllen */
+  function bomPanel(): string {
+    const c = doc.bom;
+    if (!o.bom.rows.length) return '<p class="muted small">Die Anlage hat noch keine Positionen.</p>';
+    if (!c) return `<p class="muted small">Tabelle mit allen Positionen der Anlage – Spalten frei wählbar, dazu eine Spalte zum selbst Ausfüllen.</p>
+      <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-add"${dis()}>＋ Stückliste aufs Blatt</button></div>`;
+    const b = bomInfo();
+    const tb = titleRect(fmt());
+    const onTitle = !!b && b.rect.x < tb.x + tb.w - 0.5 && tb.x < b.rect.x + b.rect.w - 0.5 && b.rect.y < tb.y + tb.h - 0.5 && tb.y < b.rect.y + b.rect.h - 0.5;
+    const out = b ? !insideFrame(fmt(), b.outer) || onTitle : false;
+    const cols = bomColumns(o.bom.fields);
+    const lines = bomLines(o.bom.rows, c);
+    const notes = c.on && c.cols.includes('note');
+    return `
+      <label class="drw-inline"><input type="checkbox" data-drw-bom-on${c.on ? ' checked' : ''}${dis()} /> auf dem Blatt zeigen</label>
+      ${c.on ? `
+      ${b ? `<p class="small ${out ? 'drw-warn' : 'muted'}">${lines.length} Zeilen · ${mmTxt(b.table.w)} × ${mmTxt(b.table.h)} mm${onTitle ? ' – liegt auf dem Schriftkopf.' : out ? ' – ragt über den Rahmen. Größeres Blatt, kleinere Schrift oder „gleiche zusammenfassen“ hilft.' : ''}</p>`
+        : '<p class="small drw-warn">Mindestens eine Spalte wählen.</p>'}
+      <div class="drw-row"><span>Spalten</span><div class="drw-checks">${cols.map((x) => `<label class="drw-inline"${x.hint ? ` title="${esc(x.hint)}"` : ''}><input type="checkbox" data-drw-bom-col="${esc(x.key)}"${c.cols.includes(x.key) ? ' checked' : ''}${dis()} /> ${esc(x.key === 'note' ? `${c.noteTitle || 'Info'} (frei)` : x.label)}</label>`).join('')}</div></div>
+      <label class="drw-inline" title="Gleiche Maschinen (gleiche Maße und gleiches Zubehör) in eine Zeile mit Menge"><input type="checkbox" data-drw-bom-merge${c.merge ? ' checked' : ''}${dis()} /> gleiche Maschinen zusammenfassen</label>
+      <div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-bom-size', BOM_SIZES.map((x) => ({ v: x, label: `${x.toLocaleString('de-DE')} mm` })), c.size)}</div>
+      <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-auto"${dis()} title="Wieder rechts über den Schriftkopf setzen">Automatisch platzieren</button></div>
+      ${notes ? `<label class="drw-field"><span>Überschrift der freien Spalte</span><input type="text" data-drw-bom-notetitle value="${esc(c.noteTitle)}" placeholder="Info"${dis()} /></label>
+        <p class="muted small">Freie Spalte ausfüllen:</p>
+        <div class="drw-notes">${lines.map((l) => `<label class="drw-note"><span><b>${esc(l.cells.pos)}</b> ${esc(l.cells.tag || l.cells.name)}</span>
+          <input type="text" data-drw-bom-note="${esc(l.key)}" value="${esc(c.notes[l.key] ?? '')}"${dis()} /></label>`).join('')}</div>` : ''}
+      <p class="muted small">Verschieben: Stückliste auf dem Blatt anfassen und ziehen.</p>` : ''}`;
+  }
+
   function textPanel(t: FreeText): string {
     return `
       <div class="drw-sub">
@@ -384,6 +435,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         <div class="drw-list">${doc.texts.map((t) => `<button type="button" class="drw-item${st?.id === t.id ? ' on' : ''}" data-drw-pick-text="${esc(t.id)}">${esc(t.text.split('\n')[0] || '(leer)')}</button>`).join('')}</div>
         <div class="drw-actions"><button type="button" class="btn small" data-drw="add-text"${dis()}>＋ Text</button></div>
         ${st ? textPanel(st) : ''}
+      </section>
+      <section>
+        <h3>Stückliste</h3>
+        ${bomPanel()}
       </section>
       <section>
         <h3>Schriftkopf</h3>
@@ -433,6 +488,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
     else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
     else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
+    else if (t.matches('[data-drw-bom-on]') && doc.bom) { doc.bom.on = t.checked; if (!t.checked && sel?.type === 'bom') sel = null; changed(); }
+    else if (t.matches('[data-drw-bom-col]') && doc.bom) {
+      const k = t.dataset.drwBomCol!;
+      doc.bom.cols = t.checked ? [...doc.bom.cols.filter((x) => x !== k), k] : doc.bom.cols.filter((x) => x !== k);
+      keepScroll(() => changed());
+    }
+    else if (t.matches('[data-drw-bom-merge]') && doc.bom) { doc.bom.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
   let inputTimer = 0;
@@ -441,6 +503,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (t.matches('[data-drw-title]')) {
       const k = t.dataset.drwTitle!;
       if (t.value.trim()) doc.title[k] = t.value; else delete doc.title[k];
+    } else if (t.matches('[data-drw-bom-note]') && doc.bom) {
+      const k = t.dataset.drwBomNote!;
+      if (t.value.trim()) doc.bom.notes[k] = t.value; else delete doc.bom.notes[k];
+    } else if (t.matches('[data-drw-bom-notetitle]') && doc.bom) {
+      doc.bom.noteTitle = t.value;
     } else if (t.matches('[data-drw-text-value]')) {
       const ft = curText();
       if (!ft) return;
@@ -471,6 +538,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       return;
     }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
+    if (d.drwBomSize && doc.bom) { doc.bom.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
     if (d.drwTextSize) { const ft = curText(); if (ft) { ft.size = Number(d.drwTextSize); changed(); } return; }
     if (d.drwPickView) { select({ type: 'view', id: d.drwPickView }); return; }
     if (d.drwPickText) { select({ type: 'text', id: d.drwPickText }); return; }
@@ -487,6 +555,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'bom-add': pinCenters(); doc.bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
+      case 'bom-auto': if (doc.bom) { pinCenters(); doc.bom.x = doc.bom.y = null; changed(); } break;
       case 'colors-reset': doc.colors = {}; changed(); break;
       case 'colors-area': {
         const next: Record<string, string> = {};
@@ -496,6 +566,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'text-remove': { const ft = curText(); if (ft) { doc.texts = doc.texts.filter((x) => x !== ft); sel = null; changed(); } break; }
     }
   });
+
+  /** Seitenleiste neu zeichnen, ohne dass sie nach oben springt */
+  function keepScroll(fn: () => void) {
+    const top = side.scrollTop;
+    fn();
+    side.scrollTop = top;
+  }
 
   /** alle anderen Ansichten bleiben, wo sie gerade sind */
   function pinOthers(id: string) {
@@ -591,7 +668,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   };
   const pts = new Map<number, { x: number; y: number }>();
   type Drag =
-    | { kind: 'move'; what: 'view' | 'text'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
+    | { kind: 'move'; what: 'view' | 'text' | 'bom'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
     | { kind: 'pan'; last: { x: number; y: number }; moved: boolean }
     /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
     | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element };
@@ -627,15 +704,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     }
     const tEl = target.closest('[data-text]');
     const vEl = target.closest('[data-view]');
-    if (tEl || vEl) {
-      const what = tEl ? 'text' : 'view';
-      const id = (tEl ?? vEl)!.getAttribute(`data-${what}`)!;
+    const bEl = target.closest('[data-bom]');
+    if (tEl || vEl || bEl) {
+      const what = tEl ? 'text' : bEl ? 'bom' : 'view';
+      const hitEl = (tEl ?? bEl ?? vEl)!;
+      const id = hitEl.getAttribute(`data-${what}`)!;
       if (sel?.type !== what || sel.id !== id) select({ type: what, id });
       if (o.readOnly) { drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true }; return; }
       let from: { x: number; y: number };
       if (what === 'text') { const t = doc.texts.find((x) => x.id === id)!; from = { x: t.x, y: t.y }; }
+      else if (what === 'bom') { const r = bomInfo()!.rect; from = { x: r.x + r.w, y: r.y + r.h }; }
       else from = { ...centers().get(id)! };
-      drag = { kind: 'move', what, id, start: toSheet(e.clientX, e.clientY), from, moved: false, el: (tEl ?? vEl)! };
+      drag = { kind: 'move', what, id, start: toSheet(e.clientX, e.clientY), from, moved: false, el: hitEl };
       canvas.classList.add('moving');
     } else drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
   });
@@ -676,12 +756,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const nx = Math.round(drag.from.x + p.x - drag.start.x), ny = Math.round(drag.from.y + p.y - drag.start.y);
     if (!drag.moved && nx === drag.from.x && ny === drag.from.y) return;
     const d = drag;
-    if (!d.moved && d.what === 'view') pinOthers(d.id);
+    if (!d.moved && d.what !== 'text') pinOthers(d.id);
     d.moved = true;
     if (d.what === 'view') {
       const v = doc.views.find((x) => x.id === d.id);
       if (v) { v.x = nx; v.y = ny; }
       drag.el.setAttribute('transform', `translate(${nx} ${ny})`);
+    } else if (d.what === 'bom') {
+      if (doc.bom) { doc.bom.x = nx; doc.bom.y = ny; }
+      const r = bomInfo()?.rect;
+      if (r) drag.el.setAttribute('transform', `translate(${r.x} ${r.y})`);
     } else {
       const t = doc.texts.find((x) => x.id === d.id);
       if (t) { t.x = nx; t.y = ny; }
@@ -691,7 +775,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
-    if (drag?.kind === 'move' && drag.moved) changed(drag.what === 'view');
+    if (drag?.kind === 'move' && drag.moved) changed(drag.what !== 'text');
     if (drag?.kind === 'cut' && drag.moved) { const v = doc.views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && sel) select(null);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }
@@ -763,6 +847,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       Object.assign(doc, suggestSheet(rotateTop(new Float32Array(0), top.box, v.rot).box));
       const w = newView('top', 'x', fmt());
       v.line = w.line; v.hiddenW = w.hiddenW;
+      // 0.135: neue Zeichnung bekommt gleich die Stückliste (rechts über dem Schriftkopf)
+      if (o.bom.rows.length) { doc.bom = newBomCfg(); v.x = v.y = null; }
       geoCache.clear();
       if (!o.readOnly) changed(); else { drawSheet(); drawSide(); }
     }

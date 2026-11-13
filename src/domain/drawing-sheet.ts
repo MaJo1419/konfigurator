@@ -3,6 +3,7 @@
  * Alles in Blatt-Millimetern, Ursprung oben links (wie SVG), Blätter im Querformat.
  * Rahmen nach ISO 5457: links 20 mm Heftrand, sonst 10 mm. Schriftkopf unten rechts, 180 mm breit.
  */
+import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
 
@@ -174,6 +175,8 @@ export interface DrawingDoc {
   colors: Record<string, string>;
   /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos) */
   title: Record<string, string>;
+  /** 0.135 Stückliste (fehlt = noch nie eingeschaltet) */
+  bom?: BomCfg;
   updatedAt: number;
 }
 
@@ -200,6 +203,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
     colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
     title: (raw.title as Record<string, string>) ?? {},
+    ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
     updatedAt: Number(raw.updatedAt) || 0,
   };
   if (Array.isArray(raw.views)) {
@@ -314,7 +318,8 @@ export const rectAt = (c: { x: number; y: number }, s: { w: number; h: number })
  * 0.132: freier Platz für eine weitere Ansicht: im Rahmen, nicht auf dem Schriftkopf und nicht auf anderen Ansichten
  * (mit Abstand für die Beschriftung). Bevorzugt nah an der ersten Ansicht. Kein Platz: Blattmitte.
  */
-export function freeSpot(f: SheetFormat, size: { w: number; h: number }, taken: Rect[]): { x: number; y: number } {
+/** `avoid`: weitere belegte Flächen (z. B. Stückliste), die nicht als „Nähe“ zählen */
+export function freeSpot(f: SheetFormat, size: { w: number; h: number }, taken: Rect[], avoid: Rect[] = []): { x: number; y: number } {
   const fr = frameRect(f);
   const tb = titleRect(f);
   const gap = 12;
@@ -324,7 +329,7 @@ export function freeSpot(f: SheetFormat, size: { w: number; h: number }, taken: 
   const y0 = fr.y + MARGIN + size.h / 2, y1 = fr.y + fr.h - MARGIN - size.h / 2;
   for (let y = y0; y <= y1 + 1e-6; y += 5) for (let x = x0; x <= x1 + 1e-6; x += 5) {
     const r = rectAt({ x, y }, size);
-    if (overlap(r, tb, 6) || taken.some((t) => overlap(r, t, gap))) continue;
+    if (overlap(r, tb, 6) || taken.some((t) => overlap(r, t, gap)) || avoid.some((t) => overlap(r, t, 6))) continue;
     const d = Math.hypot(x - near.x, (y - near.y) * 1.2);
     if (d < bestD) { bestD = d; best = { x: Math.round(x), y: Math.round(y) }; }
   }
@@ -343,6 +348,8 @@ export interface SheetText {
   bold?: boolean;
   /** Breite des Felds, wenn mittig ausgerichtet (x = linker Rand) */
   center?: number;
+  /** 0.135 Breite des Felds, wenn rechtsbündig (x = linker Rand) */
+  right?: number;
   /** weißer Hintergrund (Beschriftung in der Ansicht) */
   halo?: boolean;
 }
@@ -401,6 +408,13 @@ function fitSize(text: string, size: number, width: number): number {
   return need <= width ? size : Math.max(1.6, (size * width) / need);
 }
 
+/** 0.135 Stückliste: Lage auf dem Blatt (oben links); Standard = rechts über dem Schriftkopf, bündig mit dem Rahmen */
+export function bomRect(f: SheetFormat, t: Pick<BomTable, 'w' | 'h'>, cfg: Pick<BomCfg, 'x' | 'y'>): Rect {
+  const fr = frameRect(f), tb = titleRect(f);
+  const right = cfg.x ?? fr.x + fr.w, bottom = cfg.y ?? tb.y;
+  return { x: right - t.w, y: bottom - t.h, w: t.w, h: t.h };
+}
+
 /** Schnittverlauf in einer Ansicht: Linie von a nach b, Blickrichtung (Einheitsvektor auf dem Blatt), Buchstabe */
 export interface CutMark { id: string; a: { x: number; y: number }; b: { x: number; y: number }; dir: { x: number; y: number }; letter: string }
 
@@ -455,6 +469,8 @@ export function buildSheet(o: {
   texts: FreeText[];
   title: Record<TitleKey, string>;
   appVersion: string;
+  /** 0.135 Stückliste mit Lage (oben links) */
+  bom?: { table: BomTable; at: { x: number; y: number } };
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
@@ -466,9 +482,9 @@ export function buildSheet(o: {
     L.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke-width="${w}"/>`);
   const rect = (r: Rect, w: number) => L.push(`<rect x="${n2(r.x)}" y="${n2(r.y)}" width="${n2(r.w)}" height="${n2(r.h)}" fill="none" stroke-width="${w}"/>`);
   const textEl = (x: SheetText, dx = 0, dy = 0) => {
-    const anchor = x.center ? ' text-anchor="middle"' : '';
+    const anchor = x.center ? ' text-anchor="middle"' : x.right ? ' text-anchor="end"' : '';
     const halo = x.halo ? ' stroke="#ffffff" stroke-width="0.8" paint-order="stroke" stroke-linejoin="round"' : '';
-    return `<text x="${n2((x.center ? x.x + x.center / 2 : x.x) - dx)}" y="${n2(x.y - dy)}" font-size="${n2(x.size)}"${x.bold ? ' font-weight="bold"' : ''}${anchor}${halo}>${escXml(x.text)}</text>`;
+    return `<text x="${n2((x.center ? x.x + x.center / 2 : x.right ? x.x + x.right : x.x) - dx)}" y="${n2(x.y - dy)}" font-size="${n2(x.size)}"${x.bold ? ' font-weight="bold"' : ''}${anchor}${halo}>${escXml(x.text)}</text>`;
   };
 
   // Blattkante (Beschnitt) dünn, Rahmen breit, Mittenmarken
@@ -561,6 +577,39 @@ export function buildSheet(o: {
     groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g></g>`);
   }
 
+  // 0.135 Stückliste: Überschrift, Kopfzeile fett, Zeilen; Gruppe verschiebbar (relativ zur oberen linken Ecke)
+  let bomG = '', bomPdf = '';
+  if (o.bom && o.bom.table.cols.length) {
+    const { table: b, at } = o.bom;
+    const g: string[] = [];
+    const own: SheetText[] = [];
+    const ln = (x1: number, y1: number, x2: number, y2: number, w: number) =>
+      g.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke-width="${w}"/>`);
+    g.push(`<rect x="0" y="0" width="${n2(b.w)}" height="${n2(b.h)}" fill="none" stroke-width="0.5"/>`);
+    ln(0, b.headH, b.w, b.headH, 0.35);
+    b.lines.forEach((_, i) => { if (i) ln(0, b.headH + i * b.rowH, b.w, b.headH + i * b.rowH, 0.18); });
+    const pad = b.size * 0.6;
+    let x = 0;
+    b.cols.forEach((c, ci) => {
+      if (ci) ln(x, 0, x, b.h, 0.25);
+      const put = (text: string, yTop: number, h: number, bold: boolean) => {
+        if (!text) return;
+        const base = yTop + h / 2 + b.size * 0.36;
+        own.push(c.right ? { x: x + pad, y: base, size: b.size, text, bold, right: c.w - 2 * pad }
+          : { x: x + pad, y: base, size: b.size, text, bold });
+      };
+      put(c.label, 0, b.headH, true);
+      b.lines.forEach((l, i) => put(l.cells[ci], b.headH + i * b.rowH, b.rowH, false));
+      x += c.w;
+    });
+    own.push({ x: 0, y: -1.8, size: b.size * 1.4, text: 'Stückliste', bold: true });
+    T.push(...own.map((t) => ({ ...t, x: t.x + at.x, y: t.y + at.y })));
+    const open = `<g data-bom="1" transform="translate(${n2(at.x)} ${n2(at.y)})">`;
+    const hit = `<rect data-bom-hit="1" x="0" y="${n2(-b.size * 1.4 - 2.5)}" width="${n2(b.w)}" height="${n2(b.h + b.size * 1.4 + 2.5)}" fill="transparent" stroke="none"/>`;
+    bomPdf = `${open}${g.join('')}</g>`;
+    bomG = `${open}${hit}${g.join('')}<g fill="#000000" stroke="none">${own.map((t) => textEl(t)).join('')}</g></g>`;
+  }
+
   // Freitexte (mehrzeilig)
   const free: string[] = [];
   for (const ft of o.texts) {
@@ -577,9 +626,9 @@ export function buildSheet(o: {
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
     svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${head.map((x) => textEl(x)).join('')}</g>`
-      + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join(''))}</g>`
+      + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG)}</g>`
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
-    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join(''))}</svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf)}</svg>`,
     texts: T,
   };
 }

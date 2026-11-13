@@ -17,10 +17,11 @@ export async function downloadDrawingPdf(format: SheetFormat, sheet: SheetSvg, f
     const size = t.size * PT;
     // SVG-Grundlinie → Oberkante der Textzeile (Roboto: Oberlänge ≈ 0,93 em)
     const top = (t.y * PT) - size * 0.93;
-    const node = { text: t.text, fontSize: size, bold: !!t.bold, lineHeight: 1, ...(t.halo ? { background: '#ffffff' } : {}) };
-    return t.center
-      ? { absolutePosition: { x: t.x * PT, y: top }, columns: [{ width: t.center * PT, ...node, alignment: 'center' as const }] }
-      : { absolutePosition: { x: t.x * PT, y: top }, ...node };
+    const node = { text: t.text, fontSize: size, bold: !!t.bold, lineHeight: 1, noWrap: true, ...(t.halo ? { background: '#ffffff' } : {}) };
+    if (t.center) return { absolutePosition: { x: t.x * PT, y: top }, columns: [{ width: t.center * PT, ...node, alignment: 'center' as const }] };
+    // 0.135 rechtsbündig (Zahlen in der Stückliste)
+    if (t.right) return { absolutePosition: { x: t.x * PT, y: top }, columns: [{ width: t.right * PT, ...node, alignment: 'right' as const }] };
+    return { absolutePosition: { x: t.x * PT, y: top }, ...node };
   });
   const doc: TDocumentDefinitions = {
     pageSize: { width: w, height: h },
