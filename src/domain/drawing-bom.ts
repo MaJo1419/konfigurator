@@ -49,6 +49,10 @@ export interface BomCfg {
   merge: boolean;
   /** Schrifthöhe mm */
   size: number;
+  /** 0.136 von Hand gezogene Spaltenbreiten (mm) je Spalte; fehlt = automatisch */
+  widths: Record<string, number>;
+  /** 0.136 ausgeschlossene Maschinen (uid) – stehen nicht in der Stückliste */
+  exclude: string[];
 }
 
 export const BOM_COLS: { key: string; label: string; hint?: string }[] = [
@@ -66,7 +70,7 @@ export const BOM_COLS: { key: string; label: string; hint?: string }[] = [
 export const BOM_SIZES = [2, 2.5, 3.5];
 
 export function newBomCfg(): BomCfg {
-  return { on: true, x: null, y: null, cols: ['pos', 'qty', 'tag', 'name', 'note'], notes: {}, noteTitle: 'Info', merge: false, size: 2.5 };
+  return { on: true, x: null, y: null, cols: ['pos', 'qty', 'tag', 'name', 'note'], notes: {}, noteTitle: 'Info', merge: false, size: 2.5, widths: {}, exclude: [] };
 }
 
 /** gespeicherten Stand lesen (fehlende Werte ergänzen) */
@@ -83,6 +87,8 @@ export function normalizeBom(raw: unknown): BomCfg | undefined {
     noteTitle: typeof r.noteTitle === 'string' ? r.noteTitle : d.noteTitle,
     merge: !!r.merge,
     size: BOM_SIZES.includes(r.size as number) ? (r.size as number) : d.size,
+    widths: r.widths && typeof r.widths === 'object' ? { ...r.widths } : {},
+    exclude: Array.isArray(r.exclude) ? r.exclude.filter((x) => typeof x === 'string') : [],
   };
 }
 
@@ -116,7 +122,9 @@ export function posRange(list: string[]): string {
 }
 
 /** Zeilen der Stückliste (bei „zusammenfassen“ eine Zeile je gleicher Maschine, Menge = Anzahl) */
-export function bomLines(rows: BomRow[], cfg: Pick<BomCfg, 'merge' | 'notes'>): BomLine[] {
+export function bomLines(all: BomRow[], cfg: Pick<BomCfg, 'merge' | 'notes'> & { exclude?: string[] }): BomLine[] {
+  const out = new Set(cfg.exclude ?? []);
+  const rows = all.filter((r) => !out.has(r.uid));
   const groups: BomRow[][] = [];
   if (cfg.merge) {
     const by = new Map<string, BomRow[]>();
@@ -160,6 +168,8 @@ export function clip(t: string, size: number, w: number): string {
 }
 
 const MAX_W: Record<string, number> = { pos: 40, qty: 14, tag: 40, name: 75, type: 60, specs: 80, acc: 70, area: 45, price: 30, note: 70 };
+/** 0.136 schmalste Spalte beim Ziehen (mm) */
+export const BOM_MIN_W = 5;
 const RIGHT = new Set(['qty', 'price']);
 
 /** Tabelle mit Spaltenbreiten aus dem Inhalt; freie Spalte mindestens 35 mm (Platz zum Ausfüllen) */
@@ -173,7 +183,8 @@ export function bomTable(rows: BomRow[], fields: BomField[], cfg: BomCfg): BomTa
     const need = Math.max(textW(label, size), ...lines.map((l) => textW(l.cells[c.key] ?? '', size))) + 2 * pad;
     const min = c.key === 'note' ? 35 : 8;
     const max = MAX_W[c.key] ?? 50;
-    const w = Math.ceil(Math.min(max, Math.max(min, need)));
+    const own = cfg.widths?.[c.key];
+    const w = own ? Math.max(BOM_MIN_W, own) : Math.ceil(Math.min(max, Math.max(min, need)));
     // Infofeld mit Zahlen (z. B. „5,5 kW“) rechtsbündig
     const numeric = c.key.startsWith('f:') && lines.every((l) => !l.cells[c.key] || /^-?\d/.test(l.cells[c.key]));
     return { key: c.key, label: clip(label, size, w - 2 * pad), w, right: RIGHT.has(c.key) || numeric };

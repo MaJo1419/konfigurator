@@ -1,11 +1,11 @@
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
-  rectAt, bomRect, titleRect, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
+  rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind,
 } from '@/domain/drawing-sheet';
-import { bomColumns, bomLines, bomTable, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
+import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
 
@@ -87,6 +87,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const status = $('[data-drw-status]');
 
   let doc: DrawingDoc = newDrawingDoc(o.projectId);
+  /** 0.136 aktuelles Blatt */
+  let pageIdx = 0;
+  const pg = () => doc.pages[Math.min(pageIdx, doc.pages.length - 1)];
+  /** 0.136 Maßstab einer Ansicht: eigener oder der des Blatts */
+  const scaleOf = (v: SheetView) => v.scale ?? pg().scale;
+  const allViews = () => doc.pages.flatMap((p) => p.views);
   /** berechnete Ansichten je Schlüssel (Art bzw. Schnitt mit Lage und Richtung) */
   const proj = new Map<string, ProjectedView | null>();
   const viewKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind);
@@ -102,7 +108,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   let cam = { x: 0, y: 0, w: 0 };
   let closed = false;
 
-  const fmt = () => sheetFormat(doc.format);
+  const fmt = () => sheetFormat(pg().format);
   const newId = (p: string, list: { id: string }[]) => { let i = list.length + 1; while (list.some((x) => x.id === `${p}${i}`)) i++; return `${p}${i}`; };
   const rotOf = (v: SheetView): 0 | 90 => {
     if (v.kind !== 'top') return 0;
@@ -110,7 +116,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return v.rot ?? (p ? autoRot(p.box) : 0);
   };
   const topBox = (): ModelBox | null => {
-    const v = doc.views.find((x) => x.kind === 'top');
+    const v = pg().views.find((x) => x.kind === 'top');
     const p = proj.get('top') ?? [...proj.values()].find(Boolean);
     if (!p) return null;
     return rotateTop(new Float32Array(0), p.box, v ? rotOf(v) : 0).box;
@@ -120,7 +126,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const p = proj.get(viewKey(v));
     if (!p || (!p.segs.length && !p.hidden.length && !p.cut.length)) return null;
     const rot = rotOf(v);
-    const key = `${viewKey(v)}|${rot}|${doc.scale}`;
+    const key = `${viewKey(v)}|${rot}|${scaleOf(v)}`;
     let g = geoCache.get(key);
     if (!g) {
       const r = rotateTop(p.segs, p.box, rot);
@@ -130,10 +136,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         segs: r.segs, hidden: rotateTop(p.hidden, p.box, rot).segs, segOwner: p.segOwner, hiddenOwner: p.hiddenOwner, uids: p.uids,
         cut: p.cut, cutOwner: p.cutOwner,
         paths: new Map(),
-        size: viewSize(r.box, doc.scale),
+        size: viewSize(r.box, scaleOf(v)),
         anchors: p.anchors.map((a) => {
           const [u, w] = rotPoint(a.u, a.v, rot);
-          return { uid: a.uid, x: (u - cx) / doc.scale, y: -(w - cy) / doc.scale };
+          return { uid: a.uid, x: (u - cx) / scaleOf(v), y: -(w - cy) / scaleOf(v) };
         }),
       };
       geoCache.set(key, g);
@@ -156,9 +162,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     let r = g.paths.get(key);
     if (!r) {
       r = {
-        paths: colorPaths(g.segs, g.segOwner, (i) => cols[i], g.box, doc.scale),
-        hiddenPaths: v.hidden ? colorPaths(g.hidden, g.hiddenOwner, (i) => cols[i], g.box, doc.scale, 0.3) : [],
-        cutPaths: g.cut.length ? colorPaths(g.cut, g.cutOwner, (i) => cols[i], g.box, doc.scale) : [],
+        paths: colorPaths(g.segs, g.segOwner, (i) => cols[i], g.box, scaleOf(v)),
+        hiddenPaths: v.hidden ? colorPaths(g.hidden, g.hiddenOwner, (i) => cols[i], g.box, scaleOf(v), 0.3) : [],
+        cutPaths: g.cut.length ? colorPaths(g.cut, g.cutOwner, (i) => cols[i], g.box, scaleOf(v)) : [],
       };
       if (g.paths.size > 12) g.paths.clear();
       g.paths.set(key, r);
@@ -182,7 +188,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   /** 0.135 Stückliste: Tabelle und Lage (nur wenn eingeschaltet und Spalten gewählt) */
   function bomInfo() {
-    const c = doc.bom;
+    const c = pg().bom;
     if (!c?.on) return null;
     const table = bomTable(o.bom.rows, o.bom.fields, c);
     if (!table.cols.length) return null;
@@ -190,29 +196,119 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return { table, rect: r, outer: { x: r.x, y: r.y - table.size * 1.4 - 2.5, w: r.w, h: r.h + table.size * 1.4 + 2.5 } };
   }
 
-  /** Mitte jeder Ansicht (automatische Lage, solange nicht verschoben) */
+  const axesOf = (v: SheetView) => sheetAxes(viewBase(v.kind, v.section), rotOf(v));
+  const hits = (a: Rect, b: Rect, gap = 0) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  /** belegte Fläche einer Ansicht mit Platz für Beschriftung, Legende und Schnittpfeile */
+  const occupied = (c: { x: number; y: number }, size: { w: number; h: number }): Rect => {
+    const r = rectAt(c, size);
+    return { x: r.x - 10, y: r.y - 8, w: r.w + 20, h: r.h + 24 };
+  };
+
+  /** 0.136: ausgerichtete Koordinate von v (folgt Ansicht a mit Mitte ac); null = Richtungen passen nicht (mehr) */
+  function alignPos(v: SheetView, g: ViewGeo, a: SheetView, ag: ViewGeo, ac: { x: number; y: number }, axis: 'x' | 'y'): number | null {
+    const A = axesOf(a), B = axesOf(v);
+    const k = axis === 'x' ? dot3(A.r, B.r) : dot3(A.u, B.u);
+    if (Math.abs(k) < 0.5) return null;
+    const mid = (gg: ViewGeo) => (axis === 'x' ? (gg.box.minX + gg.box.maxX) / 2 : (gg.box.minY + gg.box.maxY) / 2);
+    return alignedCoord(axis, axis === 'x' ? ac.x : ac.y, mid(ag), mid(g), Math.sign(k), scaleOf(v));
+  }
+  /** hängt a (über Ausrichtungen) von der Ansicht id ab? */
+  function dependsOn(a: SheetView, id: string): boolean {
+    const seen = new Set<string>();
+    let cur: SheetView | undefined = a;
+    while (cur?.align && !seen.has(cur.id)) {
+      if (cur.align.to === id) return true;
+      seen.add(cur.id);
+      const next: string = cur.align.to;
+      cur = pg().views.find((x) => x.id === next);
+    }
+    return false;
+  }
+
+  /** Mitte jeder Ansicht (automatische Lage, solange nicht verschoben; 0.136 ausgerichtete folgen ihrer Bezugsansicht) */
   function centers(): Map<string, { x: number; y: number }> {
     const out = new Map<string, { x: number; y: number }>();
     const b = bomInfo();
     const taken: Rect[] = [];
     const avoid: Rect[] = b ? [b.outer] : [];
     const f = fmt();
-    doc.views.forEach((v, i) => {
+    const views = pg().views;
+    const busy = new Set<string>();
+    const place = (v: SheetView, i: number): { x: number; y: number } => {
+      const done = out.get(v.id);
+      if (done) return done;
       const g = geometry(v);
       const size = g?.size ?? { w: 40, h: 20 };
       let c = v.x !== null && v.y !== null ? { x: v.x, y: v.y } : null;
       if (!c) {
         // erste Ansicht in die Mitte – außer sie läge auf der Stückliste
-        const mid = autoViewCenter(f, size), r = rectAt(mid, size);
-        const hitsBom = avoid.some((t) => r.x < t.x + t.w + 6 && t.x < r.x + r.w + 6 && r.y < t.y + t.h + 6 && t.y < r.y + r.h + 6);
+        const mid = autoViewCenter(f, size);
+        const hitsBom = avoid.some((t) => hits(rectAt(mid, size), t, 6));
         c = i === 0 && !hitsBom ? mid : freeSpot(f, size, taken, avoid);
       }
+      const a = v.align ? views.find((x) => x.id === v.align!.to) : undefined;
+      if (a && g && !busy.has(v.id)) {
+        busy.add(v.id);
+        const ac = place(a, views.indexOf(a));
+        busy.delete(v.id);
+        const ag = geometry(a);
+        const p = ag ? alignPos(v, g, a, ag, ac, v.align!.axis) : null;
+        if (p !== null) c = v.align!.axis === 'x' ? { x: p, y: c.y } : { x: c.x, y: p };
+      }
       out.set(v.id, c);
-      // Platz für Beschriftung, Legende und Schnittpfeile mit einrechnen
-      const r = rectAt(c, size);
-      taken.push({ x: r.x - 10, y: r.y - 8, w: r.w + 20, h: r.h + 24 });
-    });
+      taken.push(occupied(c, size));
+      return c;
+    };
+    views.forEach((v, i) => place(v, i));
     return out;
+  }
+
+  /**
+   * 0.136 Europäische Projektion: passende Bezugsansicht suchen (bevorzugt `prefer`, sauber geklappt, weiter vorne),
+   * v auf die richtige Seite daneben setzen und daran ausrichten. false = keine passende Ansicht.
+   */
+  function placeEuropean(v: SheetView, prefer?: string): boolean {
+    const g = geometry(v);
+    if (!g) return false;
+    const views = pg().views;
+    const B = axesOf(v), dB = viewBase(v.kind, v.section).d;
+    let best: { a: SheetView; e: NonNullable<ReturnType<typeof europeanSide>>; score: number } | null = null;
+    views.forEach((a, i) => {
+      if (a === v || dependsOn(a, v.id) || !geometry(a)) return;
+      const e = europeanSide(axesOf(a), B, dB);
+      if (!e) return;
+      const score = (a.id === prefer ? 0 : 10) + (e.proper ? 0 : 5) + i * 0.01;
+      if (!best || score < best.score) best = { a, e, score };
+    });
+    if (!best) return false;
+    const { a, e } = best as { a: SheetView; e: NonNullable<ReturnType<typeof europeanSide>> };
+    const cs = centers();
+    const ag = geometry(a)!, ac = cs.get(a.id)!;
+    v.align = { to: a.id, axis: e.axis };
+    const fixed = alignPos(v, g, a, ag, ac, e.axis) ?? (e.axis === 'x' ? ac.x : ac.y);
+    const dir = { right: [1, 0], left: [-1, 0], below: [0, 1], above: [0, -1] }[e.side];
+    const tb = titleRect(fmt());
+    const b = bomInfo();
+    const others = views.filter((x) => x !== v && geometry(x)).map((x) => occupied(cs.get(x.id)!, geometry(x)!.size));
+    if (b) others.push(b.outer);
+    others.push(tb);
+    // Abstand: halbe Größen + Platz für die Beschriftung; ist es belegt, weiter nach außen
+    let dist = e.axis === 'y' ? ag.size.w / 2 + g.size.w / 2 + 25 : ag.size.h / 2 + g.size.h / 2 + 28;
+    const at = (d: number) => (e.axis === 'y' ? { x: ac.x + dir[0] * d, y: fixed } : { x: fixed, y: ac.y + dir[1] * d });
+    let c = at(dist);
+    for (let k = 0; k < 60; k++) {
+      const r = rectAt(at(dist), g.size);
+      if (!others.some((o) => hits(r, o, 4))) { c = at(dist); break; }
+      dist += 10;
+    }
+    v.x = Math.round(c.x); v.y = Math.round(c.y);
+    return true;
+  }
+
+  /** Ausrichtungen an Ansicht id lösen (die anderen bleiben, wo sie gerade sind) */
+  function releaseAligned(id: string) {
+    const cs = centers();
+    for (const x of pg().views) if (x.align?.to === id) { const c = cs.get(x.id)!; x.x = c.x; x.y = c.y; delete x.align; }
   }
 
   /** 0.134: Schnittverläufe, die in Ansicht `v` liegen (Schnitte mit parent = v) */
@@ -221,7 +317,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const ax = sheetAxes(viewBase(v.kind, v.section), rotOf(v));
     const cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
     const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
-    for (const s of doc.views) {
+    for (const s of pg().views) {
       if (s.kind !== 'section' || !s.section || s.section.parent !== v.id) continue;
       const sec = s.section;
       const n = AX[sec.axis] as unknown as [number, number, number];
@@ -232,10 +328,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       const over = 6;
       const nr = dot3(n, ax.r), nu = dot3(n, ax.u);
       if (Math.abs(nr) > 0.5) {
-        const x = (nr * sec.pos - cx) / doc.scale;
+        const x = (nr * sec.pos - cx) / scaleOf(v);
         out.push({ id: s.id, a: { x, y: -g.size.h / 2 - over }, b: { x, y: g.size.h / 2 + over }, dir, letter: sec.letter });
       } else if (Math.abs(nu) > 0.5) {
-        const y = -(nu * sec.pos - cy) / doc.scale;
+        const y = -(nu * sec.pos - cy) / scaleOf(v);
         out.push({ id: s.id, a: { x: -g.size.w / 2 - over, y }, b: { x: g.size.w / 2 + over, y }, dir, letter: sec.letter });
       }
     }
@@ -246,7 +342,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const f = fmt();
     const cs = centers();
     const views: SheetViewDraw[] = [];
-    for (const v of doc.views) {
+    for (const v of pg().views) {
       const g = geometry(v);
       if (!g) continue;
       const marks = v.labels === 'none' ? [] : g.anchors.flatMap((a) => {
@@ -254,12 +350,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         const text = m ? (v.labels === 'tag' ? m.tag : m.pos) : '';
         return text ? [{ x: a.x, y: a.y, text, kind: v.labels as 'tag' | 'pos' }] : [];
       });
-      views.push({ id: v.id, title: titleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
+      views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
         line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g) });
     }
     const b = bomInfo();
-    return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__,
+    return buildSheet({ format: f, scale: pg().scale, views, texts: pg().texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__,
+      sheet: { no: pageIdx + 1, of: doc.pages.length },
       ...(b ? { bom: { table: b.table, at: { x: b.rect.x, y: b.rect.y } } } : {}) });
   }
 
@@ -311,6 +408,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         ${v.kind === 'section' ? sectionPanel(v) : `<div class="drw-row"><span>Schnitt anlegen</span><div class="drw-seg">
           <button type="button" data-drw-cut="v" title="Senkrechte Schnittlinie in dieser Ansicht"${dis()}>│ senkrecht</button>
           <button type="button" data-drw-cut="h" title="Waagrechte Schnittlinie in dieser Ansicht"${dis()}>─ waagrecht</button></div></div>`}
+        <div class="drw-row"><span>Maßstab dieser Ansicht</span>${seg<string>('data-drw-vscale', [{ v: '', label: `wie Blatt (${scaleText(pg().scale)})` }, ...SCALES.map((x) => ({ v: String(x), label: scaleText(x) }))], v.scale ? String(v.scale) : '')}</div>
+        ${alignPanel(v)}
         ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
         <div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
         <div class="drw-row"><span>Sichtbare Kanten</span>
@@ -320,14 +419,26 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
           <label class="drw-inline"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /> gestrichelt zeigen</label>
           ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
         ${colorPanel(v)}
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch auf einen freien Platz setzen">Automatisch platzieren</button></div>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch platzieren (europäische Projektion, wenn möglich)">Automatisch platzieren</button></div>
       </div>`;
+  }
+
+  /** 0.136 Ausrichtung: an welcher Ansicht, lösen bzw. wieder ausrichten */
+  function alignPanel(v: SheetView): string {
+    const a = v.align ? pg().views.find((x) => x.id === v.align!.to) : undefined;
+    if (a) {
+      const how = v.align!.axis === 'x' ? 'übereinander – nur nach oben/unten verschiebbar' : 'nebeneinander – nur nach links/rechts verschiebbar';
+      return `<div class="drw-row"><span>Ausgerichtet an</span><div class="drw-align"><span>🔗 <b>${esc(titleOf(a))}</b><br /><span class="muted small">${how}</span></span>
+        <button type="button" class="btn small" data-drw="align-off"${dis()} title="Ausrichtung lösen – dann frei verschiebbar">Lösen</button></div></div>`;
+    }
+    return `<div class="drw-row"><span>Ausrichtung</span><div class="drw-align"><span class="muted small">frei verschiebbar</span>
+      <button type="button" class="btn small" data-drw="align-on"${dis()} title="Nach europäischer Projektion neben eine passende Ansicht setzen und ausrichten">🔗 Ausrichten</button></div></div>`;
   }
 
   /** 0.134: Lage, Blickrichtung und Buchstabe eines Schnitts */
   function sectionPanel(v: SheetView): string {
     const s = v.section!;
-    const parent = doc.views.find((x) => x.id === s.parent);
+    const parent = pg().views.find((x) => x.id === s.parent);
     return `<p class="muted small">Schnittlinie in: ${esc(parent ? titleOf(parent) : '–')}. Zum Verschieben die Linie dort anfassen und ziehen.</p>
       <div class="drw-row"><span>Lage der Schnittebene (${s.axis.toUpperCase()} in mm)</span>
         <input type="number" step="10" data-drw-cutpos value="${Math.round(s.pos)}"${dis()} /></div>
@@ -364,7 +475,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   /** 0.135 Stückliste: an/aus, Spalten, zusammenfassen, Schrift, freie Spalte ausfüllen */
   function bomPanel(): string {
-    const c = doc.bom;
+    const c = pg().bom;
     if (!o.bom.rows.length) return '<p class="muted small">Die Anlage hat noch keine Positionen.</p>';
     if (!c) return `<p class="muted small">Tabelle mit allen Positionen der Anlage – Spalten frei wählbar, dazu eine Spalte zum selbst Ausfüllen.</p>
       <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-add"${dis()}>＋ Stückliste aufs Blatt</button></div>`;
@@ -383,7 +494,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       <div class="drw-row"><span>Spalten</span><div class="drw-checks">${cols.map((x) => `<label class="drw-inline"${x.hint ? ` title="${esc(x.hint)}"` : ''}><input type="checkbox" data-drw-bom-col="${esc(x.key)}"${c.cols.includes(x.key) ? ' checked' : ''}${dis()} /> ${esc(x.key === 'note' ? `${c.noteTitle || 'Info'} (frei)` : x.label)}</label>`).join('')}</div></div>
       <label class="drw-inline" title="Gleiche Maschinen (gleiche Maße und gleiches Zubehör) in eine Zeile mit Menge"><input type="checkbox" data-drw-bom-merge${c.merge ? ' checked' : ''}${dis()} /> gleiche Maschinen zusammenfassen</label>
       <div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-bom-size', BOM_SIZES.map((x) => ({ v: x, label: `${x.toLocaleString('de-DE')} mm` })), c.size)}</div>
-      <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-auto"${dis()} title="Wieder rechts über den Schriftkopf setzen">Automatisch platzieren</button></div>
+      <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-auto"${dis()} title="Wieder rechts über den Schriftkopf setzen">Automatisch platzieren</button>
+        ${Object.keys(c.widths).length ? `<button type="button" class="btn small" data-drw="bom-widths"${dis()} title="Alle Spalten wieder automatisch breit">Spaltenbreiten zurücksetzen</button>` : ''}</div>
+      <p class="muted small">Spaltenbreite: auf dem Blatt die Trennlinie rechts neben der Spalte anfassen und ziehen (Doppelklick = wieder automatisch).</p>
+      <details class="drw-excl"${c.exclude.length ? ' open' : ''}><summary>Maschinen in der Stückliste (${o.bom.rows.length - c.exclude.filter((u) => o.bom.rows.some((r) => r.uid === u)).length} von ${o.bom.rows.length})</summary>
+        <div class="drw-notes">${o.bom.rows.map((r) => `<label class="drw-inline drw-exrow"><input type="checkbox" data-drw-bom-incl="${esc(r.uid)}"${c.exclude.includes(r.uid) ? '' : ' checked'}${dis()} /> <b>${esc(r.pos)}</b> ${esc(r.tag)} <span class="muted">${esc(r.name)}</span></label>`).join('')}</div>
+      </details>
       ${notes ? `<label class="drw-field"><span>Überschrift der freien Spalte</span><input type="text" data-drw-bom-notetitle value="${esc(c.noteTitle)}" placeholder="Info"${dis()} /></label>
         <p class="muted small">Freie Spalte ausfüllen:</p>
         <div class="drw-notes">${lines.map((l) => `<label class="drw-note"><span><b>${esc(l.cells.pos)}</b> ${esc(l.cells.tag || l.cells.name)}</span>
@@ -406,16 +522,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   function drawSide() {
     const f = fmt();
     const box = topBox();
-    const used = new Set(doc.views.map((v) => v.kind));
-    const sv = sel?.type === 'view' ? doc.views.find((v) => v.id === sel!.id) : undefined;
-    const st = sel?.type === 'text' ? doc.texts.find((t) => t.id === sel!.id) : undefined;
+    const used = new Set(pg().views.map((v) => v.kind));
+    const sv = sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined;
+    const st = sel?.type === 'text' ? pg().texts.find((t) => t.id === sel!.id) : undefined;
     side.innerHTML = `
       <section>
         <h3>Blatt</h3>
+        <div class="drw-row"><span>Blätter</span><div class="drw-seg" role="group" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}">Blatt ${i + 1}</button>`).join('')}<button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋ Blatt</button></div></div>
+        ${doc.pages.length > 1 ? `<div class="drw-actions"><button type="button" class="link small drw-danger" data-drw="page-remove"${dis()}>Blatt ${pageIdx + 1} entfernen</button></div>` : ''}
         <label class="drw-row"><span>Format</span>
           <select data-drw-format${dis()}>${SHEET_FORMATS.map((x) => `<option value="${x.id}"${x.id === f.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-        <div class="drw-row"><span>Maßstab (gilt für alle Ansichten)</span>
-          <div class="drw-seg" role="group" aria-label="Maßstab">${SCALES.map((s) => `<button type="button" data-drw-scale="${s}" aria-pressed="${s === doc.scale}"${dis()}>${scaleText(s)}</button>`).join('')}</div></div>
+        <div class="drw-row"><span>Maßstab des Blatts (Ansichten ohne eigenen Maßstab)</span>
+          <div class="drw-seg" role="group" aria-label="Maßstab">${SCALES.map((s) => `<button type="button" data-drw-scale="${s}" aria-pressed="${s === pg().scale}"${dis()}>${scaleText(s)}</button>`).join('')}</div></div>
         <div class="drw-actions">
           <button type="button" class="btn small" data-drw="best"${dis()}${box ? '' : ' disabled'} title="Größten Maßstab wählen, bei dem die Draufsicht auf dieses Blatt passt">Maßstab passend</button>
           <button type="button" class="btn small" data-drw="suggest"${dis()}${box ? '' : ' disabled'} title="Kleinstes Blatt, auf das die Anlage mindestens 1:100 passt">Blatt + Maßstab vorschlagen</button>
@@ -423,16 +541,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       </section>
       <section>
         <h3>Ansichten</h3>
-        <div class="drw-list">${doc.views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(titleOf(v))}</button>`).join('')
+        <div class="drw-list">${pg().views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(titleOf(v))}</button>`).join('')
           || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>'}</div>
         ${VIEW_KINDS.some((k) => !used.has(k.kind)) ? `<div class="drw-add">${VIEW_KINDS.filter((k) => !used.has(k.kind)).map((k) =>
           `<button type="button" class="btn small" data-drw-add-view="${k.kind}" title="${esc(k.hint)}"${dis()}>＋ ${esc(k.label)}</button>`).join('')}</div>` : ''}
-        ${sv ? viewPanel(sv) : doc.views.length ? '<p class="muted small">Ansicht antippen (hier oder auf dem Blatt), um sie einzustellen. Ziehen verschiebt sie.</p>' : ''}
+        ${sv ? viewPanel(sv) : pg().views.length ? '<p class="muted small">Ansicht antippen (hier oder auf dem Blatt), um sie einzustellen. Ziehen verschiebt sie.</p>' : ''}
         <div class="drw-actions"><button type="button" class="btn small" data-drw="recalc" title="Linien neu aus dem 3D-Modell berechnen">↻ Neu berechnen</button></div>
       </section>
       <section>
         <h3>Texte</h3>
-        <div class="drw-list">${doc.texts.map((t) => `<button type="button" class="drw-item${st?.id === t.id ? ' on' : ''}" data-drw-pick-text="${esc(t.id)}">${esc(t.text.split('\n')[0] || '(leer)')}</button>`).join('')}</div>
+        <div class="drw-list">${pg().texts.map((t) => `<button type="button" class="drw-item${st?.id === t.id ? ' on' : ''}" data-drw-pick-text="${esc(t.id)}">${esc(t.text.split('\n')[0] || '(leer)')}</button>`).join('')}</div>
         <div class="drw-actions"><button type="button" class="btn small" data-drw="add-text"${dis()}>＋ Text</button></div>
         ${st ? textPanel(st) : ''}
       </section>
@@ -467,34 +585,39 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     catch (e) { status.textContent = 'Nicht gespeichert'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
   }
 
-  const curView = () => (sel?.type === 'view' ? doc.views.find((v) => v.id === sel!.id) : undefined);
-  const curText = () => (sel?.type === 'text' ? doc.texts.find((t) => t.id === sel!.id) : undefined);
+  const curView = () => (sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined);
+  const curText = () => (sel?.type === 'text' ? pg().texts.find((t) => t.id === sel!.id) : undefined);
   function select(s: Sel) { sel = s; markSel(); drawSide(); }
 
   /** Ansicht an ihren jetzigen (automatischen) Platz festschreiben, damit andere sie nicht verschieben */
   function pinCenters() {
     const cs = centers();
-    for (const v of doc.views) if (v.x === null || v.y === null) { const c = cs.get(v.id)!; v.x = c.x; v.y = c.y; }
+    for (const v of pg().views) if (v.x === null || v.y === null) { const c = cs.get(v.id)!; v.x = c.x; v.y = c.y; }
   }
 
   // ---------- Bedienung ----------
   side.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     const v = curView();
-    if (t.matches('[data-drw-format]')) { doc.format = t.value; changed(); fitCam(); }
+    if (t.matches('[data-drw-format]')) { pg().format = t.value; changed(); fitCam(); }
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
     else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
     else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
-    else if (t.matches('[data-drw-bom-on]') && doc.bom) { doc.bom.on = t.checked; if (!t.checked && sel?.type === 'bom') sel = null; changed(); }
-    else if (t.matches('[data-drw-bom-col]') && doc.bom) {
+    else if (t.matches('[data-drw-bom-on]') && pg().bom) { pg().bom!.on = t.checked; if (!t.checked && sel?.type === 'bom') sel = null; changed(); }
+    else if (t.matches('[data-drw-bom-col]') && pg().bom) {
       const k = t.dataset.drwBomCol!;
-      doc.bom.cols = t.checked ? [...doc.bom.cols.filter((x) => x !== k), k] : doc.bom.cols.filter((x) => x !== k);
+      pg().bom!.cols = t.checked ? [...pg().bom!.cols.filter((x) => x !== k), k] : pg().bom!.cols.filter((x) => x !== k);
       keepScroll(() => changed());
     }
-    else if (t.matches('[data-drw-bom-merge]') && doc.bom) { doc.bom.merge = t.checked; keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-bom-incl]') && pg().bom) {
+      const u = t.dataset.drwBomIncl!, ex = pg().bom!.exclude.filter((x) => x !== u);
+      pg().bom!.exclude = t.checked ? ex : [...ex, u];
+      keepScroll(() => changed());
+    }
+    else if (t.matches('[data-drw-bom-merge]') && pg().bom) { pg().bom!.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
   let inputTimer = 0;
@@ -503,11 +626,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (t.matches('[data-drw-title]')) {
       const k = t.dataset.drwTitle!;
       if (t.value.trim()) doc.title[k] = t.value; else delete doc.title[k];
-    } else if (t.matches('[data-drw-bom-note]') && doc.bom) {
+    } else if (t.matches('[data-drw-bom-note]') && pg().bom) {
       const k = t.dataset.drwBomNote!;
-      if (t.value.trim()) doc.bom.notes[k] = t.value; else delete doc.bom.notes[k];
-    } else if (t.matches('[data-drw-bom-notetitle]') && doc.bom) {
-      doc.bom.noteTitle = t.value;
+      if (t.value.trim()) pg().bom!.notes[k] = t.value; else delete pg().bom!.notes[k];
+    } else if (t.matches('[data-drw-bom-notetitle]') && pg().bom) {
+      pg().bom!.noteTitle = t.value;
     } else if (t.matches('[data-drw-text-value]')) {
       const ft = curText();
       if (!ft) return;
@@ -523,8 +646,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (!b || b.disabled) return;
     const d = b.dataset;
     const v = curView();
-    if (d.drwScale) { doc.scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
-    if (d.drwRot && v) { v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null; changed(); return; }
+    if (d.drwScale) { pg().scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
+    if (d.drwRot && v) {
+      v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null;
+      // ausgerichtete Ansichten neu nach europäischer Projektion setzen (Richtungen haben sich gedreht)
+      for (const w of pg().views) if (w.align?.to === v.id) { delete w.align; placeEuropean(w); }
+      changed(); return;
+    }
+    if (d.drwVscale !== undefined && v) { if (d.drwVscale) v.scale = Number(d.drwVscale); else delete v.scale; keepScroll(() => changed()); return; }
+    if (d.drwPage !== undefined) { void gotoPage(Number(d.drwPage)); return; }
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
     if (d.drwCut && v) { void addSection(v, d.drwCut === 'v'); return; }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
@@ -538,7 +668,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       return;
     }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
-    if (d.drwBomSize && doc.bom) { doc.bom.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
+    if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
     if (d.drwTextSize) { const ft = curText(); if (ft) { ft.size = Number(d.drwTextSize); changed(); } return; }
     if (d.drwPickView) { select({ type: 'view', id: d.drwPickView }); return; }
     if (d.drwPickText) { select({ type: 'text', id: d.drwPickText }); return; }
@@ -548,22 +678,47 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'close': close(); break;
       case 'fit': fitCam(); break;
       case 'pdf': void pdf(b); break;
-      case 'best': if (box) { doc.scale = bestScale(fmt(), box); changed(); } break;
-      case 'suggest': if (box) { Object.assign(doc, suggestSheet(box)); doc.views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
-      case 'view-auto': if (v) { v.x = v.y = null; pinOthers(v.id); changed(); } break;
-      case 'view-remove': if (v) { doc.views = doc.views.filter((x) => x !== v && x.section?.parent !== v.id); sel = null; changed(); } break;
+      case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
+      case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
+      case 'view-auto': if (v) {
+        pinOthers(v.id);
+        delete v.align;
+        if (!placeEuropean(v, v.section?.parent)) { v.x = v.y = null; const c = centers().get(v.id)!; v.x = c.x; v.y = c.y; }
+        changed();
+      } break;
+      case 'align-on': if (v) {
+        pinCenters();
+        if (placeEuropean(v, v.section?.parent)) changed();
+        else toast('Keine passende Ansicht zum Ausrichten auf diesem Blatt (europäische Projektion).');
+      } break;
+      case 'align-off': if (v) { const c = centers().get(v.id)!; v.x = c.x; v.y = c.y; delete v.align; changed(); } break;
+      case 'view-remove': if (v) {
+        const gone = pg().views.filter((x) => x === v || x.section?.parent === v.id);
+        for (const x of gone) releaseAligned(x.id);
+        pg().views = pg().views.filter((x) => !gone.includes(x)); sel = null; changed();
+      } break;
+      case 'page-add': {
+        const cur = pg();
+        doc.pages.push(newPage(newId('p', doc.pages), cur.format, cur.scale));
+        void gotoPage(doc.pages.length - 1, true);
+      } break;
+      case 'page-remove': if (doc.pages.length > 1 && confirm(`Blatt ${pageIdx + 1} mit allen Ansichten und Texten entfernen?`)) {
+        doc.pages.splice(pageIdx, 1);
+        void gotoPage(Math.max(0, pageIdx - 1), true);
+      } break;
+      case 'bom-widths': if (pg().bom) { pg().bom!.widths = {}; keepScroll(() => changed()); } break;
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
-      case 'bom-add': pinCenters(); doc.bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
-      case 'bom-auto': if (doc.bom) { pinCenters(); doc.bom.x = doc.bom.y = null; changed(); } break;
+      case 'bom-add': pinCenters(); pg().bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
+      case 'bom-auto': if (pg().bom) { pinCenters(); pg().bom!.x = pg().bom!.y = null; changed(); } break;
       case 'colors-reset': doc.colors = {}; changed(); break;
       case 'colors-area': {
         const next: Record<string, string> = {};
         for (const [uid, m] of o.marks) if (m.area) next[uid] = m.area.color;
         doc.colors = next; changed(); break;
       }
-      case 'text-remove': { const ft = curText(); if (ft) { doc.texts = doc.texts.filter((x) => x !== ft); sel = null; changed(); } break; }
+      case 'text-remove': { const ft = curText(); if (ft) { pg().texts = pg().texts.filter((x) => x !== ft); sel = null; changed(); } break; }
     }
   });
 
@@ -577,7 +732,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   /** alle anderen Ansichten bleiben, wo sie gerade sind */
   function pinOthers(id: string) {
     const cs = centers();
-    for (const x of doc.views) if (x.id !== id && (x.x === null || x.y === null)) { const c = cs.get(x.id)!; x.x = c.x; x.y = c.y; }
+    for (const x of pg().views) if (x.id !== id && (x.x === null || x.y === null)) { const c = cs.get(x.id)!; x.x = c.x; x.y = c.y; }
   }
 
   /** 0.134: Schnitt in Ansicht `parent` anlegen – senkrechte oder waagrechte Linie durch die Mitte */
@@ -588,19 +743,22 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const n = vertical ? ax.r : ax.u;
     const { axis, sign } = axisOf(n);
     const mid = vertical ? (g.box.minX + g.box.maxX) / 2 : (g.box.minY + g.box.maxY) / 2;
-    const letters = doc.views.flatMap((x) => (x.section ? [x.section.letter] : []));
+    const letters = pg().views.flatMap((x) => (x.section ? [x.section.letter] : []));
     const section: SectionDef = { axis, pos: Math.round(sign * mid / 10) * 10, dir: sign, letter: nextLetter(letters), parent: parent.id };
     pinCenters();
-    const v = newView('section', newId('v', doc.views), fmt());
+    const v = newView('section', newId('v', allViews()), fmt());
     v.section = section;
     v.line = { ...parent.line }; v.hiddenW = parent.hiddenW; v.color = parent.color; v.labels = parent.labels;
-    doc.views.push(v);
+    pg().views.push(v);
     sel = { type: 'view', id: v.id };
     await computeViews([v]);
     if (closed) return;
-    v.x = v.y = null;
-    const c = centers().get(v.id)!;
-    v.x = c.x; v.y = c.y;
+    // 0.136 Schnittansicht nach europäischer Projektion neben die Ansicht mit der Schnittlinie
+    if (!placeEuropean(v, parent.id)) {
+      v.x = v.y = null;
+      const c = centers().get(v.id)!;
+      v.x = c.x; v.y = c.y;
+    }
     changed();
   }
 
@@ -617,18 +775,30 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   async function addView(kind: ViewKind) {
     pinCenters();
-    const v = newView(kind, newId('v', doc.views), fmt());
+    const v = newView(kind, newId('v', allViews()), fmt());
     // gleiche Linien wie die erste Ansicht
-    if (doc.views[0]) { v.line = { ...doc.views[0].line }; v.hiddenW = doc.views[0].hiddenW; }
-    doc.views.push(v);
+    if (pg().views[0]) { v.line = { ...pg().views[0].line }; v.hiddenW = pg().views[0].hiddenW; }
+    pg().views.push(v);
     sel = { type: 'view', id: v.id };
     if (!proj.has(viewKey(v))) await computeViews([v]);
     if (closed) return;
-    // jetzt mit echter Größe einen freien Platz suchen
-    v.x = v.y = null;
-    const c = centers().get(v.id)!;
-    v.x = c.x; v.y = c.y;
+    // 0.136 europäische Projektion: neben eine passende Ansicht und daran ausrichten; sonst freier Platz
+    if (!placeEuropean(v)) {
+      v.x = v.y = null;
+      const c = centers().get(v.id)!;
+      v.x = c.x; v.y = c.y;
+    }
     changed();
+  }
+
+  /** 0.136 Blatt wechseln (fehlende Ansichten berechnen) */
+  async function gotoPage(i: number, save = false) {
+    pageIdx = Math.max(0, Math.min(i, doc.pages.length - 1));
+    sel = null;
+    if (save) changed(); else { drawSheet(); drawSide(); }
+    fitCam();
+    const missing = pg().views.filter((v) => !proj.has(viewKey(v)));
+    if (missing.length) { await computeViews(missing); if (!closed) { drawSheet(); drawSide(); } }
   }
 
   function addText() {
@@ -636,8 +806,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const r = canvas.getBoundingClientRect();
     const h = cam.w * (r.height / Math.max(1, r.width));
     const f = fmt();
-    const t: FreeText = { id: newId('t', doc.texts), x: Math.round(Math.min(f.w - 60, Math.max(25, cam.x - 20))), y: Math.round(Math.min(f.h - 20, Math.max(20, cam.y - h / 4))), text: 'Text', size: 5 };
-    doc.texts.push(t);
+    const t: FreeText = { id: newId('t', pg().texts), x: Math.round(Math.min(f.w - 60, Math.max(25, cam.x - 20))), y: Math.round(Math.min(f.h - 20, Math.max(20, cam.y - h / 4))), text: 'Text', size: 5 };
+    pg().texts.push(t);
     sel = { type: 'text', id: t.id };
     changed();
     const ta = side.querySelector<HTMLTextAreaElement>('[data-drw-text-value]');
@@ -650,9 +820,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     try {
       const { downloadDrawingPdf } = await import('./drawing-pdf');
       const t = titleValues(o.autoTitle, doc.title);
-      const name = `Zeichnung ${[t.layout, o.plantName].filter(Boolean).join(' ')} ${doc.format} ${scaleText(doc.scale).replace(':', '-')}`
+      const name = `Zeichnung ${[t.layout, o.plantName].filter(Boolean).join(' ')}${doc.pages.length > 1 ? ` ${doc.pages.length} Blatt` : ` ${pg().format} ${scaleText(pg().scale).replace(':', '-')}`}`
         .replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
-      await downloadDrawingPdf(fmt(), sheet(), `${name}.pdf`);
+      // 0.136 alle Blätter in ein PDF (fehlende Ansichten vorher berechnen)
+      const missing = allViews().filter((v) => !proj.has(viewKey(v)));
+      if (missing.length) await computeViews(missing);
+      const keep = pageIdx;
+      const pages = doc.pages.map((_, i) => { pageIdx = i; return { format: fmt(), sheet: sheet() }; });
+      pageIdx = keep;
+      await downloadDrawingPdf(pages, `${name}.pdf`);
       toast('Zeichnung heruntergeladen.', 'ok');
     } catch (e) {
       toast(`PDF fehlgeschlagen: ${(e as Error).message}`, 'err');
@@ -670,6 +846,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   type Drag =
     | { kind: 'move'; what: 'view' | 'text' | 'bom'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
     | { kind: 'pan'; last: { x: number; y: number }; moved: boolean }
+    /** 0.136 Spaltenbreite der Stückliste ziehen */
+    | { kind: 'bomcol'; key: string; label: string; start: number; from: number; w: number; moved: boolean; el: Element }
     /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
     | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element };
   let drag: Drag | null = null;
@@ -685,10 +863,22 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       return;
     }
     const target = e.target as Element;
+    const colEl = target.closest('[data-bom-col]');
+    if (colEl && !o.readOnly) {
+      const t = bomInfo()?.table;
+      const key = colEl.getAttribute('data-bom-col')!;
+      const c = t?.cols.find((x) => x.key === key);
+      if (c) {
+        if (sel?.type !== 'bom') select({ type: 'bom', id: '1' });
+        drag = { kind: 'bomcol', key, label: c.label, start: toSheet(e.clientX, e.clientY).x, from: Number(colEl.getAttribute('x1')), w: c.w, moved: false, el: colEl };
+        canvas.classList.add('moving');
+        return;
+      }
+    }
     const cEl = target.closest('[data-cut]');
     if (cEl && !o.readOnly) {
-      const s = doc.views.find((x) => x.id === cEl.getAttribute('data-cut'));
-      const par = s?.section ? doc.views.find((x) => x.id === s.section!.parent) : undefined;
+      const s = pg().views.find((x) => x.id === cEl.getAttribute('data-cut'));
+      const par = s?.section ? pg().views.find((x) => x.id === s.section!.parent) : undefined;
       if (s?.section && par) {
         if (sel?.type !== 'view' || sel.id !== s.id) select({ type: 'view', id: s.id });
         const ax = sheetAxes(viewBase(par.kind, par.section), rotOf(par));
@@ -697,7 +887,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         // senkrechte Linie: nach rechts ziehen = u wächst; waagrechte: nach unten ziehen = v sinkt
         const vertical = Math.abs(nr) > 0.5;
         drag = { kind: 'cut', id: s.id, start: toSheet(e.clientX, e.clientY), from: s.section.pos,
-          ux: vertical ? 1 : 0, uy: vertical ? 0 : 1, k: vertical ? nr * doc.scale : -nu * doc.scale, moved: false, el: cEl };
+          ux: vertical ? 1 : 0, uy: vertical ? 0 : 1, k: vertical ? nr * scaleOf(par) : -nu * scaleOf(par), moved: false, el: cEl };
         canvas.classList.add('moving');
         return;
       }
@@ -712,7 +902,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       if (sel?.type !== what || sel.id !== id) select({ type: what, id });
       if (o.readOnly) { drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true }; return; }
       let from: { x: number; y: number };
-      if (what === 'text') { const t = doc.texts.find((x) => x.id === id)!; from = { x: t.x, y: t.y }; }
+      if (what === 'text') { const t = pg().texts.find((x) => x.id === id)!; from = { x: t.x, y: t.y }; }
       else if (what === 'bom') { const r = bomInfo()!.rect; from = { x: r.x + r.w, y: r.y + r.h }; }
       else from = { ...centers().get(id)! };
       drag = { kind: 'move', what, id, start: toSheet(e.clientX, e.clientY), from, moved: false, el: hitEl };
@@ -739,10 +929,21 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       applyCam();
       return;
     }
+    if (drag.kind === 'bomcol') {
+      const dx = toSheet(e.clientX, e.clientY).x - drag.start;
+      const w = Math.max(BOM_MIN_W, Math.round(drag.w + dx));
+      drag.moved = drag.moved || Math.abs(dx) > 0.3;
+      const x = drag.from + (w - drag.w);
+      drag.el.setAttribute('x1', String(x)); drag.el.setAttribute('x2', String(x));
+      drag.el.setAttribute('stroke-opacity', '0.5');
+      status.textContent = `Spalte ${drag.label}: ${w} mm`;
+      if (drag.moved && pg().bom) pg().bom!.widths = { ...pg().bom!.widths, [drag.key]: w };
+      return;
+    }
     if (drag.kind === 'cut') {
       const p = toSheet(e.clientX, e.clientY);
       const dSheet = (p.x - drag.start.x) * drag.ux + (p.y - drag.start.y) * drag.uy;
-      const s = doc.views.find((x) => x.id === (drag as { id: string }).id)?.section;
+      const s = pg().views.find((x) => x.id === (drag as { id: string }).id)?.section;
       if (!s) return;
       s.pos = Math.round((drag.from + dSheet * drag.k) / 10) * 10;
       const shown = (s.pos - drag.from) / drag.k;
@@ -759,15 +960,17 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (!d.moved && d.what !== 'text') pinOthers(d.id);
     d.moved = true;
     if (d.what === 'view') {
-      const v = doc.views.find((x) => x.id === d.id);
+      const v = pg().views.find((x) => x.id === d.id);
       if (v) { v.x = nx; v.y = ny; }
-      drag.el.setAttribute('transform', `translate(${nx} ${ny})`);
+      // 0.136 ausgerichtete Ansicht bleibt auf ihrer Linie; daran ausgerichtete Ansichten wandern mit
+      const cs = centers();
+      svg.querySelectorAll('[data-view]').forEach((g) => { const c = cs.get(g.getAttribute('data-view')!); if (c) g.setAttribute('transform', `translate(${c.x} ${c.y})`); });
     } else if (d.what === 'bom') {
-      if (doc.bom) { doc.bom.x = nx; doc.bom.y = ny; }
+      if (pg().bom) { pg().bom!.x = nx; pg().bom!.y = ny; }
       const r = bomInfo()?.rect;
       if (r) drag.el.setAttribute('transform', `translate(${r.x} ${r.y})`);
     } else {
-      const t = doc.texts.find((x) => x.id === d.id);
+      const t = pg().texts.find((x) => x.id === d.id);
       if (t) { t.x = nx; t.y = ny; }
       drag.el.setAttribute('transform', `translate(${nx - drag.from.x} ${ny - drag.from.y})`);
     }
@@ -776,11 +979,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
     if (drag?.kind === 'move' && drag.moved) changed(drag.what !== 'text');
-    if (drag?.kind === 'cut' && drag.moved) { const v = doc.views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
+    if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
+    if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && sel) select(null);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }
   };
   canvas.addEventListener('pointerup', up);
+  // 0.136 Doppelklick auf eine Spaltengrenze: Breite wieder automatisch
+  canvas.addEventListener('dblclick', (e) => {
+    const colEl = (e.target as Element).closest('[data-bom-col]');
+    const c = pg().bom;
+    if (!colEl || !c || o.readOnly) return;
+    const key = colEl.getAttribute('data-bom-col')!;
+    if (key in c.widths) { const w = { ...c.widths }; delete w[key]; c.widths = w; keepScroll(() => changed()); }
+  });
   canvas.addEventListener('pointercancel', up);
   const clampW = (w: number) => Math.min(Math.max(w, 20), Math.max(fmt().w, fmt().h) * 4);
   canvas.addEventListener('wheel', (e) => {
@@ -800,7 +1012,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (e.key === 'Escape' && !inField) { e.stopPropagation(); if (sel) select(null); else close(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && !o.readOnly && sel?.type === 'text') {
       e.preventDefault();
-      doc.texts = doc.texts.filter((x) => x.id !== sel!.id); sel = null; changed();
+      pg().texts = pg().texts.filter((x) => x.id !== sel!.id); sel = null; changed();
     }
   };
   document.addEventListener('keydown', onKey, true);
@@ -825,7 +1037,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (!closed) busy.hidden = true;
   }
   async function computeAll() {
-    await computeViews(doc.views);
+    await computeViews(pg().views);
     if (!closed) { drawSheet(); drawSide(); }
   }
 
@@ -842,13 +1054,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const top = proj.get('top');
     if (!stored && top) {
       // neue Zeichnung: Ausrichtung, Blatt und Maßstab passend vorschlagen
-      const v = doc.views[0];
+      const v = pg().views[0];
       v.rot = autoRot(top.box);
-      Object.assign(doc, suggestSheet(rotateTop(new Float32Array(0), top.box, v.rot).box));
+      Object.assign(pg(), suggestSheet(rotateTop(new Float32Array(0), top.box, v.rot).box));
       const w = newView('top', 'x', fmt());
       v.line = w.line; v.hiddenW = w.hiddenW;
       // 0.135: neue Zeichnung bekommt gleich die Stückliste (rechts über dem Schriftkopf)
-      if (o.bom.rows.length) { doc.bom = newBomCfg(); v.x = v.y = null; }
+      if (o.bom.rows.length) { pg().bom = newBomCfg(); v.x = v.y = null; }
       geoCache.clear();
       if (!o.readOnly) changed(); else { drawSheet(); drawSide(); }
     }

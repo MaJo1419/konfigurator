@@ -56,11 +56,20 @@ describe('Stückliste', () => {
     expect(s.texts.find((x) => x.text === '1')?.right).toBeGreaterThan(0);
   });
 
+  it('ausgeschlossene Maschinen fehlen, gezogene Breite gilt', () => {
+    const rows = [row(1, 'Rollgang'), row(2, 'Hubtisch')];
+    const t = bomTable(rows, [], { ...newBomCfg(), exclude: ['u1'], widths: { name: 50, tag: 2 } });
+    expect(t.lines).toHaveLength(1);
+    expect(t.lines[0].cells).toContain('Hubtisch');
+    expect(t.cols.find((c) => c.key === 'name')!.w).toBe(50);
+    expect(t.cols.find((c) => c.key === 'tag')!.w).toBe(5);
+  });
+
   it('wird mitgespeichert und gelesen', () => {
     expect(normalizeBom(null)).toBeUndefined();
     expect(normalizeBom({ cols: ['pos'], size: 99 })).toMatchObject({ on: true, cols: ['pos'], size: 2.5, x: null });
     const d = normalizeDrawing({ format: 'A3', scale: 100, views: [], bom: { on: false, cols: ['name'] } }, 'p1');
-    expect(d?.bom).toMatchObject({ on: false, cols: ['name'] });
-    expect(normalizeDrawing({ format: 'A3', scale: 100, views: [] }, 'p1')?.bom).toBeUndefined();
+    expect(d?.pages[0].bom).toMatchObject({ on: false, cols: ['name'], widths: {}, exclude: [] });
+    expect(normalizeDrawing({ format: 'A3', scale: 100, views: [] }, 'p1')?.pages[0].bom).toBeUndefined();
   });
 });

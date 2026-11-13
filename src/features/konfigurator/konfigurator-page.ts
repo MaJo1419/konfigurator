@@ -1,5 +1,6 @@
 import { copyProject, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
+import { drawingIds } from '@/data/drawings-repo';
 import { navigate } from '@/core/router';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { bumpVersion, versionField } from '@/domain/line-vars';
@@ -101,6 +102,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
         onClose: () => { if (created) navigate(`/anlage?id=${created.id}`); },
       });
     },
+    'open-drawing': (el) => navigate(`/anlage?id=${el.dataset.id}&zeichnung=1`),
     open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
     sort: (el) => {
@@ -259,6 +261,8 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     const rows = all.filter((p) => passes(p) && matchesQuery(p));
     clearAll.hidden = !query.trim() && !Object.keys(filters).length;
     const sc = cols.find((c) => c.id === sort.id) ?? cols[0];
+    // 0.136: 📐 bei der Layoutnummer (fehlt die Spalte: bei der ersten)
+    const drawCol = cols.some((c) => c.id === 'layout') ? 'layout' : cols[0]?.id;
     rows.sort((a, b) => {
       const va = sc.get(a), vb = sc.get(b);
       const ea = va === undefined || va === '', eb = vb === undefined || vb === '';
@@ -269,7 +273,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
-        ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}</td>`).join('')}
+        ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}${c.id === drawCol && drawings.has(p.id) ? ` <button type="button" class="drw-open" data-action="open-drawing" data-id="${esc(p.id)}" title="Zeichnung öffnen" aria-label="Zeichnung öffnen">📐</button>` : ''}</td>`).join('')}
         <td class="act"><button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button></td>
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
@@ -327,6 +331,9 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
 
   const stopFields = watchLineFields((f) => { fields = f; cols = columns(f, layout); drawHead(); drawBody(); });
   const stopLayout = watchLineLayout((l) => { layout = l; cols = columns(fields, l); drawHead(); drawBody(); });
+  /** 0.136: Anlagen mit Zeichnung (einmal beim Öffnen der Übersicht) */
+  let drawings = new Set<string>();
+  void drawingIds().then((ids) => { drawings = ids; drawBody(); }).catch(() => { /* ohne Zeichen weiter */ });
   const stopProjects = watchProjects((projects) => { all = projects; const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
   return () => { closeFilter(); stopFields(); stopLayout(); stopProjects(); };
 }

@@ -28,7 +28,7 @@ export function sheetFormat(id: string | undefined): SheetFormat {
 
 export const FRAME = { left: 20, top: 10, right: 10, bottom: 10 };
 export const TITLE_W = 180;
-export const TITLE_H = 48;
+export const TITLE_H = 58;
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export function frameRect(f: SheetFormat): Rect {
@@ -83,6 +83,34 @@ export function viewBase(kind: ViewKind, section?: SectionDef): { d: V3; u: V3 }
 export function axisOf(v: V3): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } {
   const i = [0, 1, 2].reduce((a, b) => (Math.abs(v[b]) > Math.abs(v[a]) ? b : a), 0);
   return { axis: (['x', 'y', 'z'] as const)[i], sign: v[i] < 0 ? -1 : 1 };
+}
+
+/**
+ * 0.136 Europäische Projektion (Projektionsmethode 1): Ansicht B kommt auf die Seite von A, in die B blickt
+ * (Blick von links → rechts daneben, Blick von oben → darunter). Passt nur, wenn die beiden eine Blattrichtung teilen.
+ * proper = gleiche Richtung (sauber geklappt); sonst gespiegelt, aber trotzdem ausrichtbar.
+ */
+export function europeanSide(a: { r: V3; u: V3 }, b: { r: V3; u: V3 }, dB: V3): { side: 'left' | 'right' | 'above' | 'below'; axis: 'x' | 'y'; proper: boolean } | null {
+  const sx = dot3(dB, a.r), sy = -dot3(dB, a.u);
+  if (Math.abs(sx) > 0.5) {
+    const k = dot3(a.u, b.u);
+    if (Math.abs(k) < 0.5) return null;
+    return { side: sx > 0 ? 'right' : 'left', axis: 'y', proper: k > 0 };
+  }
+  if (Math.abs(sy) > 0.5) {
+    const k = dot3(a.r, b.r);
+    if (Math.abs(k) < 0.5) return null;
+    return { side: sy > 0 ? 'below' : 'above', axis: 'x', proper: k > 0 };
+  }
+  return null;
+}
+
+/**
+ * 0.136 Ausgerichtete Lage: Mitte von B in der gemeinsamen Richtung so, dass derselbe Weltpunkt auf einer Linie liegt.
+ * aMid/bMid = Mitte des Kastens in der gemeinsamen Richtung (Welt-mm, Ansichtskoordinaten), s = ±1 (gleich/gespiegelt).
+ */
+export function alignedCoord(axis: 'x' | 'y', aCenter: number, aMid: number, bMid: number, s: number, bScale: number): number {
+  return axis === 'x' ? aCenter - (s * aMid - bMid) / bScale : aCenter + (s * aMid - bMid) / bScale;
 }
 
 /** nächster freier Kennbuchstabe für einen Schnitt (A, B, C …) */
@@ -150,6 +178,13 @@ export interface SheetView {
   legend?: boolean;
   /** 0.134 nur bei kind = 'section' */
   section?: SectionDef;
+  /** 0.136 eigener Maßstab (fehlt = Maßstab des Blatts) */
+  scale?: number;
+  /**
+   * 0.136 an einer anderen Ansicht ausgerichtet (europäische Projektion): axis = gemeinsame Blattrichtung.
+   * 'x' = senkrecht übereinander (x folgt der anderen Ansicht), 'y' = nebeneinander (y folgt).
+   */
+  align?: { to: string; axis: 'x' | 'y' };
 }
 
 export interface FreeText {
@@ -163,20 +198,27 @@ export interface FreeText {
 }
 export const TEXT_SIZES = [2.5, 3.5, 5, 7, 10, 14];
 
-/** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
-export interface DrawingDoc {
-  /** = Anlagen-ID (jede Version ist eine eigene Anlage) */
+/** 0.136 ein Blatt der Zeichnung (Blatt 1, 2, 3 …) */
+export interface DrawingPage {
   id: string;
   format: string;
   scale: number;
   views: SheetView[];
   texts: FreeText[];
-  /** 0.133: Farbe je Position (uid → #rrggbb) für „je Position“ einfärben */
-  colors: Record<string, string>;
-  /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos) */
-  title: Record<string, string>;
   /** 0.135 Stückliste (fehlt = noch nie eingeschaltet) */
   bom?: BomCfg;
+}
+
+/** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
+export interface DrawingDoc {
+  /** = Anlagen-ID (jede Version ist eine eigene Anlage) */
+  id: string;
+  /** 0.136 Blätter (mindestens eins) */
+  pages: DrawingPage[];
+  /** 0.133: Farbe je Position (uid → #rrggbb) für „je Position“ einfärben */
+  colors: Record<string, string>;
+  /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos), gilt für alle Blätter */
+  title: Record<string, string>;
   updatedAt: number;
 }
 
@@ -187,41 +229,56 @@ export function newView(kind: ViewKind, id: string, f: SheetFormat): SheetView {
   return { id, kind, x: null, y: null, labels: 'none', hidden: false, line: { w, dash: 'solid' }, hiddenW: w <= 0.25 ? 0.18 : 0.25 };
 }
 
+export function newPage(id: string, format = 'A3', scale = 100, views: SheetView[] = []): DrawingPage {
+  return { id, format, scale, views, texts: [] };
+}
 export function newDrawingDoc(id: string): DrawingDoc {
-  return { id, format: 'A3', scale: 100, views: [newView('top', 'v1', sheetFormat('A3'))], texts: [], colors: {}, title: {}, updatedAt: Date.now() };
+  return { id, pages: [newPage('p1', 'A3', 100, [newView('top', 'v1', sheetFormat('A3'))])], colors: {}, title: {}, updatedAt: Date.now() };
 }
 
-/** Gespeicherten Stand lesen; Zeichnungen aus 0.131 (nur Draufsicht: view, rot) werden übernommen */
-export function normalizeDrawing(raw: Record<string, unknown> | null, id: string): DrawingDoc | null {
-  if (!raw) return null;
+/** Ein Blatt lesen; Zeichnungen aus 0.131 (nur Draufsicht: view, rot) werden übernommen */
+function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
   const f = sheetFormat(raw.format as string);
-  const base: DrawingDoc = {
+  const page: DrawingPage = {
     id,
     format: f.id,
     scale: SCALES.includes(raw.scale as never) ? (raw.scale as number) : 100,
     views: [],
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
-    colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
-    title: (raw.title as Record<string, string>) ?? {},
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
-    updatedAt: Number(raw.updatedAt) || 0,
   };
   if (Array.isArray(raw.views)) {
-    base.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
-      ...newView(v.kind!, v.id || `v${i + 1}`, f), ...v,
+    page.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
+      ...newView(v.kind!, v.id || `${id}v${i + 1}`, f), ...v,
     } as SheetView));
+    if (page.views.some((v) => v.scale !== undefined && !SCALES.includes(v.scale as never))) page.views.forEach((v) => { if (v.scale !== undefined && !SCALES.includes(v.scale as never)) delete v.scale; });
   } else {
     const old = raw.view as { x: number; y: number } | null | undefined;
     const top = newView('top', 'v1', f);
     if (old) { top.x = old.x; top.y = old.y; }
     if (raw.rot === 0 || raw.rot === 90) top.rot = raw.rot;
-    base.views = [top];
+    page.views = [top];
   }
-  return base;
+  return page;
+}
+
+/** Gespeicherten Stand lesen; Zeichnungen vor 0.136 (ein Blatt, Felder direkt im Dokument) werden zu Blatt 1 */
+export function normalizeDrawing(raw: Record<string, unknown> | null, id: string): DrawingDoc | null {
+  if (!raw) return null;
+  const pages = Array.isArray(raw.pages) && raw.pages.length
+    ? (raw.pages as Record<string, unknown>[]).map((p, i) => normalizePage(p ?? {}, (p?.id as string) || `p${i + 1}`))
+    : [normalizePage(raw, 'p1')];
+  return {
+    id,
+    pages,
+    colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
+    title: (raw.title as Record<string, string>) ?? {},
+    updatedAt: Number(raw.updatedAt) || 0,
+  };
 }
 
 // ---------- Schriftkopf ----------
-export type TitleKey = 'customer' | 'site' | 'plant' | 'layout' | 'version' | 'date' | 'drawnBy';
+export type TitleKey = 'customer' | 'site' | 'plant' | 'layout' | 'version' | 'date' | 'drawnBy' | 'speed' | 'woodMin' | 'woodMax' | 'tsm';
 export const TITLE_FIELDS: { key: TitleKey; label: string }[] = [
   { key: 'customer', label: 'Kunde' },
   { key: 'site', label: 'Standort' },
@@ -230,6 +287,10 @@ export const TITLE_FIELDS: { key: TitleKey; label: string }[] = [
   { key: 'version', label: 'Version' },
   { key: 'date', label: 'Datum' },
   { key: 'drawnBy', label: 'Gezeichnet' },
+  { key: 'speed', label: 'Geschwindigkeit' },
+  { key: 'woodMin', label: 'Min Holz' },
+  { key: 'woodMax', label: 'Max Holz' },
+  { key: 'tsm', label: 'TSM' },
 ];
 
 /** Werte für den Schriftkopf: von Hand geändert vor automatisch */
@@ -249,6 +310,12 @@ export function autoTitle(name: string, line: { key: string; label: string; valu
     layout: by((f) => f.key === 'layout'),
     version: by((f) => /version/i.test(f.label)),
     date: today.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    // 0.136 (Basti): Gezeichnet = TSE, dazu Geschwindigkeit, Holz und TSM aus den Verkaufs-Infos
+    drawnBy: by((f) => f.key === 'tse' || /^tse$/i.test(f.label.trim())),
+    speed: by((f) => f.key === 'speed'),
+    woodMin: by((f) => f.key === 'woodMin'),
+    woodMax: by((f) => f.key === 'woodMax'),
+    tsm: by((f) => f.key === 'tsm' || /^tsm$/i.test(f.label.trim())),
   };
 }
 
@@ -445,6 +512,8 @@ export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: 
 export interface SheetViewDraw {
   id: string;
   title: string;
+  /** 0.136 eigener Maßstab (Beschriftung); fehlt = Blatt */
+  scale?: number;
   center: { x: number; y: number };
   size: { w: number; h: number };
   /** sichtbare Linien je Farbe (#000000 = schwarz) */
@@ -469,6 +538,8 @@ export function buildSheet(o: {
   texts: FreeText[];
   title: Record<TitleKey, string>;
   appVersion: string;
+  /** 0.136 Blattnummer */
+  sheet?: { no: number; of: number };
   /** 0.135 Stückliste mit Lage (oben links) */
   bom?: { table: BomTable; at: { x: number; y: number } };
 }): SheetSvg {
@@ -514,8 +585,9 @@ export function buildSheet(o: {
   const t = o.title;
   cols(12, [[100, 'Kunde', t.customer], [80, 'Standort', t.site]]);
   cols(14, [[180, 'Anlage', t.plant, 5, true]]);
+  cols(10, [[45, 'Geschwindigkeit', t.speed, 3], [45, 'Min Holz', t.woodMin, 3], [45, 'Max Holz', t.woodMax, 3], [45, 'TSM', t.tsm, 3]]);
   cols(12, [[50, 'Layoutnummer', t.layout], [25, 'Version', t.version], [35, 'Datum', t.date], [35, 'Maßstab', scaleText(scale)], [35, 'Format', f.id]]);
-  cols(10, [[75, 'Gezeichnet', t.drawnBy], [70, 'Erstellt mit', `Konfigurator ${o.appVersion}`, 3], [35, 'Blatt', '1 / 1']]);
+  cols(10, [[75, 'Gezeichnet', t.drawnBy], [70, 'Erstellt mit', `Konfigurator ${o.appVersion}`, 3], [35, 'Blatt', `${o.sheet?.no ?? 1} / ${o.sheet?.of ?? 1}`]]);
   T.push(...head);
 
   // Ansichten: Gruppe je Ansicht (verschiebbar), Inhalt relativ zur Mitte
@@ -548,7 +620,7 @@ export function buildSheet(o: {
     }
     // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
     const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
-    own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(scale)}`, center: 120 });
+    own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });
     // Legende: Linienstück in der Farbe + Text, mittig unter der Beschriftung, bei Bedarf mehrzeilig
     if (v.legend?.length) {
       const items = v.legend.map((e) => ({ ...e, w: 7 + e.text.length * 2.5 * 0.55 + 5 }));
@@ -607,7 +679,10 @@ export function buildSheet(o: {
     const open = `<g data-bom="1" transform="translate(${n2(at.x)} ${n2(at.y)})">`;
     const hit = `<rect data-bom-hit="1" x="0" y="${n2(-b.size * 1.4 - 2.5)}" width="${n2(b.w)}" height="${n2(b.h + b.size * 1.4 + 2.5)}" fill="transparent" stroke="none"/>`;
     bomPdf = `${open}${g.join('')}</g>`;
-    bomG = `${open}${hit}${g.join('')}<g fill="#000000" stroke="none">${own.map((t) => textEl(t)).join('')}</g></g>`;
+    // 0.136 Bildschirm: unsichtbare Griffe am rechten Rand jeder Spalte zum Ziehen der Breite
+    let gx = 0;
+    const grips = b.cols.map((c) => { gx += c.w; return `<line data-bom-col="${escXml(c.key)}" x1="${n2(gx)}" y1="0" x2="${n2(gx)}" y2="${n2(b.h)}" stroke="#000000" stroke-opacity="0" stroke-width="2.4"/>`; }).join('');
+    bomG = `${open}${hit}${g.join('')}<g fill="#000000" stroke="none">${own.map((t) => textEl(t)).join('')}</g>${grips}</g>`;
   }
 
   // Freitexte (mehrzeilig)

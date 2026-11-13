@@ -91,6 +91,8 @@ type Strip =
 export function renderProjectPage(root: HTMLElement): () => void {
   const id = routeParam('id');
   if (!id) { navigate('/konfigurator'); return () => {}; }
+  /** 0.136: Zeichnung gleich öffnen (Aufruf aus der Anlagenübersicht) */
+  let wantDrawing = routeParam('zeichnung') === '1';
 
   let catalog: Catalog | null = null;
   let project: Project | null = null;
@@ -1112,6 +1114,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     if (!project || !catalog) return;
     const { byId } = maps();
     const labels = itemLabels(project.items, byId);
@@ -1637,13 +1640,23 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
+  /** 0.136: aus der Anlagenübersicht (📐 bei der Layoutnummer) gleich in die Zeichnung */
+  function maybeOpenDrawing() {
+    if (!wantDrawing || !project || !catalog || !scene) return;
+    wantDrawing = false;
+    history.replaceState(null, '', `#/anlage?id=${encodeURIComponent(id!)}`);
+    void openDrawing();
+  }
+
   /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
   async function openDrawing() {
     if (!project || !catalog || !scene) return;
     const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }, { infoLists }] = await Promise.all([
       import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet'), import('@/domain/offer-lists')]);
     const p = project, cat = catalog, sc = scene;
-    const auto = { ...autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout)), drawnBy: storedName() };
+    const at = autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout));
+    // 0.136: Gezeichnet = TSE aus den Verkaufs-Infos; fehlt sie, der eigene Name
+    const auto = { ...at, drawnBy: at.drawnBy || storedName() };
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
     const tags = itemLabels(p.items, maps().byId);
     const offer = buildOffer(p.items, cat);
