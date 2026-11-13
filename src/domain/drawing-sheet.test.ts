@@ -104,3 +104,26 @@ describe('Ansichten (0.132)', () => {
     expect(dashArray('dashed', 0.25)).toBe('3 0.75');
   });
 });
+
+describe('Schnitte (0.134)', () => {
+  it('Blickrichtung, Ebene und Achsen', async () => {
+    const m = await import('./drawing-sheet');
+    expect(m.sectionBasis({ axis: 'y', pos: 3000, dir: 1, letter: 'A', parent: 'v1' })).toEqual({ d: [0, 1, 0], u: [0, 0, 1], clip: 3000 });
+    expect(m.sectionBasis({ axis: 'x', pos: 500, dir: -1, letter: 'A', parent: 'v1' }).clip).toBe(-500);
+    expect(m.sectionBasis({ axis: 'z', pos: 1000, dir: 1, letter: 'A', parent: 'v1' })).toEqual({ d: [0, 0, -1], u: [0, 1, 0], clip: -1000 });
+    // Draufsicht gedreht (Förderrichtung nach rechts): rechts = +Y, oben = −X
+    const a = m.sheetAxes(m.VIEW_DIRS.top, 90);
+    expect(a.r).toEqual([0, 1, 0]);
+    expect(a.u.map((x) => x + 0)).toEqual([-1, 0, 0]);
+    expect(m.axisOf([0, -1, 0])).toEqual({ axis: 'y', sign: -1 });
+    expect(m.nextLetter(['A', 'B'])).toBe('C');
+    expect(m.viewLabel('section', { axis: 'y', pos: 0, dir: 1, letter: 'B', parent: 'v1' })).toBe('Schnitt B–B');
+  });
+  it('Schnittmarke mit Pfeilen und Buchstaben an beiden Enden', async () => {
+    const { cutMarkSvg } = await import('./drawing-sheet');
+    const r = cutMarkSvg({ id: 's', a: { x: 0, y: -10 }, b: { x: 0, y: 10 }, dir: { x: 1, y: 0 }, letter: 'A' });
+    expect(r.texts.map((t) => t.text)).toEqual(['A', 'A']);
+    expect(r.texts.every((t) => t.x > 0)).toBe(true);
+    expect(r.lines).toContain('stroke-dasharray');
+  });
+});
