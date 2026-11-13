@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import type { V3 } from '@/domain/drawing-sheet';
 import { edgesOf } from './drawing';
 
 /**
  * 0.131/0.132 Zeichnung: Ansicht der Anlage (Parallelprojektion) als 2D-Linien.
  *
- * Ansichten: oben (Draufsicht), vorne/hinten (Blick entlang Y = Förderrichtung), links/rechts (Blick entlang X).
+ * Ansichten: oben (Draufsicht), vorne/hinten (Blick entlang Y = Förderrichtung), links/rechts (Blick entlang X);
+ * 0.134 Schnitte: nur was hinter einer Ebene liegt, plus die Schnittkanten in der Ebene.
  * Blattkoordinaten: u nach rechts, v nach oben (mm in der Welt).
  *
  * 1. Kanten je Netz: Körperkanten (Knick > 25°, offene Ränder) und Umrisslinien runder Flächen,
@@ -13,11 +15,11 @@ import { edgesOf } from './drawing';
  *    Jede Kante wird in Pixelschritten abgetastet; ein Stück ist sichtbar, wenn davor nichts liegt,
  *    sonst verdeckt (wird gestrichelt gezeichnet, wenn gewünscht).
  */
-export type ViewKind = 'top' | 'front' | 'back' | 'left' | 'right';
+/** Blickrichtung d, „oben“ u; clip = Schnitt: nur was hinter der Ebene p·d = clip liegt (0.134) */
+export interface ViewSpec { d: V3; u: V3; clip?: number }
 
 export interface ViewAnchor { uid: string; u: number; v: number }
 export interface ProjectedView {
-  kind: ViewKind;
   /** sichtbare Kanten: je 4 Zahlen u1, v1, u2, v2 (mm) */
   segs: Float32Array;
   /** verdeckte Kanten */
@@ -29,21 +31,9 @@ export interface ProjectedView {
   box: { minX: number; minY: number; maxX: number; maxY: number };
   /** Mitte jeder Maschine in der Ansicht (für Kurzzeichen/Positionsnummer) */
   anchors: ViewAnchor[];
-}
-
-/** Blickrichtung D (in die Szene hinein) und „oben“ auf dem Blatt U; rechts R = U × (−D) */
-const DIRS: Record<ViewKind, { d: [number, number, number]; u: [number, number, number] }> = {
-  top: { d: [0, 0, -1], u: [0, 1, 0] },
-  front: { d: [0, 1, 0], u: [0, 0, 1] }, // Blick in Förderrichtung (von −Y)
-  back: { d: [0, -1, 0], u: [0, 0, 1] }, // Blick gegen die Förderrichtung (von +Y)
-  left: { d: [1, 0, 0], u: [0, 0, 1] }, // von −X
-  right: { d: [-1, 0, 0], u: [0, 0, 1] }, // von +X: Förderrichtung zeigt nach rechts
-};
-export function viewBasis(kind: ViewKind) {
-  const D = new THREE.Vector3(...DIRS[kind].d);
-  const U = new THREE.Vector3(...DIRS[kind].u);
-  const R = U.clone().cross(D.clone().negate());
-  return { D, U, R };
+  /** 0.134 Schnitt: Schnittkanten in der Ebene (je 4 Zahlen) mit Besitzer */
+  cut: Float32Array;
+  cutOwner: Uint16Array;
 }
 
 const KANTEN_WINKEL = 25;
@@ -77,13 +67,21 @@ function meshesOf(roots: THREE.Object3D[]): THREE.Mesh[] {
 }
 
 /** Kanten in Ansichtskoordinaten: je 6 Zahlen u1, v1, c1, u2, v2, c2 (c = Nähe zum Betrachter) */
-function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3): { e: Float32Array; own: Uint16Array } {
+function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3, clip?: number): { e: Float32Array; own: Uint16Array } {
   const out: number[] = [];
   const own: number[] = [];
   let cur = 0;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n1 = new THREE.Vector3(), n2 = new THREE.Vector3();
   const nm = new THREE.Matrix3();
+  const t = new THREE.Vector3();
   const add = () => {
+    if (clip !== undefined) {
+      // Schnitt: nur der Teil hinter der Ebene (p·D ≥ clip)
+      const da = a.dot(D) - clip, db = b.dot(D) - clip;
+      if (da < 0 && db < 0) return;
+      if (da < 0) { t.copy(a).lerp(b, da / (da - db)); a.copy(t); }
+      else if (db < 0) { t.copy(b).lerp(a, db / (db - da)); b.copy(t); }
+    }
     const u1 = a.dot(R), v1 = a.dot(U), u2 = b.dot(R), v2 = b.dot(U);
     const du = u2 - u1, dv = v2 - v1;
     if (du * du + dv * dv < 0.01) return; // in Blickrichtung nur ein Punkt
@@ -119,20 +117,26 @@ function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: T
 function closeMaterial(D: THREE.Vector3, c0: number, c1: number) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
+    clipping: true,
     uniforms: { c0: { value: c0 }, c1: { value: c1 }, dir: { value: D.clone() } },
     vertexShader: /* glsl */`
+      #include <clipping_planes_pars_vertex>
       uniform vec3 dir;
       varying highp float vc;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         vc = -dot(w.xyz, dir);
-        gl_Position = projectionMatrix * viewMatrix * w;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
       }`,
     fragmentShader: /* glsl */`
       precision highp float;
+      #include <clipping_planes_pars_fragment>
       uniform float c0; uniform float c1;
       varying highp float vc;
       void main() {
+        #include <clipping_planes_fragment>
         float v = clamp((vc - c0) / (c1 - c0), 0.0, 1.0) * 255.0;
         float r = floor(v); v = fract(v) * 255.0;
         float g = floor(v); v = fract(v) * 255.0;
@@ -142,13 +146,56 @@ function closeMaterial(D: THREE.Vector3, c0: number, c1: number) {
   });
 }
 
-export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, items: { uid: string; obj: THREE.Object3D }[], kind: ViewKind): ProjectedView | null {
+/** Schnittkanten: wo die Ebene p·D = clip die Dreiecke schneidet, als 2D-Linien */
+function cutEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3, clip: number) {
+  const out: number[] = [];
+  const own: number[] = [];
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const dd = [0, 0, 0];
+  const hit: THREE.Vector3[] = [];
+  for (let mi = 0; mi < meshes.length; mi++) {
+    const m = meshes[mi];
+    const g = m.geometry;
+    const pos = g.attributes.position;
+    const idx = g.index;
+    const n = idx ? idx.count : pos.count;
+    // ganzes Netz auf einer Seite: überspringen
+    const bb = new THREE.Box3().setFromObject(m, true);
+    let lo = Infinity, hi = -Infinity;
+    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) {
+      const k = x * D.x + y * D.y + z * D.z - clip; lo = Math.min(lo, k); hi = Math.max(hi, k);
+    }
+    if (lo > 0 || hi < 0) continue;
+    for (let i = 0; i + 2 < n; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const vi = idx ? idx.getX(i + j) : i + j;
+        v[j].fromBufferAttribute(pos, vi).applyMatrix4(m.matrixWorld);
+        dd[j] = v[j].dot(D) - clip;
+      }
+      hit.length = 0;
+      for (let j = 0; j < 3; j++) {
+        const k = (j + 1) % 3;
+        if ((dd[j] < 0) !== (dd[k] < 0)) hit.push(v[j].clone().lerp(v[k], dd[j] / (dd[j] - dd[k])));
+      }
+      if (hit.length === 2) {
+        out.push(hit[0].dot(R), hit[0].dot(U), hit[1].dot(R), hit[1].dot(U));
+        own.push(owner[mi]);
+      }
+    }
+  }
+  return { cut: new Float32Array(out), cutOwner: new Uint16Array(own) };
+}
+
+export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, items: { uid: string; obj: THREE.Object3D }[], spec: ViewSpec): ProjectedView | null {
   const meshes: THREE.Mesh[] = [];
   const owner: number[] = [];
   items.forEach((it, i) => { for (const m of meshesOf([it.obj])) { meshes.push(m); owner.push(i); } });
   if (!meshes.length) return null;
-  const { D, U, R } = viewBasis(kind);
-  const { e, own } = viewEdges(meshes, owner, R, U, D);
+  const D = new THREE.Vector3(...spec.d), U = new THREE.Vector3(...spec.u);
+  const R = U.clone().cross(D.clone().negate());
+  const clip = spec.clip;
+  const { e, own } = viewEdges(meshes, owner, R, U, D, clip);
+  const { cut, cutOwner } = clip !== undefined ? cutEdges(meshes, owner, R, U, D, clip) : { cut: new Float32Array(0), cutOwner: new Uint16Array(0) };
 
   // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -158,6 +205,12 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     const b = new THREE.Box3();
     for (const m of meshesOf([it.obj])) b.union(new THREE.Box3().setFromObject(m, true));
     if (b.isEmpty()) continue;
+    // Schnitt: Maschinen ganz vor der Ebene gehören nicht in die Ansicht
+    if (clip !== undefined) {
+      let far = -Infinity;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) far = Math.max(far, x * D.x + y * D.y + z * D.z);
+      if (far < clip) continue;
+    }
     for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
       p.set(x, y, z);
       const u = p.dot(R), v = p.dot(U), c = -p.dot(D);
@@ -169,13 +222,17 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   }
   if (!Number.isFinite(minX)) return null;
   // genauer: Ausdehnung der Kanten (gedrehte Teile haben lockere Kästen)
-  if (e.length) {
+  if (e.length || cut.length) {
     minX = minY = Infinity; maxX = maxY = -Infinity;
     for (let i = 0; i < e.length; i += 3) {
       minX = Math.min(minX, e[i]); maxX = Math.max(maxX, e[i]);
       minY = Math.min(minY, e[i + 1]); maxY = Math.max(maxY, e[i + 1]);
     }
-  }
+    for (let i = 0; i < cut.length; i += 2) {
+      minX = Math.min(minX, cut[i]); maxX = Math.max(maxX, cut[i]);
+      minY = Math.min(minY, cut[i + 1]); maxY = Math.max(maxY, cut[i + 1]);
+    }
+  } else if (clip !== undefined) return null;
   const box = { minX, minY, maxX, maxY };
   c0 -= 10; c1 += 10;
 
@@ -233,12 +290,14 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const rt = new THREE.WebGLRenderTarget(TILE + 2, TILE + 2, { depthBuffer: true, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
   const buf = new Uint8Array((TILE + 2) * (TILE + 2) * 4);
   const before = { target: renderer.getRenderTarget(), override: scene.overrideMaterial, bg: scene.background,
-    clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha() };
+    clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), planes: renderer.clippingPlanes };
   meshes.forEach((m) => m.layers.enable(LAYER));
   try {
     scene.overrideMaterial = mat;
     scene.background = null;
     renderer.setClearColor(0x000000, 0);
+    // Schnitt: alles vor der Ebene weglassen (behalten: D·p − clip ≥ 0)
+    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip)];
     renderer.setRenderTarget(rt);
     for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
       const t = ty * tilesX + tx;
@@ -272,6 +331,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     scene.background = before.bg;
     renderer.setRenderTarget(before.target);
     renderer.setClearColor(before.clear, before.alpha);
+    renderer.clippingPlanes = before.planes;
     rt.dispose(); mat.dispose();
   }
 
@@ -296,6 +356,6 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       runStart = j;
     }
   }
-  return { kind, segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors,
-    segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid) };
+  return { segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors,
+    segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid), cut, cutOwner };
 }

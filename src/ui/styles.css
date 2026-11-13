@@ -1442,3 +1442,5 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-sw { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; box-shadow: 0 0 0 1px var(--border); }
 .drw-sw.on { border-color: var(--surface); box-shadow: 0 0 0 2px var(--fg); }
 .drw-sw.none { background: #000; }
+.drw-svg [data-cut] { cursor: move; }
+.drw-canvas { user-select: none; -webkit-user-select: none; }

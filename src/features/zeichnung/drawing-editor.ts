@@ -2,10 +2,10 @@ import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, rotateTop, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
-  VIEW_KINDS, viewLabel, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
+  VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind,
 } from '@/domain/drawing-sheet';
-import type { ProjectedView } from '@/render3d/view-projection';
+import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
 
 export interface DrawingEditorOptions {
@@ -16,7 +16,7 @@ export interface DrawingEditorOptions {
   /** Kurzzeichen, Positionsnummer und Bereich (0.133) je Maschine (uid), in Listen-Reihenfolge */
   marks: Map<string, { tag: string; pos: string; area?: { id: string; title: string; color: string } }>;
   /** Ansicht aus dem 3D-Modell berechnen */
-  computeView: (kind: ViewKind) => Promise<ProjectedView | null>;
+  computeView: (spec: ViewSpec) => Promise<ProjectedView | null>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
   readOnly: boolean;
   onClose?: () => void;
@@ -27,8 +27,9 @@ interface ViewGeo {
   box: ModelBox; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[];
   /** gedrehte Linien (Welt-mm) mit Besitzer je Linie */
   segs: Float32Array; hidden: Float32Array; segOwner: Uint16Array; hiddenOwner: Uint16Array; uids: string[];
+  cut: Float32Array; cutOwner: Uint16Array;
   /** fertige Pfade je Farbzuordnung */
-  paths: Map<string, { paths: { d: string; color: string }[]; hiddenPaths: { d: string; color: string }[] }>;
+  paths: Map<string, { paths: { d: string; color: string }[]; hiddenPaths: { d: string; color: string }[]; cutPaths: { d: string; color: string }[] }>;
 }
 const BLACK = '#000000';
 
@@ -83,7 +84,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const status = $('[data-drw-status]');
 
   let doc: DrawingDoc = newDrawingDoc(o.projectId);
-  const proj = new Map<ViewKind, ProjectedView | null>();
+  /** berechnete Ansichten je Schlüssel (Art bzw. Schnitt mit Lage und Richtung) */
+  const proj = new Map<string, ProjectedView | null>();
+  const viewKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind);
+  const specOf = (v: SheetView): ViewSpec => {
+    const b = viewBase(v.kind, v.section);
+    return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip } : { d: b.d, u: b.u };
+  };
+  const titleOf = (v: SheetView) => viewLabel(v.kind, v.section);
   const geoCache = new Map<string, ViewGeo>();
   let sel: Sel = null;
   let svg: SVGSVGElement | null = null;
@@ -106,10 +114,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   };
 
   function geometry(v: SheetView): ViewGeo | null {
-    const p = proj.get(v.kind);
-    if (!p || (!p.segs.length && !p.hidden.length)) return null;
+    const p = proj.get(viewKey(v));
+    if (!p || (!p.segs.length && !p.hidden.length && !p.cut.length)) return null;
     const rot = rotOf(v);
-    const key = `${v.kind}|${rot}|${doc.scale}`;
+    const key = `${viewKey(v)}|${rot}|${doc.scale}`;
     let g = geoCache.get(key);
     if (!g) {
       const r = rotateTop(p.segs, p.box, rot);
@@ -117,6 +125,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       g = {
         box: r.box,
         segs: r.segs, hidden: rotateTop(p.hidden, p.box, rot).segs, segOwner: p.segOwner, hiddenOwner: p.hiddenOwner, uids: p.uids,
+        cut: p.cut, cutOwner: p.cutOwner,
         paths: new Map(),
         size: viewSize(r.box, doc.scale),
         anchors: p.anchors.map((a) => {
@@ -146,6 +155,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       r = {
         paths: colorPaths(g.segs, g.segOwner, (i) => cols[i], g.box, doc.scale),
         hiddenPaths: v.hidden ? colorPaths(g.hidden, g.hiddenOwner, (i) => cols[i], g.box, doc.scale, 0.3) : [],
+        cutPaths: g.cut.length ? colorPaths(g.cut, g.cutOwner, (i) => cols[i], g.box, doc.scale) : [],
       };
       if (g.paths.size > 12) g.paths.clear();
       g.paths.set(key, r);
@@ -178,8 +188,37 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       let c = v.x !== null && v.y !== null ? { x: v.x, y: v.y } : null;
       if (!c) c = i === 0 ? autoViewCenter(f, size) : freeSpot(f, size, taken);
       out.set(v.id, c);
-      taken.push(rectAt(c, size));
+      // Platz für Beschriftung, Legende und Schnittpfeile mit einrechnen
+      const r = rectAt(c, size);
+      taken.push({ x: r.x - 10, y: r.y - 8, w: r.w + 20, h: r.h + 24 });
     });
+    return out;
+  }
+
+  /** 0.134: Schnittverläufe, die in Ansicht `v` liegen (Schnitte mit parent = v) */
+  function cutsIn(v: SheetView, g: ViewGeo): CutMark[] {
+    const out: CutMark[] = [];
+    const ax = sheetAxes(viewBase(v.kind, v.section), rotOf(v));
+    const cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
+    const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+    for (const s of doc.views) {
+      if (s.kind !== 'section' || !s.section || s.section.parent !== v.id) continue;
+      const sec = s.section;
+      const n = AX[sec.axis] as unknown as [number, number, number];
+      const d = viewBase('section', sec).d;
+      const dir = { x: dot3(d, ax.r), y: -dot3(d, ax.u) };
+      const dl = Math.hypot(dir.x, dir.y) || 1;
+      dir.x /= dl; dir.y /= dl;
+      const over = 6;
+      const nr = dot3(n, ax.r), nu = dot3(n, ax.u);
+      if (Math.abs(nr) > 0.5) {
+        const x = (nr * sec.pos - cx) / doc.scale;
+        out.push({ id: s.id, a: { x, y: -g.size.h / 2 - over }, b: { x, y: g.size.h / 2 + over }, dir, letter: sec.letter });
+      } else if (Math.abs(nu) > 0.5) {
+        const y = -(nu * sec.pos - cy) / doc.scale;
+        out.push({ id: s.id, a: { x: -g.size.w / 2 - over, y }, b: { x: g.size.w / 2 + over, y }, dir, letter: sec.letter });
+      }
+    }
     return out;
   }
 
@@ -195,7 +234,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         const text = m ? (v.labels === 'tag' ? m.tag : m.pos) : '';
         return text ? [{ x: a.x, y: a.y, text, kind: v.labels as 'tag' | 'pos' }] : [];
       });
-      views.push({ id: v.id, title: viewLabel(v.kind), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
+      views.push({ id: v.id, title: titleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
+        cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
         line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g) });
     }
     return buildSheet({ format: f, scale: doc.scale, views, texts: doc.texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__ });
@@ -237,15 +277,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   function viewPanel(v: SheetView): string {
     const g = geometry(v);
-    const p = proj.get(v.kind);
+    const p = proj.get(viewKey(v));
     const cs = centers();
     const out = g ? !insideFrame(fmt(), rectAt(cs.get(v.id)!, g.size)) : false;
     return `
       <div class="drw-sub">
-        <div class="drw-sub-head"><b>${esc(viewLabel(v.kind))}</b><span class="spacer"></span>
+        <div class="drw-sub-head"><b>${esc(titleOf(v))}</b><span class="spacer"></span>
           <button type="button" class="link small" data-drw="view-remove"${dis()}>Entfernen</button></div>
         <p class="small ${out ? 'drw-warn' : 'muted'}">${g ? `${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm${out ? ' – ragt über den Rahmen' : ''}`
           : p === undefined ? 'wird berechnet …' : 'Keine Kanten gefunden.'}</p>
+        ${v.kind === 'section' ? sectionPanel(v) : `<div class="drw-row"><span>Schnitt anlegen</span><div class="drw-seg">
+          <button type="button" data-drw-cut="v" title="Senkrechte Schnittlinie in dieser Ansicht"${dis()}>│ senkrecht</button>
+          <button type="button" data-drw-cut="h" title="Waagrechte Schnittlinie in dieser Ansicht"${dis()}>─ waagrecht</button></div></div>`}
         ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
         <div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
         <div class="drw-row"><span>Sichtbare Kanten</span>
@@ -256,6 +299,19 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
           ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
         ${colorPanel(v)}
         <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch auf einen freien Platz setzen">Automatisch platzieren</button></div>
+      </div>`;
+  }
+
+  /** 0.134: Lage, Blickrichtung und Buchstabe eines Schnitts */
+  function sectionPanel(v: SheetView): string {
+    const s = v.section!;
+    const parent = doc.views.find((x) => x.id === s.parent);
+    return `<p class="muted small">Schnittlinie in: ${esc(parent ? titleOf(parent) : '–')}. Zum Verschieben die Linie dort anfassen und ziehen.</p>
+      <div class="drw-row"><span>Lage der Schnittebene (${s.axis.toUpperCase()} in mm)</span>
+        <input type="number" step="10" data-drw-cutpos value="${Math.round(s.pos)}"${dis()} /></div>
+      <div class="drw-actions">
+        ${s.axis !== 'z' ? `<button type="button" class="btn small" data-drw="cut-flip"${dis()}>⇄ Blickrichtung umdrehen</button>` : ''}
+        <label class="drw-inline">Buchstabe <input type="text" maxlength="2" data-drw-cutletter value="${esc(s.letter)}" style="width:4em"${dis()} /></label>
       </div>`;
   }
 
@@ -316,7 +372,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       </section>
       <section>
         <h3>Ansichten</h3>
-        <div class="drw-list">${doc.views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(viewLabel(v.kind))}</button>`).join('')
+        <div class="drw-list">${doc.views.map((v) => `<button type="button" class="drw-item${sv?.id === v.id ? ' on' : ''}" data-drw-pick-view="${esc(v.id)}">${esc(titleOf(v))}</button>`).join('')
           || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>'}</div>
         ${VIEW_KINDS.some((k) => !used.has(k.kind)) ? `<div class="drw-add">${VIEW_KINDS.filter((k) => !used.has(k.kind)).map((k) =>
           `<button type="button" class="btn small" data-drw-add-view="${k.kind}" title="${esc(k.hint)}"${dis()}>＋ ${esc(k.label)}</button>`).join('')}</div>` : ''}
@@ -375,6 +431,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
+    else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
+    else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
   let inputTimer = 0;
@@ -401,6 +459,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (d.drwScale) { doc.scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
     if (d.drwRot && v) { v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null; changed(); return; }
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
+    if (d.drwCut && v) { void addSection(v, d.drwCut === 'v'); return; }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
     if (d.drwPcol) {
       if (d.c) doc.colors[d.drwPcol] = d.c; else delete doc.colors[d.drwPcol];
@@ -424,7 +483,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'best': if (box) { doc.scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(doc, suggestSheet(box)); doc.views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
       case 'view-auto': if (v) { v.x = v.y = null; pinOthers(v.id); changed(); } break;
-      case 'view-remove': if (v) { doc.views = doc.views.filter((x) => x !== v); sel = null; changed(); } break;
+      case 'view-remove': if (v) { doc.views = doc.views.filter((x) => x !== v && x.section?.parent !== v.id); sel = null; changed(); } break;
+      case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
       case 'colors-reset': doc.colors = {}; changed(); break;
@@ -443,6 +503,41 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     for (const x of doc.views) if (x.id !== id && (x.x === null || x.y === null)) { const c = cs.get(x.id)!; x.x = c.x; x.y = c.y; }
   }
 
+  /** 0.134: Schnitt in Ansicht `parent` anlegen – senkrechte oder waagrechte Linie durch die Mitte */
+  async function addSection(parent: SheetView, vertical: boolean) {
+    const g = geometry(parent);
+    if (!g) return;
+    const ax = sheetAxes(viewBase(parent.kind, parent.section), rotOf(parent));
+    const n = vertical ? ax.r : ax.u;
+    const { axis, sign } = axisOf(n);
+    const mid = vertical ? (g.box.minX + g.box.maxX) / 2 : (g.box.minY + g.box.maxY) / 2;
+    const letters = doc.views.flatMap((x) => (x.section ? [x.section.letter] : []));
+    const section: SectionDef = { axis, pos: Math.round(sign * mid / 10) * 10, dir: sign, letter: nextLetter(letters), parent: parent.id };
+    pinCenters();
+    const v = newView('section', newId('v', doc.views), fmt());
+    v.section = section;
+    v.line = { ...parent.line }; v.hiddenW = parent.hiddenW; v.color = parent.color; v.labels = parent.labels;
+    doc.views.push(v);
+    sel = { type: 'view', id: v.id };
+    await computeViews([v]);
+    if (closed) return;
+    v.x = v.y = null;
+    const c = centers().get(v.id)!;
+    v.x = c.x; v.y = c.y;
+    changed();
+  }
+
+  let secTimer = 0;
+  /** Schnitt nach Änderung von Lage/Richtung neu berechnen (kurz verzögert, falls mehrfach getippt) */
+  async function recomputeSection(v: SheetView) {
+    changed();
+    clearTimeout(secTimer);
+    secTimer = window.setTimeout(async () => {
+      if (!proj.has(viewKey(v))) await computeViews([v]);
+      if (!closed) changed();
+    }, 250);
+  }
+
   async function addView(kind: ViewKind) {
     pinCenters();
     const v = newView(kind, newId('v', doc.views), fmt());
@@ -450,7 +545,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (doc.views[0]) { v.line = { ...doc.views[0].line }; v.hiddenW = doc.views[0].hiddenW; }
     doc.views.push(v);
     sel = { type: 'view', id: v.id };
-    if (!proj.has(kind)) await computeKinds([kind]);
+    if (!proj.has(viewKey(v))) await computeViews([v]);
     if (closed) return;
     // jetzt mit echter Größe einen freien Platz suchen
     v.x = v.y = null;
@@ -497,7 +592,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const pts = new Map<number, { x: number; y: number }>();
   type Drag =
     | { kind: 'move'; what: 'view' | 'text'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
-    | { kind: 'pan'; last: { x: number; y: number }; moved: boolean };
+    | { kind: 'pan'; last: { x: number; y: number }; moved: boolean }
+    /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
+    | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element };
   let drag: Drag | null = null;
   let pinch: { dist: number; w: number } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
@@ -511,6 +608,23 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       return;
     }
     const target = e.target as Element;
+    const cEl = target.closest('[data-cut]');
+    if (cEl && !o.readOnly) {
+      const s = doc.views.find((x) => x.id === cEl.getAttribute('data-cut'));
+      const par = s?.section ? doc.views.find((x) => x.id === s.section!.parent) : undefined;
+      if (s?.section && par) {
+        if (sel?.type !== 'view' || sel.id !== s.id) select({ type: 'view', id: s.id });
+        const ax = sheetAxes(viewBase(par.kind, par.section), rotOf(par));
+        const n = ({ x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const)[s.section.axis] as unknown as [number, number, number];
+        const nr = dot3(n, ax.r), nu = dot3(n, ax.u);
+        // senkrechte Linie: nach rechts ziehen = u wächst; waagrechte: nach unten ziehen = v sinkt
+        const vertical = Math.abs(nr) > 0.5;
+        drag = { kind: 'cut', id: s.id, start: toSheet(e.clientX, e.clientY), from: s.section.pos,
+          ux: vertical ? 1 : 0, uy: vertical ? 0 : 1, k: vertical ? nr * doc.scale : -nu * doc.scale, moved: false, el: cEl };
+        canvas.classList.add('moving');
+        return;
+      }
+    }
     const tEl = target.closest('[data-text]');
     const vEl = target.closest('[data-view]');
     if (tEl || vEl) {
@@ -545,6 +659,19 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       applyCam();
       return;
     }
+    if (drag.kind === 'cut') {
+      const p = toSheet(e.clientX, e.clientY);
+      const dSheet = (p.x - drag.start.x) * drag.ux + (p.y - drag.start.y) * drag.uy;
+      const s = doc.views.find((x) => x.id === (drag as { id: string }).id)?.section;
+      if (!s) return;
+      s.pos = Math.round((drag.from + dSheet * drag.k) / 10) * 10;
+      const shown = (s.pos - drag.from) / drag.k;
+      drag.moved = s.pos !== drag.from;
+      // ganze Schnittmarke (Linie, Pfeile, Buchstaben) im Bild mitziehen: nur die Trefferlinie hat data-cut
+      drag.el.setAttribute('transform', `translate(${shown * drag.ux} ${shown * drag.uy})`);
+      status.textContent = `Schnitt ${s.letter}: ${s.axis.toUpperCase()} = ${Math.round(s.pos).toLocaleString('de-DE')} mm`;
+      return;
+    }
     const p = toSheet(e.clientX, e.clientY);
     const nx = Math.round(drag.from.x + p.x - drag.start.x), ny = Math.round(drag.from.y + p.y - drag.start.y);
     if (!drag.moved && nx === drag.from.x && ny === drag.from.y) return;
@@ -565,6 +692,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
     if (drag?.kind === 'move' && drag.moved) changed(drag.what === 'view');
+    if (drag?.kind === 'cut' && drag.moved) { const v = doc.views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && sel) select(null);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }
   };
@@ -594,22 +722,26 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   document.addEventListener('keydown', onKey, true);
 
   // ---------- Berechnen und Laden ----------
-  async function computeKinds(kinds: ViewKind[]) {
+  async function computeViews(views: SheetView[]) {
     busy.hidden = false;
-    for (const k of kinds) {
+    const done = new Set<string>();
+    for (const v of views) {
+      const k = viewKey(v);
       if (closed) return;
-      $('[data-drw-busy-text]').textContent = `${viewLabel(k)} wird berechnet …`;
+      if (done.has(k)) continue;
+      done.add(k);
+      $('[data-drw-busy-text]').textContent = `${titleOf(v)} wird berechnet …`;
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
-      try { proj.set(k, await o.computeView(k)); } catch (e) {
+      try { proj.set(k, await o.computeView(specOf(v))); } catch (e) {
         proj.set(k, null);
-        toast(`${viewLabel(k)} fehlgeschlagen: ${(e as Error).message}`, 'err');
+        toast(`${titleOf(v)} fehlgeschlagen: ${(e as Error).message}`, 'err');
       }
     }
-    for (const key of [...geoCache.keys()]) if (kinds.some((k) => key.startsWith(`${k}|`))) geoCache.delete(key);
+    for (const key of [...geoCache.keys()]) if ([...done].some((k) => key.startsWith(`${k}|`))) geoCache.delete(key);
     if (!closed) busy.hidden = true;
   }
   async function computeAll() {
-    await computeKinds([...new Set(doc.views.map((v) => v.kind))]);
+    await computeViews(doc.views);
     if (!closed) { drawSheet(); drawSide(); }
   }
 

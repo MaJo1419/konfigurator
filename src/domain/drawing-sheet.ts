@@ -39,15 +39,65 @@ export function titleRect(f: SheetFormat): Rect {
 }
 
 // ---------- Ansichten (0.132) ----------
-export type ViewKind = 'top' | 'front' | 'back' | 'left' | 'right';
-export const VIEW_KINDS: { kind: ViewKind; label: string; hint: string }[] = [
+export type ViewKind = 'top' | 'front' | 'back' | 'left' | 'right' | 'section';
+export type V3 = [number, number, number];
+/** Blickrichtung d (in die Szene) und „oben“ u auf dem Blatt; rechts = u × (−d) */
+export const VIEW_DIRS: Record<Exclude<ViewKind, 'section'>, { d: V3; u: V3 }> = {
+  top: { d: [0, 0, -1], u: [0, 1, 0] },
+  front: { d: [0, 1, 0], u: [0, 0, 1] }, // Blick in Förderrichtung (von −Y)
+  back: { d: [0, -1, 0], u: [0, 0, 1] }, // Blick gegen die Förderrichtung (von +Y)
+  left: { d: [1, 0, 0], u: [0, 0, 1] }, // von −X
+  right: { d: [-1, 0, 0], u: [0, 0, 1] }, // von +X: Förderrichtung zeigt nach rechts
+};
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const neg = (a: V3): V3 => [-a[0], -a[1], -a[2]];
+export const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const AXES: Record<'x' | 'y' | 'z', V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/**
+ * 0.134 Schnitt: senkrecht zu einer Weltachse an Stelle `pos` (mm), Blick in Richtung dir·Achse.
+ * Gezeigt wird nur, was hinter der Schnittebene liegt (vom Betrachter aus).
+ */
+export interface SectionDef { axis: 'x' | 'y' | 'z'; pos: number; dir: 1 | -1; letter: string; parent: string }
+
+/** Blickrichtung und „oben“ eines Schnitts; waagrechter Schnitt (Z) wird immer von oben gezeigt */
+export function sectionBasis(s: SectionDef): { d: V3; u: V3; clip: number } {
+  if (s.axis === 'z') return { d: [0, 0, -1], u: [0, 1, 0], clip: -s.pos };
+  const n = AXES[s.axis];
+  const d: V3 = [n[0] * s.dir, n[1] * s.dir, n[2] * s.dir];
+  return { d, u: [0, 0, 1], clip: s.pos * s.dir };
+}
+
+/** Weltrichtungen von „rechts“ und „oben“ einer Ansicht auf dem Blatt (mit Drehung der Draufsicht) */
+export function sheetAxes(base: { d: V3; u: V3 }, rot: 0 | 90 = 0): { r: V3; u: V3 } {
+  const r = cross(base.u, neg(base.d));
+  return rot === 90 ? { r: base.u, u: neg(r) } : { r, u: base.u };
+}
+export function viewBase(kind: ViewKind, section?: SectionDef): { d: V3; u: V3 } {
+  if (kind === 'section' && section) return sectionBasis(section);
+  return VIEW_DIRS[kind === 'section' ? 'top' : kind];
+}
+
+/** Welche Weltachse liegt auf dem Blatt in dieser Richtung (±1 = gleich/entgegengesetzt)? */
+export function axisOf(v: V3): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } {
+  const i = [0, 1, 2].reduce((a, b) => (Math.abs(v[b]) > Math.abs(v[a]) ? b : a), 0);
+  return { axis: (['x', 'y', 'z'] as const)[i], sign: v[i] < 0 ? -1 : 1 };
+}
+
+/** nächster freier Kennbuchstabe für einen Schnitt (A, B, C …) */
+export function nextLetter(used: string[]): string {
+  for (let i = 0; i < 26; i++) { const l = String.fromCharCode(65 + i); if (!used.includes(l)) return l; }
+  return `S${used.length + 1}`;
+}
+export const VIEW_KINDS: { kind: Exclude<ViewKind, 'section'>; label: string; hint: string }[] = [
   { kind: 'top', label: 'Draufsicht', hint: 'von oben' },
   { kind: 'right', label: 'Seitenansicht rechts', hint: 'von +X, Förderrichtung zeigt nach rechts' },
   { kind: 'left', label: 'Seitenansicht links', hint: 'von −X, Förderrichtung zeigt nach links' },
   { kind: 'front', label: 'Vorderansicht', hint: 'Blick in Förderrichtung' },
   { kind: 'back', label: 'Rückansicht', hint: 'Blick gegen die Förderrichtung' },
 ];
-export const viewLabel = (k: ViewKind) => VIEW_KINDS.find((v) => v.kind === k)?.label ?? k;
+export const viewLabel = (k: ViewKind, section?: SectionDef) =>
+  k === 'section' ? `Schnitt ${section?.letter ?? ''}–${section?.letter ?? ''}` : VIEW_KINDS.find((v) => v.kind === k)?.label ?? k;
 
 export type LineDash = 'solid' | 'dashed' | 'dashdot';
 export const LINE_DASHES: { dash: LineDash; label: string }[] = [
@@ -97,6 +147,8 @@ export interface SheetView {
   color?: ColorMode;
   /** 0.133 Legende unter der Ansicht, wenn eingefärbt (fehlt = an) */
   legend?: boolean;
+  /** 0.134 nur bei kind = 'section' */
+  section?: SectionDef;
 }
 
 export interface FreeText {
@@ -151,7 +203,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     updatedAt: Number(raw.updatedAt) || 0,
   };
   if (Array.isArray(raw.views)) {
-    base.views = (raw.views as Partial<SheetView>[]).filter((v) => v && VIEW_KINDS.some((k) => k.kind === v.kind)).map((v, i) => ({
+    base.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
       ...newView(v.kind!, v.id || `v${i + 1}`, f), ...v,
     } as SheetView));
   } else {
@@ -349,6 +401,32 @@ function fitSize(text: string, size: number, width: number): number {
   return need <= width ? size : Math.max(1.6, (size * width) / need);
 }
 
+/** Schnittverlauf in einer Ansicht: Linie von a nach b, Blickrichtung (Einheitsvektor auf dem Blatt), Buchstabe */
+export interface CutMark { id: string; a: { x: number; y: number }; b: { x: number; y: number }; dir: { x: number; y: number }; letter: string }
+
+/** Schnittverlauf nach ISO 128: dünne Strichpunktlinie, breite Enden, Pfeile in Blickrichtung mit Buchstabe */
+export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: number; text: string }[] } {
+  const L: string[] = [];
+  const dx = c.b.x - c.a.x, dy = c.b.y - c.a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const tx = dx / len, ty = dy / len;
+  L.push(`<line x1="${n2(c.a.x)}" y1="${n2(c.a.y)}" x2="${n2(c.b.x)}" y2="${n2(c.b.y)}" stroke-width="0.25" stroke-dasharray="${dashArray('dashdot', 0.25)}"/>`);
+  const texts: { x: number; y: number; text: string }[] = [];
+  for (const [p, s] of [[c.a, 1], [c.b, -1]] as const) {
+    // breites Endstück
+    L.push(`<line x1="${n2(p.x)}" y1="${n2(p.y)}" x2="${n2(p.x + tx * 6 * s)}" y2="${n2(p.y + ty * 6 * s)}" stroke-width="0.7"/>`);
+    // Pfeil in Blickrichtung, vom Endpunkt weg
+    const bx = p.x + tx * 2 * s, by = p.y + ty * 2 * s;
+    const ex = bx + c.dir.x * 7, ey = by + c.dir.y * 7;
+    L.push(`<line x1="${n2(bx)}" y1="${n2(by)}" x2="${n2(ex)}" y2="${n2(ey)}" stroke-width="0.35"/>`);
+    const hx = ex + c.dir.x * 3, hy = ey + c.dir.y * 3;
+    const px = -c.dir.y, py = c.dir.x;
+    L.push(`<path d="M${n2(hx)} ${n2(hy)}L${n2(ex + px * 1.2)} ${n2(ey + py * 1.2)}L${n2(ex - px * 1.2)} ${n2(ey - py * 1.2)}Z" fill="#000000" stroke-width="0.1"/>`);
+    texts.push({ x: hx + c.dir.x * 3 - tx * 0 , y: hy + c.dir.y * 3 + 1.75, text: c.letter });
+  }
+  return { lines: L.join(''), texts };
+}
+
 /** Eine Ansicht fürs Blatt, fertig umgerechnet */
 export interface SheetViewDraw {
   id: string;
@@ -362,6 +440,11 @@ export interface SheetViewDraw {
   hiddenW: number;
   /** 0.133 Legende unter der Beschriftung */
   legend?: { color: string; text: string }[];
+  /** 0.134 Schnitt: Schnittkanten (breit) */
+  cutPaths?: { d: string; color: string }[];
+  cutW?: number;
+  /** 0.134 Schnittverläufe, die in dieser Ansicht eingezeichnet werden (relativ zur Mitte) */
+  cuts?: CutMark[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
   marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
 }
@@ -430,6 +513,16 @@ export function buildSheet(o: {
     for (const h of v.hiddenPaths) if (h.d) g.push(`<path d="${h.d}"${col(h.color)} stroke-width="${v.hiddenW}" stroke-dasharray="${dashArray('dashed', v.hiddenW)}"/>`);
     const da = dashArray(v.line.dash, v.line.w);
     for (const p of v.paths) if (p.d) g.push(`<path d="${p.d}"${col(p.color)} stroke-width="${v.line.w}"${da ? ` stroke-dasharray="${da}"` : ''}/>`);
+    for (const p of v.cutPaths ?? []) if (p.d) g.push(`<path d="${p.d}"${col(p.color)} stroke-width="${v.cutW ?? 0.7}"/>`);
+    const cutHits: string[] = [];
+    const cutLines: string[] = [];
+    for (const c of v.cuts ?? []) {
+      const m = cutMarkSvg(c);
+      cutLines.push(m.lines);
+      for (const t of m.texts) own.push({ x: cx + t.x - 5, y: cy + t.y, size: 5, text: t.text, center: 10, bold: true });
+      // Bildschirm: Schnittmarke als Gruppe mit breiter unsichtbarer Trefferlinie (zum Verschieben)
+      cutHits.push(`<g data-cut="${escXml(c.id)}">${m.lines}<line x1="${n2(c.a.x)}" y1="${n2(c.a.y)}" x2="${n2(c.b.x)}" y2="${n2(c.b.y)}" stroke="#000000" stroke-opacity="0" stroke-width="4"/></g>`);
+    }
     for (const m of v.marks) {
       if (m.kind === 'pos') {
         const r = Math.max(2.6, m.text.length * 1.05 + 0.9);
@@ -437,7 +530,8 @@ export function buildSheet(o: {
         own.push({ x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 });
       } else own.push({ x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true });
     }
-    const ly = cy + v.size.h / 2 + 8;
+    // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
+    const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
     own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(scale)}`, center: 120 });
     // Legende: Linienstück in der Farbe + Text, mittig unter der Beschriftung, bei Bedarf mehrzeilig
     if (v.legend?.length) {
@@ -463,8 +557,8 @@ export function buildSheet(o: {
     T.push(...own);
     const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
     const open = `<g data-view="${escXml(v.id)}" transform="translate(${n2(cx)} ${n2(cy)})">`;
-    groupsPdf.push(`${open}${g.join('')}</g>`);
-    groups.push(`${open}${hit}${g.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g></g>`);
+    groupsPdf.push(`${open}${g.join('')}${cutLines.join('')}</g>`);
+    groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g></g>`);
   }
 
   // Freitexte (mehrzeilig)
