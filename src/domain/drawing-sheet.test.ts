@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { alignedCoord, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
   it('A3 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
@@ -8,7 +8,7 @@ describe('Blattformate', () => {
     expect(sheetFormat('unbekannt').id).toBe('A3');
   });
   it('Schriftkopf unten rechts im Rahmen', () => {
-    expect(titleRect(sheetFormat('A3'))).toEqual({ x: 230, y: 239, w: 180, h: 48 });
+    expect(titleRect(sheetFormat('A3'))).toEqual({ x: 230, y: 229, w: 180, h: 58 });
   });
 });
 
@@ -17,7 +17,7 @@ describe('Maßstab', () => {
   it('größter Maßstab, der passt', () => {
     expect(bestScale(sheetFormat('A3'), line)).toBe(100);
     expect(viewFits(sheetFormat('A3'), line, 50)).toBe(false);
-    expect(bestScale(sheetFormat('A3'), { minX: 0, minY: 0, maxX: 300, maxY: 200 })).toBe(1);
+    expect(bestScale(sheetFormat('A3'), { minX: 0, minY: 0, maxX: 300, maxY: 190 })).toBe(1);
   });
   it('Vorschlag: kleinstes Blatt mit mindestens 1:100', () => {
     expect(suggestSheet(line)).toEqual({ format: 'A3', scale: 100 });
@@ -37,12 +37,18 @@ describe('Schriftkopf', () => {
       { key: 'ort', label: 'Standort', value: 'Ulm' },
       { key: 'layout', label: 'Layoutnummer', value: 'L-77' },
       { key: 'ver', label: 'Version', value: '3' },
+      { key: 'tse', label: 'TSE', value: 'Basti' },
+      { key: 'tsm', label: 'TSM', value: 'Max' },
+      { key: 'speed', label: 'Geschwindigkeit', value: '120 m/min' },
+      { key: 'woodMin', label: 'Min Holz', value: '1.000 mm' },
+      { key: 'woodMax', label: 'Max Holz', value: '6.000 mm' },
     ], new Date(2026, 10, 13));
-    expect(auto).toMatchObject({ customer: 'Holz AG', site: 'Ulm', plant: 'Linie 1', layout: 'L-77', version: '3', date: '13.11.2026' });
+    expect(auto).toMatchObject({ customer: 'Holz AG', site: 'Ulm', plant: 'Linie 1', layout: 'L-77', version: '3', date: '13.11.2026',
+      drawnBy: 'Basti', tsm: 'Max', speed: '120 m/min', woodMin: '1.000 mm', woodMax: '6.000 mm' });
     const v = titleValues(auto, { customer: 'Holz GmbH', site: '  ' });
     expect(v.customer).toBe('Holz GmbH');
     expect(v.site).toBe('Ulm');
-    expect(v.drawnBy).toBe('');
+    expect(v.drawnBy).toBe('Basti');
   });
 });
 
@@ -59,7 +65,7 @@ describe('SVG', () => {
         legend: [{ color: '#dc2626', text: 'Zuführung' }],
         line: { w: 0.35, dash: 'dashdot' }, hiddenW: 0.18, marks: [{ x: 0, y: 0, text: 'RT1', kind: 'tag' }, { x: 2, y: 0, text: '3', kind: 'pos' }] }],
       texts: [{ id: 't1', x: 30, y: 30, text: 'Hallo\nWelt', size: 5 }],
-      title: { customer: 'A & B', site: '', plant: 'Linie', layout: '', version: '', date: '', drawnBy: '' }, appVersion: '0.132' });
+      title: { customer: 'A & B', site: '', plant: 'Linie', layout: '', version: '', date: '', drawnBy: '', speed: '120 m/min', woodMin: '', woodMax: '', tsm: 'Max' }, appVersion: '0.132', sheet: { no: 2, of: 3 } });
     expect(s.svg).toContain('viewBox="0 0 420 297"');
     expect(s.svg).toContain('A &amp; B');
     expect(s.lines).not.toContain('<text');
@@ -70,6 +76,9 @@ describe('SVG', () => {
     expect(s.texts.some((t) => t.text === '1:100')).toBe(true);
     expect(s.texts.some((t) => t.text === 'Draufsicht  1:100')).toBe(true);
     expect(s.texts.find((t) => t.text === 'RT1')).toMatchObject({ halo: true, bold: true });
+    expect(s.texts.some((t) => t.text === '2 / 3')).toBe(true);
+    expect(s.texts.some((t) => t.text === '120 m/min')).toBe(true);
+    expect(s.texts.some((t) => t.text === 'TSM')).toBe(true);
     expect(s.texts.filter((t) => t.text === 'Hallo' || t.text === 'Welt').map((t) => t.y)).toEqual([30, 37]);
   });
 });
@@ -87,9 +96,11 @@ describe('Ausrichtung', () => {
 describe('Ansichten (0.132)', () => {
   it('alte Zeichnung (0.131) wird übernommen', () => {
     const d = normalizeDrawing({ format: 'A2', scale: 50, view: { x: 100, y: 80 }, rot: 90, title: { customer: 'X' } }, 'anl1')!;
-    expect(d.views).toHaveLength(1);
-    expect(d.views[0]).toMatchObject({ kind: 'top', x: 100, y: 80, rot: 90, labels: 'none', hidden: false });
-    expect(d.texts).toEqual([]);
+    expect(d.pages).toHaveLength(1);
+    expect(d.pages[0]).toMatchObject({ format: 'A2', scale: 50 });
+    expect(d.pages[0].views).toHaveLength(1);
+    expect(d.pages[0].views[0]).toMatchObject({ kind: 'top', x: 100, y: 80, rot: 90, labels: 'none', hidden: false });
+    expect(d.pages[0].texts).toEqual([]);
     expect(normalizeDrawing(null, 'x')).toBeNull();
   });
   it('freier Platz neben der ersten Ansicht, nicht auf dem Schriftkopf', () => {
@@ -125,5 +136,27 @@ describe('Schnitte (0.134)', () => {
     expect(r.texts.map((t) => t.text)).toEqual(['A', 'A']);
     expect(r.texts.every((t) => t.x > 0)).toBe(true);
     expect(r.lines).toContain('stroke-dasharray');
+  });
+});
+
+describe('Europäische Projektion (0.136)', () => {
+  const ax = (k: keyof typeof VIEW_DIRS, rot: 0 | 90 = 0) => sheetAxes(VIEW_DIRS[k], rot);
+  it('Draufsicht unter der Vorderansicht, Seitenansicht von links rechts daneben', () => {
+    expect(europeanSide(ax('front'), ax('top'), VIEW_DIRS.top.d)).toEqual({ side: 'below', axis: 'x', proper: true });
+    expect(europeanSide(ax('front'), ax('left'), VIEW_DIRS.left.d)).toEqual({ side: 'right', axis: 'y', proper: true });
+    expect(europeanSide(ax('front'), ax('right'), VIEW_DIRS.right.d)).toEqual({ side: 'left', axis: 'y', proper: true });
+    // gegenüberliegende Ansicht ist kein Nachbar
+    expect(europeanSide(ax('front'), ax('back'), VIEW_DIRS.back.d)).toBeNull();
+  });
+  it('Draufsicht mit Förderrichtung nach rechts: Seitenansicht rechts darüber', () => {
+    expect(europeanSide(ax('top', 90), ax('right'), VIEW_DIRS.right.d)).toEqual({ side: 'above', axis: 'x', proper: true });
+    expect(europeanSide(ax('top', 90), ax('front'), VIEW_DIRS.front.d)).toBeNull();
+  });
+  it('gleicher Weltpunkt liegt auf einer Linie (auch bei anderem Maßstab)', () => {
+    // A: Mitte x=100, Kastenmitte 5000 mm; B (1:50) Kastenmitte 4000 mm → B-Mitte so, dass Welt 5000 bei x=100 liegt
+    const xB = alignedCoord('x', 100, 5000, 4000, 1, 50);
+    expect(xB + (5000 - 4000) / 50).toBeCloseTo(100);
+    const yB = alignedCoord('y', 80, 1000, 1500, 1, 100);
+    expect(yB - (1000 - 1500) / 100).toBeCloseTo(80);
   });
 });
