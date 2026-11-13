@@ -1647,7 +1647,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
     const tags = itemLabels(p.items, maps().byId);
     const pos = new Map(buildOffer(p.items, cat).positions.map((x) => [x.uid, x.pos]));
-    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '' }]));
+    // 0.133: Bereich je Maschine (Name + Farbe) zum Einfärben
+    const areaBy = new Map<string, { id: string; title: string; color: string }>();
+    for (const g of groups()) for (const uid of g.uids) areaBy.set(uid, { id: g.area.id, title: g.title, color: g.area.color });
+    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid) }]));
     openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, computeView: (k) => sc.projectView(k), readOnly });
   }
 

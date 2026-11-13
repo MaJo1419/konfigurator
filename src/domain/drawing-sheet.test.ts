@@ -55,7 +55,8 @@ describe('SVG', () => {
   it('Blatt mit Rahmen, Schriftkopf, Ansichten, Beschriftung und Freitext', () => {
     const f = sheetFormat('A3');
     const s = buildSheet({ format: f, scale: 100,
-      views: [{ id: 'v1', title: 'Draufsicht', center: { x: 200, y: 120 }, size: { w: 10, h: 5 }, path: 'M0 0L1 1', hiddenPath: 'M0 1L1 0',
+      views: [{ id: 'v1', title: 'Draufsicht', center: { x: 200, y: 120 }, size: { w: 10, h: 5 }, paths: [{ d: 'M0 0L1 1', color: '#000000' }, { d: 'M2 2L3 3', color: '#dc2626' }], hiddenPaths: [{ d: 'M0 1L1 0', color: '#000000' }],
+        legend: [{ color: '#dc2626', text: 'Zuführung' }],
         line: { w: 0.35, dash: 'dashdot' }, hiddenW: 0.18, marks: [{ x: 0, y: 0, text: 'RT1', kind: 'tag' }, { x: 2, y: 0, text: '3', kind: 'pos' }] }],
       texts: [{ id: 't1', x: 30, y: 30, text: 'Hallo\nWelt', size: 5 }],
       title: { customer: 'A & B', site: '', plant: 'Linie', layout: '', version: '', date: '', drawnBy: '' }, appVersion: '0.132' });
@@ -64,6 +65,8 @@ describe('SVG', () => {
     expect(s.lines).not.toContain('<text');
     expect(s.lines).toContain('stroke-dasharray="3 0.75"'); // verdeckt: 12d 3d, mindestens wie 0,25
     expect(s.lines).toContain('<circle');
+    expect(s.lines).toContain('<path d="M2 2L3 3" stroke="#dc2626"');
+    expect(s.texts.some((t) => t.text === 'Zuführung')).toBe(true);
     expect(s.texts.some((t) => t.text === '1:100')).toBe(true);
     expect(s.texts.some((t) => t.text === 'Draufsicht  1:100')).toBe(true);
     expect(s.texts.find((t) => t.text === 'RT1')).toMatchObject({ halo: true, bold: true });
