@@ -24,6 +24,8 @@ export interface PortDef {
   name: string; pos: V3; dir: PortDir;
   /** freie Info (0.045), z. B. „unten“ oder „baut nach links“ – hilft bei gleichnamigen Punkten */
   info?: string;
+  /** 0.124: feste Richtungsangaben zur Info (beliebig viele der sechs), z. B. [„links“, „unten“] */
+  where?: PortDir[];
   /**
    * 0.109 (eigene PA): Formel je Achse X/Y/Z mit den Variablen der PA, z. B. „Länge“ oder „Länge / 2 + 50“.
    * Leer = die feste Zahl in `pos` gilt. Ausgerechnet wird je Position mit ihren Maßen.
@@ -41,10 +43,26 @@ export interface Port {
   dir: V3;
   /** freie Info aus dem Admin (0.045), z. B. „unten“ */
   info?: string;
+  /** 0.124: feste Richtungsangaben aus dem Admin */
+  where?: PortDir[];
 }
 
+/** 0.124: Bezeichnungen der sechs festen Richtungen (wie im Admin) */
+export const WHERE_LABEL: Record<PortDir, string> = { vorne: 'Vorne', hinten: 'Hinten', links: 'Links', rechts: 'Rechts', oben: 'Oben', unten: 'Unten' };
+const WHERE_ORDER: PortDir[] = ['vorne', 'hinten', 'links', 'rechts', 'oben', 'unten'];
+
+/** 0.124: ganze Info eines Punkts: feste Richtungen + Freitext, z. B. „Links, Unten · baut nach links“ */
+export const portInfoText = (p: Pick<Port, 'info' | 'where'>): string =>
+  [(p.where ?? []).map((d) => WHERE_LABEL[d]).join(', '), p.info ?? ''].filter(Boolean).join(' · ');
+
+/** Richtungen bereinigen: nur die sechs bekannten, ohne doppelte, in fester Reihenfolge */
+export const cleanWhere = (v: unknown): PortDir[] => {
+  const list = Array.isArray(v) ? v.map(String) : String(v ?? '').split(',');
+  return WHERE_ORDER.filter((d) => list.includes(d));
+};
+
 /** Punkt mit Info, z. B. „VZO (unten)“ */
-export const portLabel = (p: Pick<Port, 'name' | 'info'>) => (p.info ? `${p.name} (${p.info})` : p.name);
+export const portLabel = (p: Pick<Port, 'name' | 'info' | 'where'>) => { const i = portInfoText(p); return i ? `${p.name} (${i})` : p.name; };
 
 /** Info bereinigen: eine Zeile, ohne Leerzeichen am Rand, höchstens 80 Zeichen */
 export const cleanInfo = (v: unknown): string => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -85,16 +103,17 @@ export function autoPorts(min: V3, max: V3, zLevel?: number): Port[] {
 export const isDockFrame = (name: string) => /^\s*dock/i.test(name);
 
 export function handPorts(defs: PortDef[] | undefined): Port[] {
-  return (defs ?? []).map((d) => ({ name: d.name, source: 'hand', pos: [...d.pos] as V3, dir: dirVector(d.dir), ...(d.info ? { info: d.info } : {}) }));
+  return (defs ?? []).map((d) => ({ name: d.name, source: 'hand', pos: [...d.pos] as V3, dir: dirVector(d.dir), ...(d.info ? { info: d.info } : {}), ...(d.where?.length ? { where: [...d.where] } : {}) }));
 }
 
 /** Eingabe bereinigen: Name ohne Leerzeichen am Rand, Zahlen auf 0,1 mm */
-export function cleanPortDef(p: { name: string; pos: number[]; dir: string; info?: unknown; f?: unknown[] }, i: number): PortDef {
+export function cleanPortDef(p: { name: string; pos: number[]; dir: string; info?: unknown; where?: unknown; f?: unknown[] }, i: number): PortDef {
   const dir = PORT_DIRS.some((d) => d.id === p.dir) ? (p.dir as PortDir) : 'vorne';
   const pos = [0, 1, 2].map((k) => { const n = Number(p.pos[k]); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
   const info = cleanInfo(p.info);
+  const where = cleanWhere(p.where);
   const f = [0, 1, 2].map((k) => String(p.f?.[k] ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)) as [string, string, string];
-  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir, ...(info ? { info } : {}), ...(f.some(Boolean) ? { f } : {}) };
+  return { name: p.name.trim() || `Punkt ${i + 1}`, pos, dir, ...(info ? { info } : {}), ...(where.length ? { where } : {}), ...(f.some(Boolean) ? { f } : {}) };
 }
 
 /** Liegen zwei Punkte an derselben Stelle (auf 1 mm genau)? */

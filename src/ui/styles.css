@@ -1301,3 +1301,24 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .port-menu-item.dim { opacity: .55; }
 .port-menu-item.dim:hover, .port-menu-item.dim:focus-visible { opacity: 1; }
 .port-menu-item .turn { font-size: .78rem; font-weight: 700; color: #d97706; }
+
+/* 0.124: Info-Richtungen je Anschlusspunkt (Admin) */
+.port-row .port-where { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.where-chip { display: inline-flex; cursor: pointer; }
+.where-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.where-chip span { display: inline-grid; place-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); font-size: .82rem; font-weight: 600; color: var(--muted); }
+.where-chip input:checked + span { background: #16a34a; border-color: #16a34a; color: #fff; }
+.where-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 0.124: ℹ am ⊕ und Info-Blase */
+.ps-pinfo { position: absolute; top: -10px; right: -10px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--surface); color: var(--accent); border: 2px solid currentColor; font-size: .8rem; font-weight: 800; line-height: 1;
+  box-shadow: 0 2px 6px rgba(0,0,0,.25); cursor: help; touch-action: manipulation; }
+.ps-pinfo::before { content: ''; position: absolute; inset: -8px; } /* größere Trefferfläche für Finger */
+.ps-pinfo:hover, .ps-pinfo.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.ps-port-info { position: absolute; z-index: 6; max-width: 260px; display: grid; gap: 2px; padding: 8px 12px; border-radius: 10px; pointer-events: auto;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.2); font-size: .85rem; line-height: 1.35; }
+.ps-port-info[hidden] { display: none; }
+.ps-port-info strong { color: #16a34a; }
+.ps-port-info em { font-style: normal; font-size: .72rem; color: var(--muted); }

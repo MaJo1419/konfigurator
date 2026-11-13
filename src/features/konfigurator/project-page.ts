@@ -7,7 +7,7 @@ import { GRID_STEPS, itemLabels, normalizeTag, normRot } from '@/domain/placemen
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
-import { isDockFrame, nearestDir, type Port, type PortDir } from '@/domain/ports';
+import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
@@ -518,7 +518,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** Zielpunkte als Einträge (Name, Info, an welcher Maschine, Richtung) */
   const targetChoices = (c: PortRef[]): Choice[] => c.map((t) => {
     const p = scene!.portOf(t)!;
-    return { cls: p.source, name: p.name, info: p.info, sub: `an ${scene!.portTitle(t).split(' · ')[0]} · baut ${dirWord(p)}`, hl: t };
+    return { cls: p.source, name: p.name, info: portInfoText(p) || undefined, sub: `an ${scene!.portTitle(t).split(' · ')[0]} · baut ${dirWord(p)}`, hl: t };
   });
   const onMenuDown = (e: PointerEvent) => {
     if (!menuEl.isConnected || menuEl.hidden) return;
@@ -980,7 +980,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             tie ? `${hits.length} Punkte von ${displayName(a)} passen gleich gut – welcher?` : `Kein Punkt passt per Name – mit welchem Punkt von ${displayName(a)} ansetzen?`,
             order.map((k) => {
               const o = opts[k], fav = favs.includes(k);
-              return { cls: o.port.source, name: o.port.name, info: o.port.info, fav, dim: !fav,
+              return { cls: o.port.source, name: o.port.name, info: portInfoText(o.port) || undefined, fav, dim: !fav,
                 sub: `${o.port.source === 'ins' ? 'Einfügepunkt' : 'eigener Punkt'} · baut ${dirWord(o.port)}`, turn: turnWord(o.turn, base) };
             }));
           if (i === null) return false;

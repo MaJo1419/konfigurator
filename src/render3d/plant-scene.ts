@@ -5,7 +5,7 @@ import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
-import { portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
@@ -916,6 +916,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   const plusLayer = document.createElement('div');
   overlay.append(plusLayer);
+  // 0.124: Info eines Anschlusspunkts – Maus über dem ⊕ zeigt sie, ℹ antippen/klicken lässt sie offen bis zum Wegtippen
+  const infoTip = document.createElement('div');
+  infoTip.className = 'ps-port-info';
+  infoTip.hidden = true;
+  overlay.append(infoTip);
+  let infoHover: string | null = null, infoPin: string | null = null;
+  const plusKey = (t: PortRef) => `${t.uid}|${t.port}`;
   // 0.061: leere Anlage – ein einzelnes ⊕ am Nullpunkt für die erste Maschine
   const originPlus = document.createElement('button');
   originPlus.type = 'button';
@@ -1004,6 +1011,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
   plusLayer.addEventListener('click', (e) => {
+    const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pinfo]');
+    if (inf) {
+      const it = plusItems[Number(inf.closest<HTMLElement>('[data-plus]')?.dataset.plus)];
+      if (it) { const k = plusKey(it.t); infoPin = infoPin === k ? null : k; infoHover = null; drawInfo(); }
+      return;
+    }
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
     if (!b) return;
     const it = plusItems[Number(b.dataset.plus)];
@@ -1016,6 +1029,58 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     opts.onPlus({ uid: it.t.uid, port: it.t.port }, it.t.title, b.getBoundingClientRect());
   });
+  plusLayer.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
+    const it = b ? plusItems[Number(b.dataset.plus)] : undefined;
+    const k = it && b?.querySelector('[data-pinfo]') ? plusKey(it.t) : null;
+    if (k !== infoHover) { infoHover = k; drawInfo(); }
+  });
+  plusLayer.addEventListener('pointerout', (e) => {
+    if (e.pointerType !== 'mouse' || !infoHover) return;
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-plus]');
+    if (b && b.contains(e.relatedTarget as HTMLElement | null)) return;
+    infoHover = null;
+    drawInfo();
+  });
+  // angeheftete Info: Tippen daneben schließt sie
+  const onInfoDown = (e: PointerEvent) => {
+    if (!infoPin) return;
+    const t = e.target as HTMLElement;
+    if (infoTip.contains(t) || t.closest?.('[data-pinfo]')) return;
+    infoPin = null;
+    drawInfo();
+  };
+  document.addEventListener('pointerdown', onInfoDown, true);
+  /** Info-Blase zeigen (angeheftet geht vor Hover) */
+  function drawInfo() {
+    const k = infoPin ?? infoHover;
+    const it = k ? plusItems.find((x) => plusKey(x.t) === k) : undefined;
+    const p = it ? nodes.get(it.t.uid)?.ports[it.t.port] : undefined;
+    const txt = p ? portInfoText(p) : '';
+    plusLayer.querySelectorAll<HTMLElement>('[data-pinfo]').forEach((el) => {
+      const on = !!infoPin && plusKey(plusItems[Number(el.closest<HTMLElement>('[data-plus]')!.dataset.plus)].t) === infoPin;
+      el.classList.toggle('on', on);
+    });
+    if (!it || !p || !txt) { infoTip.hidden = true; infoTip.dataset.key = ''; return; }
+    infoTip.innerHTML = `<strong>${esc(p.name)}</strong><span>${esc(txt)}</span>${infoPin ? '<em>Tippen daneben schließt</em>' : ''}`;
+    infoTip.dataset.key = k!;
+    infoTip.hidden = false;
+    positionInfo();
+  }
+  function positionInfo() {
+    if (infoTip.hidden) return;
+    const i = plusItems.findIndex((x) => plusKey(x.t) === infoTip.dataset.key);
+    const el = i >= 0 ? plusLayer.querySelector<HTMLElement>(`[data-plus="${i}"]`) : null;
+    if (!el) { infoTip.hidden = true; return; }
+    const r = el.getBoundingClientRect(), o = overlay.getBoundingClientRect();
+    const w = infoTip.offsetWidth, h = infoTip.offsetHeight;
+    let x = r.right - o.left + 10;
+    if (x + w > o.width - 8) x = r.left - o.left - w - 10;
+    const y = Math.max(8, Math.min(r.top - o.top + r.height / 2 - h / 2, o.height - h - 8));
+    infoTip.style.left = `${Math.max(8, x)}px`;
+    infoTip.style.top = `${y}px`;
+  }
   const commitDims = (e?: Event) => {
     const n = selected ? nodes.get(selected) : undefined;
     if (!n?.place) return;
@@ -1170,6 +1235,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     drawPlus();
   }
 
+  /** 0.124: ℹ am ⊕, wenn der Punkt eine Info hat */
+  const infoBadge = (p: Port) => (portInfoText(p) ? '<span class="ps-pinfo" data-pinfo role="button" aria-label="Info zum Punkt" title="Info – antippen lässt sie offen">ℹ</span>' : '');
   /** ⊕ an den freien Punkten des gewählten Elements */
   function drawPlus() {
     // ausgeblendete Punkt-Arten (Anzeige-Einstellungen) bekommen kein ⊕
@@ -1206,11 +1273,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const picked = group.some((g) => g.port === plusPick.get(t.uid));
         const tip = picked ? `Hier anbauen: ${t.title} · ▾ zeigt alle ${group.length} Punkte` : `${group.length} freie Punkte – antippen zum Auswählen`;
         return `<button type="button" class="ps-plus ${picked ? portClass(p) : 'multi'} group${picked ? ' picked' : ''}${on ? ' on' : ''}" data-plus="${i}" title="${esc(tip)}" aria-label="${esc(tip)}">`
-          + `${picked ? '+' : `<span class="ps-group-name">${group.length} Punkte</span>`}<b class="ps-more" data-more aria-hidden="true">▾</b></button>`;
+          + `${picked ? '+' : `<span class="ps-group-name">${group.length} Punkte</span>`}<b class="ps-more" data-more aria-hidden="true">▾</b>${picked ? infoBadge(p) : ''}</button>`;
       }
       const txt = hi >= 0 && hint!.length > 1 ? String(hi + 1) : '+';
-      return `<button type="button" class="ps-plus ${portClass(p)}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}</button>`;
+      return `<button type="button" class="ps-plus ${portClass(p)}${on ? ' on' : ''}${hi >= 0 ? ' hint' : ''}" data-plus="${i}" title="Hier anbauen: ${esc(t.title)}" aria-label="Hier anbauen: ${esc(t.title)}">${txt}${infoBadge(p)}</button>`;
     }).join('');
+    drawInfo();
   }
 
   // ---------- Bildschirm-Umrechnung ----------
@@ -1742,6 +1810,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (len < 0.5) { dx = 0; dy = -1; } else { dx /= len; dy /= len; }
       place(el, q.x + dx * 38 * kPlus, q.y + dy * 38 * kPlus, kPlus);
     });
+    positionInfo();
     if (b && (!tools.hidden || !dims.hidden)) {
       const corners: { x: number; y: number }[] = [];
       for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) corners.push(toScreen(new THREE.Vector3(x, y, z)));
@@ -1811,6 +1880,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     portTitle,
     overview,
     dispose() {
+      document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);
       previewAt(null);
       cancelAnimationFrame(raf);
