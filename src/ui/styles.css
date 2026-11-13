@@ -1322,3 +1322,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .ps-port-info[hidden] { display: none; }
 .ps-port-info strong { color: #16a34a; }
 .ps-port-info em { font-style: normal; font-size: .72rem; color: var(--muted); }
+
+/* 0.125: ℹ in der Punkt-Auswahl (wie in der Suche am Punkt) */
+.port-menu-item .pm-info-btn { flex-shrink: 0; align-self: flex-start; margin-top: 4px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--surface); color: var(--accent); font-weight: 700; font-size: .9rem; cursor: help; touch-action: manipulation; }
+.port-menu-item .pm-info-btn:hover, .port-menu-item .pm-info-btn.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.port-menu-item .pm-info { margin-top: 4px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); }
+.port-menu-item .pm-info[hidden] { display: none; }
+.port-menu-item.dim:has(.pm-info-btn.on) { opacity: 1; }

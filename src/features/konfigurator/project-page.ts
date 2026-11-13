@@ -488,7 +488,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     menuEl.innerHTML = `<div class="port-menu-head">${esc(head)}</div>
       ${list.map((c, i) => `<button type="button" class="port-menu-item${c.fav ? ' fav' : ''}${c.dim ? ' dim' : ''}" data-port-pick="${i}" role="menuitem">
           <span class="num ${c.cls}">${esc(c.num ?? String(i + 1))}</span>
-          <span class="txt"><strong>${esc(c.name)}${c.fav ? ' <span class="fav-tag">★ Vorschlag</span>' : ''}</strong>${c.info ? `<span class="info">${esc(c.info)}</span>` : ''}<span class="muted small">${esc(c.sub)}</span>${c.turn ? `<span class="turn">${esc(c.turn)}</span>` : ''}</span>
+          <span class="txt"><strong>${esc(c.name)}${c.fav ? ' <span class="fav-tag">★ Vorschlag</span>' : ''}</strong><span class="muted small">${esc(c.sub)}</span>${c.turn ? `<span class="turn">${esc(c.turn)}</span>` : ''}${c.info ? `<span class="info pm-info" data-pm-info-text hidden>${esc(c.info)}</span>` : ''}</span>
+          ${c.info ? '<span class="pm-info-btn" data-pm-info role="button" aria-expanded="false" aria-label="Info zum Punkt" title="Info – antippen lässt sie offen">ℹ</span>' : ''}
         </button>`).join('')}`;
     menuEl.hidden = false;
     const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
@@ -498,7 +499,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const below = anchor.bottom + 6;
     menuEl.style.top = `${below + h <= vh - 8 ? below : Math.max(8, anchor.top - h - 6)}px`;
     if (hint && hint.length > 1) scene?.setHint(hint);
+    // 0.125: Maus über dem ℹ zeigt die Info, solange sie drauf ist
+    const pmText = (el: HTMLElement) => el.closest('[data-port-pick]')?.querySelector<HTMLElement>('[data-pm-info-text]');
+    menuEl.onpointerout = (e) => {
+      const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+      if (!inf || e.pointerType !== 'mouse' || inf.contains(e.relatedTarget as HTMLElement | null) || inf.classList.contains('on')) return;
+      const t = pmText(inf);
+      if (t) t.hidden = true;
+    };
     menuEl.onpointerover = (e) => {
+      const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+      if (inf && e.pointerType === 'mouse') { const t = pmText(inf); if (t) t.hidden = false; }
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-port-pick]');
       const hl = b ? list[Number(b.dataset.portPick)]?.hl : undefined;
       scene?.setActivePlus(hl ?? (strip?.kind === 'plus' ? strip.target : null));
@@ -509,6 +520,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
       menuEl.onclick = (e) => {
         const b = (e.target as HTMLElement).closest<HTMLElement>('[data-port-pick]');
         if (!b) return;
+        // 0.125: ℹ antippen/klicken heftet die Info an bzw. löst sie – wählt den Punkt nicht
+        const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-pm-info]');
+        if (inf) {
+          const on = !inf.classList.contains('on');
+          inf.classList.toggle('on', on);
+          inf.setAttribute('aria-expanded', String(on));
+          b.querySelector<HTMLElement>('[data-pm-info-text]')!.hidden = !on;
+          return;
+        }
         menuDone = null;
         closePortMenu();
         resolve(Number(b.dataset.portPick));
