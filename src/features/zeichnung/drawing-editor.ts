@@ -103,6 +103,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const titleOf = (v: SheetView) => viewLabel(v.kind, v.section);
   const geoCache = new Map<string, ViewGeo>();
   let sel: Sel = null;
+  /** 0.137 Mehrfachauswahl (Rahmen, Shift/Strg + Klick); bei mehr als einem Element ist sel = null */
+  let picked: NonNullable<Sel>[] = [];
+  const keyOf = (x: NonNullable<Sel>) => `${x.type}:${x.id}`;
   let svg: SVGSVGElement | null = null;
   /** sichtbarer Ausschnitt des Blatts (mm): Mitte und Breite */
   let cam = { x: 0, y: 0, w: 0 };
@@ -371,9 +374,60 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     markSel();
     applyCam();
   }
+  /** alles, was auf dem Blatt markierbar ist, mit Fläche (Blatt-mm) */
+  function items(): { it: NonNullable<Sel>; r: Rect }[] {
+    const out: { it: NonNullable<Sel>; r: Rect }[] = [];
+    const cs = centers();
+    for (const v of pg().views) { const g = geometry(v); if (g) out.push({ it: { type: 'view', id: v.id }, r: rectAt(cs.get(v.id)!, g.size) }); }
+    for (const t of pg().texts) {
+      const lines = t.text.split('\n');
+      out.push({ it: { type: 'text', id: t.id }, r: { x: t.x, y: t.y - t.size, w: Math.max(2, ...lines.map((l) => l.length * t.size * 0.55)), h: lines.length * t.size * 1.4 } });
+    }
+    const b = bomInfo();
+    if (b) out.push({ it: { type: 'bom', id: '1' }, r: b.outer });
+    return out;
+  }
   function markSel() {
+    // Auswahl aufräumen: Einzelauswahl = sel, nur noch vorhandene Elemente
+    if (sel) picked = [sel];
+    else if (picked.length <= 1) picked = [];
+    if (picked.length > 1) { const have = new Set(items().map((x) => keyOf(x.it))); picked = picked.filter((x) => have.has(keyOf(x))); }
     svg?.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
-    if (sel) svg?.querySelector(`[data-${sel.type}="${CSS.escape(sel.id)}"]`)?.classList.add('sel');
+    for (const x of picked) svg?.querySelector(`[data-${x.type}="${CSS.escape(x.id)}"]`)?.classList.add('sel');
+  }
+  /** 0.137 Auswahl setzen (ein Element → dessen Einstellungen, mehrere → Sammelfeld) */
+  function pick(list: NonNullable<Sel>[]) {
+    const seen = new Set<string>();
+    picked = list.filter((x) => { const k = keyOf(x); if (seen.has(k)) return false; seen.add(k); return true; });
+    sel = picked.length === 1 ? picked[0] : null;
+    markSel(); drawSide();
+  }
+  /** 0.137 markierte Elemente löschen (Stückliste wird nur ausgeblendet) */
+  function removePicked() {
+    if (o.readOnly || !picked.length) return;
+    const vs = new Set(picked.filter((x) => x.type === 'view').map((x) => x.id));
+    const ts = new Set(picked.filter((x) => x.type === 'text').map((x) => x.id));
+    if (vs.size) {
+      const gone = pg().views.filter((x) => vs.has(x.id) || (x.section && vs.has(x.section.parent)));
+      for (const x of gone) releaseAligned(x.id);
+      pg().views = pg().views.filter((x) => !gone.includes(x));
+    }
+    if (ts.size) pg().texts = pg().texts.filter((x) => !ts.has(x.id));
+    if (picked.some((x) => x.type === 'bom') && pg().bom) pg().bom!.on = false;
+    sel = null; picked = [];
+    changed();
+  }
+  /** 0.137 markierte Elemente um dx/dy (mm) verschieben */
+  function movePicked(dx: number, dy: number) {
+    if (o.readOnly || !picked.length) return;
+    pinCenters();
+    const cs = centers();
+    for (const x of picked) {
+      if (x.type === 'view') { const v = pg().views.find((w) => w.id === x.id); const c = cs.get(x.id); if (v && c) { v.x = c.x + dx; v.y = c.y + dy; } }
+      else if (x.type === 'text') { const t = pg().texts.find((w) => w.id === x.id); if (t) { t.x += dx; t.y += dy; } }
+      else if (pg().bom) { const r = bomInfo()?.rect; if (r) { pg().bom!.x = r.x + r.w + dx; pg().bom!.y = r.y + r.h + dy; } }
+    }
+    changed(false);
   }
   function fitCam() {
     const f = fmt();
@@ -525,7 +579,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const used = new Set(pg().views.map((v) => v.kind));
     const sv = sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined;
     const st = sel?.type === 'text' ? pg().texts.find((t) => t.id === sel!.id) : undefined;
-    side.innerHTML = `
+    const multi = picked.length > 1 ? `<section class="drw-multi">
+        <h3>${picked.length} Elemente markiert</h3>
+        <p class="muted small">${[['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · ')}<br />
+          Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="pick-none">Markierung aufheben</button>
+          <button type="button" class="btn small drw-danger-btn" data-drw="pick-remove"${dis()}>🗑 Löschen (Entf)</button></div>
+      </section>` : '';
+    side.innerHTML = `${multi}
       <section>
         <h3>Blatt</h3>
         <div class="drw-row"><span>Blätter</span><div class="drw-seg" role="group" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}">Blatt ${i + 1}</button>`).join('')}<button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋ Blatt</button></div></div>
@@ -587,7 +648,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   const curView = () => (sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined);
   const curText = () => (sel?.type === 'text' ? pg().texts.find((t) => t.id === sel!.id) : undefined);
-  function select(s: Sel) { sel = s; markSel(); drawSide(); }
+  function select(s: Sel) { pick(s ? [s] : []); }
 
   /** Ansicht an ihren jetzigen (automatischen) Platz festschreiben, damit andere sie nicht verschieben */
   function pinCenters() {
@@ -710,6 +771,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'pick-none': pick([]); break;
+      case 'pick-remove': removePicked(); break;
       case 'bom-add': pinCenters(); pg().bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
       case 'bom-auto': if (pg().bom) { pinCenters(); pg().bom!.x = pg().bom!.y = null; changed(); } break;
       case 'colors-reset': doc.colors = {}; changed(); break;
@@ -794,7 +857,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   /** 0.136 Blatt wechseln (fehlende Ansichten berechnen) */
   async function gotoPage(i: number, save = false) {
     pageIdx = Math.max(0, Math.min(i, doc.pages.length - 1));
-    sel = null;
+    sel = null; picked = [];
     if (save) changed(); else { drawSheet(); drawSide(); }
     fitCam();
     const missing = pg().views.filter((v) => !proj.has(viewKey(v)));
@@ -844,17 +907,30 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   };
   const pts = new Map<number, { x: number; y: number }>();
   type Drag =
-    | { kind: 'move'; what: 'view' | 'text' | 'bom'; id: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element }
+    /** 0.137 alle markierten Elemente gemeinsam verschieben; from = Ausgangslage je Element */
+    | { kind: 'move'; start: { x: number; y: number }; from: Map<string, { x: number; y: number }>; moved: boolean; views: boolean; pending?: NonNullable<Sel> }
     | { kind: 'pan'; last: { x: number; y: number }; moved: boolean }
+    /** 0.137 Auswahlrahmen: links→rechts = ganz drin, rechts→links = berührt */
+    | { kind: 'box'; start: { x: number; y: number }; cur: { x: number; y: number }; add: boolean; moved: boolean; el: SVGRectElement | null }
     /** 0.136 Spaltenbreite der Stückliste ziehen */
     | { kind: 'bomcol'; key: string; label: string; start: number; from: number; w: number; moved: boolean; el: Element }
     /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
     | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element };
   let drag: Drag | null = null;
   let pinch: { dist: number; w: number } | null = null;
+  /** 0.137 Leertaste gedrückt = Blatt schieben (wie Hand) */
+  let spaceDown = false;
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // kein Auto-Scroll mit dem Mausrad
   canvas.addEventListener('pointerdown', (e) => {
-    if (!svg || e.button > 0) return;
+    if (!svg || e.button > 1) return;
     canvas.setPointerCapture(e.pointerId);
+    // 0.137 mittlere Maustaste oder Leertaste: Blatt schieben
+    if (e.button === 1 || spaceDown) {
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true };
+      canvas.classList.add('panning');
+      return;
+    }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
@@ -895,19 +971,33 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const tEl = target.closest('[data-text]');
     const vEl = target.closest('[data-view]');
     const bEl = target.closest('[data-bom]');
+    const touch = e.pointerType === 'touch';
     if (tEl || vEl || bEl) {
       const what = tEl ? 'text' : bEl ? 'bom' : 'view';
       const hitEl = (tEl ?? bEl ?? vEl)!;
-      const id = hitEl.getAttribute(`data-${what}`)!;
-      if (sel?.type !== what || sel.id !== id) select({ type: what, id });
+      const it = { type: what, id: hitEl.getAttribute(`data-${what}`)! } as NonNullable<Sel>;
+      const isPicked = picked.some((x) => keyOf(x) === keyOf(it));
+      // Shift/Strg + Klick: dazunehmen bzw. wieder wegnehmen
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
+        pick(isPicked ? picked.filter((x) => keyOf(x) !== keyOf(it)) : [...picked, it]);
+        drag = null;
+        return;
+      }
+      if (!isPicked) pick([it]);
       if (o.readOnly) { drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true }; return; }
-      let from: { x: number; y: number };
-      if (what === 'text') { const t = pg().texts.find((x) => x.id === id)!; from = { x: t.x, y: t.y }; }
-      else if (what === 'bom') { const r = bomInfo()!.rect; from = { x: r.x + r.w, y: r.y + r.h }; }
-      else from = { ...centers().get(id)! };
-      drag = { kind: 'move', what, id, start: toSheet(e.clientX, e.clientY), from, moved: false, el: hitEl };
+      // alle Markierten mitnehmen (Ausgangslage merken)
+      const cs = centers();
+      const from = new Map<string, { x: number; y: number }>();
+      for (const x of picked) {
+        if (x.type === 'view') { const c = cs.get(x.id); if (c) from.set(keyOf(x), { ...c }); }
+        else if (x.type === 'text') { const t = pg().texts.find((w) => w.id === x.id); if (t) from.set(keyOf(x), { x: t.x, y: t.y }); }
+        else { const r = bomInfo()?.rect; if (r) from.set(keyOf(x), { x: r.x + r.w, y: r.y + r.h }); }
+      }
+      // bei Klick ohne Ziehen in eine Mehrfachauswahl: danach nur noch dieses Element
+      drag = { kind: 'move', start: toSheet(e.clientX, e.clientY), from, moved: false, views: picked.some((x) => x.type !== 'text'), ...(isPicked && picked.length > 1 ? { pending: it } : {}) };
       canvas.classList.add('moving');
-    } else drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+    } else if (touch) drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+    else drag = { kind: 'box', start: toSheet(e.clientX, e.clientY), cur: toSheet(e.clientX, e.clientY), add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, el: null };
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId)) return;
@@ -953,35 +1043,66 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       status.textContent = `Schnitt ${s.letter}: ${s.axis.toUpperCase()} = ${Math.round(s.pos).toLocaleString('de-DE')} mm`;
       return;
     }
-    const p = toSheet(e.clientX, e.clientY);
-    const nx = Math.round(drag.from.x + p.x - drag.start.x), ny = Math.round(drag.from.y + p.y - drag.start.y);
-    if (!drag.moved && nx === drag.from.x && ny === drag.from.y) return;
-    const d = drag;
-    if (!d.moved && d.what !== 'text') pinOthers(d.id);
-    d.moved = true;
-    if (d.what === 'view') {
-      const v = pg().views.find((x) => x.id === d.id);
-      if (v) { v.x = nx; v.y = ny; }
-      // 0.136 ausgerichtete Ansicht bleibt auf ihrer Linie; daran ausgerichtete Ansichten wandern mit
-      const cs = centers();
-      svg.querySelectorAll('[data-view]').forEach((g) => { const c = cs.get(g.getAttribute('data-view')!); if (c) g.setAttribute('transform', `translate(${c.x} ${c.y})`); });
-    } else if (d.what === 'bom') {
-      if (pg().bom) { pg().bom!.x = nx; pg().bom!.y = ny; }
-      const r = bomInfo()?.rect;
-      if (r) drag.el.setAttribute('transform', `translate(${r.x} ${r.y})`);
-    } else {
-      const t = pg().texts.find((x) => x.id === d.id);
-      if (t) { t.x = nx; t.y = ny; }
-      drag.el.setAttribute('transform', `translate(${nx - drag.from.x} ${ny - drag.from.y})`);
+    if (drag.kind === 'box') {
+      drag.cur = toSheet(e.clientX, e.clientY);
+      const r = boxRect(drag.start, drag.cur);
+      // erst ab ein paar Pixeln ein Rahmen (sonst Klick)
+      const px = cam.w / Math.max(1, canvas.getBoundingClientRect().width);
+      if (!drag.moved && r.w < 4 * px && r.h < 4 * px) return;
+      drag.moved = true;
+      if (!drag.el) {
+        drag.el = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        drag.el.classList.add('drw-box');
+        svg.append(drag.el);
+      }
+      const crossing = drag.cur.x < drag.start.x;
+      drag.el.classList.toggle('cross', crossing);
+      drag.el.setAttribute('x', String(r.x)); drag.el.setAttribute('y', String(r.y));
+      drag.el.setAttribute('width', String(r.w)); drag.el.setAttribute('height', String(r.h));
+      return;
     }
+    const p = toSheet(e.clientX, e.clientY);
+    const dx = Math.round(p.x - drag.start.x), dy = Math.round(p.y - drag.start.y);
+    if (!drag.moved && dx === 0 && dy === 0) return;
+    const d = drag;
+    if (!d.moved && d.views) pinCenters();
+    d.moved = true;
+    for (const x of picked) {
+      const f = d.from.get(keyOf(x));
+      if (!f) continue;
+      if (x.type === 'view') { const v = pg().views.find((w) => w.id === x.id); if (v) { v.x = f.x + dx; v.y = f.y + dy; } }
+      else if (x.type === 'text') {
+        const t = pg().texts.find((w) => w.id === x.id);
+        if (t) { t.x = f.x + dx; t.y = f.y + dy; svg.querySelector(`[data-text="${CSS.escape(x.id)}"]`)?.setAttribute('transform', `translate(${dx} ${dy})`); }
+      } else if (pg().bom) { pg().bom!.x = f.x + dx; pg().bom!.y = f.y + dy; }
+    }
+    // Ansichten: ausgerichtete bleiben auf ihrer Linie, daran ausgerichtete wandern mit (0.136)
+    const cs = centers();
+    svg.querySelectorAll('[data-view]').forEach((g) => { const c = cs.get(g.getAttribute('data-view')!); if (c) g.setAttribute('transform', `translate(${c.x} ${c.y})`); });
+    const br = bomInfo()?.rect;
+    if (br) svg.querySelector('[data-bom]')?.setAttribute('transform', `translate(${br.x} ${br.y})`);
+    status.textContent = `verschoben ${dx.toLocaleString('de-DE')} / ${dy.toLocaleString('de-DE')} mm`;
   });
+  const boxRect = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  /** 0.137 Rahmen auswerten: links→rechts nur was ganz drin liegt, rechts→links alles, was er berührt */
+  function boxPick(d: { start: { x: number; y: number }; cur: { x: number; y: number }; add: boolean }) {
+    const r = boxRect(d.start, d.cur);
+    const crossing = d.cur.x < d.start.x;
+    const inside = (a: Rect) => a.x >= r.x && a.y >= r.y && a.x + a.w <= r.x + r.w && a.y + a.h <= r.y + r.h;
+    const touches = (a: Rect) => a.x <= r.x + r.w && r.x <= a.x + a.w && a.y <= r.y + r.h && r.y <= a.y + a.h;
+    const hit = items().filter((x) => (crossing ? touches(x.r) : inside(x.r))).map((x) => x.it);
+    pick(d.add ? [...picked, ...hit] : hit);
+  }
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId);
     if (pts.size < 2) pinch = null;
-    if (drag?.kind === 'move' && drag.moved) changed(drag.what !== 'text');
+    if (drag?.kind === 'move' && drag.moved) changed(drag.views);
+    if (drag?.kind === 'move' && !drag.moved && drag.pending) pick([drag.pending]);
+    if (drag?.kind === 'box') { drag.el?.remove(); if (drag.moved) boxPick(drag); else if (!drag.add && picked.length) pick([]); }
+    canvas.classList.remove('panning');
     if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
     if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
-    if (drag?.kind === 'pan' && !drag.moved && sel) select(null);
+    if (drag?.kind === 'pan' && !drag.moved && picked.length) pick([]);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }
   };
   canvas.addEventListener('pointerup', up);
@@ -1009,13 +1130,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   ro.observe(canvas);
   const onKey = (e: KeyboardEvent) => {
     const inField = !!(e.target as HTMLElement).closest('input, select, textarea');
-    if (e.key === 'Escape' && !inField) { e.stopPropagation(); if (sel) select(null); else close(); }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && !o.readOnly && sel?.type === 'text') {
+    if (inField) return;
+    if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else close(); }
+    // 0.137 Entf löscht alles Markierte
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !o.readOnly && picked.length) { e.preventDefault(); removePicked(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); pick(items().map((x) => x.it)); }
+    else if (e.key.startsWith('Arrow') && picked.length && !o.readOnly) {
       e.preventDefault();
-      pg().texts = pg().texts.filter((x) => x.id !== sel!.id); sel = null; changed();
-    }
+      const k = e.shiftKey ? 10 : 1;
+      movePicked(e.key === 'ArrowLeft' ? -k : e.key === 'ArrowRight' ? k : 0, e.key === 'ArrowUp' ? -k : e.key === 'ArrowDown' ? k : 0);
+    } else if (e.key === ' ' && !spaceDown && !(e.target as HTMLElement).closest('button')) { spaceDown = true; canvas.classList.add('hand'); e.preventDefault(); }
   };
+  const onKeyUp = (e: KeyboardEvent) => { if (e.key === ' ') { spaceDown = false; canvas.classList.remove('hand'); } };
   document.addEventListener('keydown', onKey, true);
+  document.addEventListener('keyup', onKeyUp, true);
 
   // ---------- Berechnen und Laden ----------
   async function computeViews(views: SheetView[]) {
@@ -1074,6 +1202,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     closed = true;
     ro.disconnect();
     document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keyup', onKeyUp, true);
     el.remove();
     o.onClose?.();
   }
