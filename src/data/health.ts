@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getFirebase } from './firebase';
 import { COLLECTIONS } from './collections';
@@ -11,6 +12,6 @@ export async function checkDatabase(): Promise<'ok' | string> {
     const snap = await getDoc(ref);
     return snap.exists() ? 'ok' : 'Dokument nicht gefunden';
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return errorText(e);
   }
 }

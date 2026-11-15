@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { isAdmin } from '@/data/auth';
 import { saveAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { navigate, routeParam } from '@/core/router';
@@ -202,7 +203,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
-      msg.textContent = e instanceof Error ? e.message : String(e);
+      msg.textContent = errorText(e);
     } finally {
       saveBtn.disabled = false;
       saveBtn.textContent = 'Speichern';
@@ -241,7 +242,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       toast('Gelöscht');
       if (ownWindow) window.close(); else navigate('/admin');
     } catch (err) {
-      msg.textContent = err instanceof Error ? err.message : String(err);
+      msg.textContent = errorText(err);
       b.disabled = false;
     }
   });

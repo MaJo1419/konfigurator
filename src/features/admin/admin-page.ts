@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import { migrateNgosOnce, migrateTypeTemplatesOnce, seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { esc, toast } from '@/ui/dom';
@@ -77,7 +78,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
           if (done) return; // Erst-Umstellung lief gerade; die zweite Stufe beim nächsten Öffnen
           if (await migrateTypeTemplatesOnce(c)) toast('NGO-Vorlagen haben jetzt eigene Namen (z. B. VZO)');
         })
-          .catch((e) => toast(`NGO-Umstellung fehlgeschlagen: ${(e as Error).message}`, 'err'));
+          .catch((e) => toast(`NGO-Umstellung fehlgeschlagen: ${errorText(e)}`, 'err'));
       }
       draw();
     },

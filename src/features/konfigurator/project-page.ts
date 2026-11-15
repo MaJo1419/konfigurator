@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
 import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { fileUrl } from '@/data/model-storage';
@@ -1465,7 +1466,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const q = pending;
       pending = null;
       if (!q) return;
-      try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${(e as Error).message}`, 'err'); }
+      try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); }
     }, o.quiet ? 400 : 60);
   };
   /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
@@ -1800,7 +1801,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
-      toast(`Angebot fehlgeschlagen: ${(e as Error).message}`, 'err');
+      toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');
     } finally {
       btn.disabled = false;
     }

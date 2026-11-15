@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteCategory, deleteType, renameCategory, renameType, saveCategory, saveType } from '@/data/catalog-repo';
 import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, sameCode, type AssetType, type Category } from '@/domain/catalog';
@@ -42,7 +43,7 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
           return cat && cat.sort !== (i + 1) * 10 ? saveCategory({ ...cat, sort: (i + 1) * 10 }) : undefined;
         }));
         toast('Reihenfolge gespeichert');
-      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${(e as Error).message}`, 'err'); }
+      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${errorText(e)}`, 'err'); }
     },
   });
 

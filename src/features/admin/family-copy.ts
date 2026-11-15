@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { patchAsset, type Catalog } from '@/data/catalog-repo';
 import { kennung, type Asset } from '@/domain/catalog';
 import { family, kurzOf } from '@/domain/rules';
@@ -46,7 +47,7 @@ export async function copyToPicked(form: HTMLFormElement, c: Catalog, a: Asset, 
     toast(`${label} auf ${pick.ids.length} Maschine${pick.ids.length === 1 ? '' : 'n'} übertragen`);
     form.requestSubmit(); // diese Maschine mitspeichern
   } catch (err) {
-    toast(`Übertragen fehlgeschlagen: ${(err as Error).message}`, 'err');
+    toast(`Übertragen fehlgeschlagen: ${errorText(err)}`, 'err');
   }
 }
 
