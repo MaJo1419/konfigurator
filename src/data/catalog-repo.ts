@@ -303,8 +303,14 @@ export function newId(prefix: string): string {
  * Reste des entfernten Baukastens (0.018–0.027): parametrische Assets und Vorlagen.
  * Nur noch zum einmaligen Aufräumen im Admin.
  */
+let legacyIds: Promise<string[]> | null = null;
 export async function legacyBaukasten(assets: Asset[]): Promise<{ assets: Asset[]; templateIds: string[] }> {
-  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.legacyTemplates));
-  return { assets: assets.filter((a) => 'parametric' in a), templateIds: snap.docs.map((d) => d.id) };
+  // 0.141: nur einmal je Sitzung lesen (vorher bei jeder Katalog-Änderung)
+  legacyIds ??= getDocs(collection(getFirebase().db, COLLECTIONS.legacyTemplates)).then((s) => s.docs.map((d) => d.id));
+  legacyIds.catch(() => { legacyIds = null; });
+  return { assets: assets.filter((a) => 'parametric' in a), templateIds: [...await legacyIds] };
 }
-export const deleteLegacyTemplate = (id: string) => deleteDoc(ref(COLLECTIONS.legacyTemplates, id));
+export async function deleteLegacyTemplate(id: string): Promise<void> {
+  await deleteDoc(ref(COLLECTIONS.legacyTemplates, id));
+  legacyIds = legacyIds?.then((l) => l.filter((x) => x !== id)) ?? null;
+}
