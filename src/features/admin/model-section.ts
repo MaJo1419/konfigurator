@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
 import { isBasisFrame, ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
@@ -188,7 +189,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
         await v.loadGlb(await fileUrl(current.model.glbPath));
         setStatus('');
       } catch (e) {
-        setStatus(`Modell konnte nicht geladen werden: ${(e as Error).message}`, 'err');
+        setStatus(`Modell konnte nicht geladen werden: ${errorText(e)}`, 'err');
         v.showBox(formDims());
       }
     } else v.showBox(formDims());
@@ -231,7 +232,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
         if (d.dataset.name!.endsWith('.glb')) blob = await (await import('@/render3d/glb-export')).toStandardGlb(blob);
         saveBlob(blob, d.dataset.name!);
       }
-      catch (err) { setStatus(`Herunterladen fehlgeschlagen: ${(err as Error).message}`, 'err'); }
+      catch (err) { setStatus(`Herunterladen fehlgeschlagen: ${errorText(err)}`, 'err'); }
       finally { d.disabled = false; }
       return;
     }
@@ -241,14 +242,14 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       if (!h || !confirm(`Version „${h.fileName}“ vom ${new Date(h.uploadedAt).toLocaleString('de-DE')} endgültig löschen?\nDas kann nicht rückgängig gemacht werden.`)) return;
       del.disabled = true;
       try { current = await deleteModelVersion(current, h.version); toast('Version gelöscht'); drawInfo(); }
-      catch (err) { setStatus(`Löschen fehlgeschlagen: ${(err as Error).message}`, 'err'); del.disabled = false; }
+      catch (err) { setStatus(`Löschen fehlgeschlagen: ${errorText(err)}`, 'err'); del.disabled = false; }
       return;
     }
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-restore]');
     if (!b) return;
     b.disabled = true;
     try { current = await restoreModel(current, b.dataset.restore!); toast('Version wiederhergestellt'); await show(); }
-    catch (err) { setStatus((err as Error).message, 'err'); b.disabled = false; }
+    catch (err) { setStatus(errorText(err), 'err'); b.disabled = false; }
   });
 
   removeBtn.addEventListener('click', async () => {
@@ -303,7 +304,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       if (!current.origin) originBox.innerHTML = originFieldsHtml(current);
       await applyOrigin();
     } catch (e) {
-      setStatus(`Fehler: ${(e as Error).message}`, 'err');
+      setStatus(`Fehler: ${errorText(e)}`, 'err');
     } finally {
       input.disabled = false;
     }

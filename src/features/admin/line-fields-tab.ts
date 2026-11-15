@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteLineField, saveLineField, saveLineLayout } from '@/data/catalog-repo';
 import { FIXED_LINE_FIELDS, type LineFieldDef, type LineFieldType } from '@/domain/catalog';
@@ -88,7 +89,7 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
     items = next;
     draw();
     try { await saveLineLayout(cleanLineLayout(next, fields)); toast(msg); }
-    catch (e) { toast(`Layout nicht gespeichert: ${(e as Error).message}`, 'err'); }
+    catch (e) { toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'); }
   }
   const field = (ref: string): LineLayoutItem => ({ id: newLayoutId('field'), kind: 'field', ref });
   const block = (kind: LineLayoutKind, label?: string): LineLayoutItem => ({ id: newLayoutId(kind), kind, ...(label ? { label } : {}) });

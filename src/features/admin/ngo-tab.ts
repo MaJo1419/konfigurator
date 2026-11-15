@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
 import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, type Asset, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
@@ -157,7 +158,7 @@ async function deleteTpl(c: Catalog, t: NgoTemplate): Promise<void> {
     if (used.length) await patchAssets(used.map((a) => a.id), (a) => ({ ...a, ngoIds: [], ngoChoices: {}, ngoDefaults: {}, ngoTemplate: undefined }));
     if (openTplId === t.id) openTplId = '';
     toast(`Vorlage „${t.name}“ gelöscht`);
-  } catch (e) { toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err'); }
+  } catch (e) { toast(`Löschen fehlgeschlagen: ${errorText(e)}`, 'err'); }
 }
 
 // ---------- 0.089: Vorlagen-Editor mit Überschriften und Bausteinen ----------
@@ -357,7 +358,7 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       });
       dirty.hidden = true;
       toast('Vorlage gespeichert');
-    } catch (ex) { toast(`Speichern fehlgeschlagen: ${(ex as Error).message}`, 'err'); }
+    } catch (ex) { toast(`Speichern fehlgeschlagen: ${errorText(ex)}`, 'err'); }
   });
 }
 
@@ -502,7 +503,7 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
       await patchAssets([...next.keys()], (a) => ({ ...a, ...next.get(a.id)! }));
       toast(`Zuordnung übernommen: ${next.size} Maschine${next.size === 1 ? '' : 'n'} geändert`);
       dirty.hidden = true;
-    } catch (err) { toast(`Speichern fehlgeschlagen: ${(err as Error).message}`, 'err'); }
+    } catch (err) { toast(`Speichern fehlgeschlagen: ${errorText(err)}`, 'err'); }
     finally { btn.disabled = false; }
   });
 }
@@ -539,7 +540,7 @@ async function purge(c: Catalog, btn: HTMLButtonElement): Promise<void> {
     });
     toast(`NGO gelöscht: ${counts.templates + counts.types} Vorlagen, ${counts.global} alte Listen, ${counts.assets} Maschinen, ${counts.projects} Anlagen. Sicherung heruntergeladen.`);
   } catch (e) {
-    toast(`Löschen fehlgeschlagen: ${(e as Error).message}`, 'err');
+    toast(`Löschen fehlgeschlagen: ${errorText(e)}`, 'err');
     btn.disabled = false;
   }
 }

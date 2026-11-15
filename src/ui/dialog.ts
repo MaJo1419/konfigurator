@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { esc } from './dom';
 
 /**
@@ -67,7 +68,7 @@ export function openDialog(opts: {
     if (btn) btn.disabled = true;
     try { await fn(); close(); }
     catch (e) {
-      msg.textContent = e instanceof Error ? e.message : String(e);
+      msg.textContent = errorText(e);
       if (opts.closeSubmits) { failedOnce = true; msg.textContent += ' (✕ noch einmal = ohne Speichern schließen)'; }
     }
     finally { busy = false; if (btn) btn.disabled = false; }

@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { getFirebase } from '@/data/firebase';
 import {
   acceptRequest, acquireLock, clearRequest, declineRequest, dropLock, heartbeatLock, isLockActive, releaseLock,
@@ -170,7 +171,7 @@ export function startSoftLock(o: {
   async function ask() {
     note = '';
     let ok = false;
-    try { ok = await requestLock(pid, me, myName()); } catch (e) { toast(`Anfrage nicht möglich: ${(e as Error).message}`, 'err'); return; }
+    try { ok = await requestLock(pid, me, myName()); } catch (e) { toast(`Anfrage nicht möglich: ${errorText(e)}`, 'err'); return; }
     if (stopped) return;
     if (!ok) {
       if (!isLockActive(lock)) { void take(); return; }
@@ -235,7 +236,7 @@ export function startSoftLock(o: {
       toast(`${from} bearbeitet die Anlage jetzt. Du bist im Lesemodus.`);
     } catch (e) {
       handedOver = false;
-      toast(`Übergeben hat nicht geklappt: ${(e as Error).message}`, 'err');
+      toast(`Übergeben hat nicht geklappt: ${errorText(e)}`, 'err');
       setMode('edit');
     }
   }

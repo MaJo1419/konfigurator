@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { PA_FAMILY_ID } from '@/domain/generators';
 import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
@@ -57,7 +58,7 @@ async function saveListField(id: string, field: string, raw: string, el: HTMLInp
     });
     toast('Gespeichert');
   } catch (e) {
-    toast(`Speichern fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`, 'err');
+    toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err');
   } finally { el.classList.remove('saving'); }
 }
 
@@ -631,6 +632,6 @@ async function drawStorage(el: HTMLElement, c: Catalog): Promise<void> {
       void drawStorage(el, { ...c, assets: rest });
     });
   } catch (e) {
-    el.textContent = `Speicherbelegung konnte nicht ermittelt werden: ${(e as Error).message}`;
+    el.textContent = `Speicherbelegung konnte nicht ermittelt werden: ${errorText(e)}`;
   }
 }

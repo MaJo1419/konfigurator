@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
@@ -670,7 +671,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (!dirty || o.readOnly) return;
     dirty = false;
     try { await saveDrawing(doc); if (!closed) { status.textContent = 'Gespeichert'; status.dataset.s = 'ok'; } }
-    catch (e) { status.textContent = 'Nicht gespeichert'; status.dataset.s = 'err'; toast(`Zeichnung nicht gespeichert: ${(e as Error).message}`, 'err'); }
+    catch (e) { status.textContent = 'Nicht gespeichert'; status.dataset.s = 'err'; toast(`Zeichnung nicht gespeichert: ${errorText(e)}`, 'err'); }
   }
 
   const curView = () => (sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined);
@@ -927,7 +928,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       await downloadDrawingPdf(pages, `${name}.pdf`);
       toast('Zeichnung heruntergeladen.', 'ok');
     } catch (e) {
-      toast(`PDF fehlgeschlagen: ${(e as Error).message}`, 'err');
+      toast(`PDF fehlgeschlagen: ${errorText(e)}`, 'err');
     } finally { b.disabled = false; }
   }
 
@@ -1191,7 +1192,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
       try { proj.set(k, await o.computeView(specOf(v))); } catch (e) {
         proj.set(k, null);
-        toast(`${titleOf(v)} fehlgeschlagen: ${(e as Error).message}`, 'err');
+        toast(`${titleOf(v)} fehlgeschlagen: ${errorText(e)}`, 'err');
       }
     }
     for (const key of [...geoCache.keys()]) if ([...done].some((k) => key.startsWith(`${k}|`))) geoCache.delete(key);
@@ -1205,7 +1206,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   void (async () => {
     status.textContent = 'Lädt …';
     let stored: DrawingDoc | null = null;
-    try { stored = await loadDrawing(o.projectId); } catch (e) { toast(`Zeichnung nicht geladen: ${(e as Error).message}`, 'err'); }
+    try { stored = await loadDrawing(o.projectId); } catch (e) { toast(`Zeichnung nicht geladen: ${errorText(e)}`, 'err'); }
     if (closed) return;
     if (stored) doc = stored;
     status.textContent = stored ? 'Gespeicherter Stand' : 'Neue Zeichnung';

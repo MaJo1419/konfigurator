@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteField, saveField } from '@/data/catalog-repo';
 import type { FieldDef } from '@/domain/catalog';
@@ -32,7 +33,7 @@ export function renderFieldsTab(panel: HTMLElement, c: Catalog): void {
           return f && f.sort !== (i + 1) * 10 ? saveField({ ...f, sort: (i + 1) * 10 }) : undefined;
         }));
         toast('Reihenfolge gespeichert');
-      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${(e as Error).message}`, 'err'); }
+      } catch (e) { toast(`Reihenfolge nicht gespeichert: ${errorText(e)}`, 'err'); }
     },
   });
   onAction(panel, {

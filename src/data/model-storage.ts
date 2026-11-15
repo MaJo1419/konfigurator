@@ -50,11 +50,43 @@ export async function putFile(id: string, blob: Blob | Uint8Array, mime: string,
   const batch = writeBatch(db);
   batch.set(head, h);
   await batch.commit();
+  headCache?.set(id, data.byteLength);
   return data.byteLength;
 }
 
 /** Liest eine gespeicherte Datei wieder ein. */
 export async function getFile(id: string): Promise<Blob> {
+  const cached = await cacheGet(id);
+  if (cached) return cached;
+  const blob = await getFileFromDb(id);
+  void cachePut(id, blob);
+  return blob;
+}
+
+/**
+ * 0.141: Dateien ändern sich nie (neue Version = neue Datei-ID). Darum werden sie im Browser
+ * (Cache Storage) gemerkt und nur beim ersten Mal aus Firestore gelesen. Spart sehr viele Lesevorgänge
+ * (Gratis-Tarif: 50.000 je Tag).
+ */
+const FILE_CACHE = 'konfigurator-modelfiles-v1';
+const cacheKey = (id: string) => `/__modelfile/${encodeURIComponent(id)}`;
+async function openCache(): Promise<Cache | null> {
+  try { return typeof caches === 'undefined' ? null : await caches.open(FILE_CACHE); } catch { return null; }
+}
+async function cacheGet(id: string): Promise<Blob | null> {
+  try {
+    const r = await (await openCache())?.match(cacheKey(id));
+    return r ? await r.blob() : null;
+  } catch { return null; }
+}
+async function cachePut(id: string, b: Blob): Promise<void> {
+  try { await (await openCache())?.put(cacheKey(id), new Response(b, { headers: { 'Content-Type': b.type || 'application/octet-stream' } })); } catch { /* egal */ }
+}
+async function cacheDelete(id: string): Promise<void> {
+  try { await (await openCache())?.delete(cacheKey(id)); } catch { /* egal */ }
+}
+
+async function getFileFromDb(id: string): Promise<Blob> {
   const { db } = getFirebase();
   const head = doc(db, COLLECTIONS.modelFiles, id);
   const h = (await getDoc(head)).data() as FileHead | undefined;
@@ -197,6 +229,8 @@ export async function deleteFile(id: string): Promise<void> {
     refs.slice(i, i + 400).forEach((r) => batch.delete(r));
     await batch.commit();
   }
+  headCache?.delete(id);
+  await cacheDelete(id);
   const url = urlCache.get(id);
   urlCache.delete(id);
   url?.then((u) => URL.revokeObjectURL(u)).catch(() => {});
@@ -218,20 +252,33 @@ export async function deleteAllModelFiles(asset: Asset): Promise<void> {
   for (const m of all) for (const f of filesOf(m)) await deleteFile(f);
 }
 
+/**
+ * 0.141: Köpfe aller Dateien (ID → belegte Bytes) nur einmal je Sitzung lesen; Hochladen/Löschen
+ * halten die Liste aktuell. Vorher wurden bei jeder Katalog-Änderung alle Köpfe neu gelesen.
+ */
+let headCache: Map<string, number> | null = null;
+let headLoad: Promise<Map<string, number>> | null = null;
+function loadHeads(): Promise<Map<string, number>> {
+  if (headCache) return Promise.resolve(headCache);
+  headLoad ??= getDocs(collection(getFirebase().db, COLLECTIONS.modelFiles)).then((snap) => {
+    headCache = new Map(snap.docs.map((d) => [d.id, (d.get('stored') as number | undefined) ?? 0]));
+    return headCache;
+  }).finally(() => { headLoad = null; });
+  return headLoad;
+}
+
 /** Speicherbelegung der 3D-Modelle und nicht mehr verwendete Dateien. */
 export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
-  const { db } = getFirebase();
-  const heads = await getDocs(collection(db, COLLECTIONS.modelFiles));
+  const heads = await loadHeads();
   // 0.113: Modelle der Bausteine zählen als benutzt
   const referenced = new Set([...assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)),
     ...parts.flatMap((p) => [...(p.model ? filesOf(p.model) : []), ...(p.build?.previewPath ? [p.build.previewPath] : [])])]);
   let used = 0;
   let unusedBytes = 0;
   const unused: string[] = [];
-  for (const d of heads.docs) {
-    const stored = (d.get('stored') as number | undefined) ?? 0;
+  for (const [id, stored] of heads) {
     used += stored;
-    if (!referenced.has(d.id)) { unused.push(d.id); unusedBytes += stored; }
+    if (!referenced.has(id)) { unused.push(id); unusedBytes += stored; }
   }
   return { used, unused, unusedBytes };
 }

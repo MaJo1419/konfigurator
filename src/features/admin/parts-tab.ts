@@ -1,3 +1,4 @@
+import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { savePart } from '@/data/catalog-repo';
 import { deletePart, fileUrl, MAX_FILE_BYTES, savePartBuild, uploadPartModel } from '@/data/model-storage';
@@ -108,7 +109,7 @@ function partDialog(c: Catalog, part: Part | null): void {
     const v = m.createViewer(viewerEl);
     dispose = () => v.dispose();
     if (current.model) {
-      try { await v.loadGlb(await fileUrl(current.model.glbPath)); } catch (e) { setStatus(`Modell konnte nicht geladen werden: ${(e as Error).message}`, 'err'); }
+      try { await v.loadGlb(await fileUrl(current.model.glbPath)); } catch (e) { setStatus(`Modell konnte nicht geladen werden: ${errorText(e)}`, 'err'); }
     }
     return { v, measure: m.measure };
   });
@@ -136,7 +137,7 @@ function partDialog(c: Catalog, part: Part | null): void {
       setStatus('Modell gespeichert.', 'ok');
       drawInfo();
     } catch (e) {
-      setStatus(`Fehler: ${(e as Error).message}`, 'err');
+      setStatus(`Fehler: ${errorText(e)}`, 'err');
     } finally {
       input.disabled = false;
     }
