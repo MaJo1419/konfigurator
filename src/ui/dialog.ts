@@ -24,11 +24,14 @@ export function openDialog(opts: {
   closeSubmits?: boolean;
 }): HTMLDialogElement {
   const dlg = document.createElement('dialog');
-  dlg.className = `dlg${opts.wide ? ' wide' : ''}`;
+  // 0.142: im Admin-Bereich groß (fast ganzer Bildschirm); ⤢ schaltet um, gemerkt im Browser
+  const large = isLarge();
+  dlg.className = `dlg${opts.wide ? ' wide' : ''}${large ? ' large' : ''}`;
   dlg.innerHTML = `
     <form method="dialog" novalidate>
       <header class="dlg-head">
         <h2>${esc(opts.title)}</h2>
+        ${inAdmin() ? '<button type="button" class="icon-btn" data-size title="Fenster groß / klein" aria-label="Fenster groß oder klein">⤢</button>' : ''}
         <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
       </header>
       <div class="dlg-body">${opts.body}</div>
@@ -56,6 +59,12 @@ export function openDialog(opts: {
     if (!(opts.closeSubmits && opts.onSubmit) || failedOnce) { close(); return; }
     form.requestSubmit();
   };
+  dlg.querySelector('[data-size]')?.addEventListener('click', () => {
+    const on = !dlg.classList.contains('large');
+    dlg.classList.toggle('large', on);
+    try { localStorage.setItem(LARGE_KEY, on ? '1' : '0'); } catch { /* egal */ }
+    window.dispatchEvent(new Event('resize')); // 3D-Ansichten im Fenster passen sich an
+  });
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', tryClose));
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); tryClose(); });
 
@@ -82,6 +91,13 @@ export function openDialog(opts: {
   });
   dlg.showModal();
   return dlg;
+}
+
+const LARGE_KEY = 'konfigurator.dlg-large';
+const inAdmin = () => location.hash.startsWith('#/admin');
+function isLarge(): boolean {
+  if (!inAdmin()) return false;
+  try { return localStorage.getItem(LARGE_KEY) !== '0'; } catch { return true; }
 }
 
 /** Fehler für Formularprüfung – wird im Dialog angezeigt. */
