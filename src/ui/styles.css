@@ -1534,3 +1534,8 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-props-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .drw-x { border: 0; background: none; min-height: 0; padding: 4px 6px; cursor: pointer; color: var(--muted); font-size: 1rem; border-radius: 6px; }
 .drw-x:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); color: var(--fg); }
+
+/* 0.142: Admin-Fenster groß (fast ganzer Bildschirm) */
+.dlg.large, .dlg.wide.large, .dlg.wide.large:has(.entry-row), .dlg.wide.large.sk-dlg { width: calc(100vw - 32px); height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); }
+.dlg.large form { height: 100%; max-height: none; }
+.dlg.large .dlg-body { flex: 1; align-content: start; }
