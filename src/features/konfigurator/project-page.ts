@@ -1,6 +1,8 @@
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
-import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { newId, patchAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
@@ -11,6 +13,7 @@ import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, 
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
+import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openNgoPopup } from './ngo-popup';
@@ -1662,6 +1665,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         catalogProcess: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.process : undefined; },
         // 0.145: Funktionen + Maße nur in dieser Anlage; Hinzufügen/Entfernen ist rückgängig machbar, Werte tippen nicht (sonst je Taste ein Schritt)
         setOwnProcess: (uid, proc, structural) => updateItem(uid, { process: proc }, { quiet: true, history: structural }),
+        toCatalog: (uid, proc) => processToCatalog(uid, proc),
         labelOf: (uid) => {
           const it = project?.items.find((x) => x.uid === uid);
           const a = it ? maps().byId.get(it.assetId) : undefined;
@@ -1676,6 +1680,47 @@ export function renderProjectPage(root: HTMLElement): () => void {
       });
       btn.setAttribute('aria-pressed', 'true');
     } finally { animOpening = false; }
+  }
+
+  /**
+   * 0.146: Funktionen + Maße einer Position als neuen Vorschlag in den Katalog (Admin → Bearbeitung).
+   * Den Katalog darf nur der Admin ändern – ohne Admin-Anmeldung wird einmal das Admin-Passwort abgefragt.
+   * Hinweis: die Anmeldung als Admin baut die Seite neu auf (wie beim Admin-Bereich).
+   */
+  async function processToCatalog(uid: string, proc: ProcessDef): Promise<boolean> {
+    const it = project?.items.find((x) => x.uid === uid);
+    const a = it ? maps().byId.get(it.assetId) : undefined;
+    if (!a) return false;
+    const n = proc.steps.length;
+    const what = `${kennung(a)}: ${n} ${n === 1 ? 'Funktion' : 'Funktionen'}`;
+    const save = async () => {
+      await patchAsset(a.id, (x) => ({ ...x, process: proc.steps.length ? proc : undefined }));
+      toast(`Im Katalog übernommen (${what}). Neue Anlagen starten mit diesen Werten.`);
+    };
+    if (isAdmin()) {
+      if (!confirm(`Als neuen Vorschlag in den Katalog übernehmen?\n${what}\n\nAnlagen ohne eigene Werte für diese Maschine ändern sich mit.`)) return false;
+      try { await save(); return true; } catch (e) { toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); return false; }
+    }
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      openDialog({
+        title: 'Als Katalog-Vorschlag übernehmen',
+        body: `<p>${esc(what)} werden der neue Vorschlag für diese Maschine im Katalog.
+            Anlagen ohne eigene Werte für diese Maschine ändern sich mit.</p>
+          <p class="muted small">Den Katalog darf nur der Admin ändern. Danach bleibst du als Admin angemeldet, die Seite lädt einmal neu.</p>
+          <label>Admin-Passwort <input name="password" type="password" autocomplete="current-password" required /></label>`,
+        submitLabel: 'Übernehmen',
+        onSubmit: async (form) => {
+          const pw = (form.elements.namedItem('password') as HTMLInputElement).value;
+          if (!pw) throw new Error('Bitte Admin-Passwort eingeben.');
+          try { await loginAdmin(pw); } catch (e) { throw new Error(authErrorText(e)); }
+          await save();
+          done = true;
+          resolve(true);
+        },
+        onClose: () => { if (!done) resolve(false); },
+      });
+    });
   }
 
   /** 0.136: aus der Anlagenübersicht (📐 bei der Layoutnummer) gleich in die Zeichnung */
