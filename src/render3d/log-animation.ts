@@ -446,6 +446,23 @@ export function createLogAnimation(): LogAnimation {
       const target = lead.c + (links ? -mv.d : mv.d);
       for (const it of items) own.get(it.j)![i].d = Math.max(0, links ? it.c - target : target - it.c);
     });
+    // 0.185 (Basti): Fallen je Teil oder auf eine Höhe – Teile nach Höhe (Unterkante) geordnet, Teil 1 = unten
+    ms.forEach((mv, i) => {
+      if (mv.kind !== 'fallen' || !mv.fall || !list.length) return;
+      const items = list.map((j) => {
+        const M = boardLocal(m, j, poseAfter(own.get(j)!.slice(0, i), Infinity));
+        const ys = states[m].pieces[j].pts.flatMap((q) => [0, 1].map((z) => new THREE.Vector3(q[0], q[1], z).applyMatrix4(M).y));
+        return { j, lo: Math.min(...ys) };
+      });
+      const levels: number[] = [];
+      for (const y of items.map((x) => x.lo).sort((a, b) => a - b)) if (!levels.length || y - levels[levels.length - 1] > 1) levels.push(y);
+      const floor = levels[0] - mv.d;
+      for (const it of items) {
+        const k = levels.findIndex((y) => Math.abs(y - it.lo) <= 1 || y > it.lo);
+        const d = mv.fall === 'ebene' ? it.lo - floor : mv.ds?.[Math.max(0, k)] ?? mv.ds?.[mv.ds.length - 1] ?? mv.d;
+        own.get(it.j)![i] = { kind: 'fallen', d, ...(mv.v !== undefined ? { v: mv.v } : {}) };
+      }
+    });
     queues.set(m, own);
     return own;
   }

@@ -115,4 +115,12 @@ describe('Bearbeitung', () => {
     const c = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), count: 3 }, { ...newStep('horizontal', 'd', 3), count: 2, depth: 60 }], 600);
     expect(c[4].pieces.filter((p) => p.kind === 'board')).toHaveLength(5);
   });
+  it('0.185: Fallen je Teil / auf eine Höhe bleibt beim Bereinigen', () => {
+    const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 0, moves: [
+      { kind: 'fallen', d: 300, fall: 'je', ds: [500, '200', 'x'] }, { kind: 'fallen', d: 100, fall: 'ebene' }, { kind: 'quer', d: 5, fall: 'je' }] }] } as never)!;
+    const ms = c.steps[0].moves!;
+    expect(ms[0]).toMatchObject({ fall: 'je', ds: [500, 200, 300] });
+    expect(ms[1].fall).toBe('ebene');
+    expect(ms[2].fall).toBeUndefined();
+  });
 });

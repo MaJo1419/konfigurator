@@ -28,6 +28,9 @@ export interface Move {
   v?: number;
   /** 0.155 (Basti) quer: nach außen (Standard, rechts gespiegelt) oder alle Bretter nach links / nach rechts (in Förderrichtung gesehen) */
   dir?: 'aussen' | 'links' | 'rechts';
+  /** 0.185 (Basti) fallen: 'je' = eigene Tiefe je Teil (`ds`, Teil 1 = unten), 'ebene' = alle landen auf einer Höhe (unterstes + d); fehlt = alle gleich weit */
+  fall?: 'je' | 'ebene';
+  ds?: number[];
 }
 /** Welche Seitenbretter abgeworfen werden */
 export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten';
@@ -222,6 +225,12 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
         const v = num(m.v, m.kind === 'kippen' || m.kind === 'drehen' ? 0.05 : 0.1, 1000);
         if (v !== undefined && m.kind !== 'warten') mv.v = v;
         if (m.kind === 'quer' && (m.dir === 'links' || m.dir === 'rechts')) mv.dir = m.dir;
+        if (m.kind === 'fallen' && m.fall === 'ebene') mv.fall = 'ebene';
+        if (m.kind === 'fallen' && m.fall === 'je') {
+          mv.fall = 'je';
+          mv.ds = (Array.isArray(m.ds) ? m.ds : []).slice(0, 12).map((x) => num(x, -lim, lim) ?? mv.d);
+          if (!mv.ds.length) mv.ds = [mv.d];
+        }
         return mv;
       });
     }

@@ -1,0 +1,24 @@
+// Ohne Browser: Canvas-Texturen werden nur angelegt, nicht gemalt
+import { describe, expect, it } from 'vitest';
+import { createLogAnimation } from './log-animation';
+import { buildPath, mainLine, cleanSim } from '@/domain/simulation/flow';
+import { newStep, type ProcessDef } from '@/domain/simulation/process';
+
+const ctx = new Proxy({}, { get: () => () => undefined, set: () => true });
+(globalThis as any).document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+describe('Abtransport-Animation', () => {
+  it('0.185: Fallen je Teil / auf eine Höhe – unteres Teil fällt weiter, dauert länger', () => {
+    const ports = [{ name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] }, { name: 'out', source: 'cad', pos: [0, 3000, 0], dir: [0, 1, 0] }];
+    const items = [{ uid: 'a', parent: null, ports, place: { x: 0, y: 0, z: 0, rot: 0 }, length: 3000 }] as never;
+    const path = buildPath(mainLine(items));
+    const run = (mv: object) => {
+      const an = createLogAnimation();
+      const proc = new Map<string, ProcessDef>([['a', { steps: [{ ...newStep('vorschnitt', 'v', 100), width: 200 }, { ...newStep('seitenware', 's', 500), boards: [{ t: 25, n: 2 }] }, { ...newStep('abtransport', 't', 1500), moves: [{ kind: 'fallen', d: 300, v: 30, ...mv }] }] }]]);
+      an.setLine(path, proc, cleanSim({ length: 2000, diaButt: 400, diaTop: 400 }), 800);
+      return an.extraLength();
+    };
+    const same = run({}), je = run({ fall: 'je', ds: [600, 300] }), eb = run({ fall: 'ebene' });
+    expect(je).toBeGreaterThan(same);
+    expect(eb).toBeGreaterThan(same);
+  });
+});

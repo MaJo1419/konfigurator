@@ -1717,6 +1717,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-boards [data-board-add], .proc-boards [data-size-add] { justify-self: start; }
 .proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
 .proc-move { border-left-color: #3b82f6; }
+.proc-ds { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .proc-grip { cursor: grab; touch-action: none; user-select: none; padding: 4px 6px; margin-left: -4px; border-radius: 6px; color: var(--muted); font-size: 1.05rem; line-height: 1; }
 .proc-grip:hover { background: var(--surface-2); color: var(--fg); }
 .proc-move.dragging { opacity: .55; }
