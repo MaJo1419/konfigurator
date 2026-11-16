@@ -327,7 +327,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     anim.draw(logs);
     if (follow) {
       let c = anim.centerOf(logs, followN);
-      if (!c && logs.length) { followN = logs[logs.length - 1].n; c = anim.centerOf(logs, followN); }
+      // 0.195: ist der verfolgte Stamm durch, den nächsten dahinter nehmen (nicht den neuesten am Anfang der Linie – das war ein großer Sprung)
+      if (!c && logs.length) {
+        const next = logs.filter((l) => l.n > followN && anim.centerOf(logs, l.n)).sort((a, b) => a.n - b.n)[0] ?? logs.filter((l) => anim.centerOf(logs, l.n)).sort((a, b) => b.head - a.head)[0];
+        if (next) { followN = next.n; c = anim.centerOf(logs, followN); }
+      }
       o.scene.follow(c);
     }
     const T = logPeriod(s);

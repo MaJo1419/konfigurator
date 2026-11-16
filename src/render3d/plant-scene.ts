@@ -849,6 +849,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const before = resize ? childAnchors(n) : [];
     // 0.107: der eigene Einfügepunkt (YE) bleibt, wo er angedockt ist – das Element wächst von dort aus
     const selfBefore = resize && n.place ? refPoint(n.ports, n.place) : null;
+    // 0.195 (Basti): nur ein NEUES Element darf die Ansicht verstellen – ein Neuaufbau (z. B. geänderte Werte) lässt Zoom und Ausschnitt in Ruhe
+    const fresh = !n.obj;
     if (!(await buildInto(n, item.build))) return;
     if (resize) {
       const own: SceneMove[] = [];
@@ -866,7 +868,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     autoPlace();
     drawAxes();
     if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }
-    else if (fitted && !inView(n)) fitAll(); // neues Element außerhalb des Bildes: alles zeigen
+    else if (fitted && fresh && !inView(n)) fitAll(); // neues Element außerhalb des Bildes: alles zeigen
     else updateGrid();
   }
 
@@ -2026,7 +2028,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     onFrame(cb) { frameCb = cb; },
     setLayerInput(h) { layerInput = h; },
     rayAt(x, y) { return rayAt(x, y).ray.clone(); },
-    follow(p) { followAt = p ? p.clone() : null; },
+    // 0.195: beim Folgen zoomt das Mausrad zur Bildmitte (sonst zieht die Kamera den Blickpunkt ständig zurück = Springen)
+    follow(p) { followAt = p ? p.clone() : null; controls.zoomToCursor = !followAt; },
     dispose() {
       frameCb = null;
       if (layer) scene.remove(layer);
