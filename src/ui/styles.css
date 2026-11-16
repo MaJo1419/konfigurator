@@ -1843,3 +1843,6 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 
 /* 0.190: Kapazität als PDF */
 .capa-pdf-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+
+/* 0.193: mehrere Teile/Bretter wählen */
+.proc .proc-nrs { width: 9em; }

@@ -48,6 +48,8 @@ function boardsHtml(st: ProcessStep): string {
 }
 
 /** 0.151: Abtransport – welche Bretter und die Bewegungen nacheinander */
+/** 0.193: gewählte Nummern als Text „1, 3“ */
+const nrsText = (st: ProcessStep) => (st.nrs?.length ? st.nrs : st.nr ? [st.nr] : []).join(', ');
 const PICKS: [string, string][] = [['alle', 'alle Seitenbretter'], ['links', 'Seitenbretter links'], ['rechts', 'Seitenbretter rechts'], ['oben', 'Seitenbretter oben'], ['unten', 'Seitenbretter unten'],
   ['haupt', 'Hauptware'], ['gesamt', 'alles (Hauptware + Seitenbretter)']];
 function transportHtml(st: ProcessStep): string {
@@ -71,8 +73,8 @@ function transportHtml(st: ProcessStep): string {
   }).join('');
   return `<label>Abziehen <select data-proc-k="pick">${PICKS.map(([v, t]) => `<option value="${v}" ${(st.pick ?? 'alle') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     ${st.pick === 'gesamt' ? '' : st.pick === 'haupt'
-      ? `<label title="Bei geteilter Hauptware: 1 = Teil links (unten). Leer = alle Teile">Teil Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von links</label>`
-      : `<label title="1 = äußerstes Brett. Leer = alle Bretter der gewählten Seite">Brett Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von außen</label>`}
+      ? `<label title="Bei geteilter Hauptware: 1 = Teil links (unten). Mehrere mit Komma, z. B. 1, 3 = beide äußeren von drei Stielen. Leer = alle Teile">Teil Nr. <input type="text" inputmode="numeric" class="proc-nrs" data-proc-k="nrs" value="${esc(nrsText(st))}" placeholder="alle (z. B. 1, 3)" /> von links</label>`
+      : `<label title="1 = äußerstes Brett. Mehrere mit Komma, z. B. 1, 2. Leer = alle Bretter der gewählten Seite">Brett Nr. <input type="text" inputmode="numeric" class="proc-nrs" data-proc-k="nrs" value="${esc(nrsText(st))}" placeholder="alle (z. B. 1, 2)" /> von außen</label>`}
     <div class="proc-boards"><span class="muted small">Weg nach dem Abwurf, nacheinander (Richtungen bezogen auf diese Maschine):</span>${rows || '<span class="muted small">Noch keine Bewegung – die Bretter verschwinden an der Abwurfstelle.</span>'}
       <div class="proc-move-add">${MOVE_KINDS.map((m) => `<button type="button" class="btn small" data-move-add="${m.id}">＋ ${m.icon} ${esc(m.label)}</button>`).join('')}</div></div>`;
 }
@@ -322,12 +324,20 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     const st = cur[Number(row.dataset.procI)];
     if (!st) return;
     const raw = el.value.trim().replace(',', '.');
+    // 0.193: mehrere Nummern „1, 3“ (Komma, Semikolon oder Leerzeichen)
+    if ((k as string) === 'nrs') {
+      const ns = el.value.split(/[,;\s]+/).map((x) => Math.round(Number(x))).filter((x) => Number.isFinite(x) && x >= 1 && x <= 20);
+      delete st.nr;
+      if (ns.length) st.nrs = [...new Set(ns)].sort((a, b) => a - b); else delete st.nrs;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     if (k === 'note') st.note = raw || undefined;
     else if (k === 'axis') st.axis = raw === 'obenunten' ? 'obenunten' : 'seiten';
     else if (k === 'pick') {
       // 0.192: Brett Nr. / Teil Nr. wechselt mit der Auswahl → neu zeichnen
       st.pick = raw as ProcessStep['pick'];
-      if (raw === 'gesamt') delete st.nr;
+      if (raw === 'gesamt') { delete st.nr; delete st.nrs; }
       draw(); onChange(cur, true);
       return;
     }
