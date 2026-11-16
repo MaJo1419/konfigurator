@@ -25,8 +25,13 @@ export interface CapaReport {
   note: string;
 }
 
-export const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
-const m3 = (v: number) => fmtN(v, v < 10 ? 2 : v < 1000 ? 1 : 0);
+/**
+ * 0.191 (Basti): Zahlen eindeutig – Komma = Dezimal, Tausender mit schmalem Leerzeichen (geschütztes Leerzeichen, DIN 1333) statt Punkt,
+ * sonst liest man „1.383“ leicht als 1,383.
+ */
+export const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/\./g, '\u00A0');
+/** Mengen in m³/fm: immer eine Nachkommastelle, damit die Spalten gleich aussehen */
+const m3 = (v: number) => fmtN(v, 1);
 
 /** Arbeitszeit-Felder (Eingabe im Reiter und Zeile im PDF) */
 export const CAPA_FIELDS: [keyof CapaTimes, string, string, string][] = [

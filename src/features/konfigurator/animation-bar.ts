@@ -8,7 +8,7 @@ import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
-import { CAPA_FIELDS, capaReport, type CapaReport } from '@/domain/simulation/capa-report';
+import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
@@ -384,7 +384,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // ---------- 0.170: 📊 Kapazität – Leistung und Ausbeute ----------
   let lineProc = new Map<string, ProcessDef | undefined>();
   let capaEl: HTMLElement | null = null;
-  const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
   function openCapa() {
     capaEl = $('[data-pane=capa]');
     const tm = cleanCapa(s.capa);
