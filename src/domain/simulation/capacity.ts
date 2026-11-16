@@ -102,3 +102,38 @@ export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): Ca
     round: last.round,
   };
 }
+
+// ---------- 0.176: mehrere Schnittbilder mit Anteil ----------
+
+export interface MixPart {
+  name: string;
+  /** Anteil an den Stämmen in % (wird auf die Summe bezogen) */
+  share: number;
+  steps: ProcessStep[];
+  /** Stamm dieses Schnittbilds (Länge, Durchmesser) + Linie (Vorschub, Lücke) */
+  sim: SimSettings;
+}
+export interface MixResult extends CapaResult {
+  parts: (CapaResult & { name: string; share: number; weight: number })[];
+  /** Summe der Anteile in % */
+  shareSum: number;
+}
+
+/** Kapazität für einen Mix aus Schnittbildern: Takt und Mengen je Stamm nach Anteil gewichtet */
+export function capacityMix(parts: MixPart[], t: CapaTimes): MixResult {
+  const shareSum = parts.reduce((a, p) => a + Math.max(0, p.share), 0);
+  const res = parts.map((p) => ({ ...capacity(p.steps, p.sim, { ...t, avail: 100 }), name: p.name, share: p.share, weight: shareSum > 0 ? Math.max(0, p.share) / shareSum : 1 / parts.length }));
+  const sum = (f: (r: CapaResult) => number) => res.reduce((a, r) => a + r.weight * f(r), 0);
+  const period = sum((r) => r.period);
+  const logM3 = sum((r) => r.logM3), mainM3 = sum((r) => r.mainM3), sideM3 = sum((r) => r.sideM3);
+  return {
+    period,
+    logsPerHour: period > 0 ? (3600 / period) * (t.avail / 100) : 0,
+    logM3, mainM3, sideM3, restM3: Math.max(0, logM3 - mainM3 - sideM3),
+    mainN: sum((r) => r.mainN), sideN: sum((r) => r.sideN),
+    yieldPct: logM3 > 0 ? ((mainM3 + sideM3) / logM3) * 100 : 0,
+    round: res.every((r) => r.round),
+    parts: res.map((r) => ({ ...r, logsPerHour: r.period > 0 ? (3600 / r.period) * (t.avail / 100) : 0 })),
+    shareSum,
+  };
+}

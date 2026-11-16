@@ -4,7 +4,7 @@
  * Die Rechnung steckt in domain/simulation/cut-pattern.ts, hier nur Eingabe und Anzeige.
  */
 import { CAPA_DEFAULTS, capacity, lineSteps } from '@/domain/simulation/capacity';
-import { assignPattern, cleanPattern, minDiameter, patternSteps, patternWarnings, pieceSizes, type CutPattern, type PatBoard } from '@/domain/simulation/cut-pattern';
+import { assignPattern, cleanPattern, MAX_PATTERNS, minDiameter, newEntry, patternSteps, patternWarnings, pieceSizes, type CutPattern, type PatBoard, type PatternEntry } from '@/domain/simulation/cut-pattern';
 import type { SimSettings } from '@/domain/simulation/flow';
 import { area, sections, stepLabel, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { esc } from '@/ui/dom';
@@ -15,17 +15,21 @@ export interface CutPaneOpts {
   get(): { s: SimSettings; stations: { uid: string; s0: number }[]; proc: Map<string, ProcessDef | undefined> };
   labelOf(uid: string): string;
   readOnly(): boolean;
-  /** Schnittbild der Anlage merken (speichern macht der Aufrufer, verzögert) */
-  savePattern(p: CutPattern): void;
+  /** 0.175: Schnittbild bzw. Stamm des gezeigten Eintrags ändern (speichern macht der Aufrufer, verzögert) */
+  updateShown(patch: Partial<PatternEntry>): void;
+  /** 0.175: Liste ändern (dazu, weg, Haken, Anteil, Name) und ggf. anderes Schnittbild zeigen – der Aufrufer stellt dann die Maschinen um */
+  setList(list: PatternEntry[], shown: string): void;
   /** neue Bearbeitung je Position übernehmen (nur diese Anlage, rückgängig machbar) */
   apply(procs: Map<string, ProcessDef>): void;
 }
-export interface CutPane { refresh(): void; dispose(): void }
+export interface CutPane { refresh(): void; reload(): void; dispose(): void }
 
 const fmt = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 
 export function mountCutPane(o: CutPaneOpts): CutPane {
-  let p: CutPattern = cleanPattern(o.get().s.pattern);
+  const entries = () => o.get().s.patterns ?? [];
+  const shownEntry = () => { const s = o.get().s; return (s.patterns ?? []).find((e) => e.id === s.shown) ?? s.patterns?.[0]; };
+  let p: CutPattern = cleanPattern(shownEntry()?.pattern);
   let result = '';
   const ro = o.readOnly();
 
@@ -56,14 +60,40 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     </div>`;
   };
 
+  /** 0.175: bis zu 8 Schnittbilder – zeigen (Animation), rechnen (Kapazität), Anteil */
+  function listHtml(): string {
+    const list = entries(), sh = shownEntry();
+    const on = list.filter((e) => e.on);
+    const sum = on.reduce((a, e) => a + e.share, 0);
+    return `<section class="anim-grp cut-list"><h4>Schnittbilder</h4>
+      <div class="cut-list-head muted small"><span title="Dieses zeigt die Animation">▶</span><span title="In die Kapazität rechnen">Σ</span><span>Name</span><span>Anteil</span><span></span></div>
+      ${list.map((e) => `<div class="cut-entry${e.id === sh?.id ? ' on' : ''}" data-entry="${esc(e.id)}">
+        <input type="radio" name="cut-shown" data-shown title="Dieses Schnittbild zeigt die Animation – die Maschinen werden darauf eingestellt" ${e.id === sh?.id ? 'checked' : ''} ${ro ? 'disabled' : ''} />
+        <input type="checkbox" data-on title="In die Kapazität rechnen" ${e.on ? 'checked' : ''} ${ro ? 'disabled' : ''} />
+        <input type="text" class="cut-name" data-name maxlength="40" value="${esc(e.name)}" ${ro ? 'disabled' : ''} />
+        <span class="anim-in cut-share"><input type="number" inputmode="numeric" min="0" max="100" step="1" data-share value="${e.share}" ${ro || !e.on ? 'disabled' : ''} /><em>%</em></span>
+        <span class="cut-entry-btns"><button type="button" class="anim-ic" data-copy title="Kopieren" aria-label="Kopieren" ${ro || list.length >= MAX_PATTERNS ? 'disabled' : ''}>⧉</button>
+        <button type="button" class="anim-ic" data-remove title="Löschen" aria-label="Löschen" ${ro || list.length <= 1 ? 'disabled' : ''}>✕</button></span>
+      </div>`).join('')}
+      <div class="cut-list-foot"><button type="button" class="btn small" data-new ${ro || list.length >= MAX_PATTERNS ? 'disabled' : ''}>＋ Schnittbild</button>
+        <span class="${on.length && Math.abs(sum - 100) > 0.01 ? 'cut-sum bad' : 'cut-sum'}" data-sum>Summe ${fmt(sum)} %${on.length && Math.abs(sum - 100) > 0.01 ? ' – wird auf 100 % umgerechnet' : ''}</span></div>
+    </section>`;
+  }
+
   function draw() {
-    o.el.innerHTML = `
+    const sh = shownEntry();
+    o.el.innerHTML = `${listHtml()}
       <div class="cut-left">
         <div class="cut-view" data-view></div>
         <div class="capa-kpis" data-kpis></div>
         <div class="cut-warns" data-warn></div>
       </div>
       <div class="cut-right">
+      ${sh ? `<section class="anim-grp"><h4>Stamm für „${esc(sh.name)}“</h4><div class="anim-fields">
+        ${numIn(`min="0.5" max="30" step="0.1" data-log="length" data-scale="1000"`, 'Länge', 'm', Math.round(sh.length / 100) / 10)}
+        ${numIn('min="50" max="2000" step="1" data-log="diaButt"', 'Ø Stockende', 'mm', sh.diaButt)}
+        ${numIn('min="50" max="2000" step="1" data-log="diaTop"', 'Ø Zopf', 'mm', sh.diaTop)}
+      </div></section>` : ''}
       <section class="anim-grp"><h4>Hauptware</h4><div class="anim-fields">
         ${numIn('min="10" max="2000" step="1" data-pk="w"', 'Breite', 'mm', p.w)}
         ${numIn('min="10" max="2000" step="1" data-pk="h"', 'Höhe', 'mm', p.h)}
@@ -117,7 +147,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
 
   function changed(full: boolean) {
     p = cleanPattern(p);
-    o.savePattern(p);
+    o.updateShown({ pattern: p });
     if (full) draw(); else drawLive();
   }
 
@@ -126,7 +156,31 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     const raw = el.value.trim().replace(',', '.');
     if (raw === '' || !Number.isFinite(Number(raw))) return;
     const v = Number(raw);
-    if (el.type === 'checkbox' || el.tagName === 'SELECT') return;
+    if (el.type === 'checkbox' || el.type === 'radio' || el.tagName === 'SELECT') return;
+    const row = el.closest<HTMLElement>('[data-entry]');
+    if (row) {
+      const list = entries().map((x) => (x.id === row.dataset.entry ? { ...x } : x));
+      const e = list.find((x) => x.id === row.dataset.entry)!;
+      if (el.matches('[data-name]')) { e.name = el.value.slice(0, 40) || e.name; o.setList(list, o.get().s.shown ?? e.id); return; }
+      if (el.matches('[data-share]')) {
+        const v = Number(el.value.replace(',', '.'));
+        if (!Number.isFinite(v)) return;
+        e.share = Math.min(100, Math.max(0, v));
+        o.setList(list, o.get().s.shown ?? e.id);
+        const sumEl = o.el.querySelector<HTMLElement>('[data-sum]');
+        if (sumEl) { const on = list.filter((x) => x.on); const sum = on.reduce((a, x) => a + x.share, 0); const bad = on.length > 0 && Math.abs(sum - 100) > 0.01;
+          sumEl.textContent = `Summe ${fmt(sum)} %${bad ? ' – wird auf 100 % umgerechnet' : ''}`; sumEl.classList.toggle('bad', bad); }
+        return;
+      }
+      return;
+    }
+    if (el.dataset.log) {
+      const v = Number(el.value.replace(',', '.')) * Number(el.dataset.scale ?? 1);
+      if (!Number.isFinite(v) || v <= 0) return;
+      o.updateShown({ [el.dataset.log]: v } as Partial<PatternEntry>);
+      drawLive();
+      return;
+    }
     if (el.dataset.pk) (p as unknown as Record<string, number>)[el.dataset.pk] = v;
     else if (el.dataset.b) p[el.dataset.b as 'lr' | 'tb'][Number(el.dataset.i)][el.dataset.f as 't' | 'w' | 'n'] = v;
     else if (el.dataset.s) { const k = el.dataset.s === 'u' ? 'su' : 'sv'; const arr = [...(p[k] ?? [])]; arr[Number(el.dataset.i)] = v; p[k] = arr; }
@@ -136,6 +190,15 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   // beim Verlassen des Felds die bereinigten Werte zeigen
   o.el.onchange = (e) => {
     const el = e.target as HTMLInputElement;
+    const row = el.closest<HTMLElement>('[data-entry]');
+    if (row) {
+      const id = row.dataset.entry!;
+      if (el.matches('[data-shown]')) { o.setList(entries(), id); return; } // Aufrufer stellt um und ruft reload()
+      if (el.matches('[data-on]')) { o.setList(entries().map((x) => (x.id === id ? { ...x, on: el.checked } : x)), o.get().s.shown ?? id); draw(); return; }
+      draw();
+      return;
+    }
+    if (el.dataset.log) { draw(); return; }
     if (el.dataset.own) {
       const k = el.dataset.own === 'u' ? 'su' : 'sv';
       const n = el.dataset.own === 'u' ? p.nu : p.nv;
@@ -163,6 +226,22 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       p[k] = p[k].filter((_, i) => i !== Number(del.dataset.i));
       changed(true);
     } else if (t.closest('[data-apply]')) apply();
+    else if (t.closest('[data-new]') || t.closest('[data-copy]')) {
+      const list = entries();
+      if (list.length >= MAX_PATTERNS) return;
+      const s = o.get().s;
+      const src = t.closest('[data-copy]') ? list.find((x) => x.id === t.closest<HTMLElement>('[data-entry]')?.dataset.entry) : undefined;
+      const e = newEntry(list, s, src);
+      // neues Schnittbild gleich zeigen und bearbeiten
+      o.setList([...list, e], e.id);
+    } else if (t.closest('[data-remove]')) {
+      const id = t.closest<HTMLElement>('[data-entry]')?.dataset.entry;
+      const list = entries();
+      const e = list.find((x) => x.id === id);
+      if (!e || list.length <= 1 || !confirmRemove(e.name)) return;
+      const rest = list.filter((x) => x.id !== id);
+      o.setList(rest, o.get().s.shown === id ? rest[0].id : o.get().s.shown ?? rest[0].id);
+    }
   };
 
   function apply() {
@@ -186,9 +265,13 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   draw();
   return {
     refresh: () => drawLive(),
+    reload: () => { p = cleanPattern(shownEntry()?.pattern); result = ''; draw(); },
     dispose: () => { o.el.oninput = null; o.el.onchange = null; o.el.onclick = null; o.el.innerHTML = ''; },
   };
 }
+
+/** Löschen nur nach Rückfrage (Schnittbild mit seinen Maschinen-Einstellungen ist weg) */
+const confirmRemove = (name: string) => window.confirm(`Schnittbild „${name}“ löschen?`);
 
 /** Kurzbeschreibung der eingestellten Werte */
 function detail(st: ProcessStep): string {

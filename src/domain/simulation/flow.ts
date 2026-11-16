@@ -5,7 +5,7 @@
  * Welt in mm, Z oben, Y = Förderrichtung.
  */
 import { cleanCapa, type CapaTimes } from './capacity';
-import { cleanPattern, type CutPattern } from './cut-pattern';
+import { cleanEntries, cleanPattern, newEntry, type CutPattern, type PatternEntry } from './cut-pattern';
 import type { LineInfo, Placement } from '../catalog';
 import { anchorPoint, refPoint } from '../chain';
 import { rotZ } from '../docking';
@@ -124,6 +124,9 @@ export interface SimSettings {
   capa?: Partial<CapaTimes>;
   /** 0.173: 2D-Schnittbild dieser Anlage (überträgt sich auf die Bearbeitung der Linie); fehlt = noch keins */
   pattern?: CutPattern;
+  /** 0.176: bis zu 8 Schnittbilder (ersetzt `pattern`); `shown` = das, was die Animation zeigt */
+  patterns?: PatternEntry[];
+  shown?: string;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -151,6 +154,14 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.planes === false) s.planes = false;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
+  const pats = cleanEntries(v?.patterns, s);
+  // 0.176: ein einzelnes Schnittbild (0.173/0.174) wird zum ersten Eintrag
+  if (!pats.length && s.pattern) pats.push({ ...newEntry([], s), pattern: s.pattern });
+  if (pats.length) {
+    s.patterns = pats;
+    delete s.pattern;
+    s.shown = pats.some((e) => e.id === v?.shown) ? v!.shown : pats[0].id;
+  }
   return s;
 }
 

@@ -15,7 +15,7 @@
  * Die Ops werden den Funktionen der Maschinen in Durchlaufreihenfolge zugeordnet (beste Übereinstimmung, wie ein Diff).
  * Reine Rechenregeln, keine Grafik.
  */
-import { newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
+import { cleanProcess, newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
 
 export interface PatBoard {
   t: number;
@@ -316,4 +316,63 @@ export function patternWarnings(p: CutPattern): string[] {
   if (p.hN && p.hN * 2 >= p.nu && p.nu > 1) w.push(`Bei ${p.nu} Teilen in der Breite sind „äußere ${p.hN}“ schon alle – das ist wie komplett.`);
   if (p.lr.length && p.tb.some((b) => b.w > p.w + 1)) w.push('Ein Brett oben/unten ist breiter als die Hauptware – nach dem Abtrennen der Bretter links/rechts ist dort kein Holz mehr.');
   return w;
+}
+
+// ---------- 0.176: bis zu 8 Schnittbilder ----------
+
+export const MAX_PATTERNS = 8;
+/** Ein Schnittbild der Anlage mit eigenem Stamm, Anteil und den Maschinen-Einstellungen dafür */
+export interface PatternEntry {
+  id: string;
+  name: string;
+  /** in die Kapazität rechnen */
+  on: boolean;
+  /** Anteil an den Stämmen in % */
+  share: number;
+  /** Stamm: Länge und Durchmesser (mm) */
+  length: number;
+  diaButt: number;
+  diaTop: number;
+  pattern: CutPattern;
+  /** Bearbeitung der Maschinen für dieses Schnittbild (je Position); fehlt = noch nie übertragen */
+  procs?: Record<string, ProcessDef>;
+}
+export interface LogDims { length: number; diaButt: number; diaTop: number }
+
+export function cleanEntries(v: unknown, log: LogDims): PatternEntry[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.slice(0, MAX_PATTERNS).flatMap((e, i): PatternEntry[] => {
+    if (!e || typeof e !== 'object') return [];
+    let id = String(e.id || `s${i + 1}`);
+    while (seen.has(id)) id += 'x';
+    seen.add(id);
+    const out: PatternEntry = {
+      id,
+      name: typeof e.name === 'string' && e.name.trim() ? e.name.trim().slice(0, 40) : `Schnittbild ${i + 1}`,
+      on: e.on !== false,
+      share: clamp(e.share, 0, 100, 100),
+      length: clamp(e.length, 500, 30000, log.length),
+      diaButt: clamp(e.diaButt, 50, 2000, log.diaButt),
+      diaTop: clamp(e.diaTop, 50, 2000, log.diaTop),
+      pattern: cleanPattern(e.pattern),
+    };
+    if (e.procs && typeof e.procs === 'object') {
+      const procs: Record<string, ProcessDef> = {};
+      for (const [uid, pd] of Object.entries(e.procs as Record<string, unknown>)) { const c = cleanProcess(pd, true); if (c) procs[uid] = c; }
+      out.procs = procs;
+    }
+    return [out];
+  });
+}
+
+/** neues Schnittbild (Kopie der Werte eines anderen oder Standard) */
+export function newEntry(list: PatternEntry[], log: LogDims, from?: PatternEntry): PatternEntry {
+  let n = list.length + 1, id = `s${n}`;
+  while (list.some((e) => e.id === id)) id = `s${++n}`;
+  return {
+    id, name: from ? `${from.name} (Kopie)`.slice(0, 40) : `Schnittbild ${list.length + 1}`, on: true, share: list.length ? 0 : 100,
+    length: from?.length ?? log.length, diaButt: from?.diaButt ?? log.diaButt, diaTop: from?.diaTop ?? log.diaTop,
+    pattern: cleanPattern(from?.pattern),
+  };
 }
