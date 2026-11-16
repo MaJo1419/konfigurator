@@ -106,6 +106,8 @@ function prismGeometry(pts: [number, number][], bark: boolean[]): THREE.BufferGe
   return g;
 }
 
+interface Curtain { s: number; field: THREE.MeshBasicMaterial; beam: THREE.MeshBasicMaterial; on?: boolean }
+
 export function createLogAnimation(): LogAnimation {
   const group = new THREE.Group();
   group.name = 'log-animation';
@@ -125,7 +127,8 @@ export function createLogAnimation(): LogAnimation {
   const mDrop = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   /** 0.152: Rinde auf den Mantelflächen bearbeiteter Stücke (ohne Bild, Prismen sind in der Länge gestreckt) */
   const mBarkFlat = new THREE.MeshStandardMaterial({ color: 0x6f5237, roughness: 0.95 });
-  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
+  const mPost = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.6 });
+  const mats = [mPost, mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
 
   let path: FlowPath | null = null;
   let sim: SimSettings | null = null;
@@ -140,6 +143,8 @@ export function createLogAnimation(): LogAnimation {
   /** 0.155: so weit rückt ein abgeworfenes Brett beim Flachlegen (Kippen) zusätzlich nach außen, damit es nicht auf dem Nachbarn liegt */
   let flatSep = new Map<string, number>();
   const frameGeoms: THREE.BufferGeometry[] = [];
+  /** 0.157: Lichtvorhänge der Messungen (eigenes Material, damit jeder für sich aufleuchtet) */
+  let curtains: Curtain[] = [];
 
   function clearPrisms() { for (const row of prisms) for (const g of row) g?.dispose(); prisms = []; }
 
@@ -232,15 +237,45 @@ export function createLogAnimation(): LogAnimation {
     if (!path || !sim) return;
     const size = sim.diaButt * 1.5;
     const g = new THREE.PlaneGeometry(size, size);
+    for (const c of curtains) { c.field.dispose(); c.beam.dispose(); }
+    curtains = [];
     for (const m of marks) {
       const fr = frameAt(m.s);
-      const mesh = new THREE.Mesh(g.clone(), m.kind === 'messung' ? mMess : m.kind === 'abtransport' ? mDrop : mTool);
       // Ebene senkrecht zur Förderrichtung: Plane-Normale (Z) → f
+      const at = new THREE.Matrix4().makeBasis(fr.right, fr.up, fr.f).setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2)));
+      if (m.kind === 'messung') { lightCurtain(at, size, m.s); continue; }
+      const mesh = new THREE.Mesh(g.clone(), m.kind === 'abtransport' ? mDrop : mTool);
       mesh.matrixAutoUpdate = false;
-      mesh.matrix.makeBasis(fr.right, fr.up, fr.f).setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2)));
+      mesh.matrix.copy(at);
       tools.add(mesh);
     }
     g.dispose();
+  }
+
+  /** 0.157: Messung als Lichtvorhang – zwei Pfosten, senkrechte rote Lichtstrahlen, leuchtet auf solange ein Stamm durchläuft */
+  function lightCurtain(at: THREE.Matrix4, size: number, s: number) {
+    const field = mMess.clone(), beam = mMess.clone();
+    const c: Curtain = { s, field, beam };
+    curtains.push(c);
+    glow(c, false);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number) => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(at).multiply(new THREE.Matrix4().makeTranslation(x, 0, 0));
+      tools.add(mesh);
+    };
+    add(new THREE.PlaneGeometry(size, size), field, 0);
+    const n = 11, w = Math.max(3, size / 120);
+    for (let i = 0; i < n; i++) add(new THREE.PlaneGeometry(w, size), beam, -size / 2 + (size * (i + 0.5)) / n);
+    const post = Math.max(20, size / 25);
+    for (const x of [-size / 2 - post / 2, size / 2 + post / 2]) add(new THREE.BoxGeometry(post, size * 1.05, post), mPost, x);
+  }
+  function glow(c: Curtain, on: boolean) {
+    if (c.on === on) return;
+    c.on = on;
+    c.field.opacity = on ? 0.32 : 0.08;
+    c.beam.opacity = on ? 0.95 : 0.45;
+    c.beam.color.setHex(on ? 0xff2a2a : 0xef4444);
   }
 
   const transportOn = () => sim!.transport !== false;
@@ -264,6 +299,7 @@ export function createLogAnimation(): LogAnimation {
     logs.clear();
     if (!path || !sim) return;
     const L = sim.length, rB = sim.diaButt / 2, rT = sim.diaTop / 2;
+    for (const c of curtains) glow(c, list.some((l) => l.head > c.s && l.head - L < c.s));
     for (const log of list) {
       const tail = log.head - L;
       // 0.151: Stamm ist schon ganz durch – nur noch seine abgeworfenen Bretter
@@ -365,6 +401,7 @@ export function createLogAnimation(): LogAnimation {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();
       for (const c of tools.children) (c as THREE.Mesh).geometry.dispose();
+      for (const c of curtains) { c.field.dispose(); c.beam.dispose(); }
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());
       group.removeFromParent();
