@@ -123,4 +123,19 @@ describe('Bearbeitung', () => {
     expect(ms[1].fall).toBe('ebene');
     expect(ms[2].fall).toBeUndefined();
   });
+  it('0.188: schräg fördern – Neigung bei Quer/Längs', () => {
+    const up = poseAfter([{ kind: 'quer', d: 1000, a: 45 }], Infinity);
+    expect(up.out).toBeCloseTo(1000, 6);
+    expect(up.up).toBeCloseTo(1000, 6);
+    const down = poseAfter([{ kind: 'laengs', d: 2000, a: -30 }], Infinity);
+    expect(down.ahead).toBeCloseTo(2000, 6);
+    expect(down.up).toBeCloseTo(-2000 * Math.tan(Math.PI / 6), 6);
+    // Tempo entlang der Bahn: 45° braucht √2-mal so lang
+    expect(moveTime({ kind: 'quer', d: 1000, a: 45, v: 60 })).toBeCloseTo(Math.SQRT2, 6);
+    const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 0, moves: [{ kind: 'quer', d: 5, a: 200 }, { kind: 'fallen', d: 5, a: 20 }, { kind: 'laengs', d: 5, a: 0 }] }] } as never)!;
+    const ms = c.steps[0].moves!;
+    expect(ms[0].a).toBe(80);
+    expect(ms[1].a).toBeUndefined();
+    expect(ms[2].a).toBeUndefined();
+  });
 });

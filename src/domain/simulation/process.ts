@@ -31,6 +31,8 @@ export interface Move {
   /** 0.185 (Basti) fallen: 'je' = eigene Tiefe je Teil (`ds`, Teil 1 = unten), 'ebene' = alle landen auf einer Höhe (d = Landehöhe Unterkante in mm über Boden, 0.187); fehlt = alle gleich weit */
   fall?: 'je' | 'ebene';
   ds?: number[];
+  /** 0.188 (Basti) quer/laengs: Neigung in Grad, + = steigend, − = fallend (Rutsche, Schrägband); fehlt = waagrecht */
+  a?: number;
 }
 /** Welche Seitenbretter abgeworfen werden */
 export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten';
@@ -51,8 +53,11 @@ export function moveTime(m: Move): number {
   if (m.kind === 'warten') return Math.max(0, m.d);
   if (m.kind === 'kippen' || m.kind === 'drehen') return Math.max(0.05, m.v ?? info.v);
   const v = Math.max(0.1, m.v ?? info.v) * 1000 / 60;
-  return Math.abs(m.d) / v;
+  // schräg: Tempo gilt entlang der geneigten Bahn
+  return Math.abs(m.d) / Math.cos((slope(m) * Math.PI) / 180) / v;
 }
+/** 0.188: Neigung einer Quer-/Längsbewegung in Grad (−80 … 80, + = steigend) */
+export const slope = (m: Move) => (m.kind === 'quer' || m.kind === 'laengs' ? Math.min(80, Math.max(-80, m.a ?? 0)) : 0);
 export const movesTime = (ms: Move[] | undefined): number => (ms ?? []).reduce((t, m) => t + moveTime(m), 0);
 
 /** Lage eines abgeworfenen Bretts nach `t` s (bezogen auf die Maschine: quer nach außen, oben, vorne) */
@@ -69,6 +74,8 @@ export function poseAfter(ms: Move[] | undefined, t: number): MovePose {
   for (const m of ms ?? []) {
     const T = moveTime(m);
     const f = T <= 0 ? 1 : Math.min(1, left / T);
+    // schräg fördern: Höhe ändert sich mit dem Weg (+ Neigung = hinauf)
+    if (slope(m)) p.up += Math.abs(m.d) * Math.tan((slope(m) * Math.PI) / 180) * f;
     switch (m.kind) {
       case 'fallen': p.up -= m.d * f; break;
       case 'quer':
@@ -225,6 +232,7 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
         const v = num(m.v, m.kind === 'kippen' || m.kind === 'drehen' ? 0.05 : 0.1, 1000);
         if (v !== undefined && m.kind !== 'warten') mv.v = v;
         if (m.kind === 'quer' && (m.dir === 'links' || m.dir === 'rechts')) mv.dir = m.dir;
+        if (m.kind === 'quer' || m.kind === 'laengs') { const a = num(m.a, -80, 80); if (a) mv.a = a; }
         if (m.kind === 'fallen' && m.fall === 'ebene') mv.fall = 'ebene';
         if (m.kind === 'fallen' && m.fall === 'je') {
           mv.fall = 'je';
