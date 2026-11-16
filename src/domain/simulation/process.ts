@@ -132,6 +132,8 @@ export interface ProcessStep {
   /** 0.151 Abtransport: welche Seitenbretter (Standard alle) und welches Brett von außen (1 = äußerstes, fehlt = alle) */
   pick?: BoardPick;
   nr?: number;
+  /** 0.193 (Basti): mehrere Teile/Bretter auf einmal (z. B. 1 und 3 = beide äußeren von drei Stielen); hat Vorrang vor `nr` */
+  nrs?: number[];
   moves?: Move[];
 }
 
@@ -226,6 +228,10 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
       st.pick = (['alle', 'links', 'rechts', 'oben', 'unten', 'haupt', 'gesamt'] as const).includes(s.pick as BoardPick) ? s.pick : 'alle';
       const nr = num(s.nr, 1, 20);
       if (nr !== undefined) st.nr = Math.round(nr);
+      if (Array.isArray(s.nrs)) {
+        const ns = [...new Set(s.nrs.map((x: unknown) => Math.round(Number(x))).filter((x: number) => Number.isFinite(x) && x >= 1 && x <= 20))].sort((a, b) => a - b);
+        if (ns.length) { st.nrs = ns; delete st.nr; }
+      }
       const mk = new Set(MOVE_KINDS.map((m) => m.id));
       st.moves = (Array.isArray(s.moves) ? s.moves : []).slice(0, 30).filter((m) => m && mk.has(m.kind)).map((m) => {
         const lim = m.kind === 'kippen' || m.kind === 'drehen' ? 360 : m.kind === 'warten' ? 600 : 100000;
@@ -268,6 +274,9 @@ export interface Piece {
   from?: number;
 }
 /** 0.151: Seitenbretter, die ein Schritt „Abtransport“ aus dem Querschnitt `s` abwirft (Nummern in s.pieces) */
+/** 0.193: ist Teil/Brett Nr. `n` gewählt? (nichts gewählt = alle) */
+const wanted = (st: ProcessStep, n: number) => (st.nrs?.length ? st.nrs.includes(n) : !st.nr || st.nr === n);
+
 export function ejected(s: Section, st: ProcessStep): number[] {
   if (st.kind !== 'abtransport') return [];
   const cen = s.pieces.map((p) => centroid(p.pts));
@@ -284,7 +293,7 @@ export function ejected(s: Section, st: ProcessStep): number[] {
   if (st.pick === 'haupt' || st.pick === 'gesamt') {
     const main = s.pieces.map((p, j) => (p.kind === 'side' ? -1 : j)).filter((j) => j >= 0)
       .sort((x, y) => (Math.abs(cen[x][0] - cen[y][0]) > 1 ? cen[x][0] - cen[y][0] : cen[x][1] - cen[y][1]));
-    main.forEach((j, k) => { if (st.pick === 'gesamt' || !st.nr || st.nr === k + 1) out.push(j); });
+    main.forEach((j, k) => { if (st.pick === 'gesamt' || wanted(st, k + 1)) out.push(j); });
     if (st.pick === 'haupt') return out.sort((a, b) => a - b);
   }
   for (const [g, list] of groups) {
@@ -292,7 +301,7 @@ export function ejected(s: Section, st: ProcessStep): number[] {
     const i = g === 'links' || g === 'rechts' ? 0 : 1;
     // von außen nach innen
     list.sort((x, y) => Math.abs(cen[y][i]) - Math.abs(cen[x][i]));
-    list.forEach((j, k) => { if (!st.nr || st.pick === 'gesamt' || st.nr === k + 1) out.push(j); });
+    list.forEach((j, k) => { if (st.pick === 'gesamt' || wanted(st, k + 1)) out.push(j); });
   }
   return out.sort((a, b) => a - b);
 }
