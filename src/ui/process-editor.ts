@@ -44,6 +44,8 @@ function transportHtml(st: ProcessStep): string {
     return `<div class="proc-board proc-move" data-move="${k}">
       <span class="small"><b>${k + 1}. ${mi.icon} ${esc(mi.label)}</b></span>
       <label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(mi.unit)}</label>
+      ${m.kind === 'quer' ? `<label><select data-move-k="dir">${[['aussen', 'nach außen (jede Seite für sich)'], ['links', 'alle nach links'], ['rechts', 'alle nach rechts']]
+        .map(([v, t]) => `<option value="${v}" ${(m.dir ?? 'aussen') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
       ${mi.vUnit ? `<label>${m.kind === 'kippen' || m.kind === 'drehen' ? 'Dauer' : 'Tempo'} <input type="number" inputmode="decimal" min="0" step="${mi.vUnit === 's' ? 0.1 : 1}" data-move-k="v" value="${m.v ?? mi.v}" /> ${esc(mi.vUnit)}</label>` : ''}
       <button type="button" class="btn small ghost" data-move-del="${k}" aria-label="Bewegung entfernen" title="Bewegung entfernen">✕</button>
     </div>`;
@@ -174,7 +176,15 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       drawPreview(); onChange(cur, false);
       return;
     }
-    const mk = el.dataset.moveK as 'd' | 'v' | undefined;
+    const mk = el.dataset.moveK as 'd' | 'v' | 'dir' | undefined;
+    if (mk === 'dir') {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const m = st?.moves?.[Number(el.closest<HTMLElement>('[data-move]')?.dataset.move)];
+      if (!m) return;
+      if (el.value === 'links' || el.value === 'rechts') m.dir = el.value; else delete m.dir;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     if (mk) {
       const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
       const mi = Number(el.closest<HTMLElement>('[data-move]')?.dataset.move);

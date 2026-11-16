@@ -86,6 +86,7 @@ describe('Bearbeitung', () => {
     expect(poseAfter(ms, 0.5)).toMatchObject({ up: -150, tilt: 0 });
     expect(poseAfter(ms, 2)).toMatchObject({ up: -300, tilt: 45 });
     expect(poseAfter(ms, 100)).toMatchObject({ up: -300, tilt: 90, ahead: -6000 });
+    expect(poseAfter([{ kind: 'quer', d: 1000, dir: 'links' }], 100)).toMatchObject({ out: 0, right: -1000 });
   });
   it('bereinigt Abtransport', () => {
     const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 5, pick: 'quatsch', moves: [{ kind: 'fallen', d: '200' }, { kind: 'fliegen', d: 1 }] }] });

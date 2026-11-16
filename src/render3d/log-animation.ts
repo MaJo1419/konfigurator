@@ -70,6 +70,8 @@ const SPREAD = 60;
 const RIDE = 40;
 /** nach dem Ende der Bewegungen bleibt ein abgeworfenes Brett noch so lange liegen (s) */
 const LINGER = 1.5;
+/** 0.155: Abstand zwischen flach gelegten Brettern (mm) */
+const GAP_FLAT = 40;
 
 /**
  * Prisma der Länge 1 (z 0…1) über einem Querschnitt. Gruppen: 0 = Stirnseiten, 1 = Schnittflächen, 2 = Rinde.
@@ -135,6 +137,8 @@ export function createLogAnimation(): LogAnimation {
   let ranks: number[][] = [];
   /** 0.151: je Werkzeug „Abtransport“ (Nummer in marks) die abgeworfenen Stücke des Zustands davor */
   let ejects = new Map<number, number[]>();
+  /** 0.155: so weit rückt ein abgeworfenes Brett beim Flachlegen (Kippen) zusätzlich nach außen, damit es nicht auf dem Nachbarn liegt */
+  let flatSep = new Map<string, number>();
   const frameGeoms: THREE.BufferGeometry[] = [];
 
   function clearPrisms() { for (const row of prisms) for (const g of row) g?.dispose(); prisms = []; }
@@ -152,6 +156,30 @@ export function createLogAnimation(): LogAnimation {
     states = sections(steps, (s.diaButt + s.diaTop) / 2);
     ejects = new Map();
     steps.forEach((st, k) => { if (st.kind === 'abtransport') ejects.set(k, ejected(states[k], st)); });
+    flatSep = new Map();
+    for (const [m, list] of ejects) {
+      const groups = new Map<string, { j: number; c: number; h: number }[]>();
+      for (const j of list) {
+        const pts = states[m].pieces[j].pts, [cx, cy] = centroid(pts);
+        const i = Math.abs(cx) >= Math.abs(cy) ? 0 : 1, o = 1 - i;
+        const g = `${i}${Math.sign(i === 0 ? cx : cy)}`;
+        const h = Math.max(...pts.map((q) => q[o])) - Math.min(...pts.map((q) => q[o]));
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g)!.push({ j, c: Math.abs(i === 0 ? cx : cy), h });
+      }
+      for (const g of groups.values()) {
+        g.sort((a, b) => a.c - b.c); // von innen nach außen
+        let extra = 0;
+        g.forEach((b, k) => {
+          if (k > 0) {
+            const prev = g[k - 1];
+            const have = b.c - prev.c + (s.spread !== false ? SPREAD : 0);
+            extra += Math.max(0, (prev.h + b.h) / 2 + GAP_FLAT - have);
+          }
+          flatSep.set(`${m}:${b.j}`, extra);
+        });
+      }
+    }
     // 0.148: Rang jeder Seitenware auf ihrer Seite (0 = innen) – mehrere Bretter einer Seite gehen auseinander
     ranks = states.map((st) => {
       const r = st.pieces.map(() => 0);
@@ -304,7 +332,8 @@ export function createLogAnimation(): LogAnimation {
         const [dx, dy] = ride(pc.pts, pc.from, ranks[m]?.[j] ?? 0, mk.s + L / 2);
         const side = Math.sign(cx) || 1;
         const local = new THREE.Matrix4()
-          .makeTranslation(dx + side * pose.out + cx, dy + pose.up + cy, pose.ahead + L / 2)
+          .makeTranslation(dx + side * (pose.out + (flatSep.get(`${m}:${j}`) ?? 0) * Math.abs(Math.sin((pose.tilt * Math.PI) / 180))) + pose.right + cx,
+            dy + pose.up + cy, pose.ahead + L / 2)
           .multiply(new THREE.Matrix4().makeRotationY((pose.turn * Math.PI) / 180))
           .multiply(new THREE.Matrix4().makeRotationZ((-side * pose.tilt * Math.PI) / 180))
           .multiply(new THREE.Matrix4().makeTranslation(-cx, -cy, -L / 2))
