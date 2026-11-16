@@ -75,6 +75,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
       <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
       <label class="anim-chk" title="Farbige Flächen an den Werkzeugen (orange), Abtransport-Stellen (blau) und Messungen (Lichtvorhang). Mit der Maus/dem Finger entlang der Förderrichtung ziehen = Lage ändern"><input type="checkbox" data-planes /> Flächen zeigen</label>
+      <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
+        <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung (Lichtvorhang)</span></span>
       <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
     </div>`;
   o.host.append(bar);
@@ -91,6 +93,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
     $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
+    $('.anim-legend').hidden = s.planes === false;
   };
   fill();
 

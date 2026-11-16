@@ -1582,6 +1582,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-f input, .anim-f select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; }
 .anim-f input { width: 78px; }
 .anim-chk input { width: 18px; height: 18px; }
+/* 0.168: Legende der Flächen in der Animation */
+.anim-legend[hidden] { display: none; }
+.anim-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; color: var(--muted); }
+.anim-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.anim-legend .sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.anim-legend .sw.tool { background: rgba(249, 115, 22, .35); border: 1px solid #f97316; }
+.anim-legend .sw.drop { background: rgba(59, 130, 246, .35); border: 1px solid #3b82f6; }
+.anim-legend .sw.mess { background: repeating-linear-gradient(90deg, #ef4444 0 2px, rgba(239, 68, 68, .15) 2px 5px); border-left: 3px solid #374151; border-right: 3px solid #374151; }
 .anim-info { font-size: .85rem; padding: 0 4px; }
 .anim-info b { color: var(--fg); }
 .anim-vals { padding: 4px 6px 2px; border-top: 1px solid var(--border); }
