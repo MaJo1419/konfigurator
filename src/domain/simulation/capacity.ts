@@ -81,6 +81,37 @@ export interface CapaResult {
 const M3 = 1e-9; // mm³ → m³
 /** 0.180: Sägen mit Schnittfuge – was sie wegnehmen, sind Späne */
 const SAWS = new Set(['seitenware', 'nachschnittsaege', 'horizontal']);
+/**
+ * 0.186 (Basti): nur kantiges Holz zählt als Schnittholz – größtes achsparalleles Rechteck im (konvexen) Teil.
+ * Runde Reste (Baumkante, Schwarten) gehen zu den Hackschnitzeln.
+ */
+export function squareArea(pts: [number, number][]): number {
+  if (pts.length < 3) return 0;
+  const ys = pts.map((q) => q[1]);
+  const y0 = Math.min(...ys), y1 = Math.max(...ys), H = y1 - y0;
+  if (H <= 0) return 0;
+  const chord = (y: number): [number, number] => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      if ((a[1] - y) * (b[1] - y) > 0) continue;
+      if (a[1] === b[1]) { lo = Math.min(lo, a[0], b[0]); hi = Math.max(hi, a[0], b[0]); continue; }
+      const x = a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+      lo = Math.min(lo, x); hi = Math.max(hi, x);
+    }
+    return [lo, hi];
+  };
+  // Prüfhöhen: alle Ecken + gleichmäßig verteilte Zwischenhöhen (rundes Stück)
+  const N = 48;
+  const yy = [...new Set([...ys, ...Array.from({ length: N + 1 }, (_, k) => y0 + (H * k) / N)])].sort((a, b) => a - b);
+  const at = yy.map(chord);
+  let best = 0;
+  for (let a = 0; a < yy.length; a++) for (let b = a + 1; b < yy.length; b++) {
+    const w = Math.min(at[a][1], at[b][1]) - Math.max(at[a][0], at[b][0]);
+    if (w > 0) best = Math.max(best, w * (yy[b] - yy[a]));
+  }
+  return Math.min(best, area(pts));
+}
 const sumArea = (ps: { pts: [number, number][] }[]) => ps.reduce((t, p) => t + area(p.pts), 0);
 
 export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): CapaResult {
@@ -95,8 +126,8 @@ export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): Ca
   let mainA = 0, sideA = 0, mainN = 0, sideN = 0;
   if (!last.round) {
     for (const p of last.pieces) {
-      const a = area(p.pts);
-      if (a < 1) continue;
+      if (area(p.pts) < 1) continue;
+      const a = squareArea(p.pts);
       if (p.kind === 'side') { sideA += a; sideN++; } else { mainA += a; mainN++; }
     }
   }
