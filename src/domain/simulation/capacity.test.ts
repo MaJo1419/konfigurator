@@ -34,3 +34,19 @@ describe('Kapazität', () => {
     expect(lineSteps([{ uid: 'b', s0: 4000 }, { uid: 'a', s0: 0 }], proc).map((s) => s.kind)).toEqual(['entrinden', 'messung']);
   });
 });
+
+describe('Kapazität – Mix aus Schnittbildern (0.176)', () => {
+  it('gewichtet Takt und Mengen nach Anteil', async () => {
+    const { capacityMix } = await import('./capacity');
+    const a = { name: 'A', share: 75, steps: [], sim: { ...sim, length: 4000 } };
+    const b = { name: 'B', share: 25, steps: [], sim: { ...sim, length: 8000 } };
+    const r = capacityMix([a, b], { ...CAPA_DEFAULTS, avail: 100 });
+    // Takt 5 s bzw. 9 s → 0,75·5 + 0,25·9 = 6 s
+    expect(r.period).toBeCloseTo(6, 6);
+    expect(r.logsPerHour).toBeCloseTo(600, 6);
+    expect(r.logM3).toBeCloseTo(0.75 * capacity([], a.sim, CAPA_DEFAULTS).logM3 + 0.25 * capacity([], b.sim, CAPA_DEFAULTS).logM3, 9);
+    expect(r.shareSum).toBe(100);
+    // Summe ≠ 100 → Verhältnis zählt
+    expect(capacityMix([{ ...a, share: 30 }, { ...b, share: 10 }], { ...CAPA_DEFAULTS, avail: 100 }).period).toBeCloseTo(6, 6);
+  });
+});

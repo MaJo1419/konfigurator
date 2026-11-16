@@ -1584,10 +1584,18 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-side .anim-tab { top: 30%; }
 .anim-side .anim-tab b { font-size: .7rem; }
 .anim-sidepanel { gap: 0; }
-.anim-ctrl { display: grid; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.anim-ctrl .anim-main { flex-wrap: nowrap; justify-content: space-between; }
-.anim-ctrl .anim-seg { flex: 1 1 auto; min-width: 0; } .anim-ctrl .anim-seg button { flex: 1; min-width: 0; padding: 0 4px; }
-.anim-ctrl .anim-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* 0.178 (Basti): Steuerung als schwebende Leiste oben in der Mitte (zwischen angehefteten Fenstern) */
+.anim-bar { position: absolute; left: calc(var(--pl, 0px) + (100% - var(--pl, 0px) - var(--pr, 0px)) / 2); top: 74px; transform: translateX(-50%); z-index: 6;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px; border-radius: 20px; width: max-content;
+  max-width: calc(100% - var(--pl, 0px) - var(--pr, 0px) - 24px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--border);
+  box-shadow: 0 12px 36px rgba(0,0,0,.16), 0 1px 0 rgba(255,255,255,.04) inset; backdrop-filter: blur(14px) saturate(1.2); }
+.anim-bar .anim-main { gap: 8px 12px; }
+@media (max-width: 640px) {
+  .anim-bar { top: auto; bottom: 96px; left: 12px; right: 12px; transform: none; width: auto; max-width: none; }
+  .anim-bar .anim-main { width: 100%; flex-wrap: nowrap; gap: 6px; } .anim-bar .anim-seg { flex: 1 1 auto; min-width: 0; } .anim-bar .anim-seg button { flex: 1; min-width: 0; padding: 0 2px; }
+  .anim-bar .anim-stats { width: 100%; } .anim-bar .anim-stat { flex: 1; }
+}
 .anim-tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; }
 .anim-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--muted);
   font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
@@ -1759,6 +1767,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cut-board { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) 30px; }
 .cut-nr { font-size: .72rem; }
 .cut-sizes { display: grid; gap: 8px; padding-top: 4px; }
+.cut-board-sizes { grid-column: 1 / -1; padding: 0 0 4px 40px; }
 .cut-size-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
 .cut-piece.bad { color: #dc2626; }
 .cut-hn select { height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; padding: 0 8px; }
@@ -1780,3 +1789,19 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   .anim-list { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
   .anim-list > p { grid-column: 1 / -1; }
 }
+/* 0.176: bis zu 8 Schnittbilder */
+.cut-list { grid-column: 1 / -1; }
+.cut-list-head, .cut-entry { display: grid; grid-template-columns: 22px 22px minmax(0, 1fr) 92px 72px; gap: 6px; align-items: center; }
+.cut-list-head { padding: 0 6px; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+.cut-entry { padding: 4px 6px; border-radius: 10px; border: 1px solid transparent; }
+.cut-entry.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.cut-entry input[type=radio], .cut-entry input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.cut-name { height: 34px; min-width: 0; padding: 0 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; }
+.cut-share input { width: 40px; }
+.cut-entry-btns { display: inline-flex; gap: 2px; justify-content: flex-end; }
+.cut-entry-btns .anim-ic { min-width: 32px; height: 32px; padding: 0; }
+.cut-list-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cut-sum { font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cut-sum.bad { color: #b45309; font-weight: 600; }
+.capa-mix td, .capa-mix th { white-space: nowrap; }
+.capa-mix thead th:first-child { text-align: left; }

@@ -58,3 +58,19 @@ describe('Stämme', () => {
     expect(cleanSim({}).planes).toBeUndefined();
   });
 });
+
+describe('Schnittbilder in den Einstellungen (0.176)', () => {
+  it('altes einzelnes Schnittbild wird zum ersten Eintrag, gezeigt und mit Stamm', async () => {
+    const { cleanSim } = await import('./flow');
+    const s = cleanSim({ length: 5000, diaButt: 400, diaTop: 300, pattern: { w: 120, h: 120, nu: 1, nv: 1, lr: [], tb: [], kerf: 4 } });
+    expect(s.pattern).toBeUndefined();
+    expect(s.patterns?.length).toBe(1);
+    expect(s.shown).toBe(s.patterns![0].id);
+    expect(s.patterns![0]).toMatchObject({ length: 5000, diaButt: 400, diaTop: 300, on: true, share: 100 });
+    expect(s.patterns![0].pattern.w).toBe(120);
+    const many = cleanSim({ patterns: Array.from({ length: 10 }, (_, i) => ({ id: 'x', name: `N${i}` })) as never, shown: 'nix' });
+    expect(many.patterns!.length).toBe(8);
+    expect(new Set(many.patterns!.map((e) => e.id)).size).toBe(8);
+    expect(many.shown).toBe(many.patterns![0].id);
+  });
+});

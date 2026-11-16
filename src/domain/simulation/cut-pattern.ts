@@ -15,13 +15,15 @@
  * Die Ops werden den Funktionen der Maschinen in Durchlaufreihenfolge zugeordnet (beste Übereinstimmung, wie ein Diff).
  * Reine Rechenregeln, keine Grafik.
  */
-import { newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
+import { cleanProcess, newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
 
 export interface PatBoard {
   t: number;
   w: number;
   /** 0.174: beim Abtrennen in n Teile schlitzen (links/rechts waagrecht, oben/unten senkrecht); fehlt = 1 */
   n?: number;
+  /** 0.177 (Basti): eigene Breite je Teil beim Schlitzen (links/rechts von unten, oben/unten von links), Rest = letztes Teil; fehlt = gleich */
+  ns?: number[];
 }
 export interface CutPattern {
   /** Hauptware: Breite (quer) × Höhe in mm */
@@ -51,10 +53,12 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => {
 const cleanBoards = (v: unknown): PatBoard[] =>
   (Array.isArray(v) ? v : []).slice(0, 6).map((b) => {
     const n = Math.round(clamp(b?.n, 1, 4, 1));
-    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}) };
+    const ns = cleanSizes(b?.ns, n);
+    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}), ...(ns ? { ns } : {}) };
   });
-const cleanSizes = (v: unknown, n: number): number[] | undefined =>
-  Array.isArray(v) && n > 1 ? Array.from({ length: n - 1 }, (_, i) => clamp(v[i], 5, 2000, 50)) : undefined;
+function cleanSizes(v: unknown, n: number): number[] | undefined {
+  return Array.isArray(v) && n > 1 ? Array.from({ length: n - 1 }, (_, i) => clamp(v[i], 5, 2000, 50)) : undefined;
+}
 
 export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
   const d = PATTERN_DEFAULT;
@@ -121,7 +125,14 @@ function base(st: ProcessStep): ProcessStep {
 export function patternOps(p: CutPattern, turn: boolean): Op[] {
   const k = p.kerf;
   const ops: Op[] = [];
-  const side = (boards: PatBoard[], axis: StepAxis, inner: number, where: string, spanPrefer: StepKind) => {
+  /** 0.177: Breiten der Teile für die Säge (sie misst von unten bzw. links; nach dem Eindrehen liegt „links“ oben → umdrehen) */
+  const slitSizes = (b: PatBoard, flip: boolean): number[] | undefined => {
+    if (!b.ns?.length || !b.n || b.n < 2) return undefined;
+    let sz = pieceSizes(b.w, b.n, k, b.ns);
+    if (flip) sz = [...sz].reverse();
+    return sz.slice(0, b.n - 1);
+  };
+  const side = (boards: PatBoard[], axis: StepAxis, inner: number, where: string, spanPrefer: StepKind, flip = false) => {
     ops.push({
       group: 'spaner', label: `Spaner ${where}`, prefer: spanPrefer,
       fill: (st) => ({ ...base(st), axis, width: spanWidth(inner, boards, k) }),
@@ -133,12 +144,12 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
     });
     ops.push({
       group: 'seitenware', label: `Seitenwaresäge ${where}`,
-      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}) })), kerf: k }),
+      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => { const ns = slitSizes(b, flip); return { t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}), ...(ns ? { ns } : {}) }; }), kerf: k }),
     });
   };
   side(p.lr, 'seiten', p.w, 'links/rechts', 'vorschnitt');
   if (turn) ops.push({ group: 'eindrehen', label: 'Eindrehen 90°', fill: (st) => ({ ...base(st), angle: 90 }) });
-  side(p.tb, turn ? 'seiten' : 'obenunten', p.h, 'oben/unten', 'nachschnitt');
+  side(p.tb, turn ? 'seiten' : 'obenunten', p.h, 'oben/unten', 'nachschnitt', turn);
   // nach dem Eindrehen liegt die Breite des Schnittbilds senkrecht
   const split = (n: number, patAxisU: boolean, what: string, sizes?: number[], depthN?: number) => {
     if (n < 2) return;
@@ -274,28 +285,31 @@ export function patternRects(p: CutPattern): { r: [number, number, number, numbe
     u0 += pu + k;
   });
   /** Brett in n Teile geschlitzt (entlang der Achse ax) */
-  const slit = (r: [number, number, number, number], n: number, ax: 0 | 1) => {
+  const slit = (r: [number, number, number, number], b: PatBoard, ax: 0 | 1) => {
+    const n = b.n ?? 1;
     if (n < 2) { out.push({ r, kind: 'side' }); return; }
-    const lo = r[ax], hi = r[ax + 2], w = (hi - lo - (n - 1) * k) / n;
-    for (let g = 0; g < n; g++) {
+    const lo = r[ax], hi = r[ax + 2];
+    let at = lo;
+    for (const w of pieceSizes(hi - lo, n, k, b.ns)) {
       const q: [number, number, number, number] = [...r];
-      q[ax] = lo + g * (w + k); q[ax + 2] = q[ax] + w;
+      q[ax] = at; q[ax + 2] = at + w;
       out.push({ r: q, kind: 'side' });
+      at += w + k;
     }
   };
   // links/rechts: von innen nach außen aufbauen (Liste ist von außen nach innen)
   let off = W;
   for (const b of [...p.lr].reverse()) {
     off += k;
-    slit([off, -b.w / 2, off + b.t, b.w / 2], b.n ?? 1, 1);
-    slit([-off - b.t, -b.w / 2, -off, b.w / 2], b.n ?? 1, 1);
+    slit([off, -b.w / 2, off + b.t, b.w / 2], b, 1);
+    slit([-off - b.t, -b.w / 2, -off, b.w / 2], b, 1);
     off += b.t;
   }
   off = H;
   for (const b of [...p.tb].reverse()) {
     off += k;
-    slit([-b.w / 2, off, b.w / 2, off + b.t], b.n ?? 1, 0);
-    slit([-b.w / 2, -off - b.t, b.w / 2, -off], b.n ?? 1, 0);
+    slit([-b.w / 2, off, b.w / 2, off + b.t], b, 0);
+    slit([-b.w / 2, -off - b.t, b.w / 2, -off], b, 0);
     off += b.t;
   }
   return out;
@@ -313,7 +327,67 @@ export function patternWarnings(p: CutPattern): string[] {
   const w: string[] = [];
   const us = pieceSizes(p.w, p.nu, p.kerf, p.su), vs = pieceSizes(p.h, p.nv, p.kerf, p.sv);
   if (Math.min(...us, ...vs) < 5) w.push(p.su || p.sv ? 'Die eigenen Maße sind zusammen zu groß – für das letzte Teil bleibt nichts übrig.' : 'Die Teile der Hauptware sind zu schmal für so viele Schnitte.');
+  if ([...p.lr, ...p.tb].some((b) => b.ns && Math.min(...pieceSizes(b.w, b.n ?? 1, p.kerf, b.ns)) < 5)) w.push('Bei einem geschlitzten Seitenbrett sind die eigenen Breiten zusammen zu groß – für das letzte Teil bleibt nichts übrig.');
   if (p.hN && p.hN * 2 >= p.nu && p.nu > 1) w.push(`Bei ${p.nu} Teilen in der Breite sind „äußere ${p.hN}“ schon alle – das ist wie komplett.`);
   if (p.lr.length && p.tb.some((b) => b.w > p.w + 1)) w.push('Ein Brett oben/unten ist breiter als die Hauptware – nach dem Abtrennen der Bretter links/rechts ist dort kein Holz mehr.');
   return w;
+}
+
+// ---------- 0.176: bis zu 8 Schnittbilder ----------
+
+export const MAX_PATTERNS = 8;
+/** Ein Schnittbild der Anlage mit eigenem Stamm, Anteil und den Maschinen-Einstellungen dafür */
+export interface PatternEntry {
+  id: string;
+  name: string;
+  /** in die Kapazität rechnen */
+  on: boolean;
+  /** Anteil an den Stämmen in % */
+  share: number;
+  /** Stamm: Länge und Durchmesser (mm) */
+  length: number;
+  diaButt: number;
+  diaTop: number;
+  pattern: CutPattern;
+  /** Bearbeitung der Maschinen für dieses Schnittbild (je Position); fehlt = noch nie übertragen */
+  procs?: Record<string, ProcessDef>;
+}
+export interface LogDims { length: number; diaButt: number; diaTop: number }
+
+export function cleanEntries(v: unknown, log: LogDims): PatternEntry[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v.slice(0, MAX_PATTERNS).flatMap((e, i): PatternEntry[] => {
+    if (!e || typeof e !== 'object') return [];
+    let id = String(e.id || `s${i + 1}`);
+    while (seen.has(id)) id += 'x';
+    seen.add(id);
+    const out: PatternEntry = {
+      id,
+      name: typeof e.name === 'string' && e.name.trim() ? e.name.trim().slice(0, 40) : `Schnittbild ${i + 1}`,
+      on: e.on !== false,
+      share: clamp(e.share, 0, 100, 100),
+      length: clamp(e.length, 500, 30000, log.length),
+      diaButt: clamp(e.diaButt, 50, 2000, log.diaButt),
+      diaTop: clamp(e.diaTop, 50, 2000, log.diaTop),
+      pattern: cleanPattern(e.pattern),
+    };
+    if (e.procs && typeof e.procs === 'object') {
+      const procs: Record<string, ProcessDef> = {};
+      for (const [uid, pd] of Object.entries(e.procs as Record<string, unknown>)) { const c = cleanProcess(pd, true); if (c) procs[uid] = c; }
+      out.procs = procs;
+    }
+    return [out];
+  });
+}
+
+/** neues Schnittbild (Kopie der Werte eines anderen oder Standard) */
+export function newEntry(list: PatternEntry[], log: LogDims, from?: PatternEntry): PatternEntry {
+  let n = list.length + 1, id = `s${n}`;
+  while (list.some((e) => e.id === id)) id = `s${++n}`;
+  return {
+    id, name: from ? `${from.name} (Kopie)`.slice(0, 40) : `Schnittbild ${list.length + 1}`, on: true, share: list.length ? 0 : 100,
+    length: from?.length ?? log.length, diaButt: from?.diaButt ?? log.diaButt, diaTop: from?.diaTop ?? log.diaTop,
+    pattern: cleanPattern(from?.pattern),
+  };
 }

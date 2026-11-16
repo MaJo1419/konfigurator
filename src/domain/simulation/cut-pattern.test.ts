@@ -82,4 +82,27 @@ describe('Schnittbild', () => {
     expect(line.length).toBe(want.length);
     line.forEach((a, i) => expect(a).toBeCloseTo(want[i], 0));
   });
+  it('0.177: geschlitzte Seitenbretter mit eigener Breite je Teil – Lage stimmt, auch über Eindrehen', () => {
+    const p: CutPattern = { w: 200, h: 160, nu: 3, nv: 1, su: [40, 70], lr: [{ t: 25, w: 120, n: 3, ns: [30, 50] }], tb: [{ t: 20, w: 150, n: 2, ns: [100] }], kerf: 4 };
+    expect(cleanPattern(p).lr[0].ns).toEqual([30, 50]);
+    const box = (pts: [number, number][]) => [Math.min(...pts.map((q) => q[0])), Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[1]))].map((v) => Math.round(v));
+    const key = (b: number[]) => b.join(',');
+    const want = patternRects(p).map(({ r }) => key(r.map((v) => Math.round(v)))).sort();
+    // Teile der Seitenbretter: links/rechts 30, 50, Rest 32; oben/unten 100, Rest 46
+    const sides = patternRects(p).filter((x) => x.kind === 'side').map(({ r }) => Math.round(r[3] - r[1] > r[2] - r[0] && r[2] - r[0] < 26 ? r[3] - r[1] : r[2] - r[0]));
+    expect(sides.filter((z) => z === 30).length).toBe(2);
+    expect(sides.filter((z) => z === 100).length).toBe(2);
+    const ideal = sections(patternSteps(p), 900).at(-1)!.pieces.filter((q) => area(q.pts) > 1).map((q) => key(box(q.pts))).sort();
+    expect(ideal).toEqual(want);
+    const proc = new Map<string, ProcessDef>([['a', { steps: [newStep('vorschnitt', 'v1', 0), newStep('profilieren', 'p1', 1), newStep('seitenware', 's1', 2),
+      newStep('eindrehen', 'e', 3), newStep('nachschnitt', 'n1', 4), newStep('profilieren', 'p2', 5), newStep('seitenware', 's2', 6),
+      newStep('nachschnittsaege', 'x', 7)] }]]);
+    const r = assignPattern(p, [{ uid: 'a' }], proc);
+    expect(r.turn).toBe(true);
+    expect(r.missing).toEqual([]);
+    // Linie mit Eindrehen: Querschnitt um 90° gedreht → (u, v) = (−y, x)
+    const line = sections(r.procs.get('a')!.steps, 900).at(-1)!.pieces.filter((q) => area(q.pts) > 1)
+      .map((q) => key(box(q.pts.map(([x, y]) => [-y, x] as [number, number])))).sort();
+    expect(line).toEqual(want);
+  });
 });

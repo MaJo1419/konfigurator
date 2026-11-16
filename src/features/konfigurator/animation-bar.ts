@@ -7,11 +7,12 @@ import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
-import { capacity, cleanCapa, lineSteps, periods, type CapaTimes } from '@/domain/simulation/capacity';
+import { capacity, capacityMix, cleanCapa, lineSteps, periods, type CapaTimes } from '@/domain/simulation/capacity';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
+import { assignPattern, newEntry } from '@/domain/simulation/cut-pattern';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -85,17 +86,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
         <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
       </div>
-      <div class="anim-ctrl">
-        <div class="anim-row anim-main">
-          <div class="anim-transport">
-            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
-            <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
-          </div>
-          <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
-        </div>
-        <div class="anim-stats" data-info aria-live="polite"></div>
-      </div>
       <nav class="anim-tabs" role="tablist" aria-label="Bereiche">${TABS.map(([k, ic, label, tip]) =>
         `<button type="button" role="tab" data-tab="${k}" title="${esc(tip)}" aria-selected="false"><span aria-hidden="true">${ic}</span>${esc(label)}</button>`).join('')}</nav>
       <div class="anim-body">
@@ -123,9 +113,23 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <div class="anim-pane anim-cut" data-pane="cut" role="tabpanel" hidden></div>
       </div>
     </div>`;
-  o.host.append(bar);
+  // 0.178 (Basti): Steuerung (Abspielen, Tempo, Kamera, Kennzahlen) wieder als Leiste oben – läuft weiter, auch wenn das Seitenfenster eingeklappt ist
+  const ctrl = document.createElement('section');
+  ctrl.className = 'anim-bar anim-ctrl';
+  ctrl.setAttribute('aria-label', 'Animation steuern');
+  ctrl.innerHTML = `
+        <div class="anim-row anim-main">
+          <div class="anim-transport">
+            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+          </div>
+          <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
+        </div>
+        <div class="anim-stats" data-info aria-live="polite"></div>`;
+  o.host.append(bar, ctrl);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
-  const info = $('[data-info]');
+  const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
   // ---------- 0.172: Seitenfenster – gleiche Logik wie „Positionen“ (0.049) ----------
   const plant = o.host;
@@ -178,13 +182,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   bar.addEventListener('focusout', () => { if (!pinnedNow()) closeLater(); });
   // außerhalb tippen klappt ein (wie Positionen)
   const onOutside = (e: PointerEvent) => {
-    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side')) show(false);
+    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side, .anim-ctrl')) show(false);
   };
   document.addEventListener('pointerdown', onOutside);
   wideMq.addEventListener('change', layout);
   layout();
   /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
-  const visibleNow = () => pinnedNow() || bar.classList.contains('open');
+  // 0.178: Stämme immer zeigen – die Steuerung ist jetzt oben, unabhängig vom Seitenfenster
+  const visibleNow = () => true;
 
   let tab: Tab = (['set', 'capa', 'list', 'cut'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
   function setTab(next: Tab) {
@@ -221,7 +226,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
     const next: Partial<SimSettings> = {
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa, pattern: s.pattern,
+      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
@@ -229,20 +234,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       if (raw !== '') next[k] = Number(raw) * sc;
     });
     s = cleanSim(next, o.stored().line);
+    // 0.175: Stamm gehört zum gezeigten Schnittbild
+    if (s.patterns) s = { ...s, patterns: s.patterns.map((e) => (e.id === s.shown ? { ...e, length: s.length, diaButt: s.diaButt, diaTop: s.diaTop } : e)) };
     fill();
     key = ''; // Weg/Bearbeitung neu aufbauen
     clearTimeout(saveTimer);
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; const p = $('[data-a=play]'); p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
-  bar.addEventListener('click', (e) => {
+  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
+  const onClick = (e: MouseEvent) => {
     const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (tb) { setTab(tb.dataset.tab as Tab); return; }
     const tv = (e.target as HTMLElement).closest<HTMLElement>('[data-tempo-v]');
     if (tv) {
       tempo = Number(tv.dataset.tempoV) || 1;
-      bar.querySelectorAll('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === tv)));
+      ctrl.querySelectorAll('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === tv)));
       return;
     }
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
@@ -254,7 +261,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
     else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
-  });
+  };
+  bar.addEventListener('click', onClick);
+  ctrl.addEventListener('click', onClick);
   const onKey = (e: KeyboardEvent) => {
     if (e.code !== 'Space' || (e.target as HTMLElement).closest('input, select, textarea')) return;
     e.preventDefault();
@@ -394,7 +403,18 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!out) return;
     if (!path || !path.stations.length) { out.innerHTML = '<p class="muted">Noch keine Maschinen in der Linie.</p>'; return; }
     const tm = cleanCapa(s.capa);
-    const r = capacity(lineSteps(path.stations, lineProc), s, tm);
+    // 0.175: mehrere Schnittbilder → Mix nach Anteil; sonst die Linie, wie sie gerade eingestellt ist
+    const act = (s.patterns ?? []).filter((e) => e.on);
+    const stations = path.stations;
+    const mix = act.length ? capacityMix(act.map((e) => {
+      let proc: Map<string, ProcessDef | undefined> = lineProc;
+      if (e.id !== s.shown) {
+        const over = e.procs ? new Map(Object.entries(e.procs)) : assignPattern(e.pattern, stations, lineProc).procs;
+        proc = new Map(stations.map((st) => [st.uid, over.get(st.uid) ?? lineProc.get(st.uid)]));
+      }
+      return { name: e.name, share: e.share, steps: lineSteps(stations, proc), sim: { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop } };
+    }), tm) : null;
+    const r = mix ?? capacity(lineSteps(stations, lineProc), s, tm);
     const per = periods(tm);
     const m3 = (v: number) => fmtN(v, v < 10 ? 2 : v < 1000 ? 1 : 0);
     const rows: [string, (h: number) => string, string?][] = [
@@ -413,18 +433,26 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <div class="anim-stat hl"><small>Ausbeute</small><b>${r.round ? '–' : `${esc(fmtN(r.yieldPct, 1))} %`}</b></div>
       </div>
       ${r.round ? '<p class="muted small">Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.</p>' : ''}
-      <section class="anim-grp"><h4>Je Stamm</h4>
+      ${mix && mix.parts.length > 1 ? `<section class="anim-grp"><h4>Schnittbilder</h4>
+        ${Math.abs(mix.shareSum - 100) > 0.01 ? `<p class="cut-warn">⚠ Die Anteile ergeben ${esc(fmtN(mix.shareSum))} % – gerechnet wird mit ihrem Verhältnis (auf 100 % umgerechnet).</p>` : ''}
+        <div class="capa-table-wrap"><table class="capa-table capa-mix">
+          <thead><tr><th>Schnittbild</th><th>Anteil</th><th>Stamm</th><th>Ausbeute</th><th>Schnittholz<small>je Stamm</small></th></tr></thead>
+          <tbody>${mix.parts.map((x, i) => `<tr><th>${esc(x.name)}</th><td>${esc(fmtN(x.weight * 100, 1))} %</td>
+            <td>${esc(fmtN(act[i].length / 1000, 1))} m · Ø ${esc(fmtN(act[i].diaButt))}/${esc(fmtN(act[i].diaTop))}</td>
+            <td>${x.round ? '–' : `${esc(fmtN(x.yieldPct, 1))} %`}</td><td>${esc(fmtN(x.mainM3 + x.sideM3, 3))} m³</td></tr>`).join('')}</tbody>
+        </table></div></section>` : ''}
+      <section class="anim-grp"><h4>Je Stamm${mix && mix.parts.length > 1 ? ' (Durchschnitt)' : ''}</h4>
         <div class="capa-per">
           <span>Rundholz</span><b>${esc(fmtN(r.logM3, 3))} fm</b>
-          <span>Hauptware (${r.mainN} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
-          <span>Seitenware (${r.sideN} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
+          <span>Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
+          <span>Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
           <span>Hackschnitzel, Späne, Schnittfugen</span><b>${esc(fmtN(r.restM3, 3))} m³</b>
         </div></section>
       <div class="capa-table-wrap"><table class="capa-table">
         <thead><tr><th></th>${per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map(([label, f, unit]) => `<tr><th>${esc(label)}<small>${esc(unit ?? '')}</small></th>${per.map((p) => `<td>${esc(f(p.h))}</td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm), Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie, inkl. Schnittfugen.</p>`;
+      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie, inkl. Schnittfugen.</p>`;
   }
 
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
@@ -496,21 +524,72 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
 
   // ---------- 0.173: ✂ Schnittbild ----------
   let cutPane: CutPane | null = null;
+  const saveSoon = (ms = 800) => {
+    clearTimeout(saveTimer);
+    unsaved = true;
+    saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, ms);
+  };
+  /** 0.175: mindestens ein Schnittbild (das bisherige einzelne wird zum ersten) */
+  function ensureEntries() {
+    if (s.patterns?.length) return;
+    const e = { ...newEntry([], s), ...(s.pattern ? { pattern: s.pattern } : {}) };
+    s = { ...s, patterns: [e], shown: e.id };
+    delete s.pattern;
+  }
+  /** jetzige Bearbeitung der Linie (je Position) */
+  function lineSnapshot(over?: Map<string, ProcessDef>): Record<string, ProcessDef> {
+    const r: Record<string, ProcessDef> = {};
+    for (const st of path?.stations ?? []) { const pd = over?.get(st.uid) ?? lineProc.get(st.uid); if (pd) r[st.uid] = pd; }
+    return r;
+  }
+  /** Maschinen auf eine Bearbeitung je Position stellen (nur geänderte) */
+  function setMachines(target: Map<string, ProcessDef>) {
+    for (const st of path?.stations ?? []) {
+      const want = target.get(st.uid);
+      if (want && JSON.stringify(want) !== JSON.stringify(lineProc.get(st.uid))) o.setOwnProcess(st.uid, cleanProcess(want, true), true);
+    }
+  }
   function openCut() {
+    ensureEntries();
     cutPane = mountCutPane({
       el: $('[data-pane=cut]'),
       get: () => ({ s, stations: path?.stations ?? [], proc: lineProc }),
       labelOf: o.labelOf,
       readOnly: o.readOnly,
-      savePattern(pat) {
-        s = { ...s, pattern: pat };
-        clearTimeout(saveTimer);
-        unsaved = true;
-        saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 800);
+      updateShown(patch) {
+        s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, ...patch } : e)) };
+        if (patch.length !== undefined || patch.diaButt !== undefined || patch.diaTop !== undefined) {
+          s = { ...s, ...(patch.length !== undefined ? { length: patch.length } : {}), ...(patch.diaButt !== undefined ? { diaButt: patch.diaButt } : {}), ...(patch.diaTop !== undefined ? { diaTop: patch.diaTop } : {}) };
+          key = ''; fill();
+        }
+        drawCapaResult();
+        saveSoon();
+      },
+      setList(list, shown) {
+        const prev = s.shown;
+        const sizeChanged = list.length !== (s.patterns ?? []).length;
+        if (shown !== prev) {
+          // altes Schnittbild merkt sich die Maschinen, das neue bringt seine mit (oder wird jetzt übertragen)
+          list = list.map((e) => (e.id === prev ? { ...e, procs: lineSnapshot() } : e));
+          const ne = list.find((e) => e.id === shown)!;
+          const target = ne.procs ? new Map(Object.entries(ne.procs)) : assignPattern(ne.pattern, path?.stations ?? [], lineProc).procs;
+          if (!o.readOnly()) setMachines(target);
+          list = list.map((e) => (e.id === shown ? { ...e, procs: lineSnapshot(target) } : e));
+          s = { ...s, patterns: list, shown, length: ne.length, diaButt: ne.diaButt, diaTop: ne.diaTop };
+          key = ''; rebuild(); fill();
+          cutPane?.reload();
+        } else {
+          s = { ...s, patterns: list, shown };
+          if (sizeChanged) cutPane?.reload();
+        }
+        drawCapaResult();
+        saveSoon();
       },
       apply(procs) {
         for (const [uid, proc] of procs) o.setOwnProcess(uid, cleanProcess(proc, true), true);
+        s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, procs: lineSnapshot(procs) } : e)) };
         key = ''; rebuild();
+        saveSoon();
       },
     });
   }
@@ -539,7 +618,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     clearTimeout(hideTimer);
     plant.classList.remove('anim-pin-left', 'anim-pin-right');
     anim.dispose();
-    bar.remove();
+    bar.remove(); ctrl.remove();
     o.onClose();
   }
   return { close };
