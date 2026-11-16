@@ -1717,6 +1717,12 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-boards [data-board-add], .proc-boards [data-size-add] { justify-self: start; }
 .proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
 .proc-move { border-left-color: #3b82f6; }
+.proc-grip { cursor: grab; touch-action: none; user-select: none; padding: 4px 6px; margin-left: -4px; border-radius: 6px; color: var(--muted); font-size: 1.05rem; line-height: 1; }
+.proc-grip:hover { background: var(--surface-2); color: var(--fg); }
+.proc-move.dragging { opacity: .55; }
+.proc-move.dragging .proc-grip { cursor: grabbing; }
+.proc-move.drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.proc-move.drop-after { box-shadow: 0 3px 0 var(--accent); }
 /* 0.153: Bearbeitung in der Asset-Liste */
 .proc-badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #22c55e 18%, transparent); color: inherit; }
 .proc-badge.none { background: color-mix(in srgb, currentColor 8%, transparent); opacity: .7; }
