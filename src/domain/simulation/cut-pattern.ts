@@ -351,6 +351,8 @@ export interface PatternEntry {
   pattern: CutPattern;
   /** Bearbeitung der Maschinen für dieses Schnittbild (je Position); fehlt = noch nie übertragen */
   procs?: Record<string, ProcessDef>;
+  /** 0.179 (Basti): eigener Abtransport für dieses Schnittbild; fehlt = Master (gleicher Abtransport für alle) */
+  ownTransport?: boolean;
 }
 export interface LogDims { length: number; diaButt: number; diaTop: number }
 
@@ -377,6 +379,7 @@ export function cleanEntries(v: unknown, log: LogDims): PatternEntry[] {
       for (const [uid, pd] of Object.entries(e.procs as Record<string, unknown>)) { const c = cleanProcess(pd, true); if (c) procs[uid] = c; }
       out.procs = procs;
     }
+    if (e.ownTransport === true) out.ownTransport = true;
     return [out];
   });
 }
@@ -390,4 +393,42 @@ export function newEntry(list: PatternEntry[], log: LogDims, from?: PatternEntry
     length: from?.length ?? log.length, diaButt: from?.diaButt ?? log.diaButt, diaTop: from?.diaTop ?? log.diaTop,
     pattern: cleanPattern(from?.pattern),
   };
+}
+
+// ---------- 0.179: Abtransport je Schnittbild oder Master für alle ----------
+
+/** Abtransport-Funktionen je Position */
+export type TransportSet = Record<string, ProcessStep[]>;
+
+/** Abtransport-Funktionen der Linie herausziehen (nur Positionen, die welche haben) */
+export function transportOf(procs: Map<string, ProcessDef | undefined> | Record<string, ProcessDef | undefined>): TransportSet {
+  const out: TransportSet = {};
+  const list = procs instanceof Map ? [...procs] : Object.entries(procs);
+  for (const [uid, pd] of list) {
+    const t = (pd?.steps ?? []).filter((x) => x.kind === 'abtransport');
+    if (t.length) out[uid] = t.map((x) => ({ ...x }));
+  }
+  return out;
+}
+
+/** Bereinigen (gespeicherte Werte) */
+export function cleanTransport(v: unknown): TransportSet | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const out: TransportSet = {};
+  for (const [uid, steps] of Object.entries(v as Record<string, unknown>)) {
+    const c = cleanProcess({ steps: Array.isArray(steps) ? steps : [] } as ProcessDef, true)?.steps.filter((x) => x.kind === 'abtransport');
+    if (c?.length) out[uid] = c;
+  }
+  return out;
+}
+
+/** Abtransport der Linie durch `master` ersetzen (alle anderen Funktionen bleiben) – für alle `uids` */
+export function withTransport(procs: Map<string, ProcessDef | undefined>, uids: string[], master: TransportSet): Map<string, ProcessDef> {
+  const out = new Map<string, ProcessDef>();
+  for (const uid of uids) {
+    const steps = (procs.get(uid)?.steps ?? []).filter((x) => x.kind !== 'abtransport');
+    const add = master[uid] ?? [];
+    if (steps.length || add.length) out.set(uid, { steps: [...steps, ...add.map((x) => ({ ...x }))] });
+  }
+  return out;
 }

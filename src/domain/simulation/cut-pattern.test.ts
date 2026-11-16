@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignPattern, cleanPattern, minDiameter, patternRects, patternSteps, spanWidth, type CutPattern } from './cut-pattern';
+import { assignPattern, cleanEntries, cleanPattern, cleanTransport, minDiameter, patternRects, patternSteps, spanWidth, transportOf, withTransport, type CutPattern } from './cut-pattern';
 import { area, newStep, sections, type ProcessDef } from './process';
 
 const pat: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
@@ -104,5 +104,19 @@ describe('Schnittbild', () => {
     const line = sections(r.procs.get('a')!.steps, 900).at(-1)!.pieces.filter((q) => area(q.pts) > 1)
       .map((q) => key(box(q.pts.map(([x, y]) => [-y, x] as [number, number])))).sort();
     expect(line).toEqual(want);
+  });
+  it('0.179: Abtransport als Master auf eine Linie legen – andere Funktionen bleiben', () => {
+    const ab = { ...newStep('abtransport', 't1', 2000) };
+    const line = new Map<string, ProcessDef | undefined>([
+      ['a', { steps: [newStep('vorschnitt', 'v', 0), newStep('abtransport', 'alt', 500)] }],
+      ['b', undefined],
+    ]);
+    expect(Object.keys(transportOf(line))).toEqual(['a']);
+    const out = withTransport(line, ['a', 'b'], { b: [ab] });
+    expect(out.get('a')!.steps.map((x) => x.kind)).toEqual(['vorschnitt']);
+    expect(out.get('b')!.steps.map((x) => x.id)).toEqual(['t1']);
+    expect(cleanTransport({ b: [ab, newStep('vorschnitt', 'x', 0)] })!.b.map((x) => x.kind)).toEqual(['abtransport']);
+    const log = { length: 4000, diaButt: 400, diaTop: 300 };
+    expect(cleanEntries([{ id: 'a', ownTransport: true }, { id: 'b', ownTransport: 'x' }], log).map((e) => e.ownTransport)).toEqual([true, undefined]);
   });
 });

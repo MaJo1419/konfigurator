@@ -81,12 +81,15 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     const on = list.filter((e) => e.on);
     const sum = on.reduce((a, e) => a + e.share, 0);
     return `<section class="anim-grp cut-list"><h4>Schnittbilder</h4>
-      <div class="cut-list-head muted small"><span title="Dieses zeigt die Animation">▶</span><span title="In die Kapazität rechnen">Σ</span><span>Name</span><span>Anteil</span><span></span></div>
+      <div class="cut-list-head muted small"><span title="Dieses zeigt die Animation">▶</span><span title="In die Kapazität rechnen">Σ</span><span>Name</span><span>Anteil</span><span title="Abtransport der Bretter: Master = gleicher für alle Schnittbilder, eigen = nur für dieses">Abtransport</span><span></span></div>
       ${list.map((e) => `<div class="cut-entry${e.id === sh?.id ? ' on' : ''}" data-entry="${esc(e.id)}">
         <input type="radio" name="cut-shown" data-shown title="Dieses Schnittbild zeigt die Animation – die Maschinen werden darauf eingestellt" ${e.id === sh?.id ? 'checked' : ''} ${ro ? 'disabled' : ''} />
         <input type="checkbox" data-on title="In die Kapazität rechnen" ${e.on ? 'checked' : ''} ${ro ? 'disabled' : ''} />
         <input type="text" class="cut-name" data-name maxlength="40" value="${esc(e.name)}" ${ro ? 'disabled' : ''} />
         <span class="anim-in cut-share"><input type="number" inputmode="numeric" min="0" max="100" step="1" data-share value="${e.share}" ${ro || !e.on ? 'disabled' : ''} /><em>%</em></span>
+        <button type="button" class="cut-tr${e.ownTransport ? ' own' : ''}" data-tr ${ro ? 'disabled' : ''} title="${e.ownTransport
+          ? 'Eigener Abtransport nur für dieses Schnittbild. Klicken = wieder den Master nehmen'
+          : 'Master: gleicher Abtransport für alle Schnittbilder mit „Master“. Klicken = eigenen Abtransport für dieses Schnittbild'}">🚚 ${e.ownTransport ? 'eigen' : 'Master'}</button>
         <span class="cut-entry-btns"><button type="button" class="anim-ic" data-copy title="Kopieren" aria-label="Kopieren" ${ro || list.length >= MAX_PATTERNS ? 'disabled' : ''}>⧉</button>
         <button type="button" class="anim-ic" data-remove title="Löschen" aria-label="Löschen" ${ro || list.length <= 1 ? 'disabled' : ''}>✕</button></span>
       </div>`).join('')}
@@ -263,6 +266,16 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       p[k] = p[k].filter((_, i) => i !== Number(del.dataset.i));
       changed(true);
     } else if (t.closest('[data-apply]')) apply();
+    else if (t.closest('[data-tr]')) {
+      // 0.179: Abtransport Master ↔ eigen
+      const id = t.closest<HTMLElement>('[data-entry]')?.dataset.entry;
+      o.setList(entries().map((x) => {
+        if (x.id !== id) return x;
+        const { ownTransport, ...rest } = x;
+        return ownTransport ? rest : { ...rest, ownTransport: true };
+      }), o.get().s.shown ?? id!);
+      draw();
+    }
     else if (t.closest('[data-new]') || t.closest('[data-copy]')) {
       const list = entries();
       if (list.length >= MAX_PATTERNS) return;
