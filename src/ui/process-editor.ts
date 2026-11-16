@@ -48,7 +48,8 @@ function boardsHtml(st: ProcessStep): string {
 }
 
 /** 0.151: Abtransport – welche Bretter und die Bewegungen nacheinander */
-const PICKS: [string, string][] = [['alle', 'alle Seitenbretter'], ['links', 'nur links'], ['rechts', 'nur rechts'], ['oben', 'nur oben'], ['unten', 'nur unten']];
+const PICKS: [string, string][] = [['alle', 'alle Seitenbretter'], ['links', 'Seitenbretter links'], ['rechts', 'Seitenbretter rechts'], ['oben', 'Seitenbretter oben'], ['unten', 'Seitenbretter unten'],
+  ['haupt', 'Hauptware'], ['gesamt', 'alles (Hauptware + Seitenbretter)']];
 function transportHtml(st: ProcessStep): string {
   const moves = st.moves ?? [];
   const rows = moves.map((m: Move, k) => {
@@ -68,8 +69,10 @@ function transportHtml(st: ProcessStep): string {
       <button type="button" class="btn small ghost" data-move-del="${k}" aria-label="Bewegung entfernen" title="Bewegung entfernen">✕</button>
     </div>`;
   }).join('');
-  return `<label>Bretter <select data-proc-k="pick">${PICKS.map(([v, t]) => `<option value="${v}" ${(st.pick ?? 'alle') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-    <label title="1 = äußerstes Brett. Leer = alle Bretter der gewählten Seite">Brett Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von außen</label>
+  return `<label>Abziehen <select data-proc-k="pick">${PICKS.map(([v, t]) => `<option value="${v}" ${(st.pick ?? 'alle') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${st.pick === 'gesamt' ? '' : st.pick === 'haupt'
+      ? `<label title="Bei geteilter Hauptware: 1 = Teil links (unten). Leer = alle Teile">Teil Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von links</label>`
+      : `<label title="1 = äußerstes Brett. Leer = alle Bretter der gewählten Seite">Brett Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von außen</label>`}
     <div class="proc-boards"><span class="muted small">Weg nach dem Abwurf, nacheinander (Richtungen bezogen auf diese Maschine):</span>${rows || '<span class="muted small">Noch keine Bewegung – die Bretter verschwinden an der Abwurfstelle.</span>'}
       <div class="proc-move-add">${MOVE_KINDS.map((m) => `<button type="button" class="btn small" data-move-add="${m.id}">＋ ${m.icon} ${esc(m.label)}</button>`).join('')}</div></div>`;
 }
@@ -321,7 +324,13 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     const raw = el.value.trim().replace(',', '.');
     if (k === 'note') st.note = raw || undefined;
     else if (k === 'axis') st.axis = raw === 'obenunten' ? 'obenunten' : 'seiten';
-    else if (k === 'pick') st.pick = raw as ProcessStep['pick'];
+    else if (k === 'pick') {
+      // 0.192: Brett Nr. / Teil Nr. wechselt mit der Auswahl → neu zeichnen
+      st.pick = raw as ProcessStep['pick'];
+      if (raw === 'gesamt') delete st.nr;
+      draw(); onChange(cur, true);
+      return;
+    }
     else if ((k as string) === 'splitMode') {
       if (raw === 'mass') st.sizes = st.sizes?.length ? st.sizes : [100]; else delete st.sizes;
       draw(); onChange(cur, true);
