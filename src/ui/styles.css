@@ -640,7 +640,7 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-dims:not(.root-free):not(.locked) .ps-chip.lock { border-color: var(--border); border-width: 1px; font-weight: 600; }
 .ps-tag.locked:not(.root)::after { content: ' 🔒'; }
 .ps-chip.lock:hover { background: var(--surface-2); }
-.ps-dims:not(.open) .ps-chip.lock { display: inline-flex; }
+/* 0.159 (Basti): Schloss nur im aufgeklappten Menü „Lage und Maße“, nicht mehr dauerhaft neben dem ⌖ */
 .ps-dims.root-free:not(.open) .ps-chip.x, .ps-dims.root-free:not(.open) .ps-chip.y, .ps-dims.root-free:not(.open) .ps-chip.z,
 .ps-dims.root-free:not(.open) .ps-chip.rot { display: inline-flex; }
 .ps-axis[data-pick] { pointer-events: auto; cursor: pointer; }
@@ -875,6 +875,12 @@ button.measure-val:hover { border-color: currentColor; }
 .view-pop .sm-speed select { min-height: 0; height: 32px; }
 .sm-connect { justify-self: start; }
 .sm-box .note { margin: 2px 0 0; }
+.usage-box { display: grid; gap: 4px; font-size: 13px; }
+.usage-box .usage-line { margin: 0; }
+.usage-tab { border-collapse: collapse; font-size: 12px; }
+.usage-tab td { padding: 1px 6px 1px 0; }
+.usage-tab td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-box .pill-btn { justify-self: start; }
 
 /* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
 .ps-tag { transform-origin: 22px 30px; }
@@ -1556,3 +1562,65 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   .set-grid { grid-template-columns: 1fr; }
   .set-viewer { position: static; height: 240px; }
 }
+/* ---------- Animation (0.144) ---------- */
+.anim-bar { position: absolute; left: calc(var(--pl, 0px) + (100% - var(--pl, 0px) - var(--pr, 0px)) / 2); top: 74px; transform: translateX(-50%); z-index: 6;
+  display: grid; gap: 6px; padding: 6px; border-radius: 22px; max-width: calc(100vw - 24px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.18); backdrop-filter: blur(12px); }
+.anim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.anim-row[hidden] { display: none; }
+.anim-bar .pill-btn { min-height: 40px; box-shadow: none; }
+.anim-bar .pill-btn.round { width: 40px; }
+.anim-f, .anim-chk { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); white-space: nowrap; }
+.anim-f input, .anim-f select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; }
+.anim-f input { width: 78px; }
+.anim-chk input { width: 18px; height: 18px; }
+.anim-info { font-size: .85rem; padding: 0 4px; }
+.anim-info b { color: var(--fg); }
+.anim-vals { padding: 4px 6px 2px; border-top: 1px solid var(--border); }
+.pill-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 640px) { .anim-bar { top: auto; bottom: 96px; } .anim-f input { width: 64px; } }
+
+/* ---------- Bearbeitung im Admin (0.144) ---------- */
+.proc { display: grid; gap: 10px; }
+.proc-list { display: grid; gap: 8px; }
+.proc-step { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.proc-step header { display: flex; align-items: center; gap: 8px; }
+.proc-step header strong { flex: 1; }
+.proc-step .proc-vals { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.proc-step label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); }
+.proc-step input, .proc-step select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; }
+.proc-step input[type=number] { width: 84px; }
+.proc-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.proc-preview { display: flex; flex-wrap: wrap; gap: 8px; }
+.proc-preview figure { margin: 0; display: grid; justify-items: center; gap: 2px; font-size: .75rem; color: var(--muted); }
+.proc-preview svg { width: 96px; height: 96px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+
+/* ---------- Animation: Maschinen der Linie (0.145) ---------- */
+.anim-list { position: absolute; top: 140px; right: 12px; bottom: 18px; width: min(460px, calc(100vw - 24px)); z-index: 7; overflow-y: auto;
+  display: grid; align-content: start; gap: 10px; padding: 12px; border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 96%, transparent); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.2); backdrop-filter: blur(12px); }
+.anim-list-head { display: flex; align-items: center; gap: 8px; }
+.anim-list-head .pill-btn.round { width: 36px; min-height: 36px; box-shadow: none; }
+.anim-list p { margin: 0; }
+.anim-mach { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.anim-mach > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.anim-mach .proc-step { background: var(--surface); }
+.anim-mach .proc-step input, .anim-mach .proc-step select { background: var(--bg); }
+.proc-add-box > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.proc-add-box > summary::-webkit-details-marker { display: none; }
+.proc-add-box[open] > summary { margin-bottom: 6px; }
+@media (max-width: 640px) { .anim-list { top: auto; height: 55vh; bottom: 0; right: 0; width: 100vw; border-radius: 18px 18px 0 0; } }
+.anim-list .proc-hint { display: none; }
+.anim-list .proc-step { padding: 6px 8px; gap: 4px; }
+.anim-list .proc-step .proc-vals { gap: 4px 10px; }
+.anim-list .proc-step input[type=number] { width: 72px; }
+.anim-list .proc-step input[type=text] { width: 120px; }
+/* 0.149: Seitenbretter einzeln */
+.proc-boards { display: grid; gap: 4px; flex-basis: 100%; }
+.proc-board { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-left: 8px; border-left: 3px solid #c99a5b; }
+.proc-boards [data-board-add], .proc-boards [data-size-add] { justify-self: start; }
+.proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
+.proc-move { border-left-color: #3b82f6; }
+/* 0.153: Bearbeitung in der Asset-Liste */
+.proc-badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #22c55e 18%, transparent); color: inherit; }
+.proc-badge.none { background: color-mix(in srgb, currentColor 8%, transparent); opacity: .7; }

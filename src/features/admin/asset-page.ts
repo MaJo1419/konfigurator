@@ -14,9 +14,10 @@ import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
 import { bindPriceFormulas, priceFormulasHtml } from './price-formulas';
 import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
+import { bindProcess, processTabHtml, readProcess, showProcessTab } from './process-section';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
-type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'datei' | 'ngo';
+type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
 const TAB_KEY = 'konfigurator.assetTab';
 
 /**
@@ -56,6 +57,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
       { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset, familyCopyHtml('insert', asset, c)) },
       { id: 'regeln' as TabId, label: 'Regeln', html: rulesTabHtml(asset, c) },
+      // 0.144 Animation: Bearbeitung des Stamms (Hauptmaschinen)
+      ...(showProcessTab(asset) ? [{ id: 'bearbeitung' as TabId, label: 'Bearbeitung', html: processTabHtml(asset) }] : []),
       { id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() },
     ]),
     { id: 'ngo', label: 'Optionen (NGO)', html: parts.ngo },
@@ -105,6 +108,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   showTab(tab);
 
   bindAssetForm(form, form, c, asset, parts);
+  bindProcess(form);
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
   const genNow = () => {
@@ -199,7 +203,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const data = readAssetForm(c, asset, group, form);
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
-      await saveAsset({ ...base, ...data, gen });
+      const process = group ? undefined : readProcess(form, base.process);
+      await saveAsset({ ...base, ...data, gen, process });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {

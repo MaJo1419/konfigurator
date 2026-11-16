@@ -1,4 +1,7 @@
-import { collection, doc, getDoc, getDocs, writeBatch, Bytes } from 'firebase/firestore';
+import {
+  collection, doc, Bytes,
+} from 'firebase/firestore';
+import { getDoc, getDocs, writeBatch } from './fs';
 import type { Asset, Dims, ModelFrame, ModelRef, Part, PartBuild } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';

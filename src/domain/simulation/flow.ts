@@ -1,0 +1,174 @@
+/**
+ * Animation (ab 0.144): Weg des Stamms durch die Anlage und wo welcher Stamm zu welcher Zeit ist.
+ * Reine Rechenregeln, keine Grafik – die 3D-Darstellung (render3d/log-animation.ts) zeigt nur an, was hier steht.
+ * Phase 2 (Schnittbild, Kapazität) rechnet mit denselben Werten weiter (Vorschub, Stammlänge, Stammlücke, Takt).
+ * Welt in mm, Z oben, Y = Förderrichtung.
+ */
+import type { LineInfo, Placement } from '../catalog';
+import { anchorPoint, refPoint } from '../chain';
+import { rotZ } from '../docking';
+import type { Port, V3 } from '../ports';
+
+/** Eine Position, wie sie für den Weg gebraucht wird */
+export interface FlowItem {
+  uid: string;
+  parent: string | null;
+  parentPort?: string;
+  ports: Port[];
+  place: Placement;
+  /** Länge ab Einfügepunkt YE in Förderrichtung (mm) – fürs Ende ohne Nachfolger */
+  length: number;
+  /** Oberkante über dem Einfügepunkt (mm) – Fördertechnik: hier liegt der Stamm auf */
+  top?: number;
+  /** 0.154: Mitte der Maschine quer zur Förderrichtung, gemessen ab dem Bezugspunkt (mm, lokal X) – dort läuft der Stamm */
+  cx?: number;
+}
+
+/** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
+export interface Station { uid: string; from: V3; to: V3 }
+
+/**
+ * Hauptlinie: vom ersten Element (ohne Vorgänger) jeweils weiter zum Nachfolger, der am geradesten weiterführt.
+ * Abzweige (mehrere Nachfolger) bleiben in Phase 1 außen vor. Höhe: der Weg liegt auf der Höhe des Einfügepunkts.
+ */
+export function mainLine(items: FlowItem[]): Station[] {
+  const out: Station[] = [];
+  let cur = items.find((i) => i.parent === null) ?? items[0];
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur.uid)) {
+    seen.add(cur.uid);
+    const from = refPoint(cur.ports, cur.place);
+    const ahead = rotZ([0, 1, 0], cur.place.rot);
+    let next: FlowItem | undefined, to: V3 | null = null, best = -Infinity;
+    for (const c of items) {
+      if (c.parent !== cur.uid || seen.has(c.uid)) continue;
+      const a = anchorPoint(cur.ports, cur.place, c.parentPort, refPoint(c.ports, c.place));
+      if (!a) continue;
+      const d = sub(a.wp.pos, from);
+      const len = Math.hypot(d[0], d[1]) || 1;
+      const score = (d[0] * ahead[0] + d[1] * ahead[1]) / len;
+      if (score > best) { best = score; next = c; to = a.wp.pos; }
+    }
+    if (!to) to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
+    // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
+    const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
+    out.push({ uid: cur.uid, from: [from[0] + off[0], from[1] + off[1], from[2]], to: [to[0] + off[0], to[1] + off[1], from[2]] });
+    cur = next as FlowItem;
+  }
+  return out;
+}
+
+/** Weg als Linienzug mit laufender Länge */
+export interface FlowPath {
+  pts: V3[];
+  /** Länge vom Anfang bis zu pts[i] (mm) */
+  cum: number[];
+  length: number;
+  /** wo jede Position auf dem Weg anfängt und aufhört (mm ab Anfang) */
+  stations: { uid: string; s0: number; s1: number }[];
+}
+
+export function buildPath(st: Station[]): FlowPath {
+  const pts: V3[] = [], cum: number[] = [], stations: FlowPath['stations'] = [];
+  const push = (p: V3) => {
+    const last = pts[pts.length - 1];
+    if (last && dist(last, p) < 0.5) return;
+    cum.push(last ? cum[cum.length - 1] + dist(last, p) : 0);
+    pts.push(p);
+  };
+  for (const s of st) {
+    push(s.from);
+    const s0 = cum[cum.length - 1];
+    push(s.to);
+    stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1] });
+  }
+  return { pts, cum, length: cum[cum.length - 1] ?? 0, stations };
+}
+
+/** Punkt und Richtung auf dem Weg bei `s` mm ab Anfang (vor dem Anfang/nach dem Ende geradeaus weiter) */
+export function pointAt(p: FlowPath, s: number): { pos: V3; dir: V3 } {
+  const n = p.pts.length;
+  if (n === 0) return { pos: [0, s, 0], dir: [0, 1, 0] };
+  if (n === 1) return { pos: [p.pts[0][0], p.pts[0][1] + s, p.pts[0][2]], dir: [0, 1, 0] };
+  let i = 0;
+  while (i < n - 2 && s > p.cum[i + 1]) i++;
+  const a = p.pts[i], b = p.pts[i + 1];
+  const len = p.cum[i + 1] - p.cum[i] || 1;
+  const dir = sub(b, a).map((v) => v / len) as V3;
+  const k = s - p.cum[i];
+  return { pos: [a[0] + dir[0] * k, a[1] + dir[1] * k, a[2] + dir[2] * k], dir };
+}
+
+/** Einstellungen der Animation je Anlage (gespeichert in Project.sim) */
+export interface SimSettings {
+  /** Vorschub in m/min */
+  feed: number;
+  /** Stammlänge in mm */
+  length: number;
+  /** Durchmesser am Stockende und am Zopf in mm */
+  diaButt: number;
+  diaTop: number;
+  /** Stammlücke (Abstand Ende → nächster Anfang) in mm */
+  gap: number;
+  /** Höhe der Förderebene über dem Einfügepunkt in mm; fehlt = automatisch (Oberkante der Fördertechnik) */
+  height?: number;
+  /** 0.148: mehrere Seitenbretter einer Seite auseinanderziehen (nicht ganz echt, aber besser zu erkennen); fehlt = an */
+  spread?: boolean;
+  /** 0.151: Abtransport der Seitenbretter zeigen; aus = Seitenware nach der erzeugenden Maschine ausblenden. Fehlt = an */
+  transport?: boolean;
+}
+
+/** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
+export function simDefaults(line?: LineInfo): SimSettings {
+  const butt = pos(line?.diaMax) ?? pos(line?.woodMax) ?? 400;
+  const top = Math.min(butt, pos(line?.woodMin) ?? Math.round(butt * 0.8));
+  return { feed: pos(line?.speed) ?? 60, length: 4000, diaButt: butt, diaTop: top, gap: 1000 };
+}
+
+/** Gespeicherte Werte bereinigen (fehlende/kaputte Werte → Standard) */
+export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): SimSettings {
+  const d = simDefaults(line);
+  const s: SimSettings = {
+    feed: clamp(v?.feed, 1, 1000, d.feed),
+    length: clamp(v?.length, 500, 30000, d.length),
+    diaButt: clamp(v?.diaButt, 50, 2000, d.diaButt),
+    diaTop: clamp(v?.diaTop, 50, 2000, d.diaTop),
+    gap: clamp(v?.gap, 0, 50000, d.gap),
+  };
+  if (s.diaTop > s.diaButt) s.diaTop = s.diaButt;
+  const h = Number(v?.height);
+  if (v?.height !== undefined && Number.isFinite(h) && h >= 0 && h <= 10000) s.height = h;
+  if (v?.spread === false) s.spread = false;
+  if (v?.transport === false) s.transport = false;
+  return s;
+}
+
+/** Takt: alle so viele Sekunden kommt ein Stamm (Stammlänge + Lücke bei Vorschub) */
+export const logPeriod = (s: SimSettings): number => (s.length + s.gap) / (s.feed * 1000 / 60);
+
+/** Stamm `n` (laufende Nummer ab 0) mit Lage seiner Spitze auf dem Weg (mm ab Anfang) */
+export interface LogPose { n: number; head: number }
+
+/**
+ * Alle Stämme, die zur Zeit `t` (Sekunden ab Start) auf dem Weg sind. Stamm 0 beginnt bei t = 0 am Anfang,
+ * jeder weitere einen Takt später. Ein Stamm ist sichtbar, solange ein Stück von ihm auf dem Weg liegt.
+ */
+export function logsAt(s: SimSettings, pathLength: number, t: number): LogPose[] {
+  const v = s.feed * 1000 / 60, pitch = s.length + s.gap;
+  const run = v * Math.max(0, t);
+  const out: LogPose[] = [];
+  const first = Math.max(0, Math.ceil((run - pathLength - s.length) / pitch));
+  for (let n = first; n * pitch < run; n++) {
+    const head = run - n * pitch;
+    if (head - s.length < pathLength) out.push({ n, head });
+  }
+  return out;
+}
+
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dist = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const pos = (v: unknown): number | undefined => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : undefined; };
+const clamp = (v: unknown, lo: number, hi: number, d: number) => {
+  const n = Number(v);
+  return v === undefined || v === null || v === '' || !Number.isFinite(n) ? d : Math.min(hi, Math.max(lo, n));
+};

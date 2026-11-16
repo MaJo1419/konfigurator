@@ -6,6 +6,8 @@
  * Maschinengruppen haben die feste Kategorie MG, z. B. MG-ZELLE-0001.
  */
 import type { Area } from './areas';
+import type { SimSettings } from './simulation/flow';
+import type { ProcessDef } from './simulation/process';
 
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
@@ -245,6 +247,8 @@ export interface Asset {
   rules?: Rule[];
   /** 0.102: parametrisches Bauteil – das 3D baut ein Generator (Familie, Grenzen, Preise); fehlt = 3D-Modell bzw. Quader */
   gen?: AssetGen;
+  /** 0.144 Animation: Bearbeitung des Stamms in dieser Maschine (Hauptmaschinen), siehe domain/simulation/process.ts */
+  process?: ProcessDef;
   createdAt: number;
   updatedAt: number;
 }
@@ -498,6 +502,11 @@ export interface ProjectItem {
   /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
   area?: string;
   /**
+   * 0.145 Animation: Bearbeitung des Stamms nur in dieser Anlage (Funktionen + Maße); fehlt = wie im Katalog (Asset.process).
+   * `{ steps: [] }` = bewusst keine Bearbeitung.
+   */
+  process?: ProcessDef;
+  /**
    * Erstes Element (ohne Vorgänger) entsperrt (0.051): true = frei verschiebbar per Werte oder Ziehen;
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
    */
@@ -589,6 +598,8 @@ export interface Project {
   areaColors?: string[];
   /** Verkaufs-Infos (0.072); fehlt = noch nicht ausgefüllt */
   line?: LineInfo;
+  /** 0.144 Animation: Stamm, Vorschub, Lücke, Förderhöhe (fehlt = Standard aus den Verkaufs-Infos), siehe domain/simulation/flow.ts */
+  sim?: Partial<SimSettings>;
   createdAt: number;
   updatedAt: number;
 }

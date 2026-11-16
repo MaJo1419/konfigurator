@@ -1,6 +1,7 @@
 import {
-  collection, deleteDoc, deleteField as fsDeleteField, doc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc,
+  collection, deleteField as fsDeleteField, doc,
 } from 'firebase/firestore';
+import { deleteDoc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc } from './fs';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,
   type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo, type NgoTemplate, type Part,

@@ -1,6 +1,8 @@
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
-import { newId, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { newId, patchAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
@@ -11,12 +13,15 @@ import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, 
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { esc, onAction, toast } from '@/ui/dom';
+import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openSettingsPopup } from './settings-popup';
 import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
+import { onUsage, resetUsage } from '@/data/usage';
+import { usageHtml } from './usage-view';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -138,6 +143,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
         <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">📐<span class="hide-sm"> Zeichnung</span></button>
+        <button type="button" class="pill-btn" data-action="animation" aria-pressed="false" title="Animation: Stämme laufen durch die Anlage, an den Hauptmaschinen sieht man die Bearbeitung" aria-label="Animation">🪵<span class="hide-sm"> Animation</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -175,6 +181,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Dein Name</h4>
             <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
+            <h4>Datenbank-Zugriffe (Test)</h4>
+            <div class="usage-box" data-usage></div>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -993,7 +1001,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'swap') {
       const uid = strip.uid;
       openStrip(null);
-      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, gen: undefined, ...ngoCopy(a), ...genCopy(a) });
+      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, gen: undefined, process: undefined, ...ngoCopy(a), ...genCopy(a) });
       toast(`Getauscht gegen ${displayName(a)}`);
       autoOptions(uid, a);
       return;
@@ -1597,6 +1605,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },
+    animation: () => { void toggleAnimation(); },
     'offer-pics-all': (el) => {
       const on = el.dataset.on === '1';
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { c.checked = on; });
@@ -1638,6 +1647,83 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
+
+  /** 0.144 Animation: Abspielleiste an/aus */
+  let animBar: import('./animation-bar').AnimationBar | null = null;
+  let animOpening = false;
+  async function toggleAnimation() {
+    const btn = $<HTMLButtonElement>('[data-action=animation]');
+    if (animBar) { animBar.close(); return; }
+    if (!scene || !catalog || animOpening) return;
+    animOpening = true;
+    try {
+      const { openAnimation } = await import('./animation-bar');
+      if (disposed || !scene) return;
+      animBar = await openAnimation({
+        host: plant,
+        scene,
+        stored: () => ({ sim: project?.sim, line: project?.line }),
+        ownProcess: (uid) => project?.items.find((x) => x.uid === uid)?.process,
+        catalogProcess: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.process : undefined; },
+        // 0.145: Funktionen + Maße nur in dieser Anlage; Hinzufügen/Entfernen ist rückgängig machbar, Werte tippen nicht (sonst je Taste ein Schritt)
+        setOwnProcess: (uid, proc, structural) => updateItem(uid, { process: proc }, { quiet: true, history: structural }),
+        toCatalog: (uid, proc) => processToCatalog(uid, proc),
+        labelOf: (uid) => {
+          const it = project?.items.find((x) => x.uid === uid);
+          const a = it ? maps().byId.get(it.assetId) : undefined;
+          const tag = project && catalog ? itemLabels(project.items, maps().byId).get(uid) : '';
+          return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
+        },
+        readOnly: () => readOnly,
+        categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
+        // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
+        save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },
+        onClose: () => { animBar = null; btn.setAttribute('aria-pressed', 'false'); },
+      });
+      btn.setAttribute('aria-pressed', 'true');
+    } finally { animOpening = false; }
+  }
+
+  /**
+   * 0.146: Funktionen + Maße einer Position als neuen Vorschlag in den Katalog (Admin → Bearbeitung).
+   * Den Katalog darf nur der Admin ändern – ohne Admin-Anmeldung wird einmal das Admin-Passwort abgefragt.
+   * Hinweis: die Anmeldung als Admin baut die Seite neu auf (wie beim Admin-Bereich).
+   */
+  async function processToCatalog(uid: string, proc: ProcessDef): Promise<boolean> {
+    const it = project?.items.find((x) => x.uid === uid);
+    const a = it ? maps().byId.get(it.assetId) : undefined;
+    if (!a) return false;
+    const n = proc.steps.length;
+    const what = `${kennung(a)}: ${n} ${n === 1 ? 'Funktion' : 'Funktionen'}`;
+    const save = async () => {
+      await patchAsset(a.id, (x) => ({ ...x, process: proc.steps.length ? proc : undefined }));
+      toast(`Im Katalog übernommen (${what}). Neue Anlagen starten mit diesen Werten.`);
+    };
+    if (isAdmin()) {
+      if (!confirm(`Als neuen Vorschlag in den Katalog übernehmen?\n${what}\n\nAnlagen ohne eigene Werte für diese Maschine ändern sich mit.`)) return false;
+      try { await save(); return true; } catch (e) { toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); return false; }
+    }
+    return new Promise<boolean>((resolve) => {
+      let done = false;
+      openDialog({
+        title: 'Als Katalog-Vorschlag übernehmen',
+        body: `<p>${esc(what)} werden der neue Vorschlag für diese Maschine im Katalog.
+            Anlagen ohne eigene Werte für diese Maschine ändern sich mit.</p>
+          <p class="muted small">Den Katalog darf nur der Admin ändern. Danach bleibst du als Admin angemeldet, die Seite lädt einmal neu.</p>
+          <label>Admin-Passwort <input name="password" type="password" autocomplete="current-password" required /></label>`,
+        submitLabel: 'Übernehmen',
+        onSubmit: async (form) => {
+          const pw = (form.elements.namedItem('password') as HTMLInputElement).value;
+          if (!pw) throw new Error('Bitte Admin-Passwort eingeben.');
+          try { await loginAdmin(pw); } catch (e) { throw new Error(authErrorText(e)); }
+          await save();
+          done = true;
+          resolve(true);
+        },
+        onClose: () => { if (!done) resolve(false); },
+      });
+    });
+  }
 
   /** 0.136: aus der Anlagenübersicht (📐 bei der Layoutnummer) gleich in die Zeichnung */
   function maybeOpenDrawing() {
@@ -1935,11 +2021,23 @@ export function renderProjectPage(root: HTMLElement): () => void {
       drawProject();
     },
   });
+  // 0.150: Zähler Lese-/Schreibvorgänge im 👁-Menü
+  const usageBox = $('[data-usage]');
+  const drawUsage = () => { if (!viewPop.hidden) usageBox.innerHTML = usageHtml(); };
+  const offUsage = onUsage(drawUsage);
+  const usageTimer = window.setInterval(drawUsage, 2000);
+  viewBtn.addEventListener('click', () => setTimeout(drawUsage));
+  usageBox.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-usage-reset]')) return;
+    resetUsage(); drawUsage();
+  });
   const nameIn = $<HTMLInputElement>('[data-my-name]');
   const onNameChange = () => { setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`); };
   nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;
+    offUsage(); clearInterval(usageTimer);
+    animBar?.close();
     offActions();
     root.removeEventListener('change', onShowChange);
     window.removeEventListener('resize', syncStripSpace);

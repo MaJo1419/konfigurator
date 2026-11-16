@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import type { Port } from '../ports';
+import { buildPath, cleanSim, logPeriod, logsAt, mainLine, pointAt, simDefaults, type FlowItem } from './flow';
+
+const ye: Port = { name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] };
+const front = (len: number): Port => ({ name: 'Vorne', source: 'auto', pos: [0, len, 0], dir: [0, 1, 0] });
+const left = (len: number): Port => ({ name: 'Links', source: 'auto', pos: [-500, len / 2, 0], dir: [-1, 0, 0] });
+const item = (uid: string, parent: string | null, y: number, len = 2000, parentPort?: string, x = 0): FlowItem => ({
+  uid, parent, parentPort, ports: [ye, front(len), left(len)], place: { x, y, z: 0, rot: 0 }, length: len,
+});
+
+describe('Stammweg', () => {
+  it('folgt der Kette vom Einlauf zum Anschlusspunkt des Nachfolgers', () => {
+    const st = mainLine([item('a', null, 0), item('b', 'a', 2000, 3000, 'Vorne')]);
+    expect(st).toEqual([
+      { uid: 'a', from: [0, 0, 0], to: [0, 2000, 0] },
+      { uid: 'b', from: [0, 2000, 0], to: [0, 5000, 0] },
+    ]);
+    const p = buildPath(st);
+    expect(p.length).toBe(5000);
+    expect(p.stations).toEqual([{ uid: 'a', s0: 0, s1: 2000 }, { uid: 'b', s0: 2000, s1: 5000 }]);
+  });
+  it('Stamm läuft mittig auf der Maschine (cx), auch gedreht', () => {
+    const st = mainLine([{ ...item('a', null, 0), cx: 300 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), place: { x: 0, y: 2000, z: 0, rot: 90 }, cx: 100 }]);
+    expect(st[0]).toEqual({ uid: 'a', from: [300, 0, 0], to: [300, 2000, 0] });
+    expect(Math.abs(st[1].from[0])).toBe(0);
+    expect(st[1].from[1]).toBe(2100);
+  });
+  it('bei Abzweig geht es geradeaus weiter', () => {
+    const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b']);
+  });
+  it('Punkt und Richtung auf dem Weg', () => {
+    const p = buildPath([{ uid: 'a', from: [0, 0, 0], to: [0, 1000, 0] }, { uid: 'b', from: [0, 1000, 0], to: [1000, 1000, 0] }]);
+    expect(pointAt(p, 500)).toEqual({ pos: [0, 500, 0], dir: [0, 1, 0] });
+    expect(pointAt(p, 1500)).toEqual({ pos: [500, 1000, 0], dir: [1, 0, 0] });
+  });
+});
+
+describe('Stämme', () => {
+  const s = { feed: 60, length: 4000, diaButt: 400, diaTop: 300, gap: 1000 };
+  it('Takt = (Länge + Lücke) / Vorschub', () => {
+    expect(logPeriod(s)).toBe(5); // 5 m bei 1 m/s
+  });
+  it('neue Stämme kommen im Takt, alte verlassen den Weg', () => {
+    expect(logsAt(s, 10000, 0)).toEqual([]);
+    expect(logsAt(s, 10000, 2)).toEqual([{ n: 0, head: 2000 }]);
+    expect(logsAt(s, 10000, 7)).toEqual([{ n: 0, head: 7000 }, { n: 1, head: 2000 }]);
+    // Stamm 0 ist bei t = 14 s ganz durch (Spitze 14 m, Ende 10 m)
+    expect(logsAt(s, 10000, 14.5).map((l) => l.n)).toEqual([1, 2]);
+  });
+  it('Standardwerte aus den Verkaufs-Infos, kaputte Werte bereinigt', () => {
+    expect(simDefaults({ speed: 120, diaMax: 600, woodMin: 200 })).toMatchObject({ feed: 120, diaButt: 600, diaTop: 200 });
+    expect(cleanSim({ feed: -5, diaTop: 900, diaButt: 500, height: 750 })).toMatchObject({ feed: 1, diaButt: 500, diaTop: 500, height: 750 });
+    expect(cleanSim(undefined).height).toBeUndefined();
+  });
+});

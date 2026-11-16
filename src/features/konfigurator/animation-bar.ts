@@ -1,0 +1,257 @@
+/**
+ * Animation (0.144): Abspielleiste im Konfigurator.
+ * Stämme laufen im Takt (Stammlänge + Lücke bei Vorschub) über den Weg, den die Kette vorgibt.
+ * An Hauptmaschinen mit Bearbeitung (Admin → Assets → Maschine → Reiter „Bearbeitung“) ändert sich der Querschnitt.
+ */
+import type { PlantScene } from '@/render3d/plant-scene';
+import type { LogAnimation } from '@/render3d/log-animation';
+import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
+import { cleanProcess, itemProcess, type ProcessDef } from '@/domain/simulation/process';
+import type { LineInfo } from '@/domain/catalog';
+import { esc } from '@/ui/dom';
+import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
+
+export interface AnimationOpts {
+  host: HTMLElement;
+  scene: PlantScene;
+  /** gespeicherte Einstellungen der Anlage + Verkaufs-Infos (für Standardwerte) */
+  stored(): { sim?: Partial<SimSettings>; line?: LineInfo };
+  /** 0.145: Bearbeitung nur in dieser Anlage (undefined = wie im Katalog) */
+  ownProcess(uid: string): ProcessDef | undefined;
+  /** Vorschlag aus dem Katalog (Admin → Reiter „Bearbeitung“) */
+  catalogProcess(uid: string): ProcessDef | undefined;
+  /** 0.145: Bearbeitung der Position speichern (undefined = zurück auf Katalog); `structural` = Funktion dazu/weg */
+  setOwnProcess(uid: string, p: ProcessDef | undefined, structural: boolean): void;
+  /** 0.146: Werte dieser Anlage als neuen Vorschlag in den Katalog (Admin); true = übernommen */
+  toCatalog(uid: string, p: ProcessDef): Promise<boolean>;
+  /** Kurzzeichen und Name, z. B. „PS1 · VM45“ */
+  labelOf(uid: string): string;
+  /** Lesemodus: Liste nur ansehen */
+  readOnly(): boolean;
+  categoryOf(uid: string): string | undefined;
+  save(sim: Partial<SimSettings>): void;
+  onClose(): void;
+}
+
+export interface AnimationBar { close(): void }
+
+const TEMPOS = [0.5, 1, 2, 5, 10, 20];
+/** Zahlenwerte der Einstellungen (Eingabefelder) */
+type NumKey = 'feed' | 'length' | 'diaButt' | 'diaTop' | 'gap' | 'height';
+const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
+
+export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
+  const { createLogAnimation } = await import('@/render3d/log-animation');
+  const anim: LogAnimation = createLogAnimation();
+  o.scene.setLayer(anim.group);
+
+  let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
+  let playing = true, t = 0, tempo = 1, follow = false, followN = -1;
+  let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
+  /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
+  let lineUids: string[] = [];
+
+  const bar = document.createElement('section');
+  bar.className = 'anim-bar';
+  bar.setAttribute('aria-label', 'Animation');
+  bar.innerHTML = `
+    <div class="anim-row">
+      <button type="button" class="pill-btn round" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">⏸</button>
+      <button type="button" class="pill-btn round" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
+      <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}" ${x === 1 ? 'selected' : ''}>×${String(x).replace('.', ',')}</option>`).join('')}</select></label>
+      <label class="anim-chk" title="Kamera fährt mit dem Stamm mit"><input type="checkbox" data-follow /> Kamera folgt</label>
+      <span class="anim-info muted" data-info></span>
+      <button type="button" class="pill-btn" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
+      <button type="button" class="pill-btn round" data-a="more" title="Werte: Vorschub, Stamm, Lücke, Förderhöhe" aria-label="Werte einstellen" aria-expanded="false">⚙</button>
+      <button type="button" class="pill-btn round" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
+    </div>
+    <div class="anim-row anim-vals" data-vals hidden>
+      <label class="anim-f">Vorschub <input type="number" inputmode="decimal" min="1" step="1" data-k="feed" /> m/min</label>
+      <label class="anim-f">Stammlänge <input type="number" inputmode="decimal" min="0.5" step="0.1" data-k="length" data-scale="1000" /> m</label>
+      <label class="anim-f">Ø Stockende <input type="number" inputmode="numeric" min="50" step="1" data-k="diaButt" /> mm</label>
+      <label class="anim-f">Ø Zopf <input type="number" inputmode="numeric" min="50" step="1" data-k="diaTop" /> mm</label>
+      <label class="anim-f">Stammlücke <input type="number" inputmode="decimal" min="0" step="0.1" data-k="gap" data-scale="1000" /> m</label>
+      <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
+      <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
+      <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
+    </div>`;
+  o.host.append(bar);
+  const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
+  const info = $('[data-info]');
+
+  const fill = () => {
+    bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
+      const v = s[k];
+      inp.value = v === undefined ? '' : String(Math.round((v / sc) * 1000) / 1000);
+      if (k === 'height') inp.placeholder = `auto ${fmt(autoHeight, 0)}`;
+    });
+    $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
+    $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
+  };
+  fill();
+
+  let saveTimer = 0, unsaved = false;
+  bar.addEventListener('change', (e) => {
+    const el = e.target as HTMLElement;
+    if (el.matches('[data-tempo]')) { tempo = Number((el as HTMLSelectElement).value) || 1; return; }
+    if (el.matches('[data-follow]')) { follow = (el as HTMLInputElement).checked; followN = -1; if (!follow) o.scene.follow(null); return; }
+    if (!el.matches('[data-k], [data-spread], [data-transport]')) return;
+    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked };
+    bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
+      const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
+      const raw = inp.value.trim().replace(',', '.');
+      if (raw !== '') next[k] = Number(raw) * sc;
+    });
+    s = cleanSim(next, o.stored().line);
+    fill();
+    key = ''; // Weg/Bearbeitung neu aufbauen
+    clearTimeout(saveTimer);
+    unsaved = true;
+    saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
+  });
+  const setPlay = (on: boolean) => { playing = on; $('[data-a=play]').textContent = on ? '⏸' : '▶'; };
+  bar.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (!b) return;
+    const a = b.dataset.a;
+    if (a === 'play') setPlay(!playing);
+    else if (a === 'restart') { t = 0; followN = -1; }
+    else if (a === 'more') { const v = $('[data-vals]'); v.hidden = !v.hidden; b.setAttribute('aria-expanded', String(!v.hidden)); }
+    else if (a === 'list') toggleList();
+    else if (a === 'close') close();
+  });
+  const onKey = (e: KeyboardEvent) => {
+    if (e.code !== 'Space' || (e.target as HTMLElement).closest('input, select, textarea')) return;
+    e.preventDefault();
+    setPlay(!playing);
+  };
+  document.addEventListener('keydown', onKey);
+
+  /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
+  function rebuild() {
+    const items = o.scene.flowItems();
+    const stations = mainLine(items);
+    const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
+      .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
+    autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;
+    const proc = new Map(stations.map((st) => [st.uid, itemProcess(o.ownProcess(st.uid), o.catalogProcess(st.uid))]));
+    lineUids = stations.map((st) => st.uid);
+    if (listEl && lineUids.join() !== listKey) drawList();
+    const k = JSON.stringify([stations, s, autoHeight, [...proc]]);
+    if (k === key) return;
+    key = k;
+    path = buildPath(stations);
+    anim.setLine(path, proc, s, s.height ?? autoHeight);
+    fill();
+  }
+
+  o.scene.onFrame((dt) => {
+    sinceCheck += dt;
+    if (sinceCheck > 0.5) { sinceCheck = 0; rebuild(); }
+    if (!path || path.length <= 0) { anim.draw([]); info.textContent = 'Noch keine Maschinen in der Anlage'; return; }
+    if (playing) t += dt * tempo;
+    const logs = logsAt(s, path.length + anim.extraLength(), t);
+    anim.draw(logs);
+    if (follow) {
+      let c = anim.centerOf(logs, followN);
+      if (!c && logs.length) { followN = logs[logs.length - 1].n; c = anim.centerOf(logs, followN); }
+      o.scene.follow(c);
+    }
+    const T = logPeriod(s);
+    info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
+  });
+
+  // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
+  let listEl: HTMLElement | null = null, listKey = '';
+  let editors: ProcessEditor[] = [];
+  function toggleList() {
+    const b = $('[data-a=list]');
+    if (listEl) { closeList(); return; }
+    listEl = document.createElement('aside');
+    listEl.className = 'anim-list';
+    listEl.setAttribute('aria-label', 'Maschinen der Linie');
+    o.host.append(listEl);
+    b.setAttribute('aria-expanded', 'true');
+    drawList();
+  }
+  function closeList() {
+    editors.forEach((e) => e.dispose()); editors = [];
+    listEl?.remove(); listEl = null; listKey = '';
+    $('[data-a=list]').setAttribute('aria-expanded', 'false');
+  }
+  function drawList() {
+    if (!listEl) return;
+    editors.forEach((e) => e.dispose()); editors = [];
+    listKey = lineUids.join();
+    const ro = o.readOnly();
+    listEl.innerHTML = `
+      <header class="anim-list-head"><strong>Maschinen der Linie</strong><span class="spacer"></span>
+        <button type="button" class="pill-btn round" data-list-close aria-label="Liste schließen" title="Schließen">✕</button></header>
+      <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Eine Maschine kann mehrere Funktionen haben.
+        Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
+        ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
+      ${lineUids.length ? '' : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
+      ${lineUids.map((uid) => `<section class="anim-mach" data-uid="${esc(uid)}">
+        <header><strong>${esc(o.labelOf(uid))}</strong><span class="badge" data-src></span><span class="spacer"></span>
+          <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
+          <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
+        <div data-ed></div></section>`).join('')}`;
+    listEl.querySelector('[data-list-close]')!.addEventListener('click', closeList);
+    for (const sec of listEl.querySelectorAll<HTMLElement>('.anim-mach')) {
+      const uid = sec.dataset.uid!;
+      const badge = sec.querySelector<HTMLElement>('[data-src]')!;
+      const reset = sec.querySelector<HTMLButtonElement>('[data-reset]')!;
+      const toCat = sec.querySelector<HTMLButtonElement>('[data-to-cat]')!;
+      const mark = () => {
+        const own = !!o.ownProcess(uid);
+        badge.textContent = own ? 'nur diese Anlage' : o.catalogProcess(uid)?.steps.length ? 'wie im Katalog' : 'nur Transport';
+        badge.classList.toggle('warn', own);
+        reset.hidden = !own || ro;
+        toCat.hidden = !own || ro;
+      };
+      const steps = itemProcess(o.ownProcess(uid), o.catalogProcess(uid))?.steps ?? [];
+      const ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, steps, (next, structural) => {
+        if (ro) return;
+        o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
+        key = ''; mark();
+      });
+      editors.push(ed);
+      if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, button:not([data-reset]):not([data-to-cat]), details').forEach((x) => {
+        if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
+      });
+      toCat.addEventListener('click', async () => {
+        const own = o.ownProcess(uid);
+        if (!own) return;
+        toCat.disabled = true;
+        try {
+          // übernommen: die Anlage folgt wieder dem Katalog (gleiche Werte)
+          if (await o.toCatalog(uid, own) && listEl) { o.setOwnProcess(uid, undefined, true); key = ''; mark(); }
+        } finally { toCat.disabled = false; }
+      });
+      reset.addEventListener('click', () => {
+        o.setOwnProcess(uid, undefined, true);
+        ed.set(o.catalogProcess(uid)?.steps ?? []);
+        key = ''; mark();
+      });
+      mark();
+    }
+  }
+
+  let closed = false;
+  function close() {
+    closeList();
+    if (closed) return;
+    closed = true;
+    clearTimeout(saveTimer);
+    if (unsaved) o.save({ ...s });
+    document.removeEventListener('keydown', onKey);
+    o.scene.onFrame(null);
+    o.scene.follow(null);
+    o.scene.setLayer(null);
+    anim.dispose();
+    bar.remove();
+    o.onClose();
+  }
+  return { close };
+}
