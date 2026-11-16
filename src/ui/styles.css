@@ -1591,9 +1591,21 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--border);
   box-shadow: 0 12px 36px rgba(0,0,0,.16), 0 1px 0 rgba(255,255,255,.04) inset; backdrop-filter: blur(14px) saturate(1.2); }
 .anim-bar .anim-main { gap: 8px 12px; }
+/* 0.181: 🎬-Knopf – eingeklappt nur 🎬 und ▶/⏸ */
+.anim-fold { display: inline-flex; align-items: center; gap: 4px; height: 46px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--fg); font: inherit; font-size: 1.3rem; cursor: pointer; }
+.anim-fold b { font-size: .75rem; color: var(--muted); }
+.anim-fold:hover { border-color: var(--accent); }
+.anim-bar.folded { padding: 6px; gap: 6px; }
+.anim-bar.folded .anim-main { gap: 6px; }
+.anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
+.anim-bar.folded .anim-fold, .anim-bar.folded .anim-play { height: 40px; min-height: 0; }
+.anim-bar.folded .anim-play { width: 40px; font-size: 1rem; }
 @media (max-width: 640px) {
   .anim-bar { top: auto; bottom: 96px; left: 12px; right: 12px; transform: none; width: auto; max-width: none; }
-  .anim-bar .anim-main { width: 100%; flex-wrap: nowrap; gap: 6px; } .anim-bar .anim-seg { flex: 1 1 auto; min-width: 0; } .anim-bar .anim-seg button { flex: 1; min-width: 0; padding: 0 2px; }
+  .anim-bar.folded { left: 50%; right: auto; transform: translateX(-50%); width: max-content; }
+  .anim-bar.folded .anim-main { width: auto; }
+  .anim-bar .anim-main { width: 100%; flex-wrap: wrap; gap: 6px; justify-content: space-between; } .anim-bar .anim-seg { flex: 1 1 100%; min-width: 0; } .anim-bar .anim-seg button { flex: 1; min-width: 0; padding: 0 2px; }
   .anim-bar .anim-stats { width: 100%; } .anim-bar .anim-stat { flex: 1; }
 }
 .anim-tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; }
@@ -1615,7 +1627,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-ic:hover { background: var(--surface-2); border-color: var(--border); }
 .anim-ic[aria-pressed="true"], .anim-ic[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
 .anim-ic.wide { font-size: .9rem; font-weight: 600; }
-.anim-play { width: 46px; height: 46px; border-radius: 50%; border: none; background: var(--accent); color: #fff; font-size: 1.15rem; cursor: pointer;
+.anim-play { width: 46px; height: 46px; min-height: 0; padding: 0; flex: none; border-radius: 50%; border: none; background: var(--accent); color: #fff; font-size: 1.15rem; cursor: pointer;
   box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 45%, transparent); transition: transform .12s, box-shadow .15s; }
 .anim-play:hover { transform: scale(1.05); }
 .anim-play:active { transform: scale(.96); }

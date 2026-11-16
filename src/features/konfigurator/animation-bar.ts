@@ -115,10 +115,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     </div>`;
   // 0.178 (Basti): Steuerung (Abspielen, Tempo, Kamera, Kennzahlen) wieder als Leiste oben – läuft weiter, auch wenn das Seitenfenster eingeklappt ist
   const ctrl = document.createElement('section');
-  ctrl.className = 'anim-bar anim-ctrl';
+  // 0.181 (Basti): eingeklappt nur 🎬 + ▶/⏸; 🎬 klappt aus/ein, die Animation läuft dabei weiter. Startet immer eingeklappt
+  ctrl.className = 'anim-bar anim-ctrl folded';
   ctrl.setAttribute('aria-label', 'Animation steuern');
   ctrl.innerHTML = `
         <div class="anim-row anim-main">
+          <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">🎬<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
             <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
@@ -256,6 +258,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!b) return;
     const a = b.dataset.a;
     if (a === 'play') setPlay(!playing);
+    else if (a === 'fold') {
+      const open = ctrl.classList.toggle('folded') === false;
+      b.setAttribute('aria-expanded', String(open));
+      b.querySelector('b')!.textContent = open ? '▴' : '▾';
+    }
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
