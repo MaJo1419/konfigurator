@@ -55,40 +55,56 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const bar = document.createElement('section');
   bar.className = 'anim-bar';
   bar.setAttribute('aria-label', 'Animation');
+  // 0.169 (Basti): aufgeräumt – oben Abspielen/Tempo/Kennzahlen/Knöpfe, ⚙ als Feld mit Gruppen Stamm · Förderung · Anzeige
+  const num = (k: NumKey, label: string, unit: string, attrs: string, tip = '') =>
+    `<label class="anim-num"${tip ? ` title="${esc(tip)}"` : ''}><span>${esc(label)}</span><span class="anim-in"><input type="number" ${attrs} data-k="${k}" /><em>${esc(unit)}</em></span></label>`;
+  const sw = (attr: string, label: string, tip: string) =>
+    `<label class="anim-sw" title="${esc(tip)}"><input type="checkbox" role="switch" ${attr} /><i aria-hidden="true"></i><span>${esc(label)}</span></label>`;
   bar.innerHTML = `
-    <div class="anim-row">
-      <button type="button" class="pill-btn round" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
-      <button type="button" class="pill-btn round" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-      <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}" ${x === 1 ? 'selected' : ''}>×${String(x).replace('.', ',')}</option>`).join('')}</select></label>
-      <label class="anim-chk" title="Kamera fährt mit dem Stamm mit"><input type="checkbox" data-follow /> Kamera folgt</label>
-      <span class="anim-info muted" data-info></span>
-      <button type="button" class="pill-btn" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
-      <button type="button" class="pill-btn round" data-a="more" title="Werte: Vorschub, Stamm, Lücke, Förderhöhe" aria-label="Werte einstellen" aria-expanded="false">⚙</button>
-      <button type="button" class="pill-btn round" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
+    <div class="anim-row anim-main">
+      <div class="anim-transport">
+        <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
+        <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+      </div>
+      <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
+      <div class="anim-stats" data-info aria-live="polite"></div>
+      <div class="anim-tools">
+        <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+        <button type="button" class="anim-ic wide" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
+        <button type="button" class="anim-ic" data-a="more" title="Einstellungen: Stamm, Förderung, Anzeige" aria-label="Einstellungen" aria-expanded="false">⚙</button>
+        <button type="button" class="anim-ic" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
+      </div>
     </div>
-    <div class="anim-row anim-vals" data-vals hidden>
-      <label class="anim-f">Vorschub <input type="number" inputmode="decimal" min="1" step="1" data-k="feed" /> m/min</label>
-      <label class="anim-f">Stammlänge <input type="number" inputmode="decimal" min="0.5" step="0.1" data-k="length" data-scale="1000" /> m</label>
-      <label class="anim-f">Ø Stockende <input type="number" inputmode="numeric" min="50" step="1" data-k="diaButt" /> mm</label>
-      <label class="anim-f">Ø Zopf <input type="number" inputmode="numeric" min="50" step="1" data-k="diaTop" /> mm</label>
-      <label class="anim-f">Stammlücke <input type="number" inputmode="decimal" min="0" step="0.1" data-k="gap" data-scale="1000" /> m</label>
-      <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
-      <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
-      <label class="anim-chk" title="Farbige Flächen an den Werkzeugen (orange), Abtransport-Stellen (blau) und Messungen (Lichtvorhang). Mit der Maus/dem Finger entlang der Förderrichtung ziehen = Lage ändern"><input type="checkbox" data-planes /> Flächen zeigen</label>
-      <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
-        <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung (Lichtvorhang)</span></span>
-      <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
+    <div class="anim-panel" data-vals hidden>
+      <section class="anim-grp"><h4>Stamm</h4><div class="anim-fields">
+        ${num('length', 'Länge', 'm', 'inputmode="decimal" min="0.5" step="0.1" data-scale="1000"')}
+        ${num('diaButt', 'Ø Stockende', 'mm', 'inputmode="numeric" min="50" step="1"')}
+        ${num('diaTop', 'Ø Zopf', 'mm', 'inputmode="numeric" min="50" step="1"')}
+        ${num('gap', 'Lücke', 'm', 'inputmode="decimal" min="0" step="0.1" data-scale="1000"', 'Abstand vom Ende eines Stamms zum Anfang des nächsten')}
+      </div></section>
+      <section class="anim-grp"><h4>Förderung</h4><div class="anim-fields">
+        ${num('feed', 'Vorschub', 'm/min', 'inputmode="decimal" min="1" step="1"')}
+        ${num('height', 'Förderhöhe', 'mm', 'inputmode="numeric" min="0" step="1"', 'Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik')}
+      </div></section>
+      <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
+        ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
+        <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
+          <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung</span></span>
+        ${sw('data-transport', 'Abtransport der Seitenbretter', 'An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet')}
+        ${sw('data-spread', 'Seitenbretter auseinanderziehen', 'Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)')}
+      </div></section>
     </div>`;
   o.host.append(bar);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = $('[data-info]');
+  let lastInfo = '';
 
   const fill = () => {
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
       const v = s[k];
       inp.value = v === undefined ? '' : String(Math.round((v / sc) * 1000) / 1000);
-      if (k === 'height') inp.placeholder = `auto ${fmt(autoHeight, 0)}`;
+      if (k === 'height') { inp.placeholder = 'auto'; inp.closest('.anim-num')!.querySelector('span')!.textContent = `Förderhöhe (auto ${fmt(autoHeight, 0)})`; }
     });
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
@@ -100,8 +116,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let saveTimer = 0, unsaved = false;
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
-    if (el.matches('[data-tempo]')) { tempo = Number((el as HTMLSelectElement).value) || 1; return; }
-    if (el.matches('[data-follow]')) { follow = (el as HTMLInputElement).checked; followN = -1; if (!follow) o.scene.follow(null); return; }
     if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
     const next: Partial<SimSettings> = {
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
@@ -119,13 +133,20 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; $('[data-a=play]').textContent = on ? '⏸' : '▶'; };
+  const setPlay = (on: boolean) => { playing = on; const p = $('[data-a=play]'); p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); };
   bar.addEventListener('click', (e) => {
+    const tv = (e.target as HTMLElement).closest<HTMLElement>('[data-tempo-v]');
+    if (tv) {
+      tempo = Number(tv.dataset.tempoV) || 1;
+      bar.querySelectorAll('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === tv)));
+      return;
+    }
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
     if (!b) return;
     const a = b.dataset.a;
     if (a === 'play') setPlay(!playing);
     else if (a === 'restart') { t = 0; followN = -1; }
+    else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'more') { const v = $('[data-vals]'); v.hidden = !v.hidden; b.setAttribute('aria-expanded', String(!v.hidden)); }
     else if (a === 'list') toggleList();
     else if (a === 'close') close();
@@ -159,7 +180,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   o.scene.onFrame((dt) => {
     sinceCheck += dt;
     if (sinceCheck > 0.5) { sinceCheck = 0; rebuild(); }
-    if (!path || path.length <= 0) { anim.draw([]); info.textContent = 'Noch keine Maschinen in der Anlage'; return; }
+    if (!path || path.length <= 0) { anim.draw([]); lastInfo = ''; info.innerHTML = '<span class="anim-stat"><small>Noch keine Maschinen in der Anlage</small></span>'; return; }
     if (playing) t += dt * tempo;
     const logs = logsAt(s, path.length + anim.extraLength(), t);
     anim.draw(logs);
@@ -169,8 +190,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       o.scene.follow(c);
     }
     const T = logPeriod(s);
-    if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); info.innerHTML = `${esc(o.labelOf(planeDrag.uid))}: Lage <b>${esc(fmt(st?.at ?? 0, 0))} mm</b> ab YE`; return; }
-    info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
+    if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(o.labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
+    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>`;
+    if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
   });
 
   // ---------- 0.166: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
