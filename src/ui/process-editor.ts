@@ -3,7 +3,7 @@
  * optional die Querschnitt-Vorschau. Benutzt im Admin (Reiter „Bearbeitung“) und in der Animation (📋 Maschinen, je Anlage).
  */
 import {
-  cleanProcess, moveInfo, MOVE_KINDS, newStep, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type Move, type MoveKind, type ProcessStep, type Section, type StepKind,
+  cleanProcess, KERF, moveInfo, MOVE_KINDS, newStep, SAW_KINDS, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type Move, type MoveKind, type ProcessStep, type Section, type StepKind,
 } from '@/domain/simulation/process';
 import { esc } from './dom';
 
@@ -90,6 +90,8 @@ function stepHtml(st: ProcessStep, i: number): string {
       break;
     }
   }
+  // 0.161 (Basti): Schnittfuge je Säge, Standard 4 mm
+  if (SAW_KINDS.includes(st.kind)) vals.push(numField({ ...st, kerf: st.kerf ?? KERF }, 'kerf', st.kind === 'profilieren' ? 'Schnittfuge (Säge danach)' : 'Schnittfuge', 'mm', 0, 0.5));
   if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
   if (st.kind === 'abtransport') vals.push(transportHtml(st));
   vals.push(`<label>Bezeichnung <input type="text" maxlength="60" data-proc-k="note" value="${esc(st.note ?? '')}" placeholder="z. B. VPM 1" /></label>`);

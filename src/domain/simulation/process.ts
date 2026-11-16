@@ -114,6 +114,8 @@ export interface ProcessStep {
    */
   depth?: number;
   depthN?: number;
+  /** 0.161 (Basti) Sägen (Seitenware/Nachschnitt/Horizontal): Schnittfuge in mm, fehlt = 4 mm (KERF) */
+  kerf?: number;
   /** 0.156 (Basti) Sägen: Maß jedes Stücks (mm) von links bzw. unten; der Rest ist das letzte Stück. Fehlt = count gleiche Teile */
   sizes?: number[];
   /** 0.151 Abtransport: welche Seitenbretter (Standard alle) und welches Brett von außen (1 = äußerstes, fehlt = alle) */
@@ -144,6 +146,12 @@ export const STEP_KINDS: { id: StepKind; label: string; hint: string; axis: Step
   { id: 'messung', label: 'Messung', hint: 'Vermessen – wird nur angezeigt, ändert nichts', axis: 'seiten' },
   { id: 'abtransport', label: 'Abtransport', hint: 'Hier fallen Seitenbretter raus – danach fahren sie die Bewegungen ab (fallen, quer, längs, kippen …)', axis: 'seiten' },
 ];
+/** 0.161: Standard-Schnittfuge der Sägen (mm) */
+export const KERF = 4;
+/** Profilieraggregat: lässt Platz für die Fuge der folgenden Seitenwaresäge */
+export const SAW_KINDS: StepKind[] = ['profilieren', 'seitenware', 'nachschnittsaege', 'horizontal'];
+export const kerfOf = (st: ProcessStep): number => (SAW_KINDS.includes(st.kind) ? st.kerf ?? KERF : 0);
+
 export const stepLabel = (k: StepKind) => STEP_KINDS.find((x) => x.id === k)?.label ?? k;
 
 /** Werte eines neuen Schritts */
@@ -154,9 +162,9 @@ export function newStep(kind: StepKind, id: string, at: number): ProcessStep {
     case 'eindrehen': return { ...base, angle: 90 };
     case 'vorschnitt': case 'nachschnitt': return { ...base, axis, width: 200 };
     case 'profilieren': return { ...base, axis, boards: [{ t: 25, w: 100 }] };
-    case 'seitenware': return { ...base, axis, boards: [{ t: 25 }] };
-    case 'nachschnittsaege': return { ...base, axis, count: 2 };
-    case 'horizontal': return { ...base, axis, count: 2 };
+    case 'seitenware': return { ...base, axis, boards: [{ t: 25 }], kerf: KERF };
+    case 'nachschnittsaege': return { ...base, axis, count: 2, kerf: KERF };
+    case 'horizontal': return { ...base, axis, count: 2, kerf: KERF };
     case 'abtransport': return { ...base, pick: 'alle', moves: [{ kind: 'fallen', d: 300 }, { kind: 'quer', d: 1000 }] };
     default: return base;
   }
@@ -186,6 +194,7 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
     if (count !== undefined) st.count = Math.round(count);
     if (s.axis === 'seiten' || s.axis === 'obenunten') st.axis = s.axis;
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
+    if (SAW_KINDS.includes(s.kind)) { const k = num(s.kerf, 0, 50); if (k !== undefined) st.kerf = k; }
     if (s.kind === 'nachschnittsaege' || s.kind === 'horizontal') {
       const d = num(s.depth, 1, 5000), dn = num(s.depthN, 1, 20);
       if (dn !== undefined) st.depthN = Math.round(dn);
@@ -355,13 +364,15 @@ export function applyStep(s: Section, st: ProcessStep): Section {
         if (p.kind === 'side') { next.push(p); continue; }
         let rest = p.pts;
         let a = lo, b = hi;
+        const k = kerfOf(st);
         for (const bd of boards) {
           const w = bd.w ?? 100;
-          if (a + bd.t >= b - bd.t) break; // kein Platz mehr
+          if (a + bd.t + k >= b - bd.t - k) break; // kein Platz mehr
           const [l, r1] = split(rest, i, a + bd.t);
           const [m, r] = split(r1, i, b - bd.t);
           for (const q of [trim(l, w), trim(r, w)]) if (q.length) next.push({ kind: p.kind, pts: q });
-          rest = m; a += bd.t; b -= bd.t;
+          // 0.161: der Streifen für die Schnittfuge gehört zur nächsten Zone (die Säge macht ihn zu Spänen)
+          rest = m; a += bd.t + k; b -= bd.t + k;
         }
         if (rest.length) next.push({ kind: p.kind, pts: rest });
       }
@@ -373,9 +384,11 @@ export function applyStep(s: Section, st: ProcessStep): Section {
       // Seitenbretter (von außen nach innen, je eigene Dicke) abtrennen
       const [lo, hi] = extent(pieces, i);
       const ts = stepBoards(st).map((x) => x.t);
-      const cuts: number[] = [];
+      const k = kerfOf(st);
+      const cuts: Gap[] = [];
       let a = lo, b = hi;
-      for (const t of ts) { if (a + t >= b - t) break; a += t; b -= t; cuts.push(a, b); }
+      // 0.161: nach jedem Brett (nach innen) geht die Schnittfuge verloren
+      for (const t of ts) { if (a + t + k >= b - t - k) break; cuts.push([a + t, a + t + k], [b - t - k, b - t]); a += t + k; b -= t + k; }
       const inner: [number, number] = [a, b];
       pieces = cutAll(pieces, i, cuts, (q) => {
         const m = (Math.min(...q.map((x) => x[i])) + Math.max(...q.map((x) => x[i]))) / 2;
@@ -387,12 +400,15 @@ export function applyStep(s: Section, st: ProcessStep): Section {
     case 'nachschnittsaege': case 'horizontal': {
       const [lo, hi] = extent(pieces, i);
       const n = Math.max(1, st.count ?? 2);
-      let cuts = Array.from({ length: n - 1 }, (_, k) => lo + ((k + 1) * (hi - lo)) / n);
+      const kf = kerfOf(st);
+      // 0.161: gleiche Teile – die Schnittfugen gehen vom Ganzen ab
+      const w = (hi - lo - (n - 1) * kf) / n;
+      let cuts: Gap[] = Array.from({ length: n - 1 }, (_, k) => { const c = lo + (k + 1) * w + k * kf; return [c, c + kf] as Gap; });
       // 0.156: eigene Maße je Stück (von links/unten), Rest = letztes Stück
       if (st.sizes?.length) {
         cuts = [];
         let at = lo;
-        for (const z of st.sizes) { at += z; if (at >= hi - 1) break; cuts.push(at); }
+        for (const z of st.sizes) { at += z; if (at + kf >= hi - 1) break; cuts.push([at, at + kf]); at += kf; }
       }
       const many = cuts.length > 0;
       // 0.156: Tiefe – nur Stücke, die von den Seiten her (quer zu den Schnitten) erreicht werden
@@ -428,13 +444,18 @@ export function applyStep(s: Section, st: ProcessStep): Section {
   return { round, bark, angle, pieces, chips: s.chips + Math.max(0, before - keepArea(pieces)) };
 }
 
-/** Alle Stücke der Hauptware an den Linien x_i = cuts teilen; `kindOf` gibt die neue Art (undefined = bleibt) */
-function cutAll(pieces: Piece[], i: number, cuts: number[], kindOf: (q: P2[]) => PieceKind | undefined): Piece[] {
+/** 0.161: Schnitt mit Schnittfuge – alles zwischen [von, bis] (quer zur Achse i) wird zu Spänen */
+type Gap = [number, number];
+/** Alle Stücke der Hauptware an den Fugen `cuts` teilen; `kindOf` gibt die neue Art (undefined = bleibt) */
+function cutAll(pieces: Piece[], i: number, cuts: Gap[], kindOf: (q: P2[]) => PieceKind | undefined): Piece[] {
   const out: Piece[] = [];
+  const a = i === 0 ? 1 : 0, b = i === 0 ? 0 : 1;
   for (const p of pieces) {
     if (p.kind === 'side') { out.push(p); continue; }
     let parts: P2[][] = [p.pts];
-    for (const c of [...cuts].sort((x, y) => x - y)) parts = parts.flatMap((q) => split(q, i, c)).filter((q) => q.length);
+    for (const [g0, g1] of [...cuts].sort((x, y) => x[0] - y[0])) {
+      parts = parts.flatMap((q) => (g1 > g0 ? [clipHalf(q, a, b, g0), clipHalf(q, -a, -b, -g1)] : split(q, i, g0))).filter((q) => q.length >= 3);
+    }
     // 0.149: auch ungeteilte Stücke einordnen (z. B. vom Profilieraggregat schon getrennte Brett-Zonen)
     for (const q of parts) out.push({ pts: q, kind: cuts.length ? kindOf(q) ?? p.kind : p.kind });
   }
