@@ -2002,7 +2002,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const ye = n.ports.find((p) => p.source === 'ins');
         const y0 = ye?.pos[1] ?? n.local.min.y, z0 = ye?.pos[2] ?? n.local.min.z;
         out.push({ uid: n.uid, parent: n.parent, parentPort: n.parentPort, ports: n.ports, place: n.place,
-          length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0 });
+          length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0,
+          cx: (n.local.min.x + n.local.max.x) / 2 - (ye?.pos[0] ?? 0) });
       }
       return out;
     },

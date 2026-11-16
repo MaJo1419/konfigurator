@@ -20,6 +20,12 @@ describe('Stammweg', () => {
     expect(p.length).toBe(5000);
     expect(p.stations).toEqual([{ uid: 'a', s0: 0, s1: 2000 }, { uid: 'b', s0: 2000, s1: 5000 }]);
   });
+  it('Stamm läuft mittig auf der Maschine (cx), auch gedreht', () => {
+    const st = mainLine([{ ...item('a', null, 0), cx: 300 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), place: { x: 0, y: 2000, z: 0, rot: 90 }, cx: 100 }]);
+    expect(st[0]).toEqual({ uid: 'a', from: [300, 0, 0], to: [300, 2000, 0] });
+    expect(Math.abs(st[1].from[0])).toBe(0);
+    expect(st[1].from[1]).toBe(2100);
+  });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);
