@@ -169,7 +169,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
   });
 
-  // ---------- 0.162: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
+  // ---------- 0.164: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
   let planeDrag: { uid: string; stepId: string; steps: ProcessStep[]; s0: number; grab: number; pointer: number } | null = null;
   const onPlaneMove = (e: PointerEvent) => {
     if (!planeDrag || e.pointerId !== planeDrag.pointer) return;

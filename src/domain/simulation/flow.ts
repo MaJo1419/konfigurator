@@ -116,7 +116,7 @@ export interface SimSettings {
   spread?: boolean;
   /** 0.151: Abtransport der Seitenbretter zeigen; aus = Seitenware nach der erzeugenden Maschine ausblenden. Fehlt = an */
   transport?: boolean;
-  /** 0.162: Flächen der Werkzeuge/Abtransporte/Messungen zeigen (und ziehbar); fehlt = an */
+  /** 0.164: Flächen der Werkzeuge/Abtransporte/Messungen zeigen (und ziehbar); fehlt = an */
   planes?: boolean;
 }
 

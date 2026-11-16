@@ -9,7 +9,7 @@ import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain
 import { centroid, ejected, movesTime, poseAfter, type MovePose, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
 
 /** Werkzeugebene auf dem Weg */
-export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[]; /** 0.162: Position und Schritt (zum Ziehen) */ uid?: string; stepId?: string }
+export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[]; /** 0.164: Position und Schritt (zum Ziehen) */ uid?: string; stepId?: string }
 
 export interface LogAnimation {
   group: THREE.Group;
@@ -17,9 +17,9 @@ export interface LogAnimation {
   setLine(path: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number): void;
   /** Stämme zeichnen */
   draw(logs: LogPose[]): void;
-  /** 0.162: Fläche unter dem Sichtstrahl (Position + Schritt), null = keine (oder Flächen ausgeblendet) */
+  /** 0.164: Fläche unter dem Sichtstrahl (Position + Schritt), null = keine (oder Flächen ausgeblendet) */
   pickPlane(ray: THREE.Ray): { uid: string; stepId: string } | null;
-  /** 0.162: Stelle auf dem Weg (mm ab Anfang), die dem Sichtstrahl am nächsten liegt */
+  /** 0.164: Stelle auf dem Weg (mm ab Anfang), die dem Sichtstrahl am nächsten liegt */
   sAlong(ray: THREE.Ray): number | null;
   /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
   centerOf(logs: LogPose[], n: number): THREE.Vector3 | null;
@@ -259,7 +259,7 @@ export function createLogAnimation(): LogAnimation {
         mesh.matrix.copy(at);
         tools.add(mesh);
       }
-      // 0.162: jede Fläche weiß, zu welchem Werkzeug sie gehört (zum Ziehen)
+      // 0.164: jede Fläche weiß, zu welchem Werkzeug sie gehört (zum Ziehen)
       for (const c of tools.children.slice(n0)) { c.userData.mark = marks.indexOf(m); c.matrixWorldNeedsUpdate = true; }
     }
     g.dispose();

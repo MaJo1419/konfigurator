@@ -185,11 +185,11 @@ export interface PlantScene {
   /** 0.144 Animation: wird bei jedem Bild aufgerufen (dt in Sekunden); null = aus */
   onFrame(cb: ((dt: number) => void) | null): void;
   /**
-   * 0.162 Animation: eigene Zeiger-Bedienung für die dazugelegte Ebene. `down` true = Zeiger gehört der Ebene
+   * 0.164 Animation: eigene Zeiger-Bedienung für die dazugelegte Ebene. `down` true = Zeiger gehört der Ebene
    * (keine Auswahl, kein Drehen der Ansicht); `hover` true = Zeiger steht über etwas Ziehbarem.
    */
   setLayerInput(h: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null): void;
-  /** 0.162: Sichtstrahl unter dem Bildschirmpunkt */
+  /** 0.164: Sichtstrahl unter dem Bildschirmpunkt */
   rayAt(clientX: number, clientY: number): THREE.Ray;
   /** 0.144 Animation: Kamera folgt diesem Punkt (null = nicht mehr folgen) */
   follow(p: THREE.Vector3 | null): void;
