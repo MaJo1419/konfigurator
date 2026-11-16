@@ -20,6 +20,8 @@ export interface FlowItem {
   length: number;
   /** Oberkante über dem Einfügepunkt (mm) – Fördertechnik: hier liegt der Stamm auf */
   top?: number;
+  /** 0.154: Mitte der Maschine quer zur Förderrichtung, gemessen ab dem Bezugspunkt (mm, lokal X) – dort läuft der Stamm */
+  cx?: number;
 }
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
@@ -48,7 +50,9 @@ export function mainLine(items: FlowItem[]): Station[] {
       if (score > best) { best = score; next = c; to = a.wp.pos; }
     }
     if (!to) to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
-    out.push({ uid: cur.uid, from, to: [to[0], to[1], from[2]] });
+    // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
+    const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
+    out.push({ uid: cur.uid, from: [from[0] + off[0], from[1] + off[1], from[2]], to: [to[0] + off[0], to[1] + off[1], from[2]] });
     cur = next as FlowItem;
   }
   return out;
