@@ -28,7 +28,7 @@ export interface Move {
   v?: number;
   /** 0.155 (Basti) quer: nach außen (Standard, rechts gespiegelt) oder alle Bretter nach links / nach rechts (in Förderrichtung gesehen) */
   dir?: 'aussen' | 'links' | 'rechts';
-  /** 0.185 (Basti) fallen: 'je' = eigene Tiefe je Teil (`ds`, Teil 1 = unten), 'ebene' = alle landen auf einer Höhe (unterstes + d); fehlt = alle gleich weit */
+  /** 0.185 (Basti) fallen: 'je' = eigene Tiefe je Teil (`ds`, Teil 1 = unten), 'ebene' = alle landen auf einer Höhe (d = Landehöhe Unterkante in mm über Boden, 0.187); fehlt = alle gleich weit */
   fall?: 'je' | 'ebene';
   ds?: number[];
 }
