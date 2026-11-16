@@ -522,7 +522,7 @@ button.measure-val:hover { border-color: currentColor; }
 .plant.dragging .plant-strip { opacity: .35; pointer-events: none; }
 
 /* Positionsfenster (0.049): volle Höhe, links oder rechts angedockt; angeheftet oder ausklappbar */
-.plant { --pw: 360px; --aw: 400px; --ppl: 0px; --ppr: 0px; --apl: 0px; --apr: 0px; --pl: calc(var(--ppl) + var(--apl)); --pr: calc(var(--ppr) + var(--apr)); --sb: 0px; }
+.plant { --pw: 360px; --aw: max(400px, 50vw); --ppl: 0px; --ppr: 0px; --apl: 0px; --apr: 0px; --pl: calc(var(--ppl) + var(--apl)); --pr: calc(var(--ppr) + var(--apr)); --sb: 0px; }
 .plant:has(.area-head) { --pw: 410px; }
 .plant.pos-pin-left { --ppl: calc(var(--pw) + 24px); }
 .plant.pos-pin-right { --ppr: calc(var(--pw) + 24px); }
@@ -1762,3 +1762,21 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cut-size-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
 .cut-piece.bad { color: #dc2626; }
 .cut-hn select { height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; padding: 0 8px; }
+/* 0.175 (Basti): Kapa / Animation nutzt die halbe Bildschirmbreite, Schnittbild bleibt beim Scrollen sichtbar */
+.anim-body { container-type: inline-size; }
+.cut-left { position: sticky; top: -12px; z-index: 2; display: grid; gap: 8px; margin: -12px -12px 0; padding: 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.cut-left .cut-view svg { max-height: 190px; }
+.cut-warns:empty { display: none; }
+.cut-warns { display: grid; gap: 6px; }
+.cut-right { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.capa-kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+@container (min-width: 620px) {
+  .anim-set { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .anim-set .anim-grp:last-child { grid-column: 1 / -1; }
+  .anim-capa .anim-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .anim-cut { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 14px; }
+  .cut-left { top: 0; margin: 0; padding: 0; border: 0; background: none; align-self: start; }
+  .cut-left .cut-view svg { max-height: 46vh; }
+  .anim-list { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
+  .anim-list > p { grid-column: 1 / -1; }
+}

@@ -58,9 +58,12 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
 
   function draw() {
     o.el.innerHTML = `
-      <div class="cut-view" data-view></div>
-      <div class="capa-kpis" data-kpis></div>
-      <div data-warn></div>
+      <div class="cut-left">
+        <div class="cut-view" data-view></div>
+        <div class="capa-kpis" data-kpis></div>
+        <div class="cut-warns" data-warn></div>
+      </div>
+      <div class="cut-right">
       <section class="anim-grp"><h4>Hauptware</h4><div class="anim-fields">
         ${numIn('min="10" max="2000" step="1" data-pk="w"', 'Breite', 'mm', p.w)}
         ${numIn('min="10" max="2000" step="1" data-pk="h"', 'Höhe', 'mm', p.h)}
@@ -76,7 +79,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}</section>
       <button type="button" class="btn accent cut-apply" data-apply ${ro ? 'disabled' : ''}>⇣ Auf die Linie übertragen</button>
       ${ro ? '<p class="muted small"><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.</p>' : ''}
-      <div class="cut-result" data-result>${result}</div>`;
+      <div class="cut-result" data-result>${result}</div>
+      </div>`;
     drawLive();
   }
 
