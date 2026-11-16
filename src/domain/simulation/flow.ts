@@ -5,7 +5,7 @@
  * Welt in mm, Z oben, Y = Förderrichtung.
  */
 import { cleanCapa, type CapaTimes } from './capacity';
-import { cleanEntries, cleanPattern, newEntry, type CutPattern, type PatternEntry } from './cut-pattern';
+import { cleanEntries, cleanPattern, cleanTransport, newEntry, type CutPattern, type PatternEntry, type TransportSet } from './cut-pattern';
 import type { LineInfo, Placement } from '../catalog';
 import { anchorPoint, refPoint } from '../chain';
 import { rotZ } from '../docking';
@@ -127,6 +127,8 @@ export interface SimSettings {
   /** 0.176: bis zu 8 Schnittbilder (ersetzt `pattern`); `shown` = das, was die Animation zeigt */
   patterns?: PatternEntry[];
   shown?: string;
+  /** 0.179: Master-Abtransport (je Position) für alle Schnittbilder ohne eigenen Abtransport */
+  transportMaster?: TransportSet;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -161,6 +163,8 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
     s.patterns = pats;
     delete s.pattern;
     s.shown = pats.some((e) => e.id === v?.shown) ? v!.shown : pats[0].id;
+    const tm = cleanTransport(v?.transportMaster);
+    if (tm) s.transportMaster = tm;
   }
   return s;
 }

@@ -12,7 +12,7 @@ import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
-import { assignPattern, newEntry } from '@/domain/simulation/cut-pattern';
+import { assignPattern, newEntry, transportOf, withTransport } from '@/domain/simulation/cut-pattern';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -288,6 +288,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     path = buildPath(stations);
     anim.setLine(path, proc, s, s.height ?? autoHeight);
     lineProc = proc;
+    syncMaster();
     drawCapaResult();
     cutPane?.refresh();
     fill();
@@ -536,6 +537,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     s = { ...s, patterns: [e], shown: e.id };
     delete s.pattern;
   }
+  /** 0.179: zeigt die Animation ein Schnittbild mit Master-Abtransport, wird der Abtransport der Linie zum Master */
+  function syncMaster() {
+    const sh = (s.patterns ?? []).find((e) => e.id === s.shown);
+    if (!sh || sh.ownTransport || o.readOnly() || !path) return;
+    const cur = transportOf(lineProc);
+    if (JSON.stringify(cur) === JSON.stringify(s.transportMaster ?? {})) return;
+    s = { ...s, transportMaster: cur };
+    saveSoon();
+  }
+  /** Ziel-Bearbeitung je Position mit dem Master-Abtransport (alle Positionen der Linie) */
+  function masterApplied(target: Map<string, ProcessDef>): Map<string, ProcessDef> {
+    if (!s.transportMaster) return target;
+    const uids = (path?.stations ?? []).map((st) => st.uid);
+    const full = new Map(uids.map((u) => [u, target.get(u) ?? lineProc.get(u)]));
+    return withTransport(full, uids, s.transportMaster);
+  }
   /** jetzige Bearbeitung der Linie (je Position) */
   function lineSnapshot(over?: Map<string, ProcessDef>): Record<string, ProcessDef> {
     const r: Record<string, ProcessDef> = {};
@@ -572,14 +589,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           // altes Schnittbild merkt sich die Maschinen, das neue bringt seine mit (oder wird jetzt übertragen)
           list = list.map((e) => (e.id === prev ? { ...e, procs: lineSnapshot() } : e));
           const ne = list.find((e) => e.id === shown)!;
-          const target = ne.procs ? new Map(Object.entries(ne.procs)) : assignPattern(ne.pattern, path?.stations ?? [], lineProc).procs;
+          let target = ne.procs ? new Map(Object.entries(ne.procs)) : assignPattern(ne.pattern, path?.stations ?? [], lineProc).procs;
+          // 0.179: Schnittbild mit Master → Abtransport vom Master
+          if (!ne.ownTransport) target = masterApplied(target);
           if (!o.readOnly()) setMachines(target);
           list = list.map((e) => (e.id === shown ? { ...e, procs: lineSnapshot(target) } : e));
           s = { ...s, patterns: list, shown, length: ne.length, diaButt: ne.diaButt, diaTop: ne.diaTop };
           key = ''; rebuild(); fill();
           cutPane?.reload();
         } else {
+          // 0.179: gezeigtes Schnittbild von „eigen“ auf Master umgestellt → Maschinen bekommen den Master-Abtransport
+          const was = (s.patterns ?? []).find((e) => e.id === shown), now = list.find((e) => e.id === shown);
           s = { ...s, patterns: list, shown };
+          if (was?.ownTransport && now && !now.ownTransport && !o.readOnly()) {
+            if (s.transportMaster) { setMachines(masterApplied(new Map())); key = ''; rebuild(); }
+            else syncMaster();
+          }
           if (sizeChanged) cutPane?.reload();
         }
         drawCapaResult();
