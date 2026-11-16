@@ -28,7 +28,7 @@ function boardsHtml(st: ProcessStep): string {
   const rows = stepBoards(st).map((b, k) => `<div class="proc-board" data-board="${k}">
       <span class="muted small">Brett ${k + 1}${k === 0 ? ' (außen)' : ''}</span>
       <label>Dicke <input type="number" inputmode="decimal" min="1" step="1" data-board-k="t" value="${b.t}" /> mm</label>
-      ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="5" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
+      ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="1" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
       <button type="button" class="btn small ghost" data-board-del="${k}" aria-label="Brett entfernen" title="Brett entfernen">✕</button>
     </div>`).join('');
   return `<div class="proc-boards"><span class="muted small">Seitenbretter je Seite, von außen nach innen:</span>${rows}
@@ -37,13 +37,13 @@ function boardsHtml(st: ProcessStep): string {
 
 function stepHtml(st: ProcessStep, i: number): string {
   const ax = AXIS_TEXT[st.kind];
-  const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 10)];
+  const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 1)];
   if (ax) vals.push(`<label><select data-proc-k="axis">
       <option value="seiten" ${st.axis !== 'obenunten' ? 'selected' : ''}>${esc(ax[0])}</option>
       <option value="obenunten" ${st.axis === 'obenunten' ? 'selected' : ''}>${esc(ax[1])}</option></select></label>`);
   switch (st.kind) {
-    case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 5)); break;
-    case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 5)); break;
+    case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 1)); break;
+    case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 1)); break;
 
     case 'nachschnittsaege': case 'horizontal': vals.push(numField(st, 'count', 'Teile', '', 1)); break;
   }

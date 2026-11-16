@@ -1,5 +1,8 @@
 import { errorText } from '@/core/errors';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  doc, serverTimestamp,
+} from 'firebase/firestore';
+import { getDoc, setDoc } from './fs';
 import { getFirebase } from './firebase';
 import { COLLECTIONS } from './collections';
 
