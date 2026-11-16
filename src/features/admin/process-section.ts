@@ -8,8 +8,11 @@ import { cleanProcess, type ProcessDef, type ProcessStep } from '@/domain/simula
 import { esc } from '@/ui/dom';
 import { mountProcessEditor } from '@/ui/process-editor';
 
-/** Reiter zeigen: bei Hauptmaschinen immer, sonst nur, wenn schon eine Bearbeitung eingetragen ist */
-export const showProcessTab = (a: Asset) => a.category === 'HM' || !!a.process?.steps.length;
+/**
+ * Reiter zeigen: ab 0.147 bei jeder Maschine (nicht bei Maschinengruppen) – auch Einzüge können bearbeiten
+ * (z. B. Spanereinzug = Eindrehen). Bis 0.146 nur bei Kategorie HM, das hat bei Basti nicht gepasst.
+ */
+export const showProcessTab = (_a: Asset) => true;
 
 export function processTabHtml(a: Asset): string {
   return `<fieldset class="proc-tab" data-proc-tab>
