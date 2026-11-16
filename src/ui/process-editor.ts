@@ -61,6 +61,7 @@ function transportHtml(st: ProcessStep): string {
         .map(([v, t]) => `<option value="${v}" ${(m.fall ?? '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
       ${m.kind === 'fallen' && m.fall === 'je' ? `<span class="proc-ds">${(m.ds ?? [m.d]).map((z, i) => `<label>Teil ${i + 1}${i === 0 ? ' (unten)' : ''} <input type="number" inputmode="decimal" step="1" data-move-ds="${i}" value="${z}" /> mm</label>`).join('')}
         <button type="button" class="btn small ghost" data-move-ds-add title="Noch ein Teil (weiter oben)">＋ Teil</button>${(m.ds ?? []).length > 1 ? '<button type="button" class="btn small ghost" data-move-ds-del title="Oberstes Teil entfernen">－</button>' : ''}</span>` : ''}
+      ${m.kind === 'quer' || m.kind === 'laengs' ? `<label title="Schräg fördern: + = steigend (z. B. Querförderer hinauf), − = fallend (Rutsche, Band abwärts), 0 = waagrecht">Neigung <input type="number" inputmode="decimal" min="-80" max="80" step="1" data-move-k="a" value="${m.a ?? 0}" /> ° <span class="muted small">(+ hinauf, − hinunter)</span></label>` : ''}
       ${m.kind === 'quer' ? `<label><select data-move-k="dir">${[['aussen', 'nach außen (jede Seite für sich)'], ['links', 'alle nach links'], ['rechts', 'alle nach rechts']]
         .map(([v, t]) => `<option value="${v}" ${(m.dir ?? 'aussen') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
       ${mi.vUnit ? `<label>${m.kind === 'kippen' || m.kind === 'drehen' ? 'Dauer' : 'Tempo'} <input type="number" inputmode="decimal" min="0" step="${mi.vUnit === 's' ? 0.1 : 1}" data-move-k="v" value="${m.v ?? mi.v}" /> ${esc(mi.vUnit)}</label>` : ''}
@@ -273,7 +274,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       drawPreview(); onChange(cur, false);
       return;
     }
-    const mk = el.dataset.moveK as 'd' | 'v' | 'dir' | 'fall' | undefined;
+    const mk = el.dataset.moveK as 'd' | 'v' | 'a' | 'dir' | 'fall' | undefined;
     // 0.185: Fallen – Art und Tiefe je Teil
     if (mk === 'fall' || el.dataset.moveDs !== undefined) {
       const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
