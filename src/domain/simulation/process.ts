@@ -26,13 +26,15 @@ export interface Move {
   d: number;
   /** Geschwindigkeit m/min (fallen/quer/laengs) bzw. Dauer in s (kippen/drehen); fehlt = Standard */
   v?: number;
+  /** 0.155 (Basti) quer: nach außen (Standard, rechts gespiegelt) oder alle Bretter nach links / nach rechts (in Förderrichtung gesehen) */
+  dir?: 'aussen' | 'links' | 'rechts';
 }
 /** Welche Seitenbretter abgeworfen werden */
 export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten';
 
 export const MOVE_KINDS: { id: MoveKind; label: string; icon: string; unit: string; d: number; v: number; vUnit: string }[] = [
   { id: 'fallen', label: 'Fallen', icon: '⬇', unit: 'mm nach unten', d: 300, v: 30, vUnit: 'm/min' },
-  { id: 'quer', label: 'Quer', icon: '↔', unit: 'mm nach außen', d: 1000, v: 30, vUnit: 'm/min' },
+  { id: 'quer', label: 'Quer', icon: '↔', unit: 'mm', d: 1000, v: 30, vUnit: 'm/min' },
   { id: 'laengs', label: 'Längs', icon: '⬆', unit: 'mm nach vorne (− = hinten)', d: -5000, v: 60, vUnit: 'm/min' },
   { id: 'kippen', label: 'Kippen', icon: '⟳', unit: '° um die Längsachse', d: 90, v: 1, vUnit: 's' },
   { id: 'drehen', label: 'Drehen', icon: '↻', unit: '° um die Hochachse', d: 90, v: 1, vUnit: 's' },
@@ -51,16 +53,26 @@ export function moveTime(m: Move): number {
 export const movesTime = (ms: Move[] | undefined): number => (ms ?? []).reduce((t, m) => t + moveTime(m), 0);
 
 /** Lage eines abgeworfenen Bretts nach `t` s (bezogen auf die Maschine: quer nach außen, oben, vorne) */
-export interface MovePose { out: number; up: number; ahead: number; tilt: number; turn: number }
+export interface MovePose {
+  /** quer nach außen (je Seite gespiegelt) */
+  out: number;
+  /** 0.155: quer für alle gleich, + = rechts */
+  right: number;
+  up: number; ahead: number; tilt: number; turn: number;
+}
 export function poseAfter(ms: Move[] | undefined, t: number): MovePose {
-  const p: MovePose = { out: 0, up: 0, ahead: 0, tilt: 0, turn: 0 };
+  const p: MovePose = { out: 0, right: 0, up: 0, ahead: 0, tilt: 0, turn: 0 };
   let left = Math.max(0, t);
   for (const m of ms ?? []) {
     const T = moveTime(m);
     const f = T <= 0 ? 1 : Math.min(1, left / T);
     switch (m.kind) {
       case 'fallen': p.up -= m.d * f; break;
-      case 'quer': p.out += m.d * f; break;
+      case 'quer':
+        if (m.dir === 'links') p.right -= m.d * f;
+        else if (m.dir === 'rechts') p.right += m.d * f;
+        else p.out += m.d * f;
+        break;
       case 'laengs': p.ahead += m.d * f; break;
       case 'kippen': p.tilt += m.d * f; break;
       case 'drehen': p.turn += m.d * f; break;
@@ -176,6 +188,7 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
         const mv: Move = { kind: m.kind, d: num(m.d, m.kind === 'warten' ? 0 : -lim, lim) ?? moveInfo(m.kind).d };
         const v = num(m.v, m.kind === 'kippen' || m.kind === 'drehen' ? 0.05 : 0.1, 1000);
         if (v !== undefined && m.kind !== 'warten') mv.v = v;
+        if (m.kind === 'quer' && (m.dir === 'links' || m.dir === 'rechts')) mv.dir = m.dir;
         return mv;
       });
     }
