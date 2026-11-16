@@ -1810,6 +1810,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cut-entry input[type=radio], .cut-entry input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
 .cut-name { height: 34px; min-width: 0; padding: 0 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; }
 .cut-share input { width: 40px; }
+.anim-tr-hint { display: grid; gap: 2px; margin: 0; padding: 8px 12px; border-radius: 10px; font-size: .88rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.anim-tr-hint[hidden] { display: none; }
+.anim-tr-hint small { color: var(--muted); font-size: .78rem; }
+.anim-tr-hint.own { border-color: color-mix(in srgb, #f59e0b 55%, transparent); background: color-mix(in srgb, #f59e0b 10%, var(--surface)); }
 .cut-tr { height: 32px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--muted);
   font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cut-tr:hover { color: var(--fg); }

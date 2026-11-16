@@ -477,6 +477,18 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (listEl) listEl.innerHTML = '';
     listEl = null; listKey = '';
   }
+  /** 0.182 (Basti): zeigt, welcher Abtransport hier gerade bearbeitet wird (Master oder eigener des gezeigten Schnittbilds) */
+  function trHint() {
+    const el = listEl?.querySelector<HTMLElement>('[data-tr-hint]');
+    if (!el) return;
+    const sh = (s.patterns ?? []).find((e) => e.id === s.shown);
+    el.hidden = !sh;
+    if (!sh) return;
+    el.classList.toggle('own', !!sh.ownTransport);
+    el.innerHTML = sh.ownTransport
+      ? `🚚 Abtransport bearbeiten: <b>eigen für „${esc(sh.name)}“</b><small>Gilt nur für dieses Schnittbild. Der Master bleibt, wie er ist.</small>`
+      : `🚚 Abtransport bearbeiten: <b>Master</b><small>Gilt für alle Schnittbilder mit „Master“ (gezeigt wird „${esc(sh.name)}“).</small>`;
+  }
   function drawList() {
     if (!listEl) return;
     editors.forEach((e) => e.dispose()); editors = [];
@@ -486,12 +498,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Eine Maschine kann mehrere Funktionen haben.
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
+      <p class="anim-tr-hint" data-tr-hint hidden></p>
       ${lineUids.length ? '' : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
       ${lineUids.map((uid) => `<section class="anim-mach" data-uid="${esc(uid)}">
         <header><strong>${esc(o.labelOf(uid))}</strong><span class="badge" data-src></span><span class="spacer"></span>
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
           <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
         <div data-ed></div></section>`).join('')}`;
+    trHint();
     for (const sec of listEl.querySelectorAll<HTMLElement>('.anim-mach')) {
       const uid = sec.dataset.uid!;
       const badge = sec.querySelector<HTMLElement>('[data-src]')!;
@@ -617,6 +631,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           if (sizeChanged) cutPane?.reload();
         }
         drawCapaResult();
+        trHint();
         saveSoon();
       },
       apply(procs) {
