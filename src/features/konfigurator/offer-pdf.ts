@@ -13,7 +13,7 @@ import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interf
 import { formatEuro, kennung } from '@/domain/catalog';
 import type { Offer, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
-import { CAPA_FIELDS, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
+import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
 
 const ACCENT = '#2563eb';
 const INK = '#1f2328';
@@ -484,19 +484,36 @@ function capaContent(c: CapaReport): Content[] {
     table: { widths: CAPA_FIELDS.map(() => '*'), body: [CAPA_FIELDS.map(([, label]) => th(label)), CAPA_FIELDS.map(([k, , unit]) => ({ text: `${fmtN(tm[k], tm[k] % 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`, bold: true }))] },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
-  // Schnittbilder
-  if (many) {
-    out.push({ text: 'Schnittbilder', bold: true, margin: [0, 0, 0, 4] }, {
-      table: {
-        headerRows: 1, widths: ['*', 50, 110, 56, 70],
-        body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Schnittholz je Stamm', true)],
-          ...mix!.parts.map((x, i) => [{ text: x.name, bold: true }, { text: `${fmtN(x.weight * 100, 1)} %`, alignment: 'right' },
-            `${fmtN(act[i].length / 1000, 1)} m · Ø ${fmtN(act[i].diaButt)}/${fmtN(act[i].diaTop)} mm`,
-            { text: x.round ? '–' : `${fmtN(x.yieldPct, 1)} %`, alignment: 'right' }, { text: `${fmtN(x.mainM3 + x.sideM3, 3)} m³`, alignment: 'right' }])],
-      },
-      layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
-    } as Content);
+  // 0.196 (Basti): Schnittbilder mit Bild, Anteil und Ausbeute je Schnittbild, darunter alle zusammen
+  out.push({ text: 'Schnittbilder', bold: true, margin: [0, 0, 0, 6] });
+  // alle im gleichen Maßstab, damit man die Stämme vergleichen kann
+  const scale = Math.max(...c.cuts.map(cutRadius));
+  const cards = c.cuts.map((x) => cutCard(x, many, scale));
+  const COLS = 3;
+  for (let i = 0; i < cards.length; i += COLS) {
+    const row = cards.slice(i, i + COLS);
+    while (row.length < COLS) row.push({ text: '' });
+    out.push({ columns: row.map((x) => ({ width: '*', stack: [x] })), columnGap: 8, margin: [0, 0, 0, 8], unbreakable: true } as Content);
   }
+  const t = c.total;
+  const right = (v: string, bold = false) => ({ text: v, alignment: 'right', bold });
+  const m3 = (v: number) => `${fmtN(v, 3)} m³`;
+  out.push({
+    table: {
+      headerRows: 1, widths: ['*', 42, 96, 46, 52, 52, 58],
+      body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Hauptware', true), th('Seitenware', true), th('Schnittholz je Stamm', true)],
+        ...c.cuts.map((x) => [{ text: x.name, bold: true }, right(`${fmtN(x.sharePct, 1)} %`),
+          `${fmtN(x.length / 1000, 1)} m · Ø ${fmtN(x.diaButt)}/${fmtN(x.diaTop)} mm`,
+          right(x.r.round ? '–' : `${fmtN(x.r.yieldPct, 1)} %`, true), right(m3(x.r.mainM3)), right(m3(x.r.sideM3)), right(m3(x.r.mainM3 + x.r.sideM3))]),
+        ...(t ? [[{ text: 'Alle zusammen', bold: true, color: ACCENT }, right('100,0 %', true), { text: `Ø ${m3(t.logM3).replace(' m³', ' fm')} je Stamm`, color: MUTED },
+          { text: r.round ? '–' : `${fmtN(t.yieldPct, 1)} %`, alignment: 'right', bold: true, color: ACCENT }, right(m3(t.mainM3), true), right(m3(t.sideM3), true), right(m3(t.mainM3 + t.sideM3), true)]] : []),
+      ],
+    },
+    layout: { ...plainLayout, hLineWidth: (i: number, node: ContentTable) => (i === 0 ? 0 : t && i === node.table.body.length - 1 ? 1 : 0.5),
+      hLineColor: (i: number, node: ContentTable) => (t && i === node.table.body.length - 1 ? INK : LINE) },
+    fontSize: 8.5, margin: [0, 0, 0, 4],
+  } as Content);
+  out.push({ text: many ? 'Anteil = Anteil an den Stämmen. „Alle zusammen“ = Mengen je Stamm nach Anteil gemittelt, Ausbeute = Schnittholz aller Schnittbilder / Rundholz aller Schnittbilder.' : 'Ausbeute = Schnittholz / Rundholz.', style: 'caption', margin: [0, 0, 0, 12] });
   // je Stamm
   out.push({ text: `Je Stamm${many ? ' (Durchschnitt)' : ''}`, bold: true, margin: [0, 0, 0, 4] }, {
     table: { widths: ['*', 90], body: c.perLog.map((x) => [x.label, { text: x.value, alignment: 'right', bold: true }]) },
@@ -504,14 +521,59 @@ function capaContent(c: CapaReport): Content[] {
     fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
   // Mengen je Zeitraum
-  out.push({ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
+  out.push({ unbreakable: true, stack: [{ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
     table: {
       headerRows: 1, widths: ['*', ...per.map(() => 62)],
       body: [[th(''), ...per.map((p) => ({ stack: [th(p.label, true), { text: `${fmtN(p.h, p.h % 1 ? 1 : 0)} h`, fontSize: 7, color: MUTED, alignment: 'right' }] }))],
         ...c.rows.map((x) => [{ text: [{ text: x.label, bold: true }, { text: `  ${x.unit}`, color: MUTED, fontSize: 7.5 }] }, ...x.values.map((v) => ({ text: v, alignment: 'right' }))])],
     },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 10],
-  } as Content);
+  }] } as Content);
   out.push({ text: c.note, style: 'caption' });
   return out;
+}
+
+/** 0.196: ein Schnittbild als Karte – Querschnitt (wie im Reiter ✂), Name, Anteil, Ausbeute, Maße */
+function cutCard(x: CapaCut, many: boolean, scale: number): Content {
+  const head: Content[] = [{ text: x.name, bold: true, fontSize: 9.5 },
+    { text: [many ? { text: `Anteil ${fmtN(x.sharePct, 1)} %  ·  ` } : '', { text: `Ausbeute ${x.r.round ? '–' : `${fmtN(x.r.yieldPct, 1)} %`}`, bold: true, color: ACCENT }], fontSize: 8.5, margin: [0, 1, 0, 4] }];
+  const pic: Content = x.pieces.length ? { svg: cutSvg(x, scale), width: 120, alignment: 'center', margin: [0, 0, 0, 4] } as Content
+    : { text: 'noch rund – keine Bearbeitung', style: 'muted', fontSize: 8, alignment: 'center', margin: [0, 40, 0, 40] };
+  const sizes = (kind: 'main' | 'side') => {
+    const m = new Map<string, number>();
+    for (const p of x.pieces.filter((q) => (kind === 'side' ? q.kind === 'side' : q.kind !== 'side'))) {
+      const us = p.pts.map((q) => q[0]), vs = p.pts.map((q) => q[1]);
+      const k = `${fmtN(Math.max(...us) - Math.min(...us))}×${fmtN(Math.max(...vs) - Math.min(...vs))}`;
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return [...m].map(([k, n]) => `${n} × ${k}`).join(', ');
+  };
+  const main = sizes('main'), side = sizes('side');
+  return {
+    table: { widths: ['*'], body: [[{ stack: [...head, pic,
+      { text: `Stamm ${fmtN(x.length / 1000, 1)} m · Ø ${fmtN(x.diaButt)}/${fmtN(x.diaTop)} mm`, fontSize: 7.5, color: MUTED },
+      ...(main ? [{ text: [{ text: 'Hauptware ', color: MUTED }, `${main} mm`], fontSize: 7.5 }] : []),
+      ...(side ? [{ text: [{ text: 'Seitenware ', color: MUTED }, `${side} mm`], fontSize: 7.5 }] : []),
+    ] }]] },
+    layout: { hLineWidth: () => 0.5, vLineWidth: () => 0.5, hLineColor: () => LINE, vLineColor: () => LINE, paddingLeft: () => 7, paddingRight: () => 7, paddingTop: () => 6, paddingBottom: () => 6 },
+  } as Content;
+}
+
+/** halbe Bildgröße in mm (Stamm oder Teile, was größer ist, plus Rand) */
+function cutRadius(x: CapaCut): number {
+  let R = Math.max(x.diaButt, x.dMid) / 2;
+  for (const p of x.pieces) for (const [u, v] of p.pts) R = Math.max(R, Math.hypot(u, v));
+  return R * 1.04;
+}
+
+/** Querschnitt als eigenständiges SVG (feste Farben, keine Schrift) – Maße in mm, v nach oben */
+export function cutSvg(x: CapaCut, scale = cutRadius(x)): string {
+  const R = scale;
+  const sw = R / 90;
+  const poly = (pts: [number, number][]) => pts.map(([u, v]) => `${u.toFixed(1)},${(-v).toFixed(1)}`).join(' ');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="${(-R).toFixed(1)} ${(-R).toFixed(1)} ${(2 * R).toFixed(1)} ${(2 * R).toFixed(1)}">
+<circle cx="0" cy="0" r="${(x.dMid / 2).toFixed(1)}" fill="#efe4d6" stroke="#8b5a2b" stroke-width="${(sw * 3).toFixed(2)}"/>
+<circle cx="0" cy="0" r="${(x.diaTop / 2).toFixed(1)}" fill="none" stroke="#8c959f" stroke-width="${sw.toFixed(2)}" stroke-dasharray="${(sw * 5).toFixed(1)} ${(sw * 4).toFixed(1)}"/>
+${x.pieces.map((p) => `<polygon points="${poly(p.pts)}" fill="${p.kind === 'side' ? '#f6e2b8' : '#e9c27d'}" stroke="${p.kind === 'side' ? '#b45309' : '#92400e'}" stroke-width="${sw.toFixed(2)}"/>`).join('\n')}
+</svg>`;
 }
