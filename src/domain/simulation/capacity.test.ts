@@ -24,6 +24,16 @@ describe('Kapazität', () => {
     expect(r.yieldPct).toBeGreaterThan(30);
     expect(r.restM3).toBeCloseTo(r.logM3 - r.mainM3 - r.sideM3, 6);
   });
+  it('0.180: Späne = Schnittfugen der Sägen, Hackschnitzel = Rest', () => {
+    const sq = [{ ...newStep('vorschnitt', 'a', 0), width: 200 }, { ...newStep('nachschnitt', 'b', 1), axis: 'obenunten' as const, width: 200 }];
+    const none = capacity(sq, sim, CAPA_DEFAULTS);
+    expect(none.dustM3).toBe(0);
+    expect(none.chipM3).toBeCloseTo(none.restM3, 9);
+    const r = capacity([...sq, { ...newStep('seitenware', 'c', 2), boards: [{ t: 25 }], kerf: 4 }, { ...newStep('nachschnittsaege', 'd', 3), count: 2, kerf: 4 }], sim, CAPA_DEFAULTS);
+    // 200 mm hoch: 2 Fugen der Seitenwaresäge + 1 Fuge der Nachschnittsäge, je 4 mm, 4 m lang
+    expect(r.dustM3).toBeCloseTo(3 * 4 * 200 * 4000 * 1e-9, 5);
+    expect(r.chipM3 + r.dustM3).toBeCloseTo(r.restM3, 9);
+  });
   it('Zeiträume', () => {
     const p = periods(cleanCapa({ hours: 8, shifts: 2, days: 5, weeks: 48 }));
     expect(p.map((x) => x.h)).toEqual([8, 16, 80, 320, 3840]);

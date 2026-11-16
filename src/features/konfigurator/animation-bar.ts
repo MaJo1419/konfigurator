@@ -424,7 +424,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       ['Hauptware', (h) => m3(r.logsPerHour * h * r.mainM3), 'm³'],
       ['Seitenware', (h) => m3(r.logsPerHour * h * r.sideM3), 'm³'],
       ['Schnittholz gesamt', (h) => m3(r.logsPerHour * h * (r.mainM3 + r.sideM3)), 'm³'],
-      ['Hackschnitzel, Späne', (h) => m3(r.logsPerHour * h * r.restM3), 'm³'],
+      ['Hackschnitzel', (h) => m3(r.logsPerHour * h * r.chipM3), 'm³'],
+      ['Späne', (h) => m3(r.logsPerHour * h * r.dustM3), 'm³'],
     ];
     out.innerHTML = `
       <div class="capa-kpis">
@@ -447,13 +448,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <span>Rundholz</span><b>${esc(fmtN(r.logM3, 3))} fm</b>
           <span>Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
           <span>Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
-          <span>Hackschnitzel, Späne, Schnittfugen</span><b>${esc(fmtN(r.restM3, 3))} m³</b>
+          <span title="Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, Reste)">Hackschnitzel</span><b>${esc(fmtN(r.chipM3, 3))} m³</b>
+          <span title="Alles aus den Schnittfugen der Sägen">Späne (Schnittfugen)</span><b>${esc(fmtN(r.dustM3, 3))} m³</b>
         </div></section>
       <div class="capa-table-wrap"><table class="capa-table">
         <thead><tr><th></th>${per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map(([label, f, unit]) => `<tr><th>${esc(label)}<small>${esc(unit ?? '')}</small></th>${per.map((p) => `<td>${esc(f(p.h))}</td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie, inkl. Schnittfugen.</p>`;
+      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.</p>`;
   }
 
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
