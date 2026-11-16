@@ -113,8 +113,9 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
     ],
     perLog: [
       { label: 'Rundholz', value: `${fmtN(r.logM3, 3)} fm` },
-      { label: `Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.mainM3, 3)} m³` },
-      { label: `Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
+      // 0.196 (Basti): im Durchschnitt mehrerer Schnittbilder keine (halben) Stückzahlen
+      { label: many ? 'Hauptware' : `Hauptware (${fmtN(r.mainN)} Stück)`, value: `${fmtN(r.mainM3, 3)} m³` },
+      { label: many ? 'Seitenware' : `Seitenware (${fmtN(r.sideN)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
       { label: 'Hackschnitzel', value: `${fmtN(r.chipM3, 3)} m³`, hint: 'Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, runde Reste mit Baumkante)' },
       { label: 'Späne (Schnittfugen)', value: `${fmtN(r.dustM3, 3)} m³`, hint: 'Alles aus den Schnittfugen der Sägen' },
     ],
