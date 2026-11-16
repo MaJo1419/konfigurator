@@ -44,6 +44,7 @@ describe('0.196: Schnittbilder im Kapazitäts-PDF', () => {
     const txt = JSON.stringify(doc.content);
     expect(txt).toContain('Alle zusammen');
     expect(txt).toContain('<svg');
-    expect(txt).toContain('Anteil 60,0 %');
+    expect(txt).toContain('Anteil an den Stämmen');
+    expect(txt).toContain('60,0 %');
   });
 });
