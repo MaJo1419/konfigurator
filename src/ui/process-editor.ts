@@ -56,7 +56,11 @@ function transportHtml(st: ProcessStep): string {
     return `<div class="proc-board proc-move" data-move="${k}">
       <span class="proc-grip" data-move-grip title="Ziehen, um die Reihenfolge zu ändern" aria-label="Verschieben">⠿</span>
       <span class="small"><b>${k + 1}. ${mi.icon} ${esc(mi.label)}</b></span>
-      <label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(mi.unit)}</label>
+      ${m.kind === 'fallen' && m.fall === 'je' ? '' : `<label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(m.kind === 'fallen' && m.fall === 'ebene' ? 'mm unter dem untersten Teil' : mi.unit)}</label>`}
+      ${m.kind === 'fallen' ? `<label title="Wenn mehrere Teile übereinander liegen (z. B. geschlitzt): alle gleich weit, alle auf eine Höhe oder je Teil eigene Tiefe"><select data-move-k="fall">${[['', 'alle gleich weit'], ['ebene', 'alle auf eine Höhe (unterstes + Weg)'], ['je', 'je Teil eigene Tiefe']]
+        .map(([v, t]) => `<option value="${v}" ${(m.fall ?? '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
+      ${m.kind === 'fallen' && m.fall === 'je' ? `<span class="proc-ds">${(m.ds ?? [m.d]).map((z, i) => `<label>Teil ${i + 1}${i === 0 ? ' (unten)' : ''} <input type="number" inputmode="decimal" step="1" data-move-ds="${i}" value="${z}" /> mm</label>`).join('')}
+        <button type="button" class="btn small ghost" data-move-ds-add title="Noch ein Teil (weiter oben)">＋ Teil</button>${(m.ds ?? []).length > 1 ? '<button type="button" class="btn small ghost" data-move-ds-del title="Oberstes Teil entfernen">－</button>' : ''}</span>` : ''}
       ${m.kind === 'quer' ? `<label><select data-move-k="dir">${[['aussen', 'nach außen (jede Seite für sich)'], ['links', 'alle nach links'], ['rechts', 'alle nach rechts']]
         .map(([v, t]) => `<option value="${v}" ${(m.dir ?? 'aussen') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
       ${mi.vUnit ? `<label>${m.kind === 'kippen' || m.kind === 'drehen' ? 'Dauer' : 'Tempo'} <input type="number" inputmode="decimal" min="0" step="${mi.vUnit === 's' ? 0.1 : 1}" data-move-k="v" value="${m.v ?? mi.v}" /> ${esc(mi.vUnit)}</label>` : ''}
@@ -194,6 +198,15 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       draw(); onChange(cur, true);
       return;
     }
+    const dsAdd = t.closest<HTMLElement>('[data-move-ds-add]'), dsDel = t.closest<HTMLElement>('[data-move-ds-del]');
+    if (dsAdd || dsDel) {
+      const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const m = st?.moves?.[Number(t.closest<HTMLElement>('[data-move]')?.dataset.move)];
+      if (!m?.ds) return;
+      if (dsAdd) m.ds = [...m.ds, m.ds[m.ds.length - 1] ?? m.d]; else if (m.ds.length > 1) m.ds = m.ds.slice(0, -1);
+      draw(); onChange(cur, true);
+      return;
+    }
     const mAdd = t.closest<HTMLElement>('[data-move-add]'), mDel = t.closest<HTMLElement>('[data-move-del]');
     if (mAdd || mDel) {
       const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
@@ -260,7 +273,25 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       drawPreview(); onChange(cur, false);
       return;
     }
-    const mk = el.dataset.moveK as 'd' | 'v' | 'dir' | undefined;
+    const mk = el.dataset.moveK as 'd' | 'v' | 'dir' | 'fall' | undefined;
+    // 0.185: Fallen – Art und Tiefe je Teil
+    if (mk === 'fall' || el.dataset.moveDs !== undefined) {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const m = st?.moves?.[Number(el.closest<HTMLElement>('[data-move]')?.dataset.move)];
+      if (!m) return;
+      if (mk === 'fall') {
+        if (el.value === 'je') { m.fall = 'je'; m.ds = m.ds?.length ? m.ds : [m.d, m.d]; }
+        else if (el.value === 'ebene') { m.fall = 'ebene'; delete m.ds; }
+        else { delete m.fall; delete m.ds; }
+        draw(); onChange(cur, true);
+        return;
+      }
+      const v = Number(el.value.trim().replace(',', '.'));
+      if (!Number.isFinite(v) || !m.ds) return;
+      m.ds[Number(el.dataset.moveDs)] = v;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     if (mk === 'dir') {
       const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
       const m = st?.moves?.[Number(el.closest<HTMLElement>('[data-move]')?.dataset.move)];
