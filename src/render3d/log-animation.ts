@@ -456,10 +456,11 @@ export function createLogAnimation(): LogAnimation {
       });
       const levels: number[] = [];
       for (const y of items.map((x) => x.lo).sort((a, b) => a - b)) if (!levels.length || y - levels[levels.length - 1] > 1) levels.push(y);
-      const floor = levels[0] - mv.d;
+      // 0.187 (Basti): „auf eine Höhe“ = Landehöhe in mm über Boden (Unterkante), gleich für alle Teile und Maschinen
+      const floor = mv.d - lift - sim!.diaButt / 2;
       for (const it of items) {
         const k = levels.findIndex((y) => Math.abs(y - it.lo) <= 1 || y > it.lo);
-        const d = mv.fall === 'ebene' ? it.lo - floor : mv.ds?.[Math.max(0, k)] ?? mv.ds?.[mv.ds.length - 1] ?? mv.d;
+        const d = mv.fall === 'ebene' ? Math.max(0, it.lo - floor) : mv.ds?.[Math.max(0, k)] ?? mv.ds?.[mv.ds.length - 1] ?? mv.d;
         own.get(it.j)![i] = { kind: 'fallen', d, ...(mv.v !== undefined ? { v: mv.v } : {}) };
       }
     });

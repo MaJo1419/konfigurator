@@ -56,8 +56,8 @@ function transportHtml(st: ProcessStep): string {
     return `<div class="proc-board proc-move" data-move="${k}">
       <span class="proc-grip" data-move-grip title="Ziehen, um die Reihenfolge zu ändern" aria-label="Verschieben">⠿</span>
       <span class="small"><b>${k + 1}. ${mi.icon} ${esc(mi.label)}</b></span>
-      ${m.kind === 'fallen' && m.fall === 'je' ? '' : `<label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(m.kind === 'fallen' && m.fall === 'ebene' ? 'mm unter dem untersten Teil' : mi.unit)}</label>`}
-      ${m.kind === 'fallen' ? `<label title="Wenn mehrere Teile übereinander liegen (z. B. geschlitzt): alle gleich weit, alle auf eine Höhe oder je Teil eigene Tiefe"><select data-move-k="fall">${[['', 'alle gleich weit'], ['ebene', 'alle auf eine Höhe (unterstes + Weg)'], ['je', 'je Teil eigene Tiefe']]
+      ${m.kind === 'fallen' && m.fall === 'je' ? '' : `<label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(m.kind === 'fallen' && m.fall === 'ebene' ? 'mm über Boden (Landehöhe)' : mi.unit)}</label>`}
+      ${m.kind === 'fallen' ? `<label title="Wenn mehrere Teile übereinander liegen (z. B. geschlitzt): alle gleich weit, alle auf eine Höhe oder je Teil eigene Tiefe"><select data-move-k="fall">${[['', 'alle gleich weit'], ['ebene', 'alle auf eine Höhe über Boden'], ['je', 'je Teil eigene Tiefe']]
         .map(([v, t]) => `<option value="${v}" ${(m.fall ?? '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}
       ${m.kind === 'fallen' && m.fall === 'je' ? `<span class="proc-ds">${(m.ds ?? [m.d]).map((z, i) => `<label>Teil ${i + 1}${i === 0 ? ' (unten)' : ''} <input type="number" inputmode="decimal" step="1" data-move-ds="${i}" value="${z}" /> mm</label>`).join('')}
         <button type="button" class="btn small ghost" data-move-ds-add title="Noch ein Teil (weiter oben)">＋ Teil</button>${(m.ds ?? []).length > 1 ? '<button type="button" class="btn small ghost" data-move-ds-del title="Oberstes Teil entfernen">－</button>' : ''}</span>` : ''}
