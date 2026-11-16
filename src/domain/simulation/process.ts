@@ -108,6 +108,14 @@ export interface ProcessStep {
   axis?: StepAxis;
   /** freie Bezeichnung, z. B. „VPM 1“ */
   note?: string;
+  /**
+   * 0.156 (Basti) Sägen (Nachschnitt/Horizontal): wie tief die Schnitte von den Seiten her gehen.
+   * Fehlt beides = komplett durch. depth = mm von jeder Seite, depthN = nur die äußeren n Stücke je Seite auftrennen.
+   */
+  depth?: number;
+  depthN?: number;
+  /** 0.156 (Basti) Sägen: Maß jedes Stücks (mm) von links bzw. unten; der Rest ist das letzte Stück. Fehlt = count gleiche Teile */
+  sizes?: number[];
   /** 0.151 Abtransport: welche Seitenbretter (Standard alle) und welches Brett von außen (1 = äußerstes, fehlt = alle) */
   pick?: BoardPick;
   nr?: number;
@@ -178,6 +186,15 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
     if (count !== undefined) st.count = Math.round(count);
     if (s.axis === 'seiten' || s.axis === 'obenunten') st.axis = s.axis;
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
+    if (s.kind === 'nachschnittsaege' || s.kind === 'horizontal') {
+      const d = num(s.depth, 1, 5000), dn = num(s.depthN, 1, 20);
+      if (dn !== undefined) st.depthN = Math.round(dn);
+      else if (d !== undefined) st.depth = d;
+      if (Array.isArray(s.sizes)) {
+        const z = s.sizes.slice(0, 20).map((x) => num(x, 1, 5000)).filter((x): x is number => x !== undefined);
+        if (z.length) st.sizes = z;
+      }
+    }
     if (s.kind === 'abtransport') {
       st.pick = (['alle', 'links', 'rechts', 'oben', 'unten'] as const).includes(s.pick as BoardPick) ? s.pick : 'alle';
       const nr = num(s.nr, 1, 20);
@@ -370,8 +387,35 @@ export function applyStep(s: Section, st: ProcessStep): Section {
     case 'nachschnittsaege': case 'horizontal': {
       const [lo, hi] = extent(pieces, i);
       const n = Math.max(1, st.count ?? 2);
-      const cuts = Array.from({ length: n - 1 }, (_, k) => lo + ((k + 1) * (hi - lo)) / n);
-      pieces = cutAll(pieces, i, cuts, () => (n > 1 ? 'board' : undefined));
+      let cuts = Array.from({ length: n - 1 }, (_, k) => lo + ((k + 1) * (hi - lo)) / n);
+      // 0.156: eigene Maße je Stück (von links/unten), Rest = letztes Stück
+      if (st.sizes?.length) {
+        cuts = [];
+        let at = lo;
+        for (const z of st.sizes) { at += z; if (at >= hi - 1) break; cuts.push(at); }
+      }
+      const many = cuts.length > 0;
+      // 0.156: Tiefe – nur Stücke, die von den Seiten her (quer zu den Schnitten) erreicht werden
+      const j = 1 - i;
+      const [lj, hj] = extent(pieces, j);
+      const mid = (p: Piece) => { const v = p.pts.map((q) => q[j]); return (Math.min(...v) + Math.max(...v)) / 2; };
+      let reach: (p: Piece) => boolean = () => true;
+      if (st.depthN) {
+        const main = pieces.filter((p) => p.kind !== 'side').sort((a, b) => mid(a) - mid(b));
+        const lowSet = new Set<Piece>(), highSet = new Set<Piece>();
+        // Stücke mit (fast) gleicher Lage quer gehören zu einer Spalte
+        const cols: Piece[][] = [];
+        for (const p of main) { const last = cols[cols.length - 1]; if (last && Math.abs(mid(last[0]) - mid(p)) < 1) last.push(p); else cols.push([p]); }
+        cols.slice(0, st.depthN).forEach((c) => c.forEach((p) => lowSet.add(p)));
+        cols.slice(Math.max(0, cols.length - st.depthN)).forEach((c) => c.forEach((p) => highSet.add(p)));
+        reach = (p) => lowSet.has(p) || highSet.has(p);
+      } else if (st.depth) {
+        const d = st.depth;
+        reach = (p) => { const m = mid(p); return m <= lj + d || m >= hj - d; };
+      }
+      const hit = pieces.filter((p) => p.kind !== 'side' && reach(p));
+      const rest = pieces.filter((p) => !hit.includes(p));
+      pieces = [...rest, ...cutAll(hit, i, cuts, () => (many ? 'board' : undefined))];
       round = false;
       break;
     }
