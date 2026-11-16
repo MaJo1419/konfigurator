@@ -37,6 +37,13 @@ export interface AnimationOpts {
 export interface AnimationBar { close(): void }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
+/** 0.172: Reiter im Seitenfenster */
+type Tab = 'set' | 'capa' | 'list';
+const SIDE_KEY = 'konfigurator.animation-seite', PIN_KEY = 'konfigurator.animation-angeheftet', TAB_KEY = 'konfigurator.animation-reiter';
+/** wie Positionen: erst ab dieser Breite angeheftet */
+const PIN_MIN = 900;
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
 /** Zahlenwerte der Einstellungen (Eingabefelder) */
 type NumKey = 'feed' | 'length' | 'diaButt' | 'diaTop' | 'gap' | 'height';
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
@@ -53,52 +60,140 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
   let lineUids: string[] = [];
 
+  // 0.172 (Basti): Animation als Seitenfenster wie „Positionen“ – links/rechts andockbar, angeheftet oder ausklappbar
   const bar = document.createElement('section');
-  bar.className = 'anim-bar';
+  bar.className = 'plant-pos anim-side';
   bar.setAttribute('aria-label', 'Animation');
-  // 0.169 (Basti): aufgeräumt – oben Abspielen/Tempo/Kennzahlen/Knöpfe, ⚙ als Feld mit Gruppen Stamm · Förderung · Anzeige
   const num = (k: NumKey, label: string, unit: string, attrs: string, tip = '') =>
     `<label class="anim-num"${tip ? ` title="${esc(tip)}"` : ''}><span>${esc(label)}</span><span class="anim-in"><input type="number" ${attrs} data-k="${k}" /><em>${esc(unit)}</em></span></label>`;
   const sw = (attr: string, label: string, tip: string) =>
     `<label class="anim-sw" title="${esc(tip)}"><input type="checkbox" role="switch" ${attr} /><i aria-hidden="true"></i><span>${esc(label)}</span></label>`;
+  const TABS: [Tab, string, string, string][] = [
+    ['set', '⚙', 'Einstellungen', 'Stamm, Förderung, Anzeige'],
+    ['capa', '📊', 'Kapazität', 'Leistung und Ausbeute je Schicht, Tag, Woche, Monat, Jahr'],
+    ['list', '📋', 'Maschinen', 'Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht'],
+  ];
   bar.innerHTML = `
-    <div class="anim-row anim-main">
-      <div class="anim-transport">
-        <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-        <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Animation zeigen" title="Animation – mit der Maus darüberfahren oder antippen">
+      <span aria-hidden="true">🎬</span><span class="pos-tab-txt">Animation</span><b data-tab-state>▶</b></button>
+    <div class="pos-panel anim-sidepanel" data-anim-panel>
+      <div class="pos-head">
+        <strong>🎬 Animation</strong><span class="spacer"></span>
+        <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
+        <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
+        <button type="button" class="icon-btn" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
       </div>
-      <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
-      <div class="anim-stats" data-info aria-live="polite"></div>
-      <div class="anim-tools">
-        <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
-        <button type="button" class="anim-ic wide" data-a="capa" title="Kapazitätsberechnung: Leistung und Ausbeute je Schicht, Tag, Woche, Monat, Jahr" aria-expanded="false">📊<span class="hide-sm"> Kapazität</span></button>
-        <button type="button" class="anim-ic wide" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
-        <button type="button" class="anim-ic" data-a="more" title="Einstellungen: Stamm, Förderung, Anzeige" aria-label="Einstellungen" aria-expanded="false">⚙</button>
-        <button type="button" class="anim-ic" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
+      <div class="anim-ctrl">
+        <div class="anim-row anim-main">
+          <div class="anim-transport">
+            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+          </div>
+          <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
+        </div>
+        <div class="anim-stats" data-info aria-live="polite"></div>
       </div>
-    </div>
-    <div class="anim-panel" data-vals hidden>
-      <section class="anim-grp"><h4>Stamm</h4><div class="anim-fields">
-        ${num('length', 'Länge', 'm', 'inputmode="decimal" min="0.5" step="0.1" data-scale="1000"')}
-        ${num('diaButt', 'Ø Stockende', 'mm', 'inputmode="numeric" min="50" step="1"')}
-        ${num('diaTop', 'Ø Zopf', 'mm', 'inputmode="numeric" min="50" step="1"')}
-        ${num('gap', 'Lücke', 'm', 'inputmode="decimal" min="0" step="0.1" data-scale="1000"', 'Abstand vom Ende eines Stamms zum Anfang des nächsten')}
-      </div></section>
-      <section class="anim-grp"><h4>Förderung</h4><div class="anim-fields">
-        ${num('feed', 'Vorschub', 'm/min', 'inputmode="decimal" min="1" step="1"')}
-        ${num('height', 'Förderhöhe', 'mm', 'inputmode="numeric" min="0" step="1"', 'Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik')}
-      </div></section>
-      <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
-        ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
-        <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
-          <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung</span></span>
-        ${sw('data-transport', 'Abtransport der Seitenbretter', 'An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet')}
-        ${sw('data-spread', 'Seitenbretter auseinanderziehen', 'Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)')}
-      </div></section>
+      <nav class="anim-tabs" role="tablist" aria-label="Bereiche">${TABS.map(([k, ic, label, tip]) =>
+        `<button type="button" role="tab" data-tab="${k}" title="${esc(tip)}" aria-selected="false"><span aria-hidden="true">${ic}</span>${esc(label)}</button>`).join('')}</nav>
+      <div class="anim-body">
+        <div class="anim-pane anim-set" data-pane="set" role="tabpanel" hidden>
+          <section class="anim-grp"><h4>Stamm</h4><div class="anim-fields">
+            ${num('length', 'Länge', 'm', 'inputmode="decimal" min="0.5" step="0.1" data-scale="1000"')}
+            ${num('diaButt', 'Ø Stockende', 'mm', 'inputmode="numeric" min="50" step="1"')}
+            ${num('diaTop', 'Ø Zopf', 'mm', 'inputmode="numeric" min="50" step="1"')}
+            ${num('gap', 'Lücke', 'm', 'inputmode="decimal" min="0" step="0.1" data-scale="1000"', 'Abstand vom Ende eines Stamms zum Anfang des nächsten')}
+          </div></section>
+          <section class="anim-grp"><h4>Förderung</h4><div class="anim-fields">
+            ${num('feed', 'Vorschub', 'm/min', 'inputmode="decimal" min="1" step="1"')}
+            ${num('height', 'Förderhöhe', 'mm', 'inputmode="numeric" min="0" step="1"', 'Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik')}
+          </div></section>
+          <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
+            ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
+            <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
+              <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung</span></span>
+            ${sw('data-transport', 'Abtransport der Seitenbretter', 'An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet')}
+            ${sw('data-spread', 'Seitenbretter auseinanderziehen', 'Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)')}
+          </div></section>
+        </div>
+        <div class="anim-pane anim-capa" data-pane="capa" role="tabpanel" hidden></div>
+        <div class="anim-pane anim-list" data-pane="list" role="tabpanel" hidden></div>
+      </div>
     </div>`;
   o.host.append(bar);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = $('[data-info]');
+
+  // ---------- 0.172: Seitenfenster – gleiche Logik wie „Positionen“ (0.049) ----------
+  const plant = o.host;
+  const tabBtn = $('[data-anim-tab]'), panelEl = $('[data-anim-panel]');
+  const posSide = lsGet('konfigurator.positionen-seite') === 'left' ? 'left' : 'right';
+  // Standard: gegenüber den Positionen
+  let side: 'left' | 'right' = lsGet(SIDE_KEY) === 'left' ? 'left' : lsGet(SIDE_KEY) === 'right' ? 'right' : posSide === 'right' ? 'left' : 'right';
+  let pinned = lsGet(PIN_KEY) !== '0';
+  const wideMq = window.matchMedia(`(min-width: ${PIN_MIN + 1}px)`);
+  let over = false, hideTimer = 0, lastPointer = 'mouse';
+  const pinnedNow = () => pinned && wideMq.matches;
+  function layout() {
+    const pin = pinnedNow();
+    bar.classList.toggle('left', side === 'left');
+    bar.classList.toggle('pinned', pin);
+    plant.classList.toggle('anim-pin-left', pin && side === 'left');
+    plant.classList.toggle('anim-pin-right', pin && side === 'right');
+    const sideBtn = $('[data-anim-side]'), pinBtn = $('[data-anim-pin]');
+    sideBtn.textContent = side === 'right' ? '⇤' : '⇥';
+    sideBtn.title = side === 'right' ? 'Links andocken' : 'Rechts andocken';
+    sideBtn.setAttribute('aria-label', sideBtn.title);
+    pinBtn.textContent = '📌';
+    pinBtn.hidden = !wideMq.matches;
+    pinBtn.setAttribute('aria-pressed', String(pinned));
+    pinBtn.title = pinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
+    pinBtn.setAttribute('aria-label', pinBtn.title);
+    tabBtn.hidden = pin;
+  }
+  function show(open: boolean) {
+    clearTimeout(hideTimer);
+    bar.classList.toggle('open', open);
+    tabBtn.setAttribute('aria-expanded', String(open));
+  }
+  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe) */
+  function closeLater(ms = 450) {
+    clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      if (pinnedNow() || !bar.classList.contains('open')) return;
+      const typing = document.activeElement?.matches('input, textarea, select') && panelEl.contains(document.activeElement);
+      if (over || typing) closeLater(400); else show(false);
+    }, ms);
+  }
+  bar.addEventListener('pointerenter', (e) => { over = e.pointerType === 'mouse'; if (over && !pinnedNow()) show(true); });
+  bar.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; over = false; if (!pinnedNow()) closeLater(); });
+  tabBtn.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
+  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
+  tabBtn.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') show(!bar.classList.contains('open')); });
+  tabBtn.addEventListener('click', () => { if (lastPointer === 'mouse') show(true); });
+  tabBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
+  bar.addEventListener('focusout', () => { if (!pinnedNow()) closeLater(); });
+  // außerhalb tippen klappt ein (wie Positionen)
+  const onOutside = (e: PointerEvent) => {
+    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side')) show(false);
+  };
+  document.addEventListener('pointerdown', onOutside);
+  wideMq.addEventListener('change', layout);
+  layout();
+  // ungeheftet: beim Öffnen einmal ausfahren, damit man sieht, wo es ist
+  if (!pinnedNow()) show(true);
+
+  let tab: Tab = (['set', 'capa', 'list'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
+  function setTab(next: Tab) {
+    if (next !== 'capa') closeCapa();
+    if (next !== 'list') closeList();
+    tab = next;
+    lsSet(TAB_KEY, next);
+    bar.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === next)));
+    bar.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== next; });
+    if (next === 'capa' && !capaEl) openCapa();
+    if (next === 'list' && !listEl) openList();
+  }
   let lastInfo = '';
 
   const fill = () => {
@@ -135,8 +230,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; const p = $('[data-a=play]'); p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); };
+  const setPlay = (on: boolean) => { playing = on; const p = $('[data-a=play]'); p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
   bar.addEventListener('click', (e) => {
+    const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+    if (tb) { setTab(tb.dataset.tab as Tab); return; }
     const tv = (e.target as HTMLElement).closest<HTMLElement>('[data-tempo-v]');
     if (tv) {
       tempo = Number(tv.dataset.tempoV) || 1;
@@ -149,9 +246,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (a === 'play') setPlay(!playing);
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
-    else if (a === 'more') { const v = $('[data-vals]'); v.hidden = !v.hidden; b.setAttribute('aria-expanded', String(!v.hidden)); }
-    else if (a === 'list') { closeCapa(); toggleList(); }
-    else if (a === 'capa') { closeList(); toggleCapa(); }
+    else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
+    else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
   });
   const onKey = (e: KeyboardEvent) => {
@@ -256,25 +352,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     ['weeks', 'Arbeitswochen je Jahr', '', 'min="1" max="53" step="1"'],
     ['avail', 'Verfügbarkeit', '%', 'min="1" max="100" step="1"'],
   ];
-  function toggleCapa() {
-    const b = $('[data-a=capa]');
-    if (capaEl) { closeCapa(); return; }
-    if (listEl) closeList();
-    capaEl = document.createElement('aside');
-    capaEl.className = 'anim-list anim-capa';
-    capaEl.setAttribute('aria-label', 'Kapazitätsberechnung');
+  function openCapa() {
+    capaEl = $('[data-pane=capa]');
     const tm = cleanCapa(s.capa);
     capaEl.innerHTML = `
-      <header class="anim-list-head"><strong>📊 Kapazität</strong><span class="spacer"></span>
-        <button type="button" class="pill-btn round" data-capa-close aria-label="Schließen" title="Schließen">✕</button></header>
       <section class="anim-grp"><h4>Arbeitszeit</h4><div class="anim-fields">
         ${CAPA_FIELDS.map(([k, label, unit, attrs]) => `<label class="anim-num"><span>${esc(label)}</span><span class="anim-in"><input type="number" inputmode="decimal" ${attrs} data-capa-k="${k}" value="${tm[k]}" /><em>${esc(unit)}</em></span></label>`).join('')}
       </div></section>
       <div data-capa-out></div>`;
-    o.host.append(capaEl);
-    b.setAttribute('aria-expanded', 'true');
-    capaEl.querySelector('[data-capa-close]')!.addEventListener('click', closeCapa);
-    capaEl.addEventListener('input', (e) => {
+    capaEl.oninput = (e) => {
       const el = e.target as HTMLInputElement;
       if (!el.dataset.capaK) return;
       const next: Partial<CapaTimes> = {};
@@ -287,12 +373,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       clearTimeout(saveTimer);
       unsaved = true;
       saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 800);
-    });
+    };
     drawCapaResult();
   }
   function closeCapa() {
-    capaEl?.remove(); capaEl = null;
-    $('[data-a=capa]').setAttribute('aria-expanded', 'false');
+    if (capaEl) { capaEl.oninput = null; capaEl.innerHTML = ''; }
+    capaEl = null;
   }
   function drawCapaResult() {
     const out = capaEl?.querySelector<HTMLElement>('[data-capa-out]');
@@ -335,21 +421,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
   let listEl: HTMLElement | null = null, listKey = '';
   let editors: ProcessEditor[] = [];
-  function toggleList() {
-    const b = $('[data-a=list]');
-    if (listEl) { closeList(); return; }
-    closeCapa();
-    listEl = document.createElement('aside');
-    listEl.className = 'anim-list';
-    listEl.setAttribute('aria-label', 'Maschinen der Linie');
-    o.host.append(listEl);
-    b.setAttribute('aria-expanded', 'true');
+  function openList() {
+    listEl = $('[data-pane=list]');
     drawList();
   }
   function closeList() {
     editors.forEach((e) => e.dispose()); editors = [];
-    listEl?.remove(); listEl = null; listKey = '';
-    $('[data-a=list]').setAttribute('aria-expanded', 'false');
+    if (listEl) listEl.innerHTML = '';
+    listEl = null; listKey = '';
   }
   function drawList() {
     if (!listEl) return;
@@ -357,8 +436,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     listKey = lineUids.join();
     const ro = o.readOnly();
     listEl.innerHTML = `
-      <header class="anim-list-head"><strong>Maschinen der Linie</strong><span class="spacer"></span>
-        <button type="button" class="pill-btn round" data-list-close aria-label="Liste schließen" title="Schließen">✕</button></header>
       <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Eine Maschine kann mehrere Funktionen haben.
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
@@ -368,7 +445,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
           <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
         <div data-ed></div></section>`).join('')}`;
-    listEl.querySelector('[data-list-close]')!.addEventListener('click', closeList);
     for (const sec of listEl.querySelectorAll<HTMLElement>('.anim-mach')) {
       const uid = sec.dataset.uid!;
       const badge = sec.querySelector<HTMLElement>('[data-src]')!;
@@ -409,6 +485,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     }
   }
 
+  setTab(tab);
+
   let closed = false;
   function close() {
     closeList();
@@ -425,6 +503,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointercancel', onPlaneUp);
     o.scene.follow(null);
     o.scene.setLayer(null);
+    document.removeEventListener('pointerdown', onOutside);
+    wideMq.removeEventListener('change', layout);
+    clearTimeout(hideTimer);
+    plant.classList.remove('anim-pin-left', 'anim-pin-right');
     anim.dispose();
     bar.remove();
     o.onClose();
