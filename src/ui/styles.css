@@ -1632,3 +1632,12 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.153: Bearbeitung in der Asset-Liste */
 .proc-badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #22c55e 18%, transparent); color: inherit; }
 .proc-badge.none { background: color-mix(in srgb, currentColor 8%, transparent); opacity: .7; }
+
+/* 0.165: 👁-Menü – Bereiche ein-/ausklappbar */
+.view-pop .vp-all { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 4px; }
+.view-pop .vp-sec { border-bottom: 1px solid var(--border); padding: 2px 0; }
+.view-pop .vp-sec > summary { cursor: pointer; padding: 8px 0; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+.view-pop .vp-sec > summary::-webkit-details-marker { display: none; }
+.view-pop .vp-sec > summary::before { content: '▸'; font-size: .9rem; transition: transform .15s; }
+.view-pop .vp-sec[open] > summary::before { transform: rotate(90deg); }
+.view-pop .vp-sec[open] { padding-bottom: 6px; }
