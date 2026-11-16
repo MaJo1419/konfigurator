@@ -86,17 +86,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
         <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
       </div>
-      <div class="anim-ctrl">
-        <div class="anim-row anim-main">
-          <div class="anim-transport">
-            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
-            <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
-          </div>
-          <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
-        </div>
-        <div class="anim-stats" data-info aria-live="polite"></div>
-      </div>
       <nav class="anim-tabs" role="tablist" aria-label="Bereiche">${TABS.map(([k, ic, label, tip]) =>
         `<button type="button" role="tab" data-tab="${k}" title="${esc(tip)}" aria-selected="false"><span aria-hidden="true">${ic}</span>${esc(label)}</button>`).join('')}</nav>
       <div class="anim-body">
@@ -124,9 +113,23 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <div class="anim-pane anim-cut" data-pane="cut" role="tabpanel" hidden></div>
       </div>
     </div>`;
-  o.host.append(bar);
+  // 0.178 (Basti): Steuerung (Abspielen, Tempo, Kamera, Kennzahlen) wieder als Leiste oben – läuft weiter, auch wenn das Seitenfenster eingeklappt ist
+  const ctrl = document.createElement('section');
+  ctrl.className = 'anim-bar anim-ctrl';
+  ctrl.setAttribute('aria-label', 'Animation steuern');
+  ctrl.innerHTML = `
+        <div class="anim-row anim-main">
+          <div class="anim-transport">
+            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+          </div>
+          <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
+        </div>
+        <div class="anim-stats" data-info aria-live="polite"></div>`;
+  o.host.append(bar, ctrl);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
-  const info = $('[data-info]');
+  const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
   // ---------- 0.172: Seitenfenster – gleiche Logik wie „Positionen“ (0.049) ----------
   const plant = o.host;
@@ -179,13 +182,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   bar.addEventListener('focusout', () => { if (!pinnedNow()) closeLater(); });
   // außerhalb tippen klappt ein (wie Positionen)
   const onOutside = (e: PointerEvent) => {
-    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side')) show(false);
+    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side, .anim-ctrl')) show(false);
   };
   document.addEventListener('pointerdown', onOutside);
   wideMq.addEventListener('change', layout);
   layout();
   /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
-  const visibleNow = () => pinnedNow() || bar.classList.contains('open');
+  // 0.178: Stämme immer zeigen – die Steuerung ist jetzt oben, unabhängig vom Seitenfenster
+  const visibleNow = () => true;
 
   let tab: Tab = (['set', 'capa', 'list', 'cut'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
   function setTab(next: Tab) {
@@ -238,14 +242,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; const p = $('[data-a=play]'); p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
-  bar.addEventListener('click', (e) => {
+  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
+  const onClick = (e: MouseEvent) => {
     const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (tb) { setTab(tb.dataset.tab as Tab); return; }
     const tv = (e.target as HTMLElement).closest<HTMLElement>('[data-tempo-v]');
     if (tv) {
       tempo = Number(tv.dataset.tempoV) || 1;
-      bar.querySelectorAll('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === tv)));
+      ctrl.querySelectorAll('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(x === tv)));
       return;
     }
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
@@ -257,7 +261,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
     else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
-  });
+  };
+  bar.addEventListener('click', onClick);
+  ctrl.addEventListener('click', onClick);
   const onKey = (e: KeyboardEvent) => {
     if (e.code !== 'Space' || (e.target as HTMLElement).closest('input, select, textarea')) return;
     e.preventDefault();
@@ -612,7 +618,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     clearTimeout(hideTimer);
     plant.classList.remove('anim-pin-left', 'anim-pin-right');
     anim.dispose();
-    bar.remove();
+    bar.remove(); ctrl.remove();
     o.onClose();
   }
   return { close };

@@ -1584,10 +1584,18 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-side .anim-tab { top: 30%; }
 .anim-side .anim-tab b { font-size: .7rem; }
 .anim-sidepanel { gap: 0; }
-.anim-ctrl { display: grid; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.anim-ctrl .anim-main { flex-wrap: nowrap; justify-content: space-between; }
-.anim-ctrl .anim-seg { flex: 1 1 auto; min-width: 0; } .anim-ctrl .anim-seg button { flex: 1; min-width: 0; padding: 0 4px; }
-.anim-ctrl .anim-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* 0.178 (Basti): Steuerung als schwebende Leiste oben in der Mitte (zwischen angehefteten Fenstern) */
+.anim-bar { position: absolute; left: calc(var(--pl, 0px) + (100% - var(--pl, 0px) - var(--pr, 0px)) / 2); top: 74px; transform: translateX(-50%); z-index: 6;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px; border-radius: 20px; width: max-content;
+  max-width: calc(100% - var(--pl, 0px) - var(--pr, 0px) - 24px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--border);
+  box-shadow: 0 12px 36px rgba(0,0,0,.16), 0 1px 0 rgba(255,255,255,.04) inset; backdrop-filter: blur(14px) saturate(1.2); }
+.anim-bar .anim-main { gap: 8px 12px; }
+@media (max-width: 640px) {
+  .anim-bar { top: auto; bottom: 96px; left: 12px; right: 12px; transform: none; width: auto; max-width: none; }
+  .anim-bar .anim-main { width: 100%; flex-wrap: nowrap; gap: 6px; } .anim-bar .anim-seg { flex: 1 1 auto; min-width: 0; } .anim-bar .anim-seg button { flex: 1; min-width: 0; padding: 0 2px; }
+  .anim-bar .anim-stats { width: 100%; } .anim-bar .anim-stat { flex: 1; }
+}
 .anim-tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; }
 .anim-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--muted);
   font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
