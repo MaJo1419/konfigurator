@@ -1596,14 +1596,21 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   background: var(--surface-2); color: var(--fg); font: inherit; font-size: 1.3rem; cursor: pointer; }
 .anim-fold b { font-size: .75rem; color: var(--muted); }
 .anim-fold:hover { border-color: var(--accent); }
-.anim-bar.folded { padding: 6px; gap: 6px; }
+.anim-bar { transition: top .25s ease, padding .2s ease; }
+/* 0.183 (Basti): eingeklappt oben am Rand wie die anderen Knöpfe (mittig), ausgeklappt etwas tiefer, damit nichts verdeckt wird */
+.anim-bar.folded { top: 12px; padding: 4px; gap: 6px; border-radius: 999px; }
+.anim-bar.folded .anim-fold { border-radius: 999px; }
 .anim-bar.folded .anim-main { gap: 6px; }
 .anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
 .anim-bar.folded .anim-fold, .anim-bar.folded .anim-play { height: 40px; min-height: 0; }
 .anim-bar.folded .anim-play { width: 40px; font-size: 1rem; }
+/* 0.183: in der oberen Leiste – eingeklappt ein Knopf wie die anderen, ausgeklappt mittig darunter */
+.plant-top .anim-bar.folded { position: static; transform: none; max-width: none; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+.plant-top .anim-bar:not(.folded) { top: 62px; left: calc(var(--pl, 0px) - 12px + (100% + 24px - var(--pl, 0px) - var(--pr, 0px)) / 2); }
 @media (max-width: 640px) {
   .anim-bar { top: auto; bottom: 96px; left: 12px; right: 12px; transform: none; width: auto; max-width: none; }
-  .anim-bar.folded { left: 50%; right: auto; transform: translateX(-50%); width: max-content; }
+  .anim-bar.folded { top: auto; left: 50%; right: auto; transform: translateX(-50%); width: max-content; }
+  .plant-top .anim-bar:not(.folded) { position: fixed; top: auto; bottom: 96px; left: 12px; right: 12px; transform: none; }
   .anim-bar.folded .anim-main { width: auto; }
   .anim-bar .anim-main { width: 100%; flex-wrap: wrap; gap: 6px; justify-content: space-between; } .anim-bar .anim-seg { flex: 1 1 100%; min-width: 0; } .anim-bar .anim-seg button { flex: 1; min-width: 0; padding: 0 2px; }
   .anim-bar .anim-stats { width: 100%; } .anim-bar .anim-stat { flex: 1; }

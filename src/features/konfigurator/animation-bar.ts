@@ -129,7 +129,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
         </div>
         <div class="anim-stats" data-info aria-live="polite"></div>`;
-  o.host.append(bar, ctrl);
+  o.host.append(bar);
+  // 0.183 (Basti): eingeklappt sitzt 🎬 in der oberen Knopfleiste (mittig zwischen links und rechts), ausgeklappt fährt die Leiste darunter aus
+  const topBar = o.host.querySelector<HTMLElement>('.plant-top');
+  const topGap = document.createElement('span');
+  topGap.className = 'spacer';
+  const topSpacer = topBar?.querySelector<HTMLElement>(':scope > .spacer');
+  if (topBar && topSpacer) topSpacer.after(ctrl, topGap); else o.host.append(ctrl);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
@@ -667,7 +673,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     clearTimeout(hideTimer);
     plant.classList.remove('anim-pin-left', 'anim-pin-right');
     anim.dispose();
-    bar.remove(); ctrl.remove();
+    bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
   }
   return { close };
