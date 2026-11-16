@@ -6,16 +6,26 @@
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
-import type { ProcessDef } from '@/domain/simulation/process';
+import { cleanProcess, itemProcess, type ProcessDef } from '@/domain/simulation/process';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
+import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 
 export interface AnimationOpts {
   host: HTMLElement;
   scene: PlantScene;
   /** gespeicherte Einstellungen der Anlage + Verkaufs-Infos (für Standardwerte) */
   stored(): { sim?: Partial<SimSettings>; line?: LineInfo };
-  processOf(uid: string): ProcessDef | undefined;
+  /** 0.145: Bearbeitung nur in dieser Anlage (undefined = wie im Katalog) */
+  ownProcess(uid: string): ProcessDef | undefined;
+  /** Vorschlag aus dem Katalog (Admin → Reiter „Bearbeitung“) */
+  catalogProcess(uid: string): ProcessDef | undefined;
+  /** 0.145: Bearbeitung der Position speichern (undefined = zurück auf Katalog); `structural` = Funktion dazu/weg */
+  setOwnProcess(uid: string, p: ProcessDef | undefined, structural: boolean): void;
+  /** Kurzzeichen und Name, z. B. „PS1 · VM45“ */
+  labelOf(uid: string): string;
+  /** Lesemodus: Liste nur ansehen */
+  readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
   save(sim: Partial<SimSettings>): void;
   onClose(): void;
@@ -34,6 +44,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
   let playing = true, t = 0, tempo = 1, follow = false, followN = -1;
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
+  /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
+  let lineUids: string[] = [];
 
   const bar = document.createElement('section');
   bar.className = 'anim-bar';
@@ -45,6 +57,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}">×${x}</option>`).join('')}</select></label>
       <label class="anim-chk" title="Kamera fährt mit dem Stamm mit"><input type="checkbox" data-follow /> Kamera folgt</label>
       <span class="anim-info muted" data-info></span>
+      <button type="button" class="pill-btn" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
       <button type="button" class="pill-btn round" data-a="more" title="Werte: Vorschub, Stamm, Lücke, Förderhöhe" aria-label="Werte einstellen" aria-expanded="false">⚙</button>
       <button type="button" class="pill-btn round" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
     </div>
@@ -97,6 +110,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (a === 'play') setPlay(!playing);
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'more') { const v = $('[data-vals]'); v.hidden = !v.hidden; b.setAttribute('aria-expanded', String(!v.hidden)); }
+    else if (a === 'list') toggleList();
     else if (a === 'close') close();
   });
   const onKey = (e: KeyboardEvent) => {
@@ -113,7 +127,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;
-    const proc = new Map(stations.map((st) => [st.uid, o.processOf(st.uid)]));
+    const proc = new Map(stations.map((st) => [st.uid, itemProcess(o.ownProcess(st.uid), o.catalogProcess(st.uid))]));
+    lineUids = stations.map((st) => st.uid);
+    if (listEl && lineUids.join() !== listKey) drawList();
     const k = JSON.stringify([stations, s, autoHeight, [...proc]]);
     if (k === key) return;
     key = k;
@@ -138,8 +154,73 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
   });
 
+  // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
+  let listEl: HTMLElement | null = null, listKey = '';
+  let editors: ProcessEditor[] = [];
+  function toggleList() {
+    const b = $('[data-a=list]');
+    if (listEl) { closeList(); return; }
+    listEl = document.createElement('aside');
+    listEl.className = 'anim-list';
+    listEl.setAttribute('aria-label', 'Maschinen der Linie');
+    o.host.append(listEl);
+    b.setAttribute('aria-expanded', 'true');
+    drawList();
+  }
+  function closeList() {
+    editors.forEach((e) => e.dispose()); editors = [];
+    listEl?.remove(); listEl = null; listKey = '';
+    $('[data-a=list]').setAttribute('aria-expanded', 'false');
+  }
+  function drawList() {
+    if (!listEl) return;
+    editors.forEach((e) => e.dispose()); editors = [];
+    listKey = lineUids.join();
+    const ro = o.readOnly();
+    listEl.innerHTML = `
+      <header class="anim-list-head"><strong>Maschinen der Linie</strong><span class="spacer"></span>
+        <button type="button" class="pill-btn round" data-list-close aria-label="Liste schließen" title="Schließen">✕</button></header>
+      <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Eine Maschine kann mehrere Funktionen haben.
+        Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
+        ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
+      ${lineUids.length ? '' : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
+      ${lineUids.map((uid) => `<section class="anim-mach" data-uid="${esc(uid)}">
+        <header><strong>${esc(o.labelOf(uid))}</strong><span class="badge" data-src></span><span class="spacer"></span>
+          <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
+        <div data-ed></div></section>`).join('')}`;
+    listEl.querySelector('[data-list-close]')!.addEventListener('click', closeList);
+    for (const sec of listEl.querySelectorAll<HTMLElement>('.anim-mach')) {
+      const uid = sec.dataset.uid!;
+      const badge = sec.querySelector<HTMLElement>('[data-src]')!;
+      const reset = sec.querySelector<HTMLButtonElement>('[data-reset]')!;
+      const mark = () => {
+        const own = !!o.ownProcess(uid);
+        badge.textContent = own ? 'nur diese Anlage' : o.catalogProcess(uid)?.steps.length ? 'wie im Katalog' : 'nur Transport';
+        badge.classList.toggle('warn', own);
+        reset.hidden = !own || ro;
+      };
+      const steps = itemProcess(o.ownProcess(uid), o.catalogProcess(uid))?.steps ?? [];
+      const ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, steps, (next, structural) => {
+        if (ro) return;
+        o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
+        key = ''; mark();
+      });
+      editors.push(ed);
+      if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, button:not([data-reset]), details').forEach((x) => {
+        if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
+      });
+      reset.addEventListener('click', () => {
+        o.setOwnProcess(uid, undefined, true);
+        ed.set(o.catalogProcess(uid)?.steps ?? []);
+        key = ''; mark();
+      });
+      mark();
+    }
+  }
+
   let closed = false;
   function close() {
+    closeList();
     if (closed) return;
     closed = true;
     clearTimeout(saveTimer);
