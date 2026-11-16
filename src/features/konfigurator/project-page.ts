@@ -166,9 +166,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="view-menu" data-view-menu>
           <button type="button" class="pill-btn round" data-action="view-menu" aria-expanded="false" aria-haspopup="true" title="Anzeige: Punkte und Kurzzeichen ein-/ausblenden" aria-label="Anzeige-Einstellungen">👁</button>
           <div class="view-pop" data-view-pop hidden role="dialog" aria-label="Anzeige">
-            <h4>Anschlusspunkte</h4>
+            <h4>Anschluss- und Einfügepunkte</h4>
             ${PORT_KINDS.map((p) => `<label><input type="checkbox" data-show="${p.k}" ${display.ports[p.k] ? 'checked' : ''} /><span class="dot" style="background:${p.color}"></span>${p.text}</label>`).join('')}
-            <h4>Einfügepunkte</h4>
             <label><input type="checkbox" data-show="ins" ${display.ports.ins ? 'checked' : ''} /><span class="dot" style="background:#f97316"></span>orange · Einfügepunkt YE</label>
             <h4>Beschriftung</h4>
             <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
