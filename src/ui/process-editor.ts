@@ -54,6 +54,7 @@ function transportHtml(st: ProcessStep): string {
   const rows = moves.map((m: Move, k) => {
     const mi = moveInfo(m.kind);
     return `<div class="proc-board proc-move" data-move="${k}">
+      <span class="proc-grip" data-move-grip title="Ziehen, um die Reihenfolge zu ändern" aria-label="Verschieben">⠿</span>
       <span class="small"><b>${k + 1}. ${mi.icon} ${esc(mi.label)}</b></span>
       <label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(mi.unit)}</label>
       ${m.kind === 'quer' ? `<label><select data-move-k="dir">${[['aussen', 'nach außen (jede Seite für sich)'], ['links', 'alle nach links'], ['rechts', 'alle nach rechts']]
@@ -311,11 +312,53 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   };
   // 0.177: nach Ändern der Teilezahl neu zeichnen (Breite-Auswahl/Felder je Teil erscheinen)
   const onChangeEv = (e: Event) => { if ((e.target as HTMLElement).dataset?.boardK === 'n') draw(); };
+  // 0.184 (Basti): Bewegungen des Abtransports per Ziehen am ⠿ umsortieren (Maus und Touch)
+  let mdrag: { st: ProcessStep; from: number; to: number; list: HTMLElement; pointer: number } | null = null;
+  const rowsOf = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope > [data-move]')];
+  const onGripDown = (e: PointerEvent) => {
+    const grip = (e.target as HTMLElement).closest<HTMLElement>('[data-move-grip]');
+    if (!grip) return;
+    const row = grip.closest<HTMLElement>('[data-move]')!, list = row.parentElement!;
+    const st = cur[Number(row.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+    if (!st?.moves) return;
+    e.preventDefault();
+    const from = Number(row.dataset.move);
+    mdrag = { st, from, to: from, list, pointer: e.pointerId };
+    row.classList.add('dragging');
+    document.addEventListener('pointermove', onGripMove);
+    document.addEventListener('pointerup', onGripUp);
+    document.addEventListener('pointercancel', onGripUp);
+  };
+  const onGripMove = (e: PointerEvent) => {
+    if (!mdrag || e.pointerId !== mdrag.pointer) return;
+    e.preventDefault();
+    const rows = rowsOf(mdrag.list);
+    let to = rows.length - 1;
+    for (let i = 0; i < rows.length; i++) { const b = rows[i].getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) { to = i; break; } }
+    mdrag.to = to;
+    rows.forEach((x, i) => { x.classList.toggle('drop-before', i === to && to < mdrag!.from); x.classList.toggle('drop-after', i === to && to > mdrag!.from); });
+  };
+  const onGripUp = (e: PointerEvent) => {
+    if (!mdrag || e.pointerId !== mdrag.pointer) return;
+    document.removeEventListener('pointermove', onGripMove);
+    document.removeEventListener('pointerup', onGripUp);
+    document.removeEventListener('pointercancel', onGripUp);
+    const { st, from, to } = mdrag;
+    mdrag = null;
+    if (e.type === 'pointerup' && to !== from && st.moves) {
+      const moves = st.moves.map((m) => ({ ...m }));
+      const [m] = moves.splice(from, 1);
+      moves.splice(to, 0, m);
+      st.moves = moves;
+      draw(); onChange(cur, true);
+    } else draw();
+  };
+  root.addEventListener('pointerdown', onGripDown);
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChangeEv);
   return {
     set(steps) { cur = steps.map((s) => ({ ...s })); draw(); },
-    dispose() { root.removeEventListener('click', onClick); root.removeEventListener('input', onInput); root.removeEventListener('change', onChangeEv); },
+    dispose() { root.removeEventListener('pointerdown', onGripDown); root.removeEventListener('click', onClick); root.removeEventListener('input', onInput); root.removeEventListener('change', onChangeEv); },
   };
 }
