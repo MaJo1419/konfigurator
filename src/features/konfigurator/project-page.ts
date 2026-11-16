@@ -56,12 +56,14 @@ const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 /** 0.129: zuletzt gewählte Abschnitte und Listen fürs Angebot (je Browser) */
 const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
-const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details'; label: string; hint: string; def: boolean }[] = [
+const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
   { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
   { key: 'summary', label: 'Zusammenfassung', hint: 'Verkaufs-Infos, Preise, Technik gesamt', def: true },
   { key: 'table', label: 'Positionsübersicht', hint: 'Tabelle aller Positionen mit Preisen', def: true },
   { key: 'picture', label: 'Gesamtansicht mit Positionsnummern', hint: 'Bild der Anlage, eigene Seite', def: false },
   { key: 'details', label: 'Positionen im Detail', hint: 'Je Position ein Kasten mit Optionen und Preisen', def: true },
+  // 0.190 (Basti): Kapazität wie im Reiter 📊 Kapazität (Seitenfenster Kapa / Animation)
+  { key: 'capa', label: 'Kapazität', hint: 'Takt, Stämme, Ausbeute, Mengen je Schicht/Tag/Woche/Monat/Jahr – eigene Seite', def: false },
 ];
 const PORT_KINDS: { k: keyof SceneDisplay['ports']; color: string; text: string }[] = [
   { k: 'auto', color: 'linear-gradient(90deg,#dc2626 33%,#eab308 33% 66%,#94a3b8 66%)', text: 'automatisch (Flächenmitten): rot rechts/links · gelb vorne/hinten · grau oben/unten' },
@@ -1690,9 +1692,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
         save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },
+        capaPdf: (rep) => void capaPdf(rep),
         onClose: () => { animBar = null; },
       });
     } finally { animOpening = false; }
+  }
+
+  /** 0.190 (Basti): Kapazität als eigenes PDF (Knopf im Reiter 📊 Kapazität) */
+  async function capaPdf(rep: import('@/domain/simulation/capa-report').CapaReport) {
+    if (!project || !catalog) return;
+    toast('Kapazität wird erstellt …');
+    try {
+      const { offerHead } = await import('@/domain/offer');
+      const { downloadCapaPdf } = await import('./offer-pdf');
+      const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
+      const name = `Kapazität ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
+      await downloadCapaPdf({ plantName: project.name, head, capa: rep }, `${name}.pdf`);
+      toast('Kapazität heruntergeladen.', 'ok');
+    } catch (e) {
+      toast(`Kapazität fehlgeschlagen: ${errorText(e)}`, 'err');
+    }
   }
 
   /**
@@ -1827,7 +1846,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="link small" data-action="offer-all" data-on="0">keine</button></div>
         <div class="offer-pop-body">
         <div class="offer-sec">Abschnitte</div>
-        ${OFFER_PARTS.filter((x) => x.key !== 'details').map(partRow).join('')}
+        ${OFFER_PARTS.filter((x) => x.key !== 'details' && x.key !== 'capa').map(partRow).join('')}
         ${partRow(OFFER_PARTS.find((x) => x.key === 'details')!)}
         <div class="offer-sub" data-offer-detail-opts>
           <label><input type="checkbox" data-offer-pics${picsOn ? ' checked' : ''} /> <span><b>Vorschaubilder</b><br /><span class="muted small">Bild der Maschine bei jeder Position</span></span></label>
@@ -1838,6 +1857,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <div class="offer-piclist-rows">${rows}</div>
           </div>
         </div>
+        ${partRow(OFFER_PARTS.find((x) => x.key === 'capa')!)}
         ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Nach Bereichen gliedern</b><br /><span class="muted small">Zwischensummen je Bereich; im Detail beginnt jeder Bereich auf einer neuen Seite</span></span></label>` : ''}
         <div class="offer-sec">Technische Listen <span class="muted small">je eine Seite</span></div>
         ${lists.map((l) => `<label><input type="checkbox" data-offer-list="${esc(l.key)}"${saved.lists[l.key] === false ? '' : ' checked'} />
@@ -1893,7 +1913,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }));
       const { downloadOfferPdf } = await import('./offer-pdf');
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
-      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists }, `${name}.pdf`);
+      const capa = o.parts.capa ? animBar?.capa() ?? null : null;
+      if (o.parts.capa && !capa) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
+      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, capa }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');

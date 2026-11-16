@@ -399,7 +399,8 @@ export function createLogAnimation(): LogAnimation {
       for (const j of list) {
         const geo = prisms[m]?.[j];
         if (!geo) continue;
-        const mesh = new THREE.Mesh(geo, [mCut, mSide, mBarkFlat]);
+        // 0.192: auch Hauptware kann abgezogen werden – behält ihre Farbe
+        const mesh = new THREE.Mesh(geo, [mCut, states[m].pieces[j].kind === 'side' ? mSide : mFlat, mBarkFlat]);
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(B).multiply(boardLocal(m, j, poseAfter(own.get(j), t)));
         logs.add(mesh);

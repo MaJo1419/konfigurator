@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { area, cleanProcess, itemProcess, moveTime, newStep, poseAfter, sections, type ProcessStep } from './process';
+import { area, cleanProcess, ejected, itemProcess, moveTime, newStep, poseAfter, sections, type ProcessStep } from './process';
 
 const ext = (pts: [number, number][], i: number) => [Math.min(...pts.map((p) => p[i])), Math.max(...pts.map((p) => p[i]))].map((v) => Math.round(v));
 
@@ -137,5 +137,21 @@ describe('Bearbeitung', () => {
     expect(ms[0].a).toBe(80);
     expect(ms[1].a).toBeUndefined();
     expect(ms[2].a).toBeUndefined();
+  });
+  it('0.192: Abtransport auch für die Hauptware', () => {
+    const base = [{ ...newStep('vorschnitt', 'v', 0), width: 200 }, { ...newStep('nachschnitt', 'n', 1), axis: 'obenunten' as const, width: 200 },
+      { ...newStep('seitenware', 's', 2), boards: [{ t: 25 }], kerf: 0 }, { ...newStep('nachschnittsaege', 'z', 3), count: 2, kerf: 0 }];
+    const st = sections(base, 400);
+    const last = st[st.length - 1];
+    const mainIdx = last.pieces.map((p, j) => (p.kind === 'side' ? -1 : j)).filter((j) => j >= 0);
+    expect(mainIdx).toHaveLength(2);
+    const tr = (pick: string, nr?: number) => ejected(last, { ...newStep('abtransport', 't', 4), pick, ...(nr ? { nr } : {}) } as ProcessStep);
+    expect(tr('haupt')).toEqual(mainIdx);
+    expect(tr('haupt', 1)).toHaveLength(1);
+    expect(tr('gesamt')).toHaveLength(last.pieces.length);
+    expect(tr('alle').every((j) => last.pieces[j].kind === 'side')).toBe(true);
+    // nach dem Abtransport der Hauptware bleiben nur die Seitenbretter im Stamm
+    const after = sections([...base, { ...newStep('abtransport', 't', 4), pick: 'haupt' as const }], 400);
+    expect(after[after.length - 1].pieces.every((p) => p.kind === 'side')).toBe(true);
   });
 });

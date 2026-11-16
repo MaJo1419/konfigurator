@@ -7,7 +7,8 @@ import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
-import { capacity, capacityMix, cleanCapa, lineSteps, periods, type CapaTimes } from '@/domain/simulation/capacity';
+import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
+import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
@@ -33,10 +34,16 @@ export interface AnimationOpts {
   readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
   save(sim: Partial<SimSettings>): void;
+  /** 0.190: Kapazität als eigenes PDF */
+  capaPdf(rep: CapaReport): void;
   onClose(): void;
 }
 
-export interface AnimationBar { close(): void }
+export interface AnimationBar {
+  close(): void;
+  /** 0.190: Kapazität wie im Reiter 📊 (fürs Angebot), null = keine Linie */
+  capa(): CapaReport | null;
+}
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
 /** 0.172: Reiter im Seitenfenster */
@@ -274,6 +281,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
     else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
+    else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s) : null; if (rep) o.capaPdf(rep); }
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
@@ -376,14 +384,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // ---------- 0.170: 📊 Kapazität – Leistung und Ausbeute ----------
   let lineProc = new Map<string, ProcessDef | undefined>();
   let capaEl: HTMLElement | null = null;
-  const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const CAPA_FIELDS: [keyof CapaTimes, string, string, string][] = [
-    ['hours', 'Stunden je Schicht', 'h', 'min="0.5" max="24" step="0.5"'],
-    ['shifts', 'Schichten je Tag', '', 'min="1" max="4" step="1"'],
-    ['days', 'Arbeitstage je Woche', '', 'min="1" max="7" step="1"'],
-    ['weeks', 'Arbeitswochen je Jahr', '', 'min="1" max="53" step="1"'],
-    ['avail', 'Verfügbarkeit', '%', 'min="1" max="100" step="1"'],
-  ];
   function openCapa() {
     capaEl = $('[data-pane=capa]');
     const tm = cleanCapa(s.capa);
@@ -415,37 +415,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   function drawCapaResult() {
     const out = capaEl?.querySelector<HTMLElement>('[data-capa-out]');
     if (!out) return;
-    if (!path || !path.stations.length) { out.innerHTML = '<p class="muted">Noch keine Maschinen in der Linie.</p>'; return; }
-    const tm = cleanCapa(s.capa);
-    // 0.175: mehrere Schnittbilder → Mix nach Anteil; sonst die Linie, wie sie gerade eingestellt ist
-    const act = (s.patterns ?? []).filter((e) => e.on);
-    const stations = path.stations;
-    const mix = act.length ? capacityMix(act.map((e) => {
-      let proc: Map<string, ProcessDef | undefined> = lineProc;
-      if (e.id !== s.shown) {
-        const over = e.procs ? new Map(Object.entries(e.procs)) : assignPattern(e.pattern, stations, lineProc).procs;
-        proc = new Map(stations.map((st) => [st.uid, over.get(st.uid) ?? lineProc.get(st.uid)]));
-      }
-      return { name: e.name, share: e.share, steps: lineSteps(stations, proc), sim: { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop } };
-    }), tm) : null;
-    const r = mix ?? capacity(lineSteps(stations, lineProc), s, tm);
-    const per = periods(tm);
-    const m3 = (v: number) => fmtN(v, v < 10 ? 2 : v < 1000 ? 1 : 0);
-    const rows: [string, (h: number) => string, string?][] = [
-      ['Stämme', (h) => fmtN(r.logsPerHour * h), 'Stück'],
-      ['Rundholz', (h) => m3(r.logsPerHour * h * r.logM3), 'fm'],
-      ['Hauptware', (h) => m3(r.logsPerHour * h * r.mainM3), 'm³'],
-      ['Seitenware', (h) => m3(r.logsPerHour * h * r.sideM3), 'm³'],
-      ['Schnittholz gesamt', (h) => m3(r.logsPerHour * h * (r.mainM3 + r.sideM3)), 'm³'],
-      ['Hackschnitzel', (h) => m3(r.logsPerHour * h * r.chipM3), 'm³'],
-      ['Späne', (h) => m3(r.logsPerHour * h * r.dustM3), 'm³'],
-    ];
+    const rep = path ? capaReport(path.stations, lineProc, s) : null;
+    if (!rep) { out.innerHTML = '<p class="muted">Noch keine Maschinen in der Linie.</p>'; return; }
+    const { r, mix, act } = rep;
     out.innerHTML = `
       <div class="capa-kpis">
-        <div class="anim-stat"><small>Takt</small><b>${esc(fmtN(r.period, 1))} s</b></div>
-        <div class="anim-stat"><small>Stämme / h</small><b>${esc(fmtN(r.logsPerHour))}</b></div>
-        <div class="anim-stat"><small>Rundholz/h</small><b>${esc(m3(r.logsPerHour * r.logM3))} fm</b></div>
-        <div class="anim-stat hl"><small>Ausbeute</small><b>${r.round ? '–' : `${esc(fmtN(r.yieldPct, 1))} %`}</b></div>
+        ${rep.kpis.map((k) => `<div class="anim-stat${k.hl ? ' hl' : ''}"><small>${esc(k.label)}</small><b>${esc(k.value)}</b></div>`).join('')}
       </div>
       ${r.round ? '<p class="muted small">Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.</p>' : ''}
       ${mix && mix.parts.length > 1 ? `<section class="anim-grp"><h4>Schnittbilder</h4>
@@ -458,17 +433,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         </table></div></section>` : ''}
       <section class="anim-grp"><h4>Je Stamm${mix && mix.parts.length > 1 ? ' (Durchschnitt)' : ''}</h4>
         <div class="capa-per">
-          <span>Rundholz</span><b>${esc(fmtN(r.logM3, 3))} fm</b>
-          <span>Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
-          <span>Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
-          <span title="Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, runde Reste mit Baumkante)">Hackschnitzel</span><b>${esc(fmtN(r.chipM3, 3))} m³</b>
-          <span title="Alles aus den Schnittfugen der Sägen">Späne (Schnittfugen)</span><b>${esc(fmtN(r.dustM3, 3))} m³</b>
+          ${rep.perLog.map((x) => `<span${x.hint ? ` title="${esc(x.hint)}"` : ''}>${esc(x.label)}</span><b>${esc(x.value)}</b>`).join('')}
         </div></section>
       <div class="capa-table-wrap"><table class="capa-table">
-        <thead><tr><th></th>${per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
-        <tbody>${rows.map(([label, f, unit]) => `<tr><th>${esc(label)}<small>${esc(unit ?? '')}</small></th>${per.map((p) => `<td>${esc(f(p.h))}</td>`).join('')}</tr>`).join('')}</tbody>
+        <thead><tr><th></th>${rep.per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
+        <tbody>${rep.rows.map((x) => `<tr><th>${esc(x.label)}<small>${esc(x.unit)}</small></th>${x.values.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie – nur kantiges Holz zählt, Teile mit Baumkante nur mit ihrem kantigen Kern. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.</p>`;
+      <p class="muted small">${esc(rep.note)}</p>
+      <div class="capa-pdf-row"><button type="button" class="btn small" data-a="capa-pdf" title="Kapazität als eigenes PDF herunterladen">📄 Kapazität als PDF</button></div>`;
   }
 
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
@@ -676,5 +648,5 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
   }
-  return { close };
+  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null) };
 }

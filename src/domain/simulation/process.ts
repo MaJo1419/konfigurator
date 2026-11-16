@@ -35,7 +35,8 @@ export interface Move {
   a?: number;
 }
 /** Welche Seitenbretter abgeworfen werden */
-export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten';
+/** 0.192 (Basti): auch die Hauptware abziehen ('haupt'), oder alles ('gesamt') – wichtig für spätere Rundlaufanlagen */
+export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten' | 'haupt' | 'gesamt';
 
 export const MOVE_KINDS: { id: MoveKind; label: string; icon: string; unit: string; d: number; v: number; vUnit: string }[] = [
   { id: 'fallen', label: 'Fallen', icon: '⬇', unit: 'mm nach unten', d: 300, v: 30, vUnit: 'm/min' },
@@ -161,7 +162,7 @@ export const STEP_KINDS: { id: StepKind; label: string; hint: string; axis: Step
   { id: 'nachschnittsaege', label: 'Nachschnittsäge', hint: 'Hauptware in Teile auftrennen', axis: 'seiten' },
   { id: 'horizontal', label: 'Horizontalkreissäge', hint: 'Hauptware waagrecht auftrennen (z. B. Kreuzholz)', axis: 'obenunten' },
   { id: 'messung', label: 'Messung', hint: 'Vermessen – wird nur angezeigt, ändert nichts', axis: 'seiten' },
-  { id: 'abtransport', label: 'Abtransport', hint: 'Hier fallen Seitenbretter raus – danach fahren sie die Bewegungen ab (fallen, quer, längs, kippen …)', axis: 'seiten' },
+  { id: 'abtransport', label: 'Abtransport', hint: 'Hier gehen Seitenbretter oder die Hauptware raus – danach fahren sie die Bewegungen ab (fallen, quer, längs, kippen …)', axis: 'seiten' },
 ];
 /** 0.161: Standard-Schnittfuge der Sägen (mm) */
 export const KERF = 4;
@@ -222,7 +223,7 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
       }
     }
     if (s.kind === 'abtransport') {
-      st.pick = (['alle', 'links', 'rechts', 'oben', 'unten'] as const).includes(s.pick as BoardPick) ? s.pick : 'alle';
+      st.pick = (['alle', 'links', 'rechts', 'oben', 'unten', 'haupt', 'gesamt'] as const).includes(s.pick as BoardPick) ? s.pick : 'alle';
       const nr = num(s.nr, 1, 20);
       if (nr !== undefined) st.nr = Math.round(nr);
       const mk = new Set(MOVE_KINDS.map((m) => m.id));
@@ -279,12 +280,19 @@ export function ejected(s: Section, st: ProcessStep): number[] {
     groups.get(g)!.push(j);
   });
   const out: number[] = [];
+  // 0.192: Hauptware – Teile von links nach rechts, dann von unten nach oben (Nr. 1 = links unten)
+  if (st.pick === 'haupt' || st.pick === 'gesamt') {
+    const main = s.pieces.map((p, j) => (p.kind === 'side' ? -1 : j)).filter((j) => j >= 0)
+      .sort((x, y) => (Math.abs(cen[x][0] - cen[y][0]) > 1 ? cen[x][0] - cen[y][0] : cen[x][1] - cen[y][1]));
+    main.forEach((j, k) => { if (st.pick === 'gesamt' || !st.nr || st.nr === k + 1) out.push(j); });
+    if (st.pick === 'haupt') return out.sort((a, b) => a - b);
+  }
   for (const [g, list] of groups) {
-    if (st.pick && st.pick !== 'alle' && st.pick !== g) continue;
+    if (st.pick && st.pick !== 'alle' && st.pick !== 'gesamt' && st.pick !== g) continue;
     const i = g === 'links' || g === 'rechts' ? 0 : 1;
     // von außen nach innen
     list.sort((x, y) => Math.abs(cen[y][i]) - Math.abs(cen[x][i]));
-    list.forEach((j, k) => { if (!st.nr || st.nr === k + 1) out.push(j); });
+    list.forEach((j, k) => { if (!st.nr || st.pick === 'gesamt' || st.nr === k + 1) out.push(j); });
   }
   return out.sort((a, b) => a - b);
 }

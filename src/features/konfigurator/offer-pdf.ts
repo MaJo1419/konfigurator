@@ -13,6 +13,7 @@ import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interf
 import { formatEuro, kennung } from '@/domain/catalog';
 import type { Offer, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
+import { CAPA_FIELDS, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
 
 const ACCENT = '#2563eb';
 const INK = '#1f2328';
@@ -28,6 +29,8 @@ export interface OfferParts {
   table: boolean;
   picture: boolean;
   details: boolean;
+  /** 0.190: Kapazität (eigene Seite, nach den Positionen) */
+  capa?: boolean;
 }
 
 export interface OfferPdfInput {
@@ -47,6 +50,10 @@ export interface OfferPdfInput {
   sections?: OfferSection[];
   /** technische Listen (schon nach Auswahl gefiltert) */
   lists: InfoList[];
+  /** 0.190: Kapazität der Linie (Reiter 📊) */
+  capa?: CapaReport | null;
+  /** 0.190: nur die Kapazität als eigenes PDF (Kopf/Fuß „Kapazität“ statt „Angebot“) */
+  only?: 'capa';
 }
 
 export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
@@ -54,6 +61,13 @@ export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): 
   const vfs = (await import('pdfmake/build/vfs_fonts')).default;
   pdfMake.addVirtualFileSystem(vfs);
   await pdfMake.createPdf(offerDocument(input)).download(fileName);
+}
+
+/** 0.190 (Basti): Kapazität als eigenes PDF – gleicher Kopf/Fuß wie das Angebot */
+export async function downloadCapaPdf(o: { plantName: string; head: OfferHead; capa: CapaReport }, fileName: string): Promise<void> {
+  const offer = { positions: [] } as unknown as Offer;
+  await downloadOfferPdf({ plantName: o.plantName, head: o.head, offer, parts: { cover: false, summary: false, table: false, picture: false, details: false, capa: true },
+    drawing: null, overview: null, images: new Map(), lists: [], capa: o.capa, only: 'capa' }, fileName);
 }
 
 const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -89,13 +103,14 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
     } else part(true, title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
     content.push(sumLine(offer));
   }
+  if (parts.capa && input.capa) part(true, ...capaContent(input.capa));
   for (const l of lists) part(true, ...infoListContent(l));
   if (!content.length) content.push({ text: 'Keine Abschnitte gewählt.', style: 'muted' });
 
   return {
     pageSize: 'A4',
     pageMargins: [48, 58, 48, 56],
-    info: { title: `Angebot ${head.title}`, subject: plantName },
+    info: { title: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} ${head.title}`, subject: plantName },
     defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
     styles: {
       kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
@@ -125,7 +140,7 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
     } : {
       margin: [48, 22, 48, 0],
       columns: [
-        { text: `Angebot · ${plantName}`, style: 'caption' },
+        { text: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} · ${plantName}`, style: 'caption' },
         { text: `${date()} · Konfigurator ${__APP_VERSION__}`, style: 'caption', alignment: 'center' },
         { text: `Seite ${page} von ${pages}`, style: 'caption', alignment: 'right' },
       ],
@@ -441,5 +456,62 @@ function infoListContent(l: InfoList): Content[] {
       fontSize: 9,
     }] } as Content);
   }
+  return out;
+}
+
+// ---------- 0.190: Kapazität ----------
+
+function capaContent(c: CapaReport): Content[] {
+  const { r, mix, act, tm, per } = c;
+  const many = !!mix && mix.parts.length > 1;
+  const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
+  const plainLayout = {
+    hLineWidth: (i: number) => (i === 0 ? 0 : 0.5), vLineWidth: () => 0, hLineColor: () => LINE,
+    paddingTop: () => 3.5, paddingBottom: () => 3.5, fillColor: (row: number) => (row === 0 ? HEAD_BG : null),
+  };
+  const out: Content[] = [title('Kapazität', `Leistung und Mengen der Linie${many ? ` · ${act.length} Schnittbilder nach Anteil` : ''}`)];
+  // Kennzahlen als Kacheln
+  out.push({
+    columns: c.kpis.map((k) => ({
+      table: { widths: ['*'], body: [[{ stack: [{ text: k.label, style: 'label' }, { text: k.value, fontSize: 15, bold: true, color: k.hl ? ACCENT : INK, margin: [0, 2, 0, 0] }] }]] },
+      layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => SOFT, paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 6, paddingBottom: () => 6 },
+    })),
+    columnGap: 8, margin: [0, 0, 0, 12],
+  } as Content);
+  if (r.round) out.push({ text: 'Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.', style: 'muted', margin: [0, 0, 0, 10] });
+  // Arbeitszeit
+  out.push({ text: 'Arbeitszeit', bold: true, margin: [0, 0, 0, 4] }, {
+    table: { widths: CAPA_FIELDS.map(() => '*'), body: [CAPA_FIELDS.map(([, label]) => th(label)), CAPA_FIELDS.map(([k, , unit]) => ({ text: `${fmtN(tm[k], tm[k] % 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`, bold: true }))] },
+    layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
+  } as Content);
+  // Schnittbilder
+  if (many) {
+    out.push({ text: 'Schnittbilder', bold: true, margin: [0, 0, 0, 4] }, {
+      table: {
+        headerRows: 1, widths: ['*', 50, 110, 56, 70],
+        body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Schnittholz je Stamm', true)],
+          ...mix!.parts.map((x, i) => [{ text: x.name, bold: true }, { text: `${fmtN(x.weight * 100, 1)} %`, alignment: 'right' },
+            `${fmtN(act[i].length / 1000, 1)} m · Ø ${fmtN(act[i].diaButt)}/${fmtN(act[i].diaTop)} mm`,
+            { text: x.round ? '–' : `${fmtN(x.yieldPct, 1)} %`, alignment: 'right' }, { text: `${fmtN(x.mainM3 + x.sideM3, 3)} m³`, alignment: 'right' }])],
+      },
+      layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
+    } as Content);
+  }
+  // je Stamm
+  out.push({ text: `Je Stamm${many ? ' (Durchschnitt)' : ''}`, bold: true, margin: [0, 0, 0, 4] }, {
+    table: { widths: ['*', 90], body: c.perLog.map((x) => [x.label, { text: x.value, alignment: 'right', bold: true }]) },
+    layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingTop: () => 3, paddingBottom: () => 3 },
+    fontSize: 9, margin: [0, 0, 0, 12],
+  } as Content);
+  // Mengen je Zeitraum
+  out.push({ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
+    table: {
+      headerRows: 1, widths: ['*', ...per.map(() => 62)],
+      body: [[th(''), ...per.map((p) => ({ stack: [th(p.label, true), { text: `${fmtN(p.h, p.h % 1 ? 1 : 0)} h`, fontSize: 7, color: MUTED, alignment: 'right' }] }))],
+        ...c.rows.map((x) => [{ text: [{ text: x.label, bold: true }, { text: `  ${x.unit}`, color: MUTED, fontSize: 7.5 }] }, ...x.values.map((v) => ({ text: v, alignment: 'right' }))])],
+    },
+    layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 10],
+  } as Content);
+  out.push({ text: c.note, style: 'caption' });
   return out;
 }
