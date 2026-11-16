@@ -150,6 +150,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       <div class="anim-stat"><small>Hauptware</small><b>${r.mainN} Stück</b></div>
       <div class="anim-stat"><small>Seitenware</small><b>${r.sideN} Stück</b></div>`;
     const warn: string[] = patternWarnings(p);
+    // 0.197 (Basti): braucht das Schnittbild mehr, als eine Maschine der Linie kann?
+    if (stations.length) for (const x of assignPattern(p, stations, proc).over) warn.push(`${o.labelOf(x.uid)} (${x.label}): ${x.text}.`);
     const need = minDiameter(p);
     if (need > dMid + 0.5) warn.push(`Das Schnittbild braucht Ø ${fmt(need)} mm ohne Baumkante – der Stamm hat in der Mitte nur Ø ${fmt(dMid)} mm. Die Teile außen bekommen Baumkante oder fallen weg.`);
     else if (need > s.diaTop + 0.5) warn.push(`Am Zopf (Ø ${fmt(s.diaTop)} mm) gibt es Baumkante – ohne braucht es Ø ${fmt(need)} mm.`);
@@ -306,8 +308,10 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       ${r.turn ? '<p class="muted small">Zwischen den beiden Seiten wird um 90° eingedreht.</p>' : ''}
       ${r.missing.length ? `<h5 class="warn">⚠ Fehlt in der Linie</h5><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
         <p class="muted small">Im Reiter 📋 Maschinen bei der passenden Maschine die Funktion hinzufügen und nochmal übertragen.</p>` : ''}
+      ${r.over.length ? `<h5 class="warn">⚠ Mehr als die Maschine kann</h5><ul>${r.over.map((x) => li(x.uid, `${x.label}: ${x.text}`)).join('')}</ul>
+        <p class="muted small">Trotzdem eingestellt. Schnittbild anpassen oder eine Maschine wählen, die das kann.</p>` : ''}
       ${r.removed.length ? `<h5>Entfernt – braucht das Schnittbild nicht</h5><ul>${r.removed.map((d) => li(d.uid, stepLabel(d.kind))).join('')}</ul>` : ''}
-      ${!r.missing.length ? '<p class="cut-ok">Die Linie schneidet jetzt dieses Schnittbild.</p>' : ''}
+      ${!r.missing.length && !r.over.length ? '<p class="cut-ok">Die Linie schneidet jetzt dieses Schnittbild.</p>' : ''}
       <p class="muted small">Gilt nur für diese Anlage. Rückgängig mit ↶ bzw. Strg+Z.</p>`;
     draw();
   }

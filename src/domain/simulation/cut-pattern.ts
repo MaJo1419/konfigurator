@@ -15,7 +15,7 @@
  * Die Ops werden den Funktionen der Maschinen in Durchlaufreihenfolge zugeordnet (beste Übereinstimmung, wie ein Diff).
  * Reine Rechenregeln, keine Grafik.
  */
-import { cleanProcess, newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
+import { cleanProcess, newStep, overMax, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
 
 export interface PatBoard {
   t: number;
@@ -114,8 +114,9 @@ export const groupOf = (k: StepKind): OpGroup | undefined => GROUP_OF[k];
 
 /** Felder, die ein Schnittbild-Schritt nicht mitnimmt (alte Werte einer anderen Einstellung) */
 function base(st: ProcessStep): ProcessStep {
-  const { id, kind, at, note } = st;
-  return { id, kind, at, ...(note ? { note } : {}) };
+  const { id, kind, at, note, max } = st;
+  // 0.197: die Grenze der Maschine bleibt (gehört zur Maschine, nicht zum Schnittbild)
+  return { id, kind, at, ...(note ? { note } : {}), ...(max ? { max } : {}) };
 }
 
 /**
@@ -190,6 +191,8 @@ export interface Assignment {
   removed: { uid: string; kind: StepKind }[];
   /** mit Eindrehen um 90° zwischen den Seiten */
   turn: boolean;
+  /** 0.197 (Basti): eingestellt, aber mehr als die Maschine kann (Grenze `max`) */
+  over: { uid: string; kind: StepKind; label: string; text: string }[];
 }
 
 /** Beste Zuordnung Ops → Funktionen (gewichtete längste gemeinsame Folge) */
@@ -266,7 +269,8 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
     if (changed) procs.set(st.uid, { steps });
   }
   const used = new Set(best.pairs.map(([, j]) => j));
-  return { procs, done, missing: best.ops.filter((_, j) => !used.has(j)).map((o) => o.label), removed, turn: best.turn };
+  const over = done.flatMap((d) => { const text = overMax(d.step); return text ? [{ uid: d.uid, kind: d.kind, label: d.label, text }] : []; });
+  return { procs, done, missing: best.ops.filter((_, j) => !used.has(j)).map((o) => o.label), removed, turn: best.turn, over };
 }
 
 // ---------- Prüfen ----------
