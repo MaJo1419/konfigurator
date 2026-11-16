@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAPA_DEFAULTS, capacity, cleanCapa, lineSteps, periods } from './capacity';
+import { CAPA_DEFAULTS, capacity, cleanCapa, lineSteps, periods, squareArea } from './capacity';
 import { newStep } from './process';
 
 const sim = { feed: 60, length: 4000, diaButt: 400, diaTop: 400, gap: 1000 };
@@ -33,6 +33,21 @@ describe('Kapazität', () => {
     // 200 mm hoch: 2 Fugen der Seitenwaresäge + 1 Fuge der Nachschnittsäge, je 4 mm, 4 m lang
     expect(r.dustM3).toBeCloseTo(3 * 4 * 200 * 4000 * 1e-9, 5);
     expect(r.chipM3 + r.dustM3).toBeCloseTo(r.restM3, 9);
+  });
+  it('0.186: nur kantiges Holz zählt – runde Reste werden Hackschnitzel', () => {
+    expect(squareArea([[0, 0], [200, 0], [200, 100], [0, 100]])).toBeCloseTo(20000, 6);
+    const circle = Array.from({ length: 72 }, (_, k) => [100 * Math.cos((k * Math.PI) / 36), 100 * Math.sin((k * Math.PI) / 36)] as [number, number]);
+    // größtes Rechteck im Kreis r=100 ist das Quadrat 2·r² = 20 000 mm²
+    expect(squareArea(circle)).toBeGreaterThan(19000);
+    expect(squareArea(circle)).toBeLessThan(20100);
+    // nur Vorschnitt: Hauptware hat oben/unten Baumkante → zählt nur das kantige Rechteck
+    const only = capacity([{ ...newStep('vorschnitt', 'a', 0), width: 200 }], sim, CAPA_DEFAULTS);
+    const full = capacity([{ ...newStep('vorschnitt', 'a', 0), width: 200 }, { ...newStep('nachschnitt', 'b', 1), axis: 'obenunten' as const, width: 200 }], sim, CAPA_DEFAULTS);
+    // kantiger Kern 200 × 2·√(200²−100²) mm, 4 m lang
+    expect(only.mainM3).toBeCloseTo(200 * 2 * Math.sqrt(200 * 200 - 100 * 100) * 4000 * 1e-9, 2);
+    expect(only.mainM3).toBeLessThanOrEqual(200 * 2 * Math.sqrt(200 * 200 - 100 * 100) * 4000 * 1e-9 + 1e-9);
+    expect(full.mainM3).toBeCloseTo(0.16, 4);
+    expect(only.chipM3).toBeGreaterThan(0);
   });
   it('Zeiträume', () => {
     const p = periods(cleanCapa({ hours: 8, shifts: 2, days: 5, weeks: 48 }));
