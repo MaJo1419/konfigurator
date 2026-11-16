@@ -1867,3 +1867,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 
 /* 0.193: mehrere Teile/Bretter wählen */
 .proc .proc-nrs { width: 9em; }
+/* 0.197: Grenze der Maschine */
+.proc .proc-max input { width: 4.5em; }
+.proc-over { flex-basis: 100%; color: var(--danger, #c62828); font-size: .8rem; font-weight: 600; }
+.proc-over:empty { display: none; }

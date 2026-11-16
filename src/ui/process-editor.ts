@@ -3,7 +3,7 @@
  * optional die Querschnitt-Vorschau. Benutzt im Admin (Reiter „Bearbeitung“) und in der Animation (📋 Maschinen, je Anlage).
  */
 import {
-  cleanProcess, KERF, moveInfo, MOVE_KINDS, newStep, SAW_KINDS, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type Move, type MoveKind, type ProcessStep, type Section, type StepKind,
+  cleanProcess, KERF, maxUnit, moveInfo, MOVE_KINDS, newStep, overMax, SAW_KINDS, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type Move, type MoveKind, type ProcessStep, type Section, type StepKind,
 } from '@/domain/simulation/process';
 import { esc } from './dom';
 
@@ -116,6 +116,11 @@ function stepHtml(st: ProcessStep, i: number): string {
   // 0.161 (Basti): Schnittfuge je Säge, Standard 4 mm
   if (SAW_KINDS.includes(st.kind)) vals.push(numField({ ...st, kerf: st.kerf ?? KERF }, 'kerf', st.kind === 'profilieren' ? 'Schnittfuge (Säge danach)' : 'Schnittfuge', 'mm', 0, 0.5));
   if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
+  // 0.197 (Basti): was die echte Maschine höchstens kann – das Schnittbild warnt, wenn es mehr braucht
+  if (SAW_KINDS.includes(st.kind)) {
+    vals.push(`<label class="proc-max" title="Was die Maschine höchstens kann. Leer = keine Grenze. Das Schnittbild warnt beim Übertragen, wenn es mehr braucht.">Maschine kann höchstens <input type="number" inputmode="numeric" min="1" max="20" step="1" data-proc-k="max" value="${st.max ?? ''}" placeholder="–" /> ${esc(maxUnit(st.kind))}</label>`);
+    vals.push(`<span class="proc-over" data-proc-over>${esc(overMax(st) ? `⚠ ${overMax(st)}` : '')}</span>`);
+  }
   if (st.kind === 'abtransport') vals.push(transportHtml(st));
   vals.push(`<label>Bezeichnung <input type="text" maxlength="60" data-proc-k="note" value="${esc(st.note ?? '')}" placeholder="z. B. VPM 1" /></label>`);
   const hint = STEP_KINDS.find((k) => k.id === st.kind)?.hint ?? '';
@@ -161,6 +166,11 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   let cur = steps.map((s) => ({ ...s }));
 
   const drawPreview = () => {
+    // 0.197: Hinweis „mehr als die Maschine kann“ live nachführen
+    list.querySelectorAll<HTMLElement>('[data-proc-i]').forEach((row) => {
+      const el = row.querySelector<HTMLElement>('[data-proc-over]'), st = cur[Number(row.dataset.procI)];
+      if (el && st) { const o = overMax(st); el.textContent = o ? `⚠ ${o}` : ''; }
+    });
     if (!preview) return;
     const ordered = sortedSteps(cur);
     preview.innerHTML = sections(ordered, 400).map((s, i) => `<figure>${sectionSvg(s, 200)}<figcaption>${i === 0 ? 'Roh'

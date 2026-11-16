@@ -135,6 +135,11 @@ export interface ProcessStep {
   /** 0.193 (Basti): mehrere Teile/Bretter auf einmal (z. B. 1 und 3 = beide äußeren von drei Stielen); hat Vorrang vor `nr` */
   nrs?: number[];
   moves?: Move[];
+  /**
+   * 0.197 (Basti): was die echte Maschine höchstens kann – Profilieraggregat/Seitenwaresäge: Bretter je Seite,
+   * Nachschnitt-/Horizontalsäge: Teile der Hauptware. Fehlt = keine Grenze.
+   */
+  max?: number;
 }
 
 export interface Board {
@@ -173,6 +178,21 @@ export const SAW_KINDS: StepKind[] = ['profilieren', 'seitenware', 'nachschnitts
 export const kerfOf = (st: ProcessStep): number => (SAW_KINDS.includes(st.kind) ? st.kerf ?? KERF : 0);
 
 export const stepLabel = (k: StepKind) => STEP_KINDS.find((x) => x.id === k)?.label ?? k;
+
+/** 0.197: wie viel ein Schritt verlangt (Bretter je Seite bzw. Teile) – für die Grenze `max` */
+export function stepAmount(st: ProcessStep): number {
+  if (st.kind === 'profilieren' || st.kind === 'seitenware') return stepBoards(st).length;
+  if (st.kind === 'nachschnittsaege' || st.kind === 'horizontal') return st.sizes?.length ? st.sizes.length + 1 : st.count ?? 1;
+  return 0;
+}
+/** 0.197: Einheit der Grenze */
+export const maxUnit = (k: StepKind) => (k === 'profilieren' || k === 'seitenware' ? 'Bretter je Seite' : 'Teile');
+/** 0.197: Hinweis, wenn der Schritt mehr verlangt, als die Maschine kann (sonst null) */
+export function overMax(st: ProcessStep): string | null {
+  if (!st.max || !SAW_KINDS.includes(st.kind)) return null;
+  const n = stepAmount(st);
+  return n > st.max ? `${n} ${maxUnit(st.kind)} eingestellt – die Maschine kann höchstens ${st.max}` : null;
+}
 
 /** Werte eines neuen Schritts */
 export function newStep(kind: StepKind, id: string, at: number): ProcessStep {
@@ -214,7 +234,10 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
     if (count !== undefined) st.count = Math.round(count);
     if (s.axis === 'seiten' || s.axis === 'obenunten') st.axis = s.axis;
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
-    if (SAW_KINDS.includes(s.kind)) { const k = num(s.kerf, 0, 50); if (k !== undefined) st.kerf = k; }
+    if (SAW_KINDS.includes(s.kind)) {
+      const k = num(s.kerf, 0, 50); if (k !== undefined) st.kerf = k;
+      const mx = num(s.max, 1, 20); if (mx !== undefined) st.max = Math.round(mx);
+    }
     if (s.kind === 'nachschnittsaege' || s.kind === 'horizontal') {
       const d = num(s.depth, 1, 5000), dn = num(s.depthN, 1, 20);
       if (dn !== undefined) st.depthN = Math.round(dn);

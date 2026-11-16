@@ -120,3 +120,16 @@ describe('Schnittbild', () => {
     expect(cleanEntries([{ id: 'a', ownTransport: true }, { id: 'b', ownTransport: 'x' }], log).map((e) => e.ownTransport)).toEqual([true, undefined]);
   });
 });
+
+describe('0.197: Grenze der Maschine', () => {
+  it('Schnittbild braucht mehr Bretter/Teile als die Maschine kann → gemeldet, Grenze bleibt', () => {
+    const p: CutPattern = { w: 150, h: 200, nu: 3, nv: 1, lr: [{ t: 25, w: 150 }, { t: 22, w: 150 }], tb: [], kerf: 4 };
+    const proc = new Map<string, ProcessDef>([['a', { steps: [newStep('vorschnitt', 'v', 0), { ...newStep('profilieren', 'p', 50), max: 2 }, { ...newStep('seitenware', 's', 100), max: 1 }, { ...newStep('nachschnittsaege', 'n', 200), max: 2 }] }]]);
+    const r = assignPattern(p, [{ uid: 'a' }], proc);
+    expect(r.over.map((x) => x.kind)).toEqual(['seitenware', 'nachschnittsaege']);
+    expect(r.over[0].text).toContain('höchstens 1');
+    const steps = r.procs.get('a')!.steps;
+    expect(steps.find((s) => s.id === 's')!.max).toBe(1);
+    expect(steps.find((s) => s.id === 's')!.boards).toHaveLength(2);
+  });
+});

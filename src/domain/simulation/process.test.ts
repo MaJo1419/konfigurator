@@ -171,3 +171,14 @@ describe('Bearbeitung', () => {
     expect(c.steps[0].nr).toBeUndefined();
   });
 });
+
+describe('0.197: Grenze je Funktion', () => {
+  it('cleanProcess behält max nur bei Sägen, overMax meldet zu viel', async () => {
+    const { overMax } = await import('./process');
+    const c = cleanProcess({ steps: [{ ...newStep('seitenware', 's', 0), max: 1, boards: [{ t: 25 }, { t: 20 }] }, { ...newStep('vorschnitt', 'v', 0), max: 3 } as ProcessStep] })!;
+    expect(c.steps[0].max).toBe(1);
+    expect(c.steps[1].max).toBeUndefined();
+    expect(overMax(c.steps[0])).toContain('2 Bretter je Seite');
+    expect(overMax({ ...c.steps[0], max: 2 })).toBeNull();
+  });
+});
