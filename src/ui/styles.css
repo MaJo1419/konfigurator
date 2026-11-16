@@ -640,7 +640,7 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-dims:not(.root-free):not(.locked) .ps-chip.lock { border-color: var(--border); border-width: 1px; font-weight: 600; }
 .ps-tag.locked:not(.root)::after { content: ' 🔒'; }
 .ps-chip.lock:hover { background: var(--surface-2); }
-.ps-dims:not(.open) .ps-chip.lock { display: inline-flex; }
+/* 0.159 (Basti): Schloss nur im aufgeklappten Menü „Lage und Maße“, nicht mehr dauerhaft neben dem ⌖ */
 .ps-dims.root-free:not(.open) .ps-chip.x, .ps-dims.root-free:not(.open) .ps-chip.y, .ps-dims.root-free:not(.open) .ps-chip.z,
 .ps-dims.root-free:not(.open) .ps-chip.rot { display: inline-flex; }
 .ps-axis[data-pick] { pointer-events: auto; cursor: pointer; }

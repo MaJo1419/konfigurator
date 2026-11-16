@@ -31,5 +31,5 @@
     "vite-plugin-pwa": "^1.1.0",
     "vitest": "^4.0.0"
   },
-  "appVersion": "0.158"
+  "appVersion": "0.160"
 }
