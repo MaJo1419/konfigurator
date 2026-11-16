@@ -1539,3 +1539,36 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .dlg.large, .dlg.wide.large, .dlg.wide.large:has(.entry-row), .dlg.wide.large.sk-dlg { width: calc(100vw - 32px); height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); }
 .dlg.large form { height: 100%; max-height: none; }
 .dlg.large .dlg-body { flex: 1; align-content: start; }
+
+/* ---------- Animation (0.144) ---------- */
+.anim-bar { position: absolute; left: calc(var(--pl, 0px) + (100% - var(--pl, 0px) - var(--pr, 0px)) / 2); top: 74px; transform: translateX(-50%); z-index: 6;
+  display: grid; gap: 6px; padding: 6px; border-radius: 22px; max-width: calc(100vw - 24px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.18); backdrop-filter: blur(12px); }
+.anim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.anim-row[hidden] { display: none; }
+.anim-bar .pill-btn { min-height: 40px; box-shadow: none; }
+.anim-bar .pill-btn.round { width: 40px; }
+.anim-f, .anim-chk { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); white-space: nowrap; }
+.anim-f input, .anim-f select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; }
+.anim-f input { width: 78px; }
+.anim-chk input { width: 18px; height: 18px; }
+.anim-info { font-size: .85rem; padding: 0 4px; }
+.anim-info b { color: var(--fg); }
+.anim-vals { padding: 4px 6px 2px; border-top: 1px solid var(--border); }
+.pill-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 640px) { .anim-bar { top: auto; bottom: 96px; } .anim-f input { width: 64px; } }
+
+/* ---------- Bearbeitung im Admin (0.144) ---------- */
+.proc { display: grid; gap: 10px; }
+.proc-list { display: grid; gap: 8px; }
+.proc-step { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.proc-step header { display: flex; align-items: center; gap: 8px; }
+.proc-step header strong { flex: 1; }
+.proc-step .proc-vals { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.proc-step label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; color: var(--muted); }
+.proc-step input, .proc-step select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; }
+.proc-step input[type=number] { width: 84px; }
+.proc-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.proc-preview { display: flex; flex-wrap: wrap; gap: 8px; }
+.proc-preview figure { margin: 0; display: grid; justify-items: center; gap: 2px; font-size: .75rem; color: var(--muted); }
+.proc-preview svg { width: 96px; height: 96px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }

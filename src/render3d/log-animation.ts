@@ -1,0 +1,216 @@
+/**
+ * Animation (0.144): zeigt die Stämme auf dem Weg durch die Anlage.
+ * Was wo ist, rechnet domain/simulation (Weg, Takt, Querschnitte) – hier wird nur gezeichnet.
+ * Vereinfacht (Basti, 2026-11-16): an jeder Werkzeugebene wechselt der Querschnitt, keine bewegten Werkzeuge.
+ * Welt in mm, Z oben.
+ */
+import * as THREE from 'three';
+import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain/simulation/flow';
+import { sections, sortedSteps, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
+
+/** Werkzeugebene auf dem Weg */
+export interface ToolMark { s: number; kind: StepKind }
+
+export interface LogAnimation {
+  group: THREE.Group;
+  /** Weg und Bearbeitung je Position (uid → Bearbeitung) setzen */
+  setLine(path: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number): void;
+  /** Stämme zeichnen */
+  draw(logs: LogPose[]): void;
+  /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
+  centerOf(logs: LogPose[], n: number): THREE.Vector3 | null;
+  dispose(): void;
+}
+
+function canvasTex(w: number, h: number, paint: (g: CanvasRenderingContext2D) => void): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  paint(c.getContext('2d')!);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Rinde: dunkle Längsfurchen */
+const barkTex = () => canvasTex(128, 256, (g) => {
+  g.fillStyle = '#80603f'; g.fillRect(0, 0, 128, 256);
+  for (let i = 0; i < 70; i++) {
+    g.strokeStyle = `rgba(${30 + Math.random() * 30},${20 + Math.random() * 15},10,${0.4 + Math.random() * 0.4})`;
+    g.lineWidth = 1 + Math.random() * 3;
+    const x = Math.random() * 128;
+    g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + 6, 80, x - 6, 170, x + 2, 256); g.stroke();
+  }
+});
+/** Holz längs: feine helle Fasern */
+const woodTex = () => canvasTex(128, 256, (g) => {
+  g.fillStyle = '#e3c48f'; g.fillRect(0, 0, 128, 256);
+  for (let i = 0; i < 50; i++) {
+    g.strokeStyle = `rgba(160,110,50,${0.08 + Math.random() * 0.15})`;
+    g.lineWidth = 1 + Math.random() * 2;
+    const x = Math.random() * 128;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (Math.random() - 0.5) * 10, 256); g.stroke();
+  }
+});
+/** Stirnseite: Jahresringe */
+const ringTex = () => canvasTex(256, 256, (g) => {
+  g.fillStyle = '#ecd3a2'; g.fillRect(0, 0, 256, 256);
+  for (let r = 4; r < 128; r += 5 + Math.random() * 4) {
+    g.strokeStyle = `rgba(150,100,45,${0.25 + Math.random() * 0.25})`;
+    g.lineWidth = 1.2;
+    g.beginPath(); g.arc(128, 128, r, 0, Math.PI * 2); g.stroke();
+  }
+});
+
+export function createLogAnimation(): LogAnimation {
+  const group = new THREE.Group();
+  group.name = 'log-animation';
+  const logs = new THREE.Group();
+  const tools = new THREE.Group();
+  group.add(tools, logs);
+  const texs = [barkTex(), woodTex(), ringTex()];
+  const mBark = new THREE.MeshStandardMaterial({ map: texs[0], roughness: 0.95 });
+  const mWood = new THREE.MeshStandardMaterial({ map: texs[1], roughness: 0.8 });
+  const mCut = new THREE.MeshStandardMaterial({ color: 0xf0d9a8, roughness: 0.7 });
+  const mSide = new THREE.MeshStandardMaterial({ color: 0xd9b57a, roughness: 0.75 });
+  // gespante Flächen: ohne Bild (die Koordinaten der Prismen sind mm, ein Bild würde sich jeden mm wiederholen)
+  const mFlat = new THREE.MeshStandardMaterial({ color: 0xe2c287, roughness: 0.8 });
+  const mRing = new THREE.MeshStandardMaterial({ map: texs[2], roughness: 0.8 });
+  const mTool = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  const mMess = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess];
+
+  let path: FlowPath | null = null;
+  let sim: SimSettings | null = null;
+  let lift = 0;
+  let marks: ToolMark[] = [];
+  let states: Section[] = [];
+  /** Prismen-Geometrien je Zustand und Stück, Länge 1 (werden je Abschnitt in der Länge gestreckt) */
+  let prisms: (THREE.ExtrudeGeometry | null)[][] = [];
+  const frameGeoms: THREE.BufferGeometry[] = [];
+
+  function clearPrisms() { for (const row of prisms) for (const g of row) g?.dispose(); prisms = []; }
+
+  function setLine(p: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number) {
+    path = p; sim = s; lift = height;
+    // alle Werkzeuge der Linie in Reihenfolge – ein Stamm kommt an allen nacheinander vorbei
+    const all: { s: number; step: NonNullable<ProcessDef>['steps'][number] }[] = [];
+    for (const st of p.stations) {
+      for (const step of sortedSteps(process.get(st.uid)?.steps ?? [])) all.push({ s: st.s0 + step.at, step });
+    }
+    all.sort((a, b) => a.s - b.s);
+    marks = all.map((x) => ({ s: x.s, kind: x.step.kind }));
+    states = sections(all.map((x, i) => ({ ...x.step, at: i })), (s.diaButt + s.diaTop) / 2);
+    clearPrisms();
+    prisms = states.map((st) => st.round ? [] : st.pieces.map((pc) => {
+      let pts = pc.pts;
+      if (pc.kind !== 'main') {
+        // Bretter etwas kleiner zeichnen, damit die Sägefugen sichtbar sind
+        const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cy = pts.reduce((a, q) => a + q[1], 0) / pts.length;
+        pts = pts.map((q) => [cx + (q[0] - cx) * 0.97, cy + (q[1] - cy) * 0.97]);
+      }
+      const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(q[0], q[1])));
+      return new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false, steps: 1 });
+    }));
+    drawTools();
+  }
+
+  function frameAt(s: number) {
+    const a = pointAt(path!, s);
+    const f = new THREE.Vector3(a.dir[0], a.dir[1], 0);
+    if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
+    f.normalize();
+    const up = new THREE.Vector3(0, 0, 1);
+    const right = new THREE.Vector3().crossVectors(f, up).normalize();
+    return { pos: new THREE.Vector3(a.pos[0], a.pos[1], a.pos[2]), f, up, right };
+  }
+
+  function drawTools() {
+    for (const c of [...tools.children]) { (c as THREE.Mesh).geometry.dispose(); tools.remove(c); }
+    if (!path || !sim) return;
+    const size = sim.diaButt * 1.5;
+    const g = new THREE.PlaneGeometry(size, size);
+    for (const m of marks) {
+      const fr = frameAt(m.s);
+      const mesh = new THREE.Mesh(g.clone(), m.kind === 'messung' ? mMess : mTool);
+      // Ebene senkrecht zur Förderrichtung: Plane-Normale (Z) → f
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.makeBasis(fr.right, fr.up, fr.f).setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2)));
+      tools.add(mesh);
+    }
+    g.dispose();
+  }
+
+  /** Zustand (Anzahl passierter Werkzeuge) an der Stelle `s` des Wegs */
+  const stateAt = (s: number) => { let k = 0; while (k < marks.length && marks[k].s < s) k++; return k; };
+
+  function draw(list: LogPose[]) {
+    for (const g of frameGeoms) g.dispose();
+    frameGeoms.length = 0;
+    logs.clear();
+    if (!path || !sim) return;
+    const L = sim.length, rB = sim.diaButt / 2, rT = sim.diaTop / 2;
+    for (const log of list) {
+      const tail = log.head - L;
+      // starrer Stamm: Richtung in der Mitte, Achse auf Förderhöhe + halber Durchmesser (Stockende liegt auf)
+      const fr = frameAt(tail + L / 2);
+      const axis0 = fr.pos.clone().add(new THREE.Vector3(0, 0, lift + rB)).addScaledVector(fr.f, -L / 2);
+      // Abschnitte zwischen den Werkzeugebenen, die gerade im Stamm liegen
+      const cuts = [tail, ...marks.map((m) => m.s).filter((s) => s > tail && s < log.head), log.head];
+      for (let i = 0; i < cuts.length - 1; i++) {
+        const a = cuts[i], b = cuts[i + 1], len = b - a;
+        if (len < 1) continue;
+        const st = states[stateAt((a + b) / 2)] ?? states[0];
+        const za = a - tail, zb = b - tail; // ab Ende des Stamms
+        if (st.round) {
+          // Kegelstumpf: Stockende hinten, Zopf vorne (Zopf voraus)
+          const ra = rB + (rT - rB) * (za / L), rb = rB + (rT - rB) * (zb / L);
+          const geo = new THREE.CylinderGeometry(rb, ra, len, 32, 1, false);
+          frameGeoms.push(geo);
+          const side = st.bark ? mBark : mWood;
+          const mesh = new THREE.Mesh(geo, [side, i === cuts.length - 2 ? mRing : side, i === 0 ? mRing : side]);
+          mesh.matrixAutoUpdate = false;
+          mesh.matrix.makeBasis(fr.right, fr.f, fr.up).setPosition(axis0.clone().addScaledVector(fr.f, za + len / 2));
+          logs.add(mesh);
+        } else {
+          const k = states.indexOf(st);
+          st.pieces.forEach((pc, j) => {
+            const geo = prisms[k]?.[j];
+            if (!geo) return;
+            const mesh = new THREE.Mesh(geo, [mCut, pc.kind === 'side' ? mSide : mFlat]);
+            const at = axis0.clone().addScaledVector(fr.f, za);
+            if (pc.kind === 'side' && pc.from !== undefined) {
+              // abgetrennte Seitenware läuft nach außen weg (je weiter hinter der Säge, desto weiter)
+              const past = (a + b) / 2 - (marks[pc.from]?.s ?? a);
+              const cx = pc.pts.reduce((t, q) => t + q[0], 0) / pc.pts.length, cy = pc.pts.reduce((t, q) => t + q[1], 0) / pc.pts.length;
+              const out = Math.min(sim!.diaButt, Math.max(0, past * 0.25));
+              const d = Math.hypot(cx, cy) || 1;
+              at.addScaledVector(fr.right, (cx / d) * out).addScaledVector(fr.up, (cy / d) * out);
+            }
+            mesh.matrixAutoUpdate = false;
+            mesh.matrix.makeBasis(fr.right, fr.up, fr.f).scale(new THREE.Vector3(1, 1, len)).setPosition(at);
+            logs.add(mesh);
+          });
+        }
+      }
+    }
+  }
+
+  function centerOf(list: LogPose[], n: number) {
+    const log = list.find((l) => l.n === n);
+    if (!log || !path || !sim) return null;
+    return frameAt(log.head - sim.length / 2).pos.add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2));
+  }
+
+  return {
+    group, setLine, draw, centerOf,
+    dispose() {
+      for (const g of frameGeoms) g.dispose();
+      clearPrisms();
+      for (const c of tools.children) (c as THREE.Mesh).geometry.dispose();
+      mats.forEach((m) => m.dispose());
+      texs.forEach((t) => t.dispose());
+      group.removeFromParent();
+    },
+  };
+}

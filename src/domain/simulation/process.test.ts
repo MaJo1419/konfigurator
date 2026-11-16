@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { area, cleanProcess, newStep, sections, type ProcessStep } from './process';
+
+const ext = (pts: [number, number][], i: number) => [Math.min(...pts.map((p) => p[i])), Math.max(...pts.map((p) => p[i]))].map((v) => Math.round(v));
+
+describe('Bearbeitung', () => {
+  const steps: ProcessStep[] = [
+    newStep('vorschnitt', 'a', 500),            // Flächen links/rechts, 200 breit
+    newStep('eindrehen', 'b', 800),
+    { ...newStep('nachschnitt', 'c', 1200), width: 160 },
+    newStep('seitenware', 'd', 2000),           // je Seite ein 25-mm-Brett
+    newStep('nachschnittsaege', 'e', 2500),     // Hauptware in 2 Teile
+  ];
+  const s = sections(steps, 400);
+  it('roh ist rund mit Rinde, ein Stück', () => {
+    expect(s[0]).toMatchObject({ round: true, bark: true, chips: 0 });
+    expect(s[0].pieces).toHaveLength(1);
+  });
+  it('Vorschnittspaner: zwei parallele Flächen, Rest = Späne', () => {
+    expect(ext(s[1].pieces[0].pts, 0)).toEqual([-100, 100]);
+    expect(s[1].round).toBe(false);
+    expect(s[1].chips).toBeGreaterThan(0);
+  });
+  it('Eindrehen 90° + Nachschnittspaner → Kantholz 160 breit × 200 hoch', () => {
+    const p = s[3].pieces[0].pts;
+    expect(ext(p, 0)).toEqual([-80, 80]);
+    expect(ext(p, 1)).toEqual([-100, 100]);
+  });
+  it('Seitenwaresäge trennt je Seite ein Brett ab, Nachschnittsäge teilt die Hauptware', () => {
+    expect(s[4].pieces.filter((p) => p.kind === 'side')).toHaveLength(2);
+    expect(s[5].pieces.filter((p) => p.kind === 'board')).toHaveLength(2);
+    const total = s[5].pieces.reduce((t, p) => t + area(p.pts), 0);
+    expect(Math.round(total)).toBe(Math.round(s[3].pieces.reduce((t, p) => t + area(p.pts), 0)));
+  });
+  it('Profilieren lässt in der Brett-Zone nur die Brettbreite stehen', () => {
+    const r = sections([newStep('vorschnitt', 'a', 0), { ...newStep('profilieren', 'b', 1), width: 80 }], 400)[2];
+    const outer = r.pieces.filter((p) => ext(p.pts, 0)[1] > 75 || ext(p.pts, 0)[0] < -75);
+    expect(outer).toHaveLength(2);
+    for (const p of outer) expect(ext(p.pts, 1)).toEqual([-40, 40]);
+  });
+  it('Reihenfolge nach Lage der Werkzeugebene', () => {
+    const r = sections([{ ...newStep('nachschnitt', 'b', 900), width: 100 }, newStep('entrinden', 'a', 100)], 400);
+    expect(r[1].round).toBe(true);
+    expect(r[1].bark).toBe(false);
+  });
+  it('bereinigt gespeicherte Werte', () => {
+    expect(cleanProcess({ steps: [{ id: 'x', kind: 'unbekannt', at: 1 }, { id: 'y', kind: 'eindrehen', at: '300', angle: 900 }] }))
+      .toEqual({ steps: [{ id: 'y', kind: 'eindrehen', at: 300, angle: 360 }] });
+    expect(cleanProcess(undefined)).toBeUndefined();
+  });
+});

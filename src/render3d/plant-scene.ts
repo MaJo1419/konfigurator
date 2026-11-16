@@ -10,6 +10,7 @@ import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
+import type { FlowItem } from '@/domain/simulation/flow';
 import { projectView, type ProjectedView, type ViewSpec } from './view-projection';
 
 /**
@@ -177,6 +178,14 @@ export interface PlantScene {
   drawing(width: number, height: number): string | null;
   /** 0.131/0.132 Zeichnung: Ansicht als 2D-Linien, sichtbar + verdeckt (wartet, bis alle Modelle geladen sind) */
   projectView(spec: ViewSpec): Promise<ProjectedView | null>;
+  /** 0.144 Animation: geladene, sichtbare Positionen mit Punkten, Lage und Länge (für den Weg des Stamms) */
+  flowItems(): FlowItem[];
+  /** 0.144 Animation: eigenes 3D dazulegen (null = wieder weg) */
+  setLayer(o: THREE.Object3D | null): void;
+  /** 0.144 Animation: wird bei jedem Bild aufgerufen (dt in Sekunden); null = aus */
+  onFrame(cb: ((dt: number) => void) | null): void;
+  /** 0.144 Animation: Kamera folgt diesem Punkt (null = nicht mehr folgen) */
+  follow(p: THREE.Vector3 | null): void;
   dispose(): void;
 }
 
@@ -256,6 +265,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   const world = new THREE.Group();
   scene.add(world);
+  // 0.144 Animation
+  let layer: THREE.Object3D | null = null;
+  let frameCb: ((dt: number) => void) | null = null;
+  let followAt: THREE.Vector3 | null = null;
   /** Boden: helle Fläche, Raster und Bemaßung (eine Gruppe – fürs Angebotsbild ausblendbar) */
   let grid: THREE.Group | null = null;
 
@@ -1857,7 +1870,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const now = performance.now();
     // 0.081: 3D-Maus bewegt die Kamera (im Grundriss nur Schieben/Zoomen)
     if (!drag?.active && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize, view === '3d')) anim = null;
+    const dt = Math.min(0.1, (now - lastT) / 1000);
     lastT = now;
+    if (frameCb) frameCb(dt);
+    if (followAt && !drag?.active) {
+      // weich hinterher: Blickpunkt und Kamera gemeinsam verschieben
+      const d = followAt.clone().sub(controls.target).multiplyScalar(Math.min(1, dt * 4));
+      controls.target.add(d);
+      camera.position.add(d);
+    }
     if (anim) {
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
@@ -1974,7 +1995,27 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     overview,
     drawing,
     projectView: viewOf,
+    flowItems() {
+      const out: FlowItem[] = [];
+      for (const n of nodes.values()) {
+        if (!n.obj || !n.place || !n.local || n.off) continue;
+        const ye = n.ports.find((p) => p.source === 'ins');
+        const y0 = ye?.pos[1] ?? n.local.min.y, z0 = ye?.pos[2] ?? n.local.min.z;
+        out.push({ uid: n.uid, parent: n.parent, parentPort: n.parentPort, ports: n.ports, place: n.place,
+          length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0 });
+      }
+      return out;
+    },
+    setLayer(o) {
+      if (layer) scene.remove(layer);
+      layer = o;
+      if (o) scene.add(o);
+    },
+    onFrame(cb) { frameCb = cb; },
+    follow(p) { followAt = p ? p.clone() : null; },
     dispose() {
+      frameCb = null;
+      if (layer) scene.remove(layer);
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);
       previewAt(null);
