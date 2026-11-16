@@ -3,7 +3,7 @@
  * optional die Querschnitt-Vorschau. Benutzt im Admin (Reiter „Bearbeitung“) und in der Animation (📋 Maschinen, je Anlage).
  */
 import {
-  cleanProcess, newStep, sections, sortedSteps, stepLabel, STEP_KINDS, type ProcessStep, type Section, type StepKind,
+  cleanProcess, newStep, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type ProcessStep, type Section, type StepKind,
 } from '@/domain/simulation/process';
 import { esc } from './dom';
 
@@ -21,6 +21,20 @@ function numField(st: ProcessStep, k: keyof ProcessStep, label: string, unit: st
   return `<label>${esc(label)} <input type="number" inputmode="decimal" min="${min}" step="${step}" data-proc-k="${k}" value="${v ?? ''}" />${unit ? ` ${esc(unit)}` : ''}</label>`;
 }
 
+/** 0.149: Seitenbretter einzeln – Dicke (und beim Profilieren die Höhe) je Brett, von außen nach innen */
+function boardsHtml(st: ProcessStep): string {
+  const withH = st.kind === 'profilieren';
+  const hLabel = st.axis === 'obenunten' ? 'Breite' : 'Höhe';
+  const rows = stepBoards(st).map((b, k) => `<div class="proc-board" data-board="${k}">
+      <span class="muted small">Brett ${k + 1}${k === 0 ? ' (außen)' : ''}</span>
+      <label>Dicke <input type="number" inputmode="decimal" min="1" step="1" data-board-k="t" value="${b.t}" /> mm</label>
+      ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="5" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
+      <button type="button" class="btn small ghost" data-board-del="${k}" aria-label="Brett entfernen" title="Brett entfernen">✕</button>
+    </div>`).join('');
+  return `<div class="proc-boards"><span class="muted small">Seitenbretter je Seite, von außen nach innen:</span>${rows}
+    <button type="button" class="btn small" data-board-add>＋ Brett</button></div>`;
+}
+
 function stepHtml(st: ProcessStep, i: number): string {
   const ax = AXIS_TEXT[st.kind];
   const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 10)];
@@ -30,10 +44,10 @@ function stepHtml(st: ProcessStep, i: number): string {
   switch (st.kind) {
     case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 5)); break;
     case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 5)); break;
-    case 'profilieren': vals.push(numField(st, 'count', 'Bretter je Seite', '', 1), numField(st, 'thick', 'Dicke', 'mm', 1), numField(st, 'width', 'Brettbreite', 'mm', 1, 5)); break;
-    case 'seitenware': vals.push(numField(st, 'count', 'Bretter je Seite', '', 1), numField(st, 'thick', 'Dicke', 'mm', 1)); break;
+
     case 'nachschnittsaege': case 'horizontal': vals.push(numField(st, 'count', 'Teile', '', 1)); break;
   }
+  if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
   vals.push(`<label>Bezeichnung <input type="text" maxlength="60" data-proc-k="note" value="${esc(st.note ?? '')}" placeholder="z. B. VPM 1" /></label>`);
   const hint = STEP_KINDS.find((k) => k.id === st.kind)?.hint ?? '';
   return `<div class="proc-step" data-proc-i="${i}">
@@ -99,12 +113,36 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       draw(); onChange(cur, true);
       return;
     }
+    const bAdd = t.closest<HTMLElement>('[data-board-add]'), bDel = t.closest<HTMLElement>('[data-board-del]');
+    if (bAdd || bDel) {
+      const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      if (!st) return;
+      const list = stepBoards(st).map((b) => ({ ...b }));
+      if (bAdd) { const last = list[list.length - 1] ?? { t: 25, w: 100 }; list.push({ ...last, ...(last.w !== undefined ? { w: last.w + 40 } : {}) }); }
+      else if (list.length > 1) list.splice(Number(bDel!.dataset.boardDel), 1);
+      st.boards = list; delete st.count; delete st.thick; delete st.width;
+      draw(); onChange(cur, true);
+      return;
+    }
     const del = t.closest<HTMLElement>('[data-proc-del]');
     if (del) { cur.splice(Number(del.dataset.procDel), 1); draw(); onChange(cur, true); }
   };
   // Werte ändern: Liste nicht neu zeichnen (sonst springt der Cursor), nur Vorschau
   const onInput = (e: Event) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
+    const bk = el.dataset.boardK as 't' | 'w' | undefined;
+    if (bk) {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const bi = Number(el.closest<HTMLElement>('[data-board]')?.dataset.board);
+      const v = Number(el.value.trim().replace(',', '.'));
+      if (!st || !Number.isFinite(v) || v <= 0) return;
+      const list = stepBoards(st).map((b) => ({ ...b }));
+      if (!list[bi]) return;
+      list[bi][bk] = v;
+      st.boards = list; delete st.count; delete st.thick; delete st.width;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     const k = el.dataset.procK as keyof ProcessStep | undefined;
     const row = el.closest<HTMLElement>('[data-proc-i]');
     if (!k || !row) return;

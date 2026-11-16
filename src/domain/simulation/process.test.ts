@@ -33,10 +33,23 @@ describe('Bearbeitung', () => {
     expect(Math.round(total)).toBe(Math.round(s[3].pieces.reduce((t, p) => t + area(p.pts), 0)));
   });
   it('Profilieren lässt in der Brett-Zone nur die Brettbreite stehen', () => {
-    const r = sections([newStep('vorschnitt', 'a', 0), { ...newStep('profilieren', 'b', 1), width: 80 }], 400)[2];
+    const r = sections([newStep('vorschnitt', 'a', 0), { ...newStep('profilieren', 'b', 1), boards: [{ t: 25, w: 80 }] }], 400)[2];
     const outer = r.pieces.filter((p) => ext(p.pts, 0)[1] > 75 || ext(p.pts, 0)[0] < -75);
     expect(outer).toHaveLength(2);
     for (const p of outer) expect(ext(p.pts, 1)).toEqual([-40, 40]);
+  });
+  it('mehrere Seitenbretter mit eigener Dicke und Höhe (außen → innen)', () => {
+    const r = sections([newStep('vorschnitt', 'a', 0),
+      { ...newStep('profilieren', 'b', 1), boards: [{ t: 20, w: 60 }, { t: 30, w: 120 }] },
+      { ...newStep('seitenware', 'c', 2), boards: [{ t: 20 }, { t: 30 }] }], 400);
+    const right = r[3].pieces.filter((p) => p.kind === 'side' && ext(p.pts, 0)[0] >= 0)
+      .map((p) => [ext(p.pts, 0), ext(p.pts, 1)]).sort((a, b) => b[0][0] - a[0][0]);
+    expect(right).toEqual([[[80, 100], [-30, 30]], [[50, 80], [-60, 60]]]);
+    expect(r[3].pieces.filter((p) => p.kind === 'side')).toHaveLength(4);
+  });
+  it('ältere Einträge (count × thick) gelten weiter', () => {
+    const r = sections([newStep('vorschnitt', 'a', 0), { id: 'c', kind: 'seitenware', at: 1, count: 2, thick: 25 }], 400);
+    expect(r[2].pieces.filter((p) => p.kind === 'side')).toHaveLength(4);
   });
   it('Reihenfolge nach Lage der Werkzeugebene', () => {
     const r = sections([{ ...newStep('nachschnitt', 'b', 900), width: 100 }, newStep('entrinden', 'a', 100)], 400);
