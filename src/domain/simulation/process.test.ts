@@ -29,8 +29,10 @@ describe('Bearbeitung', () => {
   it('Seitenwaresäge trennt je Seite ein Brett ab, Nachschnittsäge teilt die Hauptware', () => {
     expect(s[4].pieces.filter((p) => p.kind === 'side')).toHaveLength(2);
     expect(s[5].pieces.filter((p) => p.kind === 'board')).toHaveLength(2);
+    // 0.161: Schnittfugen (Standard 4 mm) werden zu Spänen
     const total = s[5].pieces.reduce((t, p) => t + area(p.pts), 0);
-    expect(Math.round(total)).toBe(Math.round(s[3].pieces.reduce((t, p) => t + area(p.pts), 0)));
+    expect(total).toBeLessThan(s[3].pieces.reduce((t, p) => t + area(p.pts), 0));
+    expect(s[5].chips).toBeGreaterThan(s[3].chips);
   });
   it('Profilieren lässt in der Brett-Zone nur die Brettbreite stehen', () => {
     const r = sections([newStep('vorschnitt', 'a', 0), { ...newStep('profilieren', 'b', 1), boards: [{ t: 25, w: 80 }] }], 400)[2];
@@ -44,7 +46,7 @@ describe('Bearbeitung', () => {
       { ...newStep('seitenware', 'c', 2), boards: [{ t: 20 }, { t: 30 }] }], 400);
     const right = r[3].pieces.filter((p) => p.kind === 'side' && ext(p.pts, 0)[0] >= 0)
       .map((p) => [ext(p.pts, 0), ext(p.pts, 1)]).sort((a, b) => b[0][0] - a[0][0]);
-    expect(right).toEqual([[[80, 100], [-30, 30]], [[50, 80], [-60, 60]]]);
+    expect(right).toEqual([[[80, 100], [-30, 30]], [[46, 76], [-60, 60]]]); // 4 mm Fuge dazwischen
     expect(r[3].pieces.filter((p) => p.kind === 'side')).toHaveLength(4);
   });
   it('ältere Einträge (count × thick) gelten weiter', () => {
@@ -92,11 +94,20 @@ describe('Bearbeitung', () => {
     const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 5, pick: 'quatsch', moves: [{ kind: 'fallen', d: '200' }, { kind: 'fliegen', d: 1 }] }] });
     expect(c?.steps[0]).toEqual({ id: 'x', kind: 'abtransport', at: 5, pick: 'alle', moves: [{ kind: 'fallen', d: 200 }] });
   });
+  it('Schnittfuge je Säge (0.161)', () => {
+    const base = [{ ...newStep('vorschnitt', 'a', 0), width: 300 }, { ...newStep('nachschnitt', 'b', 1), axis: 'obenunten' as const, width: 200 }];
+    const xs = (kerf: number) => sections([...base, { ...newStep('nachschnittsaege', 'c', 2), count: 2, kerf }], 600)[3]
+      .pieces.filter((p) => p.kind === 'board').map((p) => ext(p.pts, 0)).sort((x, y) => x[0] - y[0]);
+    expect(xs(0).flat().map((v) => v + 0)).toEqual([-150, 0, 0, 150]);
+    expect(xs(10)).toEqual([[-150, -5], [5, 150]]);
+    expect(cleanProcess({ steps: [{ id: 'x', kind: 'seitenware', at: 0, kerf: 3.5 }] })?.steps[0].kerf).toBe(3.5);
+    expect(newStep('horizontal', 'h', 0).kerf).toBe(4);
+  });
   it('Nachschnittsäge: Maß je Stück und Tiefe', () => {
     const base = [{ ...newStep('vorschnitt', 'a', 0), width: 300 }, { ...newStep('nachschnitt', 'b', 1), axis: 'obenunten' as const, width: 200 }];
     // senkrecht: 100 + 80 + Rest 120
     const a = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), sizes: [100, 80] }], 600);
-    expect(a[3].pieces.filter((p) => p.kind === 'board').map((p) => ext(p.pts, 0)).sort((x, y) => x[0] - y[0])).toEqual([[-150, -50], [-50, 30], [30, 150]]);
+    expect(a[3].pieces.filter((p) => p.kind === 'board').map((p) => ext(p.pts, 0)).sort((x, y) => x[0] - y[0])).toEqual([[-150, -50], [-46, 34], [38, 150]]); // je 4 mm Fuge
     // erst senkrecht in 3, dann waagrecht in 2 – aber nur die äußeren Stiele (je Seite 1)
     const b = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), count: 3 }, { ...newStep('horizontal', 'd', 3), count: 2, depthN: 1 }], 600);
     expect(b[4].pieces.filter((p) => p.kind === 'board')).toHaveLength(5);
