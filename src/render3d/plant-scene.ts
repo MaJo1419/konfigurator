@@ -184,6 +184,13 @@ export interface PlantScene {
   setLayer(o: THREE.Object3D | null): void;
   /** 0.144 Animation: wird bei jedem Bild aufgerufen (dt in Sekunden); null = aus */
   onFrame(cb: ((dt: number) => void) | null): void;
+  /**
+   * 0.166 Animation: eigene Zeiger-Bedienung für die dazugelegte Ebene. `down` true = Zeiger gehört der Ebene
+   * (keine Auswahl, kein Drehen der Ansicht); `hover` true = Zeiger steht über etwas Ziehbarem.
+   */
+  setLayerInput(h: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null): void;
+  /** 0.166: Sichtstrahl unter dem Bildschirmpunkt */
+  rayAt(clientX: number, clientY: number): THREE.Ray;
   /** 0.144 Animation: Kamera folgt diesem Punkt (null = nicht mehr folgen) */
   follow(p: THREE.Vector3 | null): void;
   dispose(): void;
@@ -268,6 +275,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.144 Animation
   let layer: THREE.Object3D | null = null;
   let frameCb: ((dt: number) => void) | null = null;
+  let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
   let followAt: THREE.Vector3 | null = null;
   /** Boden: helle Fläche, Raster und Bemaßung (eine Gruppe – fürs Angebotsbild ausblendbar) */
   let grid: THREE.Group | null = null;
@@ -1615,6 +1623,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return;
     }
     if (e.button !== 0) return;
+    if (layerInput?.down(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
@@ -1640,7 +1649,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       lockedDown.told = true;
       opts.onLockedTry?.(lockedDown.uid);
     }
-    if (!drag && e.pointerType === 'mouse') dom.style.cursor = pick(e.clientX, e.clientY) ? 'grab' : '';
+    if (!drag && e.pointerType === 'mouse') {
+      dom.style.cursor = layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '';
+    }
   };
   const onWheel = (e: WheelEvent) => {
     if (!drag?.active) return;
@@ -2013,6 +2024,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (o) scene.add(o);
     },
     onFrame(cb) { frameCb = cb; },
+    setLayerInput(h) { layerInput = h; },
+    rayAt(x, y) { return rayAt(x, y).ray.clone(); },
     follow(p) { followAt = p ? p.clone() : null; },
     dispose() {
       frameCb = null;
