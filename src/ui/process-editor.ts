@@ -29,6 +29,7 @@ function boardsHtml(st: ProcessStep): string {
       <span class="muted small">Brett ${k + 1}${k === 0 ? ' (außen)' : ''}</span>
       <label>Dicke <input type="number" inputmode="decimal" min="1" step="1" data-board-k="t" value="${b.t}" /> mm</label>
       ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="1" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
+      ${st.kind === 'seitenware' ? `<label title="Brett beim Abtrennen ${st.axis === 'obenunten' ? 'senkrecht' : 'waagrecht'} in so viele gleiche Teile schlitzen (die Schnittfuge geht ab)">geschlitzt in <input type="number" inputmode="numeric" min="1" max="6" step="1" data-board-k="n" value="${b.n ?? 1}" /> Teile</label>` : ''}
       <button type="button" class="btn small ghost" data-board-del="${k}" aria-label="Brett entfernen" title="Brett entfernen">✕</button>
     </div>`).join('');
   return `<div class="proc-boards"><span class="muted small">Seitenbretter je Seite, von außen nach innen:</span>${rows}
@@ -198,7 +199,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   // Werte ändern: Liste nicht neu zeichnen (sonst springt der Cursor), nur Vorschau
   const onInput = (e: Event) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
-    const bk = el.dataset.boardK as 't' | 'w' | undefined;
+    const bk = el.dataset.boardK as 't' | 'w' | 'n' | undefined;
     if (bk) {
       const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
       const bi = Number(el.closest<HTMLElement>('[data-board]')?.dataset.board);
@@ -206,7 +207,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       if (!st || !Number.isFinite(v) || v <= 0) return;
       const list = stepBoards(st).map((b) => ({ ...b }));
       if (!list[bi]) return;
-      list[bi][bk] = v;
+      if (bk === 'n') { const n = Math.min(6, Math.round(v)); if (n > 1) list[bi].n = n; else delete list[bi].n; } else list[bi][bk] = v;
       st.boards = list; delete st.count; delete st.thick; delete st.width;
       drawPreview(); onChange(cur, false);
       return;

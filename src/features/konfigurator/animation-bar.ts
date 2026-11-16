@@ -40,7 +40,8 @@ export interface AnimationBar { close(): void }
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
 /** 0.172: Reiter im Seitenfenster */
 type Tab = 'set' | 'capa' | 'list' | 'cut';
-const SIDE_KEY = 'konfigurator.animation-seite', PIN_KEY = 'konfigurator.animation-angeheftet', TAB_KEY = 'konfigurator.animation-reiter';
+// 0.175: neuer Schlüssel fürs Anheften – das Fenster ist jetzt immer da und startet eingeklappt
+const SIDE_KEY = 'konfigurator.animation-seite', PIN_KEY = 'konfigurator.kapa-angeheftet', TAB_KEY = 'konfigurator.animation-reiter';
 /** wie Positionen: erst ab dieser Breite angeheftet */
 const PIN_MIN = 900;
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -76,14 +77,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     ['cut', '✂', 'Schnittbild', 'Schnittbild zeichnen und auf die Bearbeitung der Linie übertragen'],
   ];
   bar.innerHTML = `
-    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Animation zeigen" title="Animation – mit der Maus darüberfahren oder antippen">
-      <span aria-hidden="true">🎬</span><span class="pos-tab-txt">Animation</span><b data-tab-state>▶</b></button>
+    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Kapa / Animation zeigen" title="Kapa / Animation – mit der Maus darüberfahren oder antippen">
+      <span aria-hidden="true">🎬</span><span class="pos-tab-txt">Kapa / Animation</span><b data-tab-state>▶</b></button>
     <div class="pos-panel anim-sidepanel" data-anim-panel>
       <div class="pos-head">
-        <strong>🎬 Animation</strong><span class="spacer"></span>
+        <strong>🎬 Kapa / Animation</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
         <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
-        <button type="button" class="icon-btn" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
       </div>
       <div class="anim-ctrl">
         <div class="anim-row anim-main">
@@ -133,7 +133,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const posSide = lsGet('konfigurator.positionen-seite') === 'left' ? 'left' : 'right';
   // Standard: gegenüber den Positionen
   let side: 'left' | 'right' = lsGet(SIDE_KEY) === 'left' ? 'left' : lsGet(SIDE_KEY) === 'right' ? 'right' : posSide === 'right' ? 'left' : 'right';
-  let pinned = lsGet(PIN_KEY) !== '0';
+  let pinned = lsGet(PIN_KEY) === '1';
   const wideMq = window.matchMedia(`(min-width: ${PIN_MIN + 1}px)`);
   let over = false, hideTimer = 0, lastPointer = 'mouse';
   const pinnedNow = () => pinned && wideMq.matches;
@@ -183,8 +183,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   document.addEventListener('pointerdown', onOutside);
   wideMq.addEventListener('change', layout);
   layout();
-  // ungeheftet: beim Öffnen einmal ausfahren, damit man sieht, wo es ist
-  if (!pinnedNow()) show(true);
+  /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
+  const visibleNow = () => pinnedNow() || bar.classList.contains('open');
 
   let tab: Tab = (['set', 'capa', 'list', 'cut'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
   function setTab(next: Tab) {
@@ -287,6 +287,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   o.scene.onFrame((dt) => {
     sinceCheck += dt;
     if (sinceCheck > 0.5) { sinceCheck = 0; rebuild(); }
+    const vis = visibleNow();
+    if (anim.group.visible !== vis) { anim.group.visible = vis; if (!vis && follow) o.scene.follow(null); }
+    if (!vis) return;
     if (!path || path.length <= 0) { anim.draw([]); lastInfo = ''; info.innerHTML = '<span class="anim-stat"><small>Noch keine Maschinen in der Anlage</small></span>'; return; }
     if (playing) t += dt * tempo;
     const logs = logsAt(s, path.length + anim.extraLength(), t);
@@ -330,7 +333,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   o.scene.setLayerInput({
     down(e, ray) {
-      if (o.readOnly() || !path || planeDrag) return false;
+      if (o.readOnly() || !path || planeDrag || !visibleNow()) return false;
       const hit = anim.pickPlane(ray);
       const st = hit && path.stations.find((x) => x.uid === hit.uid);
       if (!hit || !st) return false;
@@ -344,7 +347,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       document.addEventListener('pointercancel', onPlaneUp);
       return true;
     },
-    hover(ray) { return !o.readOnly() && !!anim.pickPlane(ray); },
+    hover(ray) { return !o.readOnly() && visibleNow() && !!anim.pickPlane(ray); },
   });
 
   // ---------- 0.170: 📊 Kapazität – Leistung und Ausbeute ----------

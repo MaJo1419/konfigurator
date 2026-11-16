@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignPattern, cleanPattern, minDiameter, patternSteps, spanWidth, type CutPattern } from './cut-pattern';
+import { assignPattern, cleanPattern, minDiameter, patternRects, patternSteps, spanWidth, type CutPattern } from './cut-pattern';
 import { area, newStep, sections, type ProcessDef } from './process';
 
 const pat: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
@@ -59,5 +59,27 @@ describe('Schnittbild', () => {
     expect(r.turn).toBe(false);
     expect(r.procs.get('a')!.steps.find((s) => s.id === 'n')!.axis).toBe('obenunten');
     expect(r.missing).toEqual(['Profilieraggregat links/rechts', 'Hauptware in 2 Teile (Breite)']);
+  });
+  it('0.174: Seitenbretter schlitzen, eigene Maße je Teil, waagrecht nur außen – auch über Eindrehen gleich', () => {
+    const p: CutPattern = { w: 200, h: 160, nu: 4, nv: 2, su: [40, 50, 60], hN: 1, lr: [{ t: 25, w: 120, n: 2 }], tb: [{ t: 20, w: 150, n: 3 }], kerf: 4 };
+    const want = patternRects(p).map(({ r }) => (r[2] - r[0]) * (r[3] - r[1])).sort((a, b) => a - b);
+    // Hauptware: Spalten 40, 50, 60, Rest; nur die äußeren je Seite waagrecht geteilt → 2 + 1 + 1 + 2 = 6 Teile; Seiten: 2×2 + 2×3
+    expect(patternRects(p).filter((x) => x.kind === 'main').length).toBe(6);
+    expect(patternRects(p).filter((x) => x.kind === 'side').length).toBe(10);
+    const areasOf = (steps: ReturnType<typeof patternSteps>) =>
+      sections(steps, 900).at(-1)!.pieces.map((q) => area(q.pts)).filter((a) => a > 1).sort((a, b) => a - b);
+    const ideal = areasOf(patternSteps(p));
+    expect(ideal.length).toBe(want.length);
+    ideal.forEach((a, i) => expect(a).toBeCloseTo(want[i], 0));
+    // über eine Linie mit Eindrehen
+    const proc = new Map<string, ProcessDef>([['a', { steps: [newStep('vorschnitt', 'v1', 0), newStep('profilieren', 'p1', 1), newStep('seitenware', 's1', 2),
+      newStep('eindrehen', 'e', 3), newStep('nachschnitt', 'n1', 4), newStep('profilieren', 'p2', 5), newStep('seitenware', 's2', 6),
+      newStep('nachschnittsaege', 'x', 7), newStep('horizontal', 'y', 8)] }]]);
+    const r = assignPattern(p, [{ uid: 'a' }], proc);
+    expect(r.turn).toBe(true);
+    expect(r.missing).toEqual([]);
+    const line = areasOf(r.procs.get('a')!.steps);
+    expect(line.length).toBe(want.length);
+    line.forEach((a, i) => expect(a).toBeCloseTo(want[i], 0));
   });
 });

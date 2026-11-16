@@ -149,7 +149,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
         <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">📐<span class="hide-sm"> Zeichnung</span></button>
-        <button type="button" class="pill-btn" data-action="animation" aria-pressed="false" title="Animation: Stämme laufen durch die Anlage, an den Hauptmaschinen sieht man die Bearbeitung" aria-label="Animation">🪵<span class="hide-sm"> Animation</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -1137,6 +1136,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     if (!project || !catalog) return;
     const { byId } = maps();
@@ -1620,7 +1620,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },
-    animation: () => { void toggleAnimation(); },
     'offer-pics-all': (el) => {
       const on = el.dataset.on === '1';
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { c.checked = on; });
@@ -1663,13 +1662,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
-  /** 0.144 Animation: Abspielleiste an/aus */
+  /** 0.144 Animation – ab 0.175 (Basti) immer da: Seitenfenster „Kapa / Animation“, kein Knopf oben mehr */
   let animBar: import('./animation-bar').AnimationBar | null = null;
   let animOpening = false;
-  async function toggleAnimation() {
-    const btn = $<HTMLButtonElement>('[data-action=animation]');
-    if (animBar) { animBar.close(); return; }
-    if (!scene || !catalog || animOpening) return;
+  async function ensureAnimation() {
+    if (animBar || !scene || !catalog || !project || animOpening || disposed) return;
     animOpening = true;
     try {
       const { openAnimation } = await import('./animation-bar');
@@ -1693,9 +1690,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
         save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },
-        onClose: () => { animBar = null; btn.setAttribute('aria-pressed', 'false'); },
+        onClose: () => { animBar = null; },
       });
-      btn.setAttribute('aria-pressed', 'true');
     } finally { animOpening = false; }
   }
 
