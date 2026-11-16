@@ -46,7 +46,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   o.scene.setLayer(anim.group);
 
   let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
-  // 0.165 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
+  // 0.166 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
   let playing = false, t = 0, tempo = 1, follow = false, followN = -1;
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
@@ -170,7 +170,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
   });
 
-  // ---------- 0.164: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
+  // ---------- 0.166: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
   let planeDrag: { uid: string; stepId: string; steps: ProcessStep[]; s0: number; grab: number; pointer: number } | null = null;
   const onPlaneMove = (e: PointerEvent) => {
     if (!planeDrag || e.pointerId !== planeDrag.pointer) return;
