@@ -60,17 +60,21 @@ export interface MovePose {
   right: number;
   up: number; ahead: number; tilt: number; turn: number;
 }
-export function poseAfter(ms: Move[] | undefined, t: number): MovePose {
+/**
+ * `extra[i]`: 0.158 – bei „Quer alle nach links/rechts“ fährt dieses Brett um so viel weiter (oder weniger),
+ * damit alle Bretter gemeinsam am Ende ankommen (Zeit bleibt die des eingestellten Wegs).
+ */
+export function poseAfter(ms: Move[] | undefined, t: number, extra?: number[]): MovePose {
   const p: MovePose = { out: 0, right: 0, up: 0, ahead: 0, tilt: 0, turn: 0 };
   let left = Math.max(0, t);
-  for (const m of ms ?? []) {
+  for (const [i, m] of (ms ?? []).entries()) {
     const T = moveTime(m);
     const f = T <= 0 ? 1 : Math.min(1, left / T);
     switch (m.kind) {
       case 'fallen': p.up -= m.d * f; break;
       case 'quer':
-        if (m.dir === 'links') p.right -= m.d * f;
-        else if (m.dir === 'rechts') p.right += m.d * f;
+        if (m.dir === 'links') p.right -= (m.d + (extra?.[i] ?? 0)) * f;
+        else if (m.dir === 'rechts') p.right += (m.d + (extra?.[i] ?? 0)) * f;
         else p.out += m.d * f;
         break;
       case 'laengs': p.ahead += m.d * f; break;
