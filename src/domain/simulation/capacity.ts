@@ -1,7 +1,7 @@
 /**
  * 0.170 (Basti): Kapazitätsberechnung – Leistung und Ausbeute der Linie.
  * Je Stamm: Rundholz-Volumen (Kegelstumpf), Hauptware und Seitenware aus dem Schnittbild (Querschnitt × Stammlänge,
- * gerechnet am mittleren Durchmesser wie die Animation), Rest = Hackschnitzel, Späne inkl. Schnittfugen.
+ * gerechnet am mittleren Durchmesser wie die Animation). 0.180 (Basti): Späne = alles aus den Schnittfugen der Sägen, Rest = Hackschnitzel.
  * Zeit: Takt aus Vorschub, Stammlänge und Lücke; Verfügbarkeit in %.
  */
 import { area, sections, sortedSteps, type ProcessDef, type ProcessStep } from './process';
@@ -66,6 +66,9 @@ export interface CapaResult {
   mainM3: number;
   sideM3: number;
   restM3: number;
+  /** 0.180: davon Späne (Schnittfugen) und Hackschnitzel (alles andere) */
+  dustM3: number;
+  chipM3: number;
   /** Stück je Stamm */
   mainN: number;
   sideN: number;
@@ -76,13 +79,19 @@ export interface CapaResult {
 }
 
 const M3 = 1e-9; // mm³ → m³
+/** 0.180: Sägen mit Schnittfuge – was sie wegnehmen, sind Späne */
+const SAWS = new Set(['seitenware', 'nachschnittsaege', 'horizontal']);
+const sumArea = (ps: { pts: [number, number][] }[]) => ps.reduce((t, p) => t + area(p.pts), 0);
 
 export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): CapaResult {
   const L = s.length, r1 = s.diaButt / 2, r2 = s.diaTop / 2;
   const logM3 = (Math.PI * L / 3) * (r1 * r1 + r1 * r2 + r2 * r2) * M3;
   // Abtransport wirft nur ab – fürs Zählen bleiben alle Bretter im Schnittbild
-  const st = sections(steps.filter((x) => x.kind !== 'abtransport'), (s.diaButt + s.diaTop) / 2);
+  const used = sortedSteps(steps.filter((x) => x.kind !== 'abtransport'));
+  const st = sections(used, (s.diaButt + s.diaTop) / 2);
   const last = st[st.length - 1];
+  let kerfA = 0;
+  used.forEach((x, k) => { if (SAWS.has(x.kind)) kerfA += Math.max(0, sumArea(st[k].pieces) - sumArea(st[k + 1].pieces)); });
   let mainA = 0, sideA = 0, mainN = 0, sideN = 0;
   if (!last.round) {
     for (const p of last.pieces) {
@@ -93,10 +102,11 @@ export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): Ca
   }
   const mainM3 = Math.min(logM3, mainA * L * M3), sideM3 = Math.min(logM3 - mainM3, sideA * L * M3);
   const period = logPeriod(s);
+  const restM3 = Math.max(0, logM3 - mainM3 - sideM3), dustM3 = Math.min(restM3, kerfA * L * M3);
   return {
     period,
     logsPerHour: (3600 / period) * (t.avail / 100),
-    logM3, mainM3, sideM3, restM3: Math.max(0, logM3 - mainM3 - sideM3),
+    logM3, mainM3, sideM3, restM3, dustM3, chipM3: restM3 - dustM3,
     mainN, sideN,
     yieldPct: logM3 > 0 ? ((mainM3 + sideM3) / logM3) * 100 : 0,
     round: last.round,
@@ -125,11 +135,12 @@ export function capacityMix(parts: MixPart[], t: CapaTimes): MixResult {
   const res = parts.map((p) => ({ ...capacity(p.steps, p.sim, { ...t, avail: 100 }), name: p.name, share: p.share, weight: shareSum > 0 ? Math.max(0, p.share) / shareSum : 1 / parts.length }));
   const sum = (f: (r: CapaResult) => number) => res.reduce((a, r) => a + r.weight * f(r), 0);
   const period = sum((r) => r.period);
-  const logM3 = sum((r) => r.logM3), mainM3 = sum((r) => r.mainM3), sideM3 = sum((r) => r.sideM3);
+  const logM3 = sum((r) => r.logM3), mainM3 = sum((r) => r.mainM3), sideM3 = sum((r) => r.sideM3), dustM3 = sum((r) => r.dustM3);
   return {
     period,
     logsPerHour: period > 0 ? (3600 / period) * (t.avail / 100) : 0,
     logM3, mainM3, sideM3, restM3: Math.max(0, logM3 - mainM3 - sideM3),
+    dustM3, chipM3: Math.max(0, logM3 - mainM3 - sideM3 - dustM3),
     mainN: sum((r) => r.mainN), sideN: sum((r) => r.sideN),
     yieldPct: logM3 > 0 ? ((mainM3 + sideM3) / logM3) * 100 : 0,
     round: res.every((r) => r.round),

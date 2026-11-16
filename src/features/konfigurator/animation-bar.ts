@@ -115,10 +115,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     </div>`;
   // 0.178 (Basti): Steuerung (Abspielen, Tempo, Kamera, Kennzahlen) wieder als Leiste oben – läuft weiter, auch wenn das Seitenfenster eingeklappt ist
   const ctrl = document.createElement('section');
-  ctrl.className = 'anim-bar anim-ctrl';
+  // 0.181 (Basti): eingeklappt nur 🎬 + ▶/⏸; 🎬 klappt aus/ein, die Animation läuft dabei weiter. Startet immer eingeklappt
+  ctrl.className = 'anim-bar anim-ctrl folded';
   ctrl.setAttribute('aria-label', 'Animation steuern');
   ctrl.innerHTML = `
         <div class="anim-row anim-main">
+          <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">🎬<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
             <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
@@ -256,6 +258,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!b) return;
     const a = b.dataset.a;
     if (a === 'play') setPlay(!playing);
+    else if (a === 'fold') {
+      const open = ctrl.classList.toggle('folded') === false;
+      b.setAttribute('aria-expanded', String(open));
+      b.querySelector('b')!.textContent = open ? '▴' : '▾';
+    }
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
@@ -424,7 +431,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       ['Hauptware', (h) => m3(r.logsPerHour * h * r.mainM3), 'm³'],
       ['Seitenware', (h) => m3(r.logsPerHour * h * r.sideM3), 'm³'],
       ['Schnittholz gesamt', (h) => m3(r.logsPerHour * h * (r.mainM3 + r.sideM3)), 'm³'],
-      ['Hackschnitzel, Späne', (h) => m3(r.logsPerHour * h * r.restM3), 'm³'],
+      ['Hackschnitzel', (h) => m3(r.logsPerHour * h * r.chipM3), 'm³'],
+      ['Späne', (h) => m3(r.logsPerHour * h * r.dustM3), 'm³'],
     ];
     out.innerHTML = `
       <div class="capa-kpis">
@@ -447,13 +455,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <span>Rundholz</span><b>${esc(fmtN(r.logM3, 3))} fm</b>
           <span>Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
           <span>Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
-          <span>Hackschnitzel, Späne, Schnittfugen</span><b>${esc(fmtN(r.restM3, 3))} m³</b>
+          <span title="Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, Reste)">Hackschnitzel</span><b>${esc(fmtN(r.chipM3, 3))} m³</b>
+          <span title="Alles aus den Schnittfugen der Sägen">Späne (Schnittfugen)</span><b>${esc(fmtN(r.dustM3, 3))} m³</b>
         </div></section>
       <div class="capa-table-wrap"><table class="capa-table">
         <thead><tr><th></th>${per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
         <tbody>${rows.map(([label, f, unit]) => `<tr><th>${esc(label)}<small>${esc(unit ?? '')}</small></th>${per.map((p) => `<td>${esc(f(p.h))}</td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie, inkl. Schnittfugen.</p>`;
+      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, ${mix && mix.parts.length > 1 ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm)`}, Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.</p>`;
   }
 
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
