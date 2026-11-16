@@ -1,4 +1,7 @@
-import { collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc } from 'firebase/firestore';
+import {
+  collection, doc, orderBy, query,
+} from 'firebase/firestore';
+import { deleteDoc, onSnapshot, setDoc } from './fs';
 import type { LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';

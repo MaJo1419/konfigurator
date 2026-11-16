@@ -3,7 +3,7 @@
  * optional die Querschnitt-Vorschau. Benutzt im Admin (Reiter „Bearbeitung“) und in der Animation (📋 Maschinen, je Anlage).
  */
 import {
-  cleanProcess, newStep, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type ProcessStep, type Section, type StepKind,
+  cleanProcess, moveInfo, MOVE_KINDS, newStep, sections, sortedSteps, stepBoards, stepLabel, STEP_KINDS, type Move, type MoveKind, type ProcessStep, type Section, type StepKind,
 } from '@/domain/simulation/process';
 import { esc } from './dom';
 
@@ -28,26 +28,46 @@ function boardsHtml(st: ProcessStep): string {
   const rows = stepBoards(st).map((b, k) => `<div class="proc-board" data-board="${k}">
       <span class="muted small">Brett ${k + 1}${k === 0 ? ' (außen)' : ''}</span>
       <label>Dicke <input type="number" inputmode="decimal" min="1" step="1" data-board-k="t" value="${b.t}" /> mm</label>
-      ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="5" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
+      ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="1" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
       <button type="button" class="btn small ghost" data-board-del="${k}" aria-label="Brett entfernen" title="Brett entfernen">✕</button>
     </div>`).join('');
   return `<div class="proc-boards"><span class="muted small">Seitenbretter je Seite, von außen nach innen:</span>${rows}
     <button type="button" class="btn small" data-board-add>＋ Brett</button></div>`;
 }
 
+/** 0.151: Abtransport – welche Bretter und die Bewegungen nacheinander */
+const PICKS: [string, string][] = [['alle', 'alle Seitenbretter'], ['links', 'nur links'], ['rechts', 'nur rechts'], ['oben', 'nur oben'], ['unten', 'nur unten']];
+function transportHtml(st: ProcessStep): string {
+  const moves = st.moves ?? [];
+  const rows = moves.map((m: Move, k) => {
+    const mi = moveInfo(m.kind);
+    return `<div class="proc-board proc-move" data-move="${k}">
+      <span class="small"><b>${k + 1}. ${mi.icon} ${esc(mi.label)}</b></span>
+      <label><input type="number" inputmode="decimal" step="1" data-move-k="d" value="${m.d}" /> ${esc(mi.unit)}</label>
+      ${mi.vUnit ? `<label>${m.kind === 'kippen' || m.kind === 'drehen' ? 'Dauer' : 'Tempo'} <input type="number" inputmode="decimal" min="0" step="${mi.vUnit === 's' ? 0.1 : 1}" data-move-k="v" value="${m.v ?? mi.v}" /> ${esc(mi.vUnit)}</label>` : ''}
+      <button type="button" class="btn small ghost" data-move-del="${k}" aria-label="Bewegung entfernen" title="Bewegung entfernen">✕</button>
+    </div>`;
+  }).join('');
+  return `<label>Bretter <select data-proc-k="pick">${PICKS.map(([v, t]) => `<option value="${v}" ${(st.pick ?? 'alle') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label title="1 = äußerstes Brett. Leer = alle Bretter der gewählten Seite">Brett Nr. <input type="number" inputmode="numeric" min="1" step="1" data-proc-k="nr" value="${st.nr ?? ''}" placeholder="alle" /> von außen</label>
+    <div class="proc-boards"><span class="muted small">Weg nach dem Abwurf, nacheinander (Richtungen bezogen auf diese Maschine):</span>${rows || '<span class="muted small">Noch keine Bewegung – die Bretter verschwinden an der Abwurfstelle.</span>'}
+      <div class="proc-move-add">${MOVE_KINDS.map((m) => `<button type="button" class="btn small" data-move-add="${m.id}">＋ ${m.icon} ${esc(m.label)}</button>`).join('')}</div></div>`;
+}
+
 function stepHtml(st: ProcessStep, i: number): string {
   const ax = AXIS_TEXT[st.kind];
-  const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 10)];
+  const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 1)];
   if (ax) vals.push(`<label><select data-proc-k="axis">
       <option value="seiten" ${st.axis !== 'obenunten' ? 'selected' : ''}>${esc(ax[0])}</option>
       <option value="obenunten" ${st.axis === 'obenunten' ? 'selected' : ''}>${esc(ax[1])}</option></select></label>`);
   switch (st.kind) {
-    case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 5)); break;
-    case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 5)); break;
+    case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 1)); break;
+    case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 1)); break;
 
     case 'nachschnittsaege': case 'horizontal': vals.push(numField(st, 'count', 'Teile', '', 1)); break;
   }
   if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
+  if (st.kind === 'abtransport') vals.push(transportHtml(st));
   vals.push(`<label>Bezeichnung <input type="text" maxlength="60" data-proc-k="note" value="${esc(st.note ?? '')}" placeholder="z. B. VPM 1" /></label>`);
   const hint = STEP_KINDS.find((k) => k.id === st.kind)?.hint ?? '';
   return `<div class="proc-step" data-proc-i="${i}">
@@ -124,6 +144,17 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       draw(); onChange(cur, true);
       return;
     }
+    const mAdd = t.closest<HTMLElement>('[data-move-add]'), mDel = t.closest<HTMLElement>('[data-move-del]');
+    if (mAdd || mDel) {
+      const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      if (!st) return;
+      const moves = (st.moves ?? []).map((m) => ({ ...m }));
+      if (mAdd) { const k = mAdd.dataset.moveAdd as MoveKind; moves.push({ kind: k, d: moveInfo(k).d }); }
+      else moves.splice(Number(mDel!.dataset.moveDel), 1);
+      st.moves = moves;
+      draw(); onChange(cur, true);
+      return;
+    }
     const del = t.closest<HTMLElement>('[data-proc-del]');
     if (del) { cur.splice(Number(del.dataset.procDel), 1); draw(); onChange(cur, true); }
   };
@@ -143,6 +174,19 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       drawPreview(); onChange(cur, false);
       return;
     }
+    const mk = el.dataset.moveK as 'd' | 'v' | undefined;
+    if (mk) {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const mi = Number(el.closest<HTMLElement>('[data-move]')?.dataset.move);
+      const v = Number(el.value.trim().replace(',', '.'));
+      const m = st?.moves?.[mi];
+      if (!m || el.value.trim() === '' || !Number.isFinite(v)) return;
+      m[mk] = v;
+      const clean = cleanProcess({ steps: [st] })?.steps[0];
+      if (clean?.moves) st.moves = clean.moves;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     const k = el.dataset.procK as keyof ProcessStep | undefined;
     const row = el.closest<HTMLElement>('[data-proc-i]');
     if (!k || !row) return;
@@ -151,6 +195,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     const raw = el.value.trim().replace(',', '.');
     if (k === 'note') st.note = raw || undefined;
     else if (k === 'axis') st.axis = raw === 'obenunten' ? 'obenunten' : 'seiten';
+    else if (k === 'pick') st.pick = raw as ProcessStep['pick'];
     else if (raw === '') delete st[k];
     else if (Number.isFinite(Number(raw))) (st as unknown as Record<string, number>)[k] = Number(raw);
     const clean = cleanProcess({ steps: cur })?.steps ?? [];

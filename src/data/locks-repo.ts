@@ -1,4 +1,7 @@
-import { deleteDoc, deleteField, doc, onSnapshot, runTransaction } from 'firebase/firestore';
+import {
+  deleteField, doc,
+} from 'firebase/firestore';
+import { deleteDoc, onSnapshot, runTransaction } from './fs';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 

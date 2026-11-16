@@ -875,6 +875,12 @@ button.measure-val:hover { border-color: currentColor; }
 .view-pop .sm-speed select { min-height: 0; height: 32px; }
 .sm-connect { justify-self: start; }
 .sm-box .note { margin: 2px 0 0; }
+.usage-box { display: grid; gap: 4px; font-size: 13px; }
+.usage-box .usage-line { margin: 0; }
+.usage-tab { border-collapse: collapse; font-size: 12px; }
+.usage-tab td { padding: 1px 6px 1px 0; }
+.usage-tab td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-box .pill-btn { justify-self: start; }
 
 /* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
 .ps-tag { transform-origin: 22px 30px; }
@@ -1597,3 +1603,5 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-boards { display: grid; gap: 4px; flex-basis: 100%; }
 .proc-board { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-left: 8px; border-left: 3px solid #c99a5b; }
 .proc-boards [data-board-add] { justify-self: start; }
+.proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
+.proc-move { border-left-color: #3b82f6; }

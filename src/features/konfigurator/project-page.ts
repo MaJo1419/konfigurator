@@ -21,6 +21,8 @@ import { openGenPopup } from './gen-popup';
 import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
+import { onUsage, resetUsage } from '@/data/usage';
+import { usageHtml } from './usage-view';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -180,6 +182,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Dein Name</h4>
             <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
+            <h4>Datenbank-Zugriffe (Test)</h4>
+            <div class="usage-box" data-usage></div>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -2023,11 +2027,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
       drawProject();
     },
   });
+  // 0.150: Zähler Lese-/Schreibvorgänge im 👁-Menü
+  const usageBox = $('[data-usage]');
+  const drawUsage = () => { if (!viewPop.hidden) usageBox.innerHTML = usageHtml(); };
+  const offUsage = onUsage(drawUsage);
+  const usageTimer = window.setInterval(drawUsage, 2000);
+  viewBtn.addEventListener('click', () => setTimeout(drawUsage));
+  usageBox.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-usage-reset]')) return;
+    resetUsage(); drawUsage();
+  });
   const nameIn = $<HTMLInputElement>('[data-my-name]');
   const onNameChange = () => { setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`); };
   nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;
+    offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();
     root.removeEventListener('change', onShowChange);

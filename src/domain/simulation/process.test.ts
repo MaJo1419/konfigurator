@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { area, cleanProcess, itemProcess, newStep, sections, type ProcessStep } from './process';
+import { area, cleanProcess, itemProcess, moveTime, newStep, poseAfter, sections, type ProcessStep } from './process';
 
 const ext = (pts: [number, number][], i: number) => [Math.min(...pts.map((p) => p[i])), Math.max(...pts.map((p) => p[i]))].map((v) => Math.round(v));
 
@@ -68,5 +68,27 @@ describe('Bearbeitung', () => {
     const cat = { steps: [newStep('entrinden', 'a', 100)] };
     expect(itemProcess(undefined, cat)).toBe(cat);
     expect(itemProcess({ steps: [] }, cat)).toEqual({ steps: [] });
+  });
+  it('Abtransport wirft gewählte Seitenbretter ab (von außen gezählt), Rest läuft mit', () => {
+    const base = [newStep('vorschnitt', 'a', 0), { ...newStep('seitenware', 'b', 1), boards: [{ t: 20 }, { t: 30 }] }];
+    const all = sections([...base, newStep('abtransport', 'c', 2)], 400);
+    expect(all[3].pieces.filter((p) => p.kind === 'side')).toHaveLength(0);
+    expect(all[3].chips).toBe(all[2].chips);
+    const right1 = sections([...base, { ...newStep('abtransport', 'c', 2), pick: 'rechts' as const, nr: 1 }], 400);
+    const sides = right1[3].pieces.filter((p) => p.kind === 'side');
+    expect(sides).toHaveLength(3);
+    // das äußerste rechte Brett (80…100) ist weg
+    expect(sides.some((p) => ext(p.pts, 0)[1] === 100)).toBe(false);
+  });
+  it('Bewegungen: Dauer und Lage', () => {
+    expect(moveTime({ kind: 'quer', d: 1000, v: 60 })).toBeCloseTo(1);
+    const ms = [{ kind: 'fallen' as const, d: 300, v: 18 }, { kind: 'kippen' as const, d: 90, v: 2 }, { kind: 'laengs' as const, d: -6000, v: 60 }];
+    expect(poseAfter(ms, 0.5)).toMatchObject({ up: -150, tilt: 0 });
+    expect(poseAfter(ms, 2)).toMatchObject({ up: -300, tilt: 45 });
+    expect(poseAfter(ms, 100)).toMatchObject({ up: -300, tilt: 90, ahead: -6000 });
+  });
+  it('bereinigt Abtransport', () => {
+    const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 5, pick: 'quatsch', moves: [{ kind: 'fallen', d: '200' }, { kind: 'fliegen', d: 1 }] }] });
+    expect(c?.steps[0]).toEqual({ id: 'x', kind: 'abtransport', at: 5, pick: 'alle', moves: [{ kind: 'fallen', d: 200 }] });
   });
 });

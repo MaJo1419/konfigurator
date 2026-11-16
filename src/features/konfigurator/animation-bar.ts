@@ -35,7 +35,7 @@ export interface AnimationOpts {
 
 export interface AnimationBar { close(): void }
 
-const TEMPOS = [1, 2, 5, 10, 20];
+const TEMPOS = [0.5, 1, 2, 5, 10, 20];
 /** Zahlenwerte der Einstellungen (Eingabefelder) */
 type NumKey = 'feed' | 'length' | 'diaButt' | 'diaTop' | 'gap' | 'height';
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
@@ -58,7 +58,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     <div class="anim-row">
       <button type="button" class="pill-btn round" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">⏸</button>
       <button type="button" class="pill-btn round" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-      <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}">×${x}</option>`).join('')}</select></label>
+      <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}" ${x === 1 ? 'selected' : ''}>×${String(x).replace('.', ',')}</option>`).join('')}</select></label>
       <label class="anim-chk" title="Kamera fährt mit dem Stamm mit"><input type="checkbox" data-follow /> Kamera folgt</label>
       <span class="anim-info muted" data-info></span>
       <button type="button" class="pill-btn" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
@@ -68,11 +68,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     <div class="anim-row anim-vals" data-vals hidden>
       <label class="anim-f">Vorschub <input type="number" inputmode="decimal" min="1" step="1" data-k="feed" /> m/min</label>
       <label class="anim-f">Stammlänge <input type="number" inputmode="decimal" min="0.5" step="0.1" data-k="length" data-scale="1000" /> m</label>
-      <label class="anim-f">Ø Stockende <input type="number" inputmode="numeric" min="50" step="10" data-k="diaButt" /> mm</label>
-      <label class="anim-f">Ø Zopf <input type="number" inputmode="numeric" min="50" step="10" data-k="diaTop" /> mm</label>
+      <label class="anim-f">Ø Stockende <input type="number" inputmode="numeric" min="50" step="1" data-k="diaButt" /> mm</label>
+      <label class="anim-f">Ø Zopf <input type="number" inputmode="numeric" min="50" step="1" data-k="diaTop" /> mm</label>
       <label class="anim-f">Stammlücke <input type="number" inputmode="decimal" min="0" step="0.1" data-k="gap" data-scale="1000" /> m</label>
-      <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="10" data-k="height" /> mm</label>
+      <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
       <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
+      <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
     </div>`;
   o.host.append(bar);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
@@ -86,6 +87,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       if (k === 'height') inp.placeholder = `auto ${fmt(autoHeight, 0)}`;
     });
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
+    $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
   };
   fill();
 
@@ -94,8 +96,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const el = e.target as HTMLElement;
     if (el.matches('[data-tempo]')) { tempo = Number((el as HTMLSelectElement).value) || 1; return; }
     if (el.matches('[data-follow]')) { follow = (el as HTMLInputElement).checked; followN = -1; if (!follow) o.scene.follow(null); return; }
-    if (!el.matches('[data-k], [data-spread]')) return;
-    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked };
+    if (!el.matches('[data-k], [data-spread], [data-transport]')) return;
+    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
       const raw = inp.value.trim().replace(',', '.');
@@ -149,7 +151,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (sinceCheck > 0.5) { sinceCheck = 0; rebuild(); }
     if (!path || path.length <= 0) { anim.draw([]); info.textContent = 'Noch keine Maschinen in der Anlage'; return; }
     if (playing) t += dt * tempo;
-    const logs = logsAt(s, path.length, t);
+    const logs = logsAt(s, path.length + anim.extraLength(), t);
     anim.draw(logs);
     if (follow) {
       let c = anim.centerOf(logs, followN);

@@ -6,10 +6,10 @@
  */
 import * as THREE from 'three';
 import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain/simulation/flow';
-import { sections, sortedSteps, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
+import { centroid, ejected, movesTime, poseAfter, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
 
 /** Werkzeugebene auf dem Weg */
-export interface ToolMark { s: number; kind: StepKind }
+export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[] }
 
 export interface LogAnimation {
   group: THREE.Group;
@@ -19,6 +19,8 @@ export interface LogAnimation {
   draw(logs: LogPose[]): void;
   /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
   centerOf(logs: LogPose[], n: number): THREE.Vector3 | null;
+  /** so viel mm müssen Stämme über das Ende des Wegs hinaus „leben“, damit abgeworfene Bretter ihren Weg zu Ende fahren */
+  extraLength(): number;
   dispose(): void;
 }
 
@@ -63,7 +65,11 @@ const ringTex = () => canvasTex(256, 256, (g) => {
 });
 
 /** Zusätzlicher Abstand je weiterem Seitenbrett (mm), wenn „auseinanderziehen“ an ist */
-const SPREAD = 120;
+const SPREAD = 60;
+/** 0.151: abgetrennte Seitenware rückt so weit vom Stamm ab (mm), läuft aber mit, bis sie abgeworfen wird */
+const RIDE = 40;
+/** nach dem Ende der Bewegungen bleibt ein abgeworfenes Brett noch so lange liegen (s) */
+const LINGER = 1.5;
 
 export function createLogAnimation(): LogAnimation {
   const group = new THREE.Group();
@@ -81,7 +87,8 @@ export function createLogAnimation(): LogAnimation {
   const mRing = new THREE.MeshStandardMaterial({ map: texs[2], roughness: 0.8 });
   const mTool = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   const mMess = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
-  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess];
+  const mDrop = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop];
 
   let path: FlowPath | null = null;
   let sim: SimSettings | null = null;
@@ -91,6 +98,8 @@ export function createLogAnimation(): LogAnimation {
   /** Prismen-Geometrien je Zustand und Stück, Länge 1 (werden je Abschnitt in der Länge gestreckt) */
   let prisms: (THREE.ExtrudeGeometry | null)[][] = [];
   let ranks: number[][] = [];
+  /** 0.151: je Werkzeug „Abtransport“ (Nummer in marks) die abgeworfenen Stücke des Zustands davor */
+  let ejects = new Map<number, number[]>();
   const frameGeoms: THREE.BufferGeometry[] = [];
 
   function clearPrisms() { for (const row of prisms) for (const g of row) g?.dispose(); prisms = []; }
@@ -98,13 +107,16 @@ export function createLogAnimation(): LogAnimation {
   function setLine(p: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number) {
     path = p; sim = s; lift = height;
     // alle Werkzeuge der Linie in Reihenfolge – ein Stamm kommt an allen nacheinander vorbei
-    const all: { s: number; step: NonNullable<ProcessDef>['steps'][number] }[] = [];
+    const all: { s: number; end: number; step: NonNullable<ProcessDef>['steps'][number] }[] = [];
     for (const st of p.stations) {
-      for (const step of sortedSteps(process.get(st.uid)?.steps ?? [])) all.push({ s: st.s0 + step.at, step });
+      for (const step of sortedSteps(process.get(st.uid)?.steps ?? [])) all.push({ s: st.s0 + step.at, end: Math.max(st.s1, st.s0 + step.at), step });
     }
     all.sort((a, b) => a.s - b.s);
-    marks = all.map((x) => ({ s: x.s, kind: x.step.kind }));
-    states = sections(all.map((x, i) => ({ ...x.step, at: i })), (s.diaButt + s.diaTop) / 2);
+    marks = all.map((x) => ({ s: x.s, kind: x.step.kind, end: x.end, moves: x.step.moves }));
+    const steps = all.map((x, i) => ({ ...x.step, at: i }));
+    states = sections(steps, (s.diaButt + s.diaTop) / 2);
+    ejects = new Map();
+    steps.forEach((st, k) => { if (st.kind === 'abtransport') ejects.set(k, ejected(states[k], st)); });
     // 0.148: Rang jeder Seitenware auf ihrer Seite (0 = innen) – mehrere Bretter einer Seite gehen auseinander
     ranks = states.map((st) => {
       const r = st.pieces.map(() => 0);
@@ -154,13 +166,25 @@ export function createLogAnimation(): LogAnimation {
     const g = new THREE.PlaneGeometry(size, size);
     for (const m of marks) {
       const fr = frameAt(m.s);
-      const mesh = new THREE.Mesh(g.clone(), m.kind === 'messung' ? mMess : mTool);
+      const mesh = new THREE.Mesh(g.clone(), m.kind === 'messung' ? mMess : m.kind === 'abtransport' ? mDrop : mTool);
       // Ebene senkrecht zur Förderrichtung: Plane-Normale (Z) → f
       mesh.matrixAutoUpdate = false;
       mesh.matrix.makeBasis(fr.right, fr.up, fr.f).setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2)));
       tools.add(mesh);
     }
     g.dispose();
+  }
+
+  const transportOn = () => sim!.transport !== false;
+  /** Versatz eines mitlaufenden Seitenbretts (quer, hoch) – leicht vom Stamm weg, mehrere einer Seite auseinander */
+  function ride(pts: P2[], from: number | undefined, rank: number, at: number): [number, number] {
+    if (from === undefined) return [0, 0];
+    const past = Math.max(0, at - (marks[from]?.s ?? at));
+    const [cx, cy] = centroid(pts);
+    let out = Math.min(RIDE, past * 0.1);
+    if (sim!.spread !== false) out += rank * SPREAD * Math.min(1, past / 1500);
+    const d = Math.hypot(cx, cy) || 1;
+    return [(cx / d) * out, (cy / d) * out];
   }
 
   /** Zustand (Anzahl passierter Werkzeuge) an der Stelle `s` des Wegs */
@@ -174,6 +198,8 @@ export function createLogAnimation(): LogAnimation {
     const L = sim.length, rB = sim.diaButt / 2, rT = sim.diaTop / 2;
     for (const log of list) {
       const tail = log.head - L;
+      // 0.151: Stamm ist schon ganz durch – nur noch seine abgeworfenen Bretter
+      if (tail > path.length) { if (transportOn()) drawEjected(tail); continue; }
       // starrer Stamm: Richtung in der Mitte, Achse auf Förderhöhe + halber Durchmesser (Stockende liegt auf)
       const fr = frameAt(tail + L / 2);
       const axis0 = fr.pos.clone().add(new THREE.Vector3(0, 0, lift + rB)).addScaledVector(fr.f, -L / 2);
@@ -195,29 +221,67 @@ export function createLogAnimation(): LogAnimation {
           mesh.matrix.makeBasis(fr.right, fr.f, fr.up).setPosition(axis0.clone().addScaledVector(fr.f, za + len / 2));
           logs.add(mesh);
         } else {
-          const k = states.indexOf(st);
-          st.pieces.forEach((pc, j) => {
-            const geo = prisms[k]?.[j];
+          const k = states.indexOf(st), mid = (a + b) / 2;
+          const piece = (kk: number, j: number) => {
+            const pc = states[kk].pieces[j], geo = prisms[kk]?.[j];
             if (!geo) return;
+            if (pc.kind === 'side' && pc.from !== undefined && !transportOn() && mid > (marks[pc.from]?.end ?? Infinity)) return; // 0.151: ausgeblendet
             const mesh = new THREE.Mesh(geo, [mCut, pc.kind === 'side' ? mSide : mFlat]);
             const at = axis0.clone().addScaledVector(fr.f, za);
-            if (pc.kind === 'side' && pc.from !== undefined) {
-              // abgetrennte Seitenware läuft nach außen weg (je weiter hinter der Säge, desto weiter)
-              const past = (a + b) / 2 - (marks[pc.from]?.s ?? a);
-              const cx = pc.pts.reduce((t, q) => t + q[0], 0) / pc.pts.length, cy = pc.pts.reduce((t, q) => t + q[1], 0) / pc.pts.length;
-              let out = Math.min(sim!.diaButt, Math.max(0, past * 0.25));
-              // 0.148 (Basti): mehrere Bretter einer Seite auseinanderziehen, damit man sie einzeln erkennt (abschaltbar)
-              if (sim!.spread !== false) out += (ranks[k]?.[j] ?? 0) * SPREAD * Math.min(1, Math.max(0, past) / 1500);
-              const d = Math.hypot(cx, cy) || 1;
-              at.addScaledVector(fr.right, (cx / d) * out).addScaledVector(fr.up, (cy / d) * out);
+            if (pc.kind === 'side') {
+              const [dx, dy] = ride(pc.pts, pc.from, ranks[kk]?.[j] ?? 0, mid);
+              at.addScaledVector(fr.right, dx).addScaledVector(fr.up, dy);
             }
             mesh.matrixAutoUpdate = false;
             mesh.matrix.makeBasis(fr.right, fr.up, fr.f).scale(new THREE.Vector3(1, 1, len)).setPosition(at);
             logs.add(mesh);
-          });
+          };
+          st.pieces.forEach((_, j) => piece(k, j));
+          // 0.151: schon „abgeworfene“ Bretter laufen weiter mit, bis das Stammende an der Abwurfstelle vorbei ist
+          if (transportOn()) for (const [m, list] of ejects) if (marks[m].s < mid && tail < marks[m].s && !states[m].round) list.forEach((j) => piece(m, j));
         }
       }
+      if (transportOn()) drawEjected(tail);
     }
+  }
+
+  /** 0.151: abgeworfene Bretter eines Stamms (Stammende ist an der Abwurfstelle vorbei) fahren ihre Bewegungen ab */
+  function drawEjected(tail: number) {
+    const v = sim!.feed * 1000 / 60, L = sim!.length, rB = sim!.diaButt / 2;
+    for (const [m, list] of ejects) {
+      const mk = marks[m];
+      if (tail < mk.s || states[m].round) continue;
+      const t = (tail - mk.s) / v;
+      if (t > movesTime(mk.moves) + LINGER) continue;
+      const pose = poseAfter(mk.moves, t);
+      const fr = frameAt(mk.s);
+      const B = new THREE.Matrix4().makeBasis(fr.right, fr.up, fr.f)
+        .setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + rB)));
+      for (const j of list) {
+        const pc = states[m].pieces[j], geo = prisms[m]?.[j];
+        if (!geo) continue;
+        const [cx, cy] = centroid(pc.pts);
+        const [dx, dy] = ride(pc.pts, pc.from, ranks[m]?.[j] ?? 0, mk.s + L / 2);
+        const side = Math.sign(cx) || 1;
+        const local = new THREE.Matrix4()
+          .makeTranslation(dx + side * pose.out + cx, dy + pose.up + cy, pose.ahead + L / 2)
+          .multiply(new THREE.Matrix4().makeRotationY((pose.turn * Math.PI) / 180))
+          .multiply(new THREE.Matrix4().makeRotationZ((-side * pose.tilt * Math.PI) / 180))
+          .multiply(new THREE.Matrix4().makeTranslation(-cx, -cy, -L / 2))
+          .multiply(new THREE.Matrix4().makeScale(1, 1, L));
+        const mesh = new THREE.Mesh(geo, [mCut, mSide]);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(B).multiply(local);
+        logs.add(mesh);
+      }
+    }
+  }
+
+  function extraLength() {
+    if (!sim || !transportOn()) return 0;
+    let t = 0;
+    for (const m of ejects.keys()) t = Math.max(t, movesTime(marks[m].moves) + LINGER);
+    return t * sim.feed * 1000 / 60;
   }
 
   function centerOf(list: LogPose[], n: number) {
@@ -227,7 +291,7 @@ export function createLogAnimation(): LogAnimation {
   }
 
   return {
-    group, setLine, draw, centerOf,
+    group, setLine, draw, centerOf, extraLength,
     dispose() {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();

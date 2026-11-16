@@ -1,4 +1,7 @@
-import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import {
+  collection, doc,
+} from 'firebase/firestore';
+import { getDoc, getDocs, setDoc } from './fs';
 import { normalizeDrawing, type DrawingDoc } from '@/domain/drawing-sheet';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
