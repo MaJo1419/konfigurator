@@ -77,12 +77,12 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         <h2 class="grow">NGO-Vorlage „${esc(t.name)}“ <span class="muted small">passt zu ${members.length} Maschinen</span></h2>
         <button type="button" class="btn" data-action="rename-tpl">✎ Umbenennen</button>
         <button type="button" class="btn" data-action="import">⧉ Von anderer Vorlage übernehmen…</button>
-        <button type="button" class="btn" data-action="new" title="Option mit Ja/Nein oder Zahl (z. B. Meter)">+ Ja/Nein- oder Zahl-Option</button>
+        <button type="button" class="btn" data-action="new" title="NGO mit Ja/Nein oder Zahl (z. B. Meter)">+ NGO Ja/Nein oder Zahl</button>
         <button type="button" class="btn danger" data-action="delete-tpl">🗑 Vorlage löschen</button>
       </div>
       <p class="muted small"><strong>1. Bausteine:</strong> <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach „Vorlage speichern“.</p>
       ${templateEditorHtml(ngos, members)}
-      ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere Optionen (Ja/Nein, Zahl)</h3><div class="list">
+      ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere NGO (Ja/Nein, Zahl)</h3><div class="list">
         ${ngos.filter((n) => n.kind !== 'choice').map((n) => {
           const used = members.filter((a) => a.ngoIds.includes(n.id)).length;
           return `<button type="button" class="list-row" data-action="edit" data-id="${esc(n.id)}">
@@ -392,7 +392,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
       }).join('')}</tbody>
     </table></div></details>`;
   const others = otherNgos.length ? `
-    ${group('other', 'Weitere Optionen', otherNgos.length)}
+    ${group('other', 'Weitere NGO', otherNgos.length)}
     <div class="mx-scroll"><table class="mx" data-mx-other>
       <thead><tr><th></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${otherNgos.map((n) => `<td><label class="mx-cell"><input type="checkbox" data-mx-has value="${esc(n.id)}" ${hasTpl(a, t) && a.ngoIds.includes(n.id) ? 'checked' : ''} /></label></td>`).join('')}</tr>`).join('')}</tbody>
@@ -607,7 +607,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
   const members = membersOf(c, t);
   const kind = n?.kind ?? 'choice';
   const dlg = openDialog({
-    title: n ? `„${n.name}“ · Vorlage ${t.name}` : `Neue Option für Vorlage ${t.name}`,
+    title: n ? `„${n.name}“ · Vorlage ${t.name}` : `Neue NGO für Vorlage ${t.name}`,
     wide: true,
     body: `
       <label>Name der NGO-Art <input name="name" value="${esc(n?.name ?? '')}" placeholder="z. B. Motoren" required /></label>
@@ -620,7 +620,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
         <legend>Einträge (Vorlage „${esc(t.name)}“)</legend>
         <p class="muted small"><strong>Bezeichnung</strong> kommt ins Angebot, Enter macht eine neue Zeile. <strong>Info</strong> ist nur für dich und kommt nie ins Angebot.
           Gleiche Bezeichnung mit anderem Preis: Eintrag mit ⧉ kopieren und Preis ändern.
-          Punkt <strong>Std.</strong> = Standard der Vorlage; eine Maschine kann im Reiter „Optionen (NGO)“ einen eigenen Standard haben.</p>
+          Punkt <strong>Std.</strong> = Standard der Vorlage; eine Maschine kann im Reiter „NGO (nicht grafisch)“ einen eigenen Standard haben.</p>
         <div class="entry-tools">
           <input type="search" class="grow" placeholder="Einträge durchsuchen (Bezeichnung oder Info)" aria-label="Einträge durchsuchen" data-entry-search />
           <span class="muted small" data-entry-count></span>

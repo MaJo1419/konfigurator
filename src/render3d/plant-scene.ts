@@ -1067,13 +1067,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const TOOLS: { a: ToolAction; icon: string; text: string }[] = [
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
-    { a: 'options', icon: '⚙', text: 'Optionen' },
-    { a: 'params', icon: '📐', text: 'Maße' },
+    // 0.143: ein Fenster „Einstellungen“ für Maße, GO und NGO
+    { a: 'options', icon: '⚙', text: 'Einstellungen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
   ];
   // 0.044: zugeklappt nur ein kleines Symbol, Antippen klappt Tauschen … Löschen aus
-  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Optionen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
+  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Einstellungen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
     + TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
   overlay.append(tools);
 
@@ -1301,7 +1301,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     tools.hidden = !!drag?.active;
     dims.hidden = !!drag?.active;
-    tools.querySelector<HTMLElement>('[data-tool="params"]')!.hidden = !n.params;
+    // 0.143: „Maße“ steckt jetzt im Fenster „Einstellungen“
     const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
     const m = measure(n);
     const vals = m?.dims ?? [n.place!.x, n.place!.y, n.place!.z];

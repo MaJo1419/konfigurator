@@ -1546,6 +1546,22 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .dlg.large form { height: 100%; max-height: none; }
 .dlg.large .dlg-body { flex: 1; align-content: start; }
 
+/* 0.143: Fenster „Einstellungen“ je Position (Maße · GO · NGO · Preis) */
+.set-grid { display: grid; grid-template-columns: minmax(320px, 42%) 1fr; gap: 20px; align-items: start; min-height: 0; }
+.set-grid.no-3d { grid-template-columns: 1fr; }
+.set-viewer { position: sticky; top: 0; height: min(60dvh, 560px); }
+.set-main { display: grid; gap: 14px; min-width: 0; }
+.set-sec { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; display: grid; gap: 10px; }
+.set-sec[open] { padding-bottom: 14px; }
+.set-sec > summary { cursor: pointer; list-style-position: inside; }
+.set-sec > summary strong { font-size: 1.05em; margin-right: 8px; }
+.set-gos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
+.set-dlg .set-price { margin: 0 20px 12px; }
+.set-price .right { text-align: right; }
+@media (max-width: 900px) {
+  .set-grid { grid-template-columns: 1fr; }
+  .set-viewer { position: static; height: 240px; }
+}
 /* ---------- Animation (0.144) ---------- */
 .anim-bar { position: absolute; left: calc(var(--pl, 0px) + (100% - var(--pl, 0px) - var(--pr, 0px)) / 2); top: 74px; transform: translateX(-50%); z-index: 6;
   display: grid; gap: 6px; padding: 6px; border-radius: 22px; max-width: calc(100vw - 24px);

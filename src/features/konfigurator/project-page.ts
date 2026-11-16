@@ -16,8 +16,7 @@ import { esc, onAction, toast } from '@/ui/dom';
 import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
-import { openNgoPopup } from './ngo-popup';
-import { openGenPopup } from './gen-popup';
+import { openSettingsPopup } from './settings-popup';
 import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
@@ -177,8 +176,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
-            <h4>Optionen (NGO)</h4>
-            <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Optionen beim Platzieren automatisch öffnen (wenn die Maschine NGO hat)</label>
+            <h4>Einstellungen</h4>
+            <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Fenster „Einstellungen“ beim Platzieren automatisch öffnen (wenn die Maschine NGO hat)</label>
             <h4>Dein Name</h4>
             <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
@@ -1112,7 +1111,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function autoOptions(uid: string, a: Asset) {
     if (!ngoAuto || !a.ngoIds.length) return;
     // kurz warten, damit Szene und Liste zuerst die neue Position zeigen
-    setTimeout(() => { if (project?.items.some((x) => x.uid === uid) && !document.querySelector('dialog[open]')) openOptions(uid); }, 50);
+    setTimeout(() => { if (project?.items.some((x) => x.uid === uid) && !document.querySelector('dialog[open]')) openSettings(uid); }, 50);
   }
 
   // ---------- Positionen ----------
@@ -1571,8 +1570,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
-    } else if (action === 'options') openOptions(uid);
-    else if (action === 'params') openParams(uid);
+    } else if (action === 'options' || action === 'params') openSettings(uid);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId);
       openStrip({ kind: 'swap', uid, label: labels.get(uid) ?? '' });
@@ -1904,58 +1902,54 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   document.addEventListener('keydown', onKey);
 
-  function openOptions(uid: string) {
-    if (!project) return;
+  /**
+   * 0.143: ein Fenster „Einstellungen“ je Position: Maße und GO (PA) und NGO, Preis mit Rechenweg.
+   * Ersetzt die früheren Fenster „Optionen“ (0.087) und „Maße“ (0.102).
+   */
+  function openSettings(uid: string) {
+    if (!project || !catalog) return;
     const it = project.items.find((x) => x.uid === uid);
     const { byId } = maps();
     const asset: Asset | undefined = it && byId.get(it.assetId);
-    if (!it || !asset || !catalog) return;
-    const set = itemSetOf(it, asset);
-    if (!set.owner.ngoIds.length && !asset.ngoIds.length) { toast('Für diese Maschine gibt es keine Optionen.'); return; }
-    const cat = catalog;
-    openNgoPopup({
-      asset, selections: it.selections, byId, set,
-      copy: it.ngo,
-      item: it,
-      onSave: async (selections, copy) => updateItem(uid, { selections, ...(copy ? { ngo: copy } : {}) }),
-      // 0.087: Kopie dieser Position neu aus dem Katalog holen (Auswahl bleibt, soweit es den Eintrag noch gibt)
-      onRefresh: () => { updateItem(uid, { ngo: snapshotNgos(asset, cat) }); openOptions(uid); },
-    });
-  }
-
-  /** 0.102: Maße eines parametrischen Bauteils einstellen; Nachfolger rücken nach */
-  function openParams(uid: string) {
-    if (!project) return;
-    const it = project.items.find((x) => x.uid === uid);
-    const { byId } = maps();
-    const asset = it && byId.get(it.assetId);
     if (!it || !asset) return;
+    const set = itemSetOf(it, asset);
     const g = genOf(asset, it);
-    if (!g) { toast('Diese Maschine hat keine einstellbaren Maße.'); return; }
+    if (!g && !set.owner.ngoIds.length && !asset.ngoIds.length) { toast('Für diese Maschine gibt es nichts einzustellen.'); return; }
+    const cat = catalog;
     // 0.108: Vorgänger (für „Neigung vom Vorgänger übernehmen“)
     const linked = withParents(project.items);
     const pid = linked.find((x) => x.uid === uid)?.parent;
     const prev = pid ? project.items.find((x) => x.uid === pid) : undefined;
     const prevAsset = prev && byId.get(prev.assetId);
     const prevGen = prev && prevAsset ? genOf(prevAsset, prev) : undefined;
-    openGenPopup({
-      asset, item: it, byId, ...(prevGen ? { prev: { cfg: prevGen.cfg, values: prevGen.values, name: kennung(prevAsset!) } } : {}),
-      onSave: (values) => {
+    openSettingsPopup({
+      asset, item: it, byId, set,
+      ...(prevGen ? { prev: { cfg: prevGen.cfg, values: prevGen.values, name: kennung(prevAsset!) } } : {}),
+      onSave: (r) => {
         const cur = project?.items.find((x) => x.uid === uid);
         if (!cur) return;
-        const gen = cur.gen ?? snapshotGen(asset);
-        if (!gen) return;
-        scene?.resizing(uid);
-        updateItem(uid, { gen: { ...gen, values } });
+        const patch: Partial<ProjectItem> = {};
+        if (r.values) {
+          const gen = cur.gen ?? snapshotGen(asset);
+          if (gen && JSON.stringify(gen.values) !== JSON.stringify(r.values)) {
+            patch.gen = { ...gen, values: r.values };
+            scene?.resizing(uid);
+          }
+        }
+        if (r.selections) patch.selections = r.selections;
+        if (r.copy) patch.ngo = r.copy;
+        if (Object.keys(patch).length) updateItem(uid, patch);
       },
-      onRefresh: () => {
+      onRefreshGen: () => {
         const fresh = snapshotGen(asset);
         if (!fresh) return;
         scene?.resizing(uid);
         // Maße bleiben, soweit sie in die neuen Grenzen passen
         updateItem(uid, { gen: { ...fresh, values: { ...fresh.values, ...(it.gen?.values ?? {}) } } });
-        openParams(uid);
+        openSettings(uid);
       },
+      // 0.087: Kopie dieser Position neu aus dem Katalog holen (Auswahl bleibt, soweit es den Eintrag noch gibt)
+      onRefreshNgo: () => { updateItem(uid, { ngo: snapshotNgos(asset, cat) }); openSettings(uid); },
     });
   }
   const specsOf = (it: ProjectItem, a: Asset): string => {
