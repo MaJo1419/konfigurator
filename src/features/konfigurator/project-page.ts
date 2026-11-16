@@ -995,7 +995,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (strip.kind === 'swap') {
       const uid = strip.uid;
       openStrip(null);
-      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, gen: undefined, ...ngoCopy(a), ...genCopy(a) });
+      updateItem(uid, { assetId: a.id, selections: {}, ngo: undefined, gen: undefined, process: undefined, ...ngoCopy(a), ...genCopy(a) });
       toast(`Getauscht gegen ${displayName(a)}`);
       autoOptions(uid, a);
       return;
@@ -1658,7 +1658,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
         host: plant,
         scene,
         stored: () => ({ sim: project?.sim, line: project?.line }),
-        processOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.process : undefined; },
+        ownProcess: (uid) => project?.items.find((x) => x.uid === uid)?.process,
+        catalogProcess: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.process : undefined; },
+        // 0.145: Funktionen + Maße nur in dieser Anlage; Hinzufügen/Entfernen ist rückgängig machbar, Werte tippen nicht (sonst je Taste ein Schritt)
+        setOwnProcess: (uid, proc, structural) => updateItem(uid, { process: proc }, { quiet: true, history: structural }),
+        labelOf: (uid) => {
+          const it = project?.items.find((x) => x.uid === uid);
+          const a = it ? maps().byId.get(it.assetId) : undefined;
+          const tag = project && catalog ? itemLabels(project.items, maps().byId).get(uid) : '';
+          return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
+        },
+        readOnly: () => readOnly,
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
         save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },

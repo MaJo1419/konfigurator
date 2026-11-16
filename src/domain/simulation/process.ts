@@ -69,8 +69,11 @@ const num = (v: unknown, lo: number, hi: number): number | undefined => {
   return v === undefined || v === null || v === '' || !Number.isFinite(n) ? undefined : Math.min(hi, Math.max(lo, n));
 };
 
-/** Gespeicherte Bearbeitung bereinigen (unbekannte Arten fallen weg, Werte in sinnvollen Grenzen) */
-export function cleanProcess(v: unknown): ProcessDef | undefined {
+/**
+ * Gespeicherte Bearbeitung bereinigen (unbekannte Arten fallen weg, Werte in sinnvollen Grenzen).
+ * `keepEmpty` (je Position, 0.145): leere Liste bleibt stehen = „bewusst keine Bearbeitung“, nicht „wie im Katalog“.
+ */
+export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefined {
   const raw = (v as ProcessDef | undefined)?.steps;
   if (!Array.isArray(raw)) return undefined;
   const steps: ProcessStep[] = [];
@@ -86,7 +89,7 @@ export function cleanProcess(v: unknown): ProcessDef | undefined {
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
     steps.push(st);
   });
-  return steps.length ? { steps } : undefined;
+  return steps.length || keepEmpty ? { steps } : undefined;
 }
 
 // ---------- Querschnitt ----------
@@ -245,6 +248,9 @@ function cutAll(pieces: Piece[], i: number, cuts: number[], kindOf: (q: P2[]) =>
   }
   return out;
 }
+
+/** Bearbeitung einer Position: eigene Werte der Anlage, sonst der Vorschlag aus dem Katalog (0.145) */
+export const itemProcess = (own: ProcessDef | undefined, catalog: ProcessDef | undefined): ProcessDef | undefined => own ?? catalog;
 
 /** Schritte in der Reihenfolge, in der der Stamm an den Werkzeugen vorbeikommt (gleiche Lage: wie in der Liste) */
 export const sortedSteps = (steps: ProcessStep[]): ProcessStep[] =>

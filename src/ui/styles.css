@@ -1572,3 +1572,24 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-preview { display: flex; flex-wrap: wrap; gap: 8px; }
 .proc-preview figure { margin: 0; display: grid; justify-items: center; gap: 2px; font-size: .75rem; color: var(--muted); }
 .proc-preview svg { width: 96px; height: 96px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+
+/* ---------- Animation: Maschinen der Linie (0.145) ---------- */
+.anim-list { position: absolute; top: 140px; right: 12px; bottom: 18px; width: min(460px, calc(100vw - 24px)); z-index: 7; overflow-y: auto;
+  display: grid; align-content: start; gap: 10px; padding: 12px; border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 96%, transparent); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.2); backdrop-filter: blur(12px); }
+.anim-list-head { display: flex; align-items: center; gap: 8px; }
+.anim-list-head .pill-btn.round { width: 36px; min-height: 36px; box-shadow: none; }
+.anim-list p { margin: 0; }
+.anim-mach { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.anim-mach > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.anim-mach .proc-step { background: var(--surface); }
+.anim-mach .proc-step input, .anim-mach .proc-step select { background: var(--bg); }
+.proc-add-box > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.proc-add-box > summary::-webkit-details-marker { display: none; }
+.proc-add-box[open] > summary { margin-bottom: 6px; }
+@media (max-width: 640px) { .anim-list { top: auto; height: 55vh; bottom: 0; right: 0; width: 100vw; border-radius: 18px 18px 0 0; } }
+.anim-list .proc-hint { display: none; }
+.anim-list .proc-step { padding: 6px 8px; gap: 4px; }
+.anim-list .proc-step .proc-vals { gap: 4px 10px; }
+.anim-list .proc-step input[type=number] { width: 72px; }
+.anim-list .proc-step input[type=text] { width: 120px; }

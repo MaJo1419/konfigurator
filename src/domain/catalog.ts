@@ -502,6 +502,11 @@ export interface ProjectItem {
   /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
   area?: string;
   /**
+   * 0.145 Animation: Bearbeitung des Stamms nur in dieser Anlage (Funktionen + Maße); fehlt = wie im Katalog (Asset.process).
+   * `{ steps: [] }` = bewusst keine Bearbeitung.
+   */
+  process?: ProcessDef;
+  /**
    * Erstes Element (ohne Vorgänger) entsperrt (0.051): true = frei verschiebbar per Werte oder Ziehen;
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.
    */

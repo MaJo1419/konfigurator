@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { area, cleanProcess, newStep, sections, type ProcessStep } from './process';
+import { area, cleanProcess, itemProcess, newStep, sections, type ProcessStep } from './process';
 
 const ext = (pts: [number, number][], i: number) => [Math.min(...pts.map((p) => p[i])), Math.max(...pts.map((p) => p[i]))].map((v) => Math.round(v));
 
@@ -47,5 +47,13 @@ describe('Bearbeitung', () => {
     expect(cleanProcess({ steps: [{ id: 'x', kind: 'unbekannt', at: 1 }, { id: 'y', kind: 'eindrehen', at: '300', angle: 900 }] }))
       .toEqual({ steps: [{ id: 'y', kind: 'eindrehen', at: 300, angle: 360 }] });
     expect(cleanProcess(undefined)).toBeUndefined();
+    // je Position: leere Liste = bewusst keine Bearbeitung
+    expect(cleanProcess({ steps: [] })).toBeUndefined();
+    expect(cleanProcess({ steps: [] }, true)).toEqual({ steps: [] });
+  });
+  it('Position: eigene Werte vor Katalog', () => {
+    const cat = { steps: [newStep('entrinden', 'a', 100)] };
+    expect(itemProcess(undefined, cat)).toBe(cat);
+    expect(itemProcess({ steps: [] }, cat)).toEqual({ steps: [] });
   });
 });
