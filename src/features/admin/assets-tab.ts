@@ -14,14 +14,23 @@ import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-
 import { navigate } from '@/core/router';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
+import { stepLabel } from '@/domain/simulation/process';
+
+/** 0.153 (Basti): sieht man in der Liste, ob bei einer Maschine eine Bearbeitung (Animation) angelegt ist */
+function processBadge(a: Asset): string {
+  const steps = a.process?.steps ?? [];
+  if (!steps.length) return '<span class="proc-badge none" title="Keine Bearbeitung angelegt (Reiter „Bearbeitung“)">– keine Bearbeitung</span>';
+  const names = steps.map((x) => stepLabel(x.kind)).join(', ');
+  return `<span class="proc-badge" title="Bearbeitung: ${esc(names)}">🪚 ${steps.length} ${steps.length === 1 ? 'Funktion' : 'Funktionen'}</span>`;
+}
 
 /**
  * 0.127: Zustand der Liste über das Neuzeichnen hinweg (jede Katalog-Änderung zeichnet neu):
  * Bearbeiten entsperrt, Suche, Filter und das Feld, in dem gerade getippt wird.
  */
-const listState: Record<'assets' | 'groups', { edit: boolean; q: string; f: string; focus: string | null }> = {
-  assets: { edit: false, q: '', f: '', focus: null },
-  groups: { edit: false, q: '', f: '', focus: null },
+const listState: Record<'assets' | 'groups', { edit: boolean; q: string; f: string; p: string; focus: string | null }> = {
+  assets: { edit: false, q: '', f: '', p: '', focus: null },
+  groups: { edit: false, q: '', f: '', p: '', focus: null },
 };
 
 /** Eine Zeile im Bearbeiten-Modus: Name, Kurzzeichen, WW-Seite, Eigenpreis, Info direkt änderbar */
@@ -75,6 +84,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     <div class="toolbar">
       <input type="search" class="grow" placeholder="Suchen nach ID, Name, WWR/WWL oder Info" aria-label="Suchen" data-search />
       ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
+      ${groups ? '' : `<select data-proc-filter aria-label="Bearbeitung"><option value="">Bearbeitung: alle</option><option value="mit">mit Bearbeitung</option><option value="ohne">ohne Bearbeitung</option></select>`}
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Liste ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
@@ -88,11 +98,14 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   const list = panel.querySelector<HTMLElement>('[data-list]')!;
   const search = panel.querySelector<HTMLInputElement>('[data-search]')!;
   const filter = panel.querySelector<HTMLSelectElement>('[data-filter]');
+  const pFilter = panel.querySelector<HTMLSelectElement>('[data-proc-filter]');
   const draw = () => {
     const q = search.value.trim().toLowerCase();
-    const f = filter?.value ?? '';
-    const rows = items.filter((a) => (!f || a.category === f) && (!q || [kennung(a), a.description].some((x) => x.toLowerCase().includes(q))));
-    st.q = search.value; st.f = filter?.value ?? '';
+    const f = filter?.value ?? '', pf = pFilter?.value ?? '';
+    const hasProc = (a: Asset) => !!a.process?.steps?.length;
+    const rows = items.filter((a) => (!f || a.category === f) && (!pf || (pf === 'mit') === hasProc(a))
+      && (!q || [kennung(a), a.description].some((x) => x.toLowerCase().includes(q))));
+    st.q = search.value; st.f = filter?.value ?? ''; st.p = pf;
     const subOf = (a: Asset) => `${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}`;
     if (st.edit) {
       list.innerHTML = rows.map((a) => `<div class="list-row-split">${editRowHtml(a, groups, subOf(a))}
@@ -107,7 +120,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     list.innerHTML = rows.map((a) => `
       <div class="list-row-split">
       <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
-        <span class="grow"><strong>${esc(kennung(a))}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${a.description ? ` · ${esc(a.description)}` : ''}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span></span>
+        <span class="grow"><strong>${esc(kennung(a))}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${a.description ? ` · ${esc(a.description)}` : ''}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span>${groups ? '' : `<br />${processBadge(a)}`}</span>
         <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
       </button>
       <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>
@@ -116,8 +129,10 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   };
   search.value = st.q;
   if (filter) filter.value = st.f;
+  if (pFilter) pFilter.value = st.p;
   search.addEventListener('input', draw);
   filter?.addEventListener('change', draw);
+  pFilter?.addEventListener('change', draw);
   draw();
   // 0.127: Bearbeiten in der Liste – speichern beim Verlassen des Felds (bzw. sofort bei der Auswahl), Enter = fertig, Esc = verwerfen
   list.addEventListener('focusin', (e) => {

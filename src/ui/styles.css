@@ -1605,3 +1605,6 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-boards [data-board-add] { justify-self: start; }
 .proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
 .proc-move { border-left-color: #3b82f6; }
+/* 0.153: Bearbeitung in der Asset-Liste */
+.proc-badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #22c55e 18%, transparent); color: inherit; }
+.proc-badge.none { background: color-mix(in srgb, currentColor 8%, transparent); opacity: .7; }
