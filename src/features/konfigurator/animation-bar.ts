@@ -46,7 +46,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   o.scene.setLayer(anim.group);
 
   let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
-  let playing = true, t = 0, tempo = 1, follow = false, followN = -1;
+  // 0.165 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
+  let playing = false, t = 0, tempo = 1, follow = false, followN = -1;
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
   let lineUids: string[] = [];
@@ -56,7 +57,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   bar.setAttribute('aria-label', 'Animation');
   bar.innerHTML = `
     <div class="anim-row">
-      <button type="button" class="pill-btn round" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">⏸</button>
+      <button type="button" class="pill-btn round" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
       <button type="button" class="pill-btn round" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
       <label class="anim-f" title="Zeitraffer">Tempo <select data-tempo>${TEMPOS.map((x) => `<option value="${x}" ${x === 1 ? 'selected' : ''}>×${String(x).replace('.', ',')}</option>`).join('')}</select></label>
       <label class="anim-chk" title="Kamera fährt mit dem Stamm mit"><input type="checkbox" data-follow /> Kamera folgt</label>
