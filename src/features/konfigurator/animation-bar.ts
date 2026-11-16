@@ -22,6 +22,8 @@ export interface AnimationOpts {
   catalogProcess(uid: string): ProcessDef | undefined;
   /** 0.145: Bearbeitung der Position speichern (undefined = zurück auf Katalog); `structural` = Funktion dazu/weg */
   setOwnProcess(uid: string, p: ProcessDef | undefined, structural: boolean): void;
+  /** 0.146: Werte dieser Anlage als neuen Vorschlag in den Katalog (Admin); true = übernommen */
+  toCatalog(uid: string, p: ProcessDef): Promise<boolean>;
   /** Kurzzeichen und Name, z. B. „PS1 · VM45“ */
   labelOf(uid: string): string;
   /** Lesemodus: Liste nur ansehen */
@@ -186,6 +188,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       ${lineUids.length ? '' : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
       ${lineUids.map((uid) => `<section class="anim-mach" data-uid="${esc(uid)}">
         <header><strong>${esc(o.labelOf(uid))}</strong><span class="badge" data-src></span><span class="spacer"></span>
+          <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
           <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
         <div data-ed></div></section>`).join('')}`;
     listEl.querySelector('[data-list-close]')!.addEventListener('click', closeList);
@@ -193,11 +196,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       const uid = sec.dataset.uid!;
       const badge = sec.querySelector<HTMLElement>('[data-src]')!;
       const reset = sec.querySelector<HTMLButtonElement>('[data-reset]')!;
+      const toCat = sec.querySelector<HTMLButtonElement>('[data-to-cat]')!;
       const mark = () => {
         const own = !!o.ownProcess(uid);
         badge.textContent = own ? 'nur diese Anlage' : o.catalogProcess(uid)?.steps.length ? 'wie im Katalog' : 'nur Transport';
         badge.classList.toggle('warn', own);
         reset.hidden = !own || ro;
+        toCat.hidden = !own || ro;
       };
       const steps = itemProcess(o.ownProcess(uid), o.catalogProcess(uid))?.steps ?? [];
       const ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, steps, (next, structural) => {
@@ -206,8 +211,17 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         key = ''; mark();
       });
       editors.push(ed);
-      if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, button:not([data-reset]), details').forEach((x) => {
+      if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, button:not([data-reset]):not([data-to-cat]), details').forEach((x) => {
         if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
+      });
+      toCat.addEventListener('click', async () => {
+        const own = o.ownProcess(uid);
+        if (!own) return;
+        toCat.disabled = true;
+        try {
+          // übernommen: die Anlage folgt wieder dem Katalog (gleiche Werte)
+          if (await o.toCatalog(uid, own) && listEl) { o.setOwnProcess(uid, undefined, true); key = ''; mark(); }
+        } finally { toCat.disabled = false; }
       });
       reset.addEventListener('click', () => {
         o.setOwnProcess(uid, undefined, true);
