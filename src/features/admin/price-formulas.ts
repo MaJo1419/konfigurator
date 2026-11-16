@@ -9,12 +9,17 @@ import { esc } from '@/ui/dom';
  * Gesamtpreis = Grundpreis + Preise je Stück der Elemente + Summe aller Preisformeln.
  * Gespeichert in AssetGen.pa.priceF (readGen liest die Zeilen hier aus dem Formular).
  * Nur sichtbar, wenn im Reiter „Bauart“ „Eigene PA“ gewählt ist.
+ * 0.164: Variablen der PA als Knöpfe (Name, Standardwert, Einheit); Klick setzt den Namen in die Formel.
  */
 export function priceFormulasHtml(a: Asset): string {
   const list = a.gen?.family === PA_FAMILY_ID ? a.gen.pa?.priceF ?? [] : [];
   return `<div class="pf" data-pf ${a.gen?.family === PA_FAMILY_ID ? '' : 'hidden'}>
     <div class="pf-list" data-pf-list>${list.map(rowHtml).join('')}</div>
     <button type="button" class="btn small" data-pf-add>＋ Preisformel</button>
+    <div class="pf-vars" data-pf-varbox>
+      <span class="small"><strong>Variablen dieser PA</strong> <span class="muted">(antippen = in die Formel einsetzen)</span></span>
+      <div class="pf-chips" data-pf-chips></div>
+    </div>
     <p class="muted small" data-pf-vars></p>
     <p class="small" data-pf-total></p>
   </div>`;
@@ -59,9 +64,17 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
     if (root.hidden) return;
     const pa = currentPa(form);
     const values = genValues({ family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa });
-    const names = pa.vars.filter((v) => v.name.trim()).map((v) => v.name.trim());
-    root.querySelector('[data-pf-vars]')!.textContent = names.length
-      ? `Variablen für die Formel: ${names.join(', ')}. Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position.`
+    const vars = pa.vars.filter((v) => v.name.trim());
+    const chips = vars.map((v) => {
+      const std = v.toggle ? ((Number(values[v.id]) || 0) >= 0.5 ? 'ja = 1' : 'nein = 0')
+        : `${(Number(values[v.id]) || 0).toLocaleString('de-DE')}${v.angle ? ' °' : v.unit ? ` ${v.unit}` : ''}`;
+      return `<button type="button" class="pf-chip" data-pf-var="${esc(v.name.trim())}" title="„${esc(v.name.trim())}“ in die Formel einsetzen"><b>${esc(v.name.trim())}</b><i>Standard ${esc(std)}</i></button>`;
+    }).join('');
+    const box = root.querySelector<HTMLElement>('[data-pf-chips]')!;
+    if (box.innerHTML !== chips) box.innerHTML = chips;
+    root.querySelector<HTMLElement>('[data-pf-varbox]')!.hidden = !vars.length;
+    root.querySelector('[data-pf-vars]')!.textContent = vars.length
+      ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern.'
       : 'Die PA hat noch keine Variablen (Reiter „Bauart“). Eine Formel kann auch nur Zahlen enthalten.';
     let sum = 0;
     for (const r of list.querySelectorAll<HTMLElement>('[data-pf-row]')) {
@@ -79,8 +92,29 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
       : '';
   };
 
+  // 0.164: zuletzt benutztes Formelfeld (dort setzt ein Variablen-Knopf den Namen ein)
+  let last: HTMLInputElement | null = null;
+  list.addEventListener('focusin', (e) => { const t = e.target as HTMLElement; if (t.matches('[data-pf-f]')) last = t as HTMLInputElement; });
+  root.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-pf-var]')) e.preventDefault(); }); // Fokus bleibt im Feld
   root.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
+    const chip = t.closest<HTMLElement>('[data-pf-var]');
+    if (chip) {
+      if (!last || !last.isConnected) {
+        last = [...list.querySelectorAll<HTMLInputElement>('[data-pf-f]')].pop() ?? null;
+        if (!last) { list.insertAdjacentHTML('beforeend', rowHtml({ id: paId('pf'), f: '' })); last = list.querySelector<HTMLInputElement>('[data-pf-f]'); }
+      }
+      const f = last!;
+      const name = chip.dataset.pfVar!;
+      const a = f.selectionStart ?? f.value.length, b = f.selectionEnd ?? f.value.length;
+      const before = f.value.slice(0, a), after = f.value.slice(b);
+      const ins = `${before && !/[\s(]$/.test(before) ? ' ' : ''}${name}${after && !/^[\s)]/.test(after) ? ' ' : ''}`;
+      f.value = before + ins + after;
+      f.focus();
+      f.setSelectionRange(a + ins.length, a + ins.length);
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
     if (t.closest('[data-pf-add]')) {
       list.insertAdjacentHTML('beforeend', rowHtml({ id: paId('pf'), f: '' }));
       list.lastElementChild?.querySelector<HTMLInputElement>('[data-pf-f]')?.focus();

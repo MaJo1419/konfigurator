@@ -1272,6 +1272,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pf-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(140px, 2fr) auto auto; gap: 6px; align-items: center; }
 .pf-row input { min-width: 0; }
 .pf-val { min-width: 90px; text-align: right; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
+/* 0.164 Variablen als Knöpfe */
+.pf-vars { display: grid; gap: 6px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.pf-vars[hidden] { display: none; }
+.pf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-chip { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 40px; padding: 4px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; font: inherit; text-align: left; }
+.pf-chip:hover, .pf-chip:focus-visible { border-color: var(--accent); }
+.pf-chip b { font-size: .9rem; }
+.pf-chip i { font-style: normal; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .pf-row { grid-template-columns: 1fr auto; } .pf-row [data-pf-f] { grid-column: 1 / -1; grid-row: 2; } }
 
 /* 0.117 Snap-Vorschau: beim Ziehen leuchten passende Punkte grün (mit Namen), die übrigen treten zurück */
@@ -1624,3 +1632,12 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.153: Bearbeitung in der Asset-Liste */
 .proc-badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #22c55e 18%, transparent); color: inherit; }
 .proc-badge.none { background: color-mix(in srgb, currentColor 8%, transparent); opacity: .7; }
+
+/* 0.165: 👁-Menü – Bereiche ein-/ausklappbar */
+.view-pop .vp-all { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 4px; }
+.view-pop .vp-sec { border-bottom: 1px solid var(--border); padding: 2px 0; }
+.view-pop .vp-sec > summary { cursor: pointer; padding: 8px 0; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+.view-pop .vp-sec > summary::-webkit-details-marker { display: none; }
+.view-pop .vp-sec > summary::before { content: '▸'; font-size: .9rem; transition: transform .15s; }
+.view-pop .vp-sec[open] > summary::before { transform: rotate(90deg); }
+.view-pop .vp-sec[open] { padding-bottom: 6px; }

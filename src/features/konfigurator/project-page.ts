@@ -17,7 +17,7 @@ import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openSettingsPopup } from './settings-popup';
-import { genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
+import { familyOf, genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
 import { onUsage, resetUsage } from '@/data/usage';
@@ -44,6 +44,10 @@ const DISPLAY_KEY = 'konfigurator.anzeige';
 const PANELS_KEY = 'konfigurator.aufgeklappt';
 /** 0.095 (Basti): Optionen (NGO) nach dem Platzieren automatisch öffnen – Einstellung im 👁-Menü, Standard: ein */
 const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
+/** 0.165: Fenster „Einstellungen“ auch bei Maschinen mit GO automatisch öffnen */
+const GO_AUTO_KEY = 'konfigurator.go-auto';
+/** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
+const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
@@ -127,6 +131,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const panels: ScenePanels = { ...panelsDefault };
   let ngoAuto = true;
   try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
+  let goAuto = true;
+  try { goAuto = localStorage.getItem(GO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let posSide: 'left' | 'right' = 'right';
   let posPinned = true;
   try {
@@ -177,7 +183,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
             <h4>Einstellungen</h4>
-            <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Fenster „Einstellungen“ beim Platzieren automatisch öffnen (wenn die Maschine NGO hat)</label>
+            <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Fenster „Einstellungen“ beim Platzieren automatisch öffnen, wenn die Maschine NGO hat</label>
+            <label><input type="checkbox" data-go-auto ${goAuto ? 'checked' : ''} />… auch, wenn die Maschine GO (grafische Optionen) hat</label>
             <h4>Dein Name</h4>
             <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
@@ -313,6 +320,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- Anzeige-Einstellungen ----------
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
+  foldViewSections(viewPop);
   const popEl = $('[data-area-pop]');
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
   // 0.081: 3D-Maus verbinden (WebHID in Chrome/Edge, 0.083 zusätzlich Gamepad-Weg)
@@ -360,6 +368,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (el.matches('[data-ngo-auto]')) {
       ngoAuto = el.checked;
       try { localStorage.setItem(NGO_AUTO_KEY, ngoAuto ? '1' : '0'); } catch { /* egal */ }
+      return;
+    }
+    if (el.matches('[data-go-auto]')) {
+      goAuto = el.checked;
+      try { localStorage.setItem(GO_AUTO_KEY, goAuto ? '1' : '0'); } catch { /* egal */ }
       return;
     }
     const pk = el.dataset.panelDefault as keyof ScenePanels | undefined;
@@ -1109,7 +1122,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   /** 0.095: hat die neu platzierte (oder getauschte) Maschine Optionen, geht das Optionen-Fenster gleich auf (abschaltbar im 👁-Menü) */
   function autoOptions(uid: string, a: Asset) {
-    if (!ngoAuto || !a.ngoIds.length) return;
+    // 0.165: auch bei GO (Schalter ja/nein einer PA), eigener Haken im 👁-Menü
+    const g = genOf(a);
+    const hasGo = !!g && !!familyOf(g.cfg)?.params.some((p) => p.kind === 'number' && p.toggle && g.cfg.params?.[p.key]?.editable !== false && p.editable !== false);
+    if (!((ngoAuto && a.ngoIds.length) || (goAuto && hasGo))) return;
     // kurz warten, damit Szene und Liste zuerst die neue Position zeigen
     setTimeout(() => { if (project?.items.some((x) => x.uid === uid) && !document.querySelector('dialog[open]')) openSettings(uid); }, 50);
   }
@@ -2083,5 +2099,43 @@ function imageData(url: string): Promise<string | null> {
     };
     img.onerror = () => resolve(null);
     img.src = url;
+  });
+}
+
+/**
+ * 0.165: Bereiche im 👁-Menü ein-/ausklappbar. Jede Überschrift (h4) wird mit ihrem Inhalt zu einem
+ * aufklappbaren Bereich; zugeklappte Bereiche merkt sich der Browser.
+ */
+function foldViewSections(pop: HTMLElement): void {
+  let closed: string[] = [];
+  try { closed = JSON.parse(localStorage.getItem(VIEW_CLOSED_KEY) ?? '[]') as string[]; } catch { /* egal */ }
+  for (const h of [...pop.querySelectorAll<HTMLElement>(':scope > h4')]) {
+    const title = h.textContent?.trim() ?? '';
+    const det = document.createElement('details');
+    det.className = 'vp-sec';
+    det.open = !closed.includes(title);
+    const sum = document.createElement('summary');
+    sum.textContent = title;
+    det.append(sum);
+    h.before(det);
+    let n = h.nextElementSibling;
+    while (n && n.tagName !== 'H4' && !n.classList.contains('note')) { const next = n.nextElementSibling; det.append(n); n = next; }
+    h.remove();
+    det.addEventListener('toggle', () => {
+      closed = closed.filter((x) => x !== title);
+      if (!det.open) closed.push(title);
+      try { localStorage.setItem(VIEW_CLOSED_KEY, JSON.stringify(closed)); } catch { /* egal */ }
+    });
+  }
+  // Alle auf/zu
+  const bar = document.createElement('div');
+  bar.className = 'vp-all';
+  bar.innerHTML = '<button type="button" class="btn small" data-vp-all="1">Alle aufklappen</button><button type="button" class="btn small" data-vp-all="0">Alle zuklappen</button>';
+  pop.prepend(bar);
+  bar.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-vp-all]');
+    if (!b) return;
+    e.stopPropagation();
+    pop.querySelectorAll<HTMLDetailsElement>('details.vp-sec').forEach((d) => { d.open = b.dataset.vpAll === '1'; });
   });
 }
