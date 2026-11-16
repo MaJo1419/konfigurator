@@ -17,7 +17,12 @@
  */
 import { newStep, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
 
-export interface PatBoard { t: number; w: number }
+export interface PatBoard {
+  t: number;
+  w: number;
+  /** 0.174: beim Abtrennen in n Teile schlitzen (links/rechts waagrecht, oben/unten senkrecht); fehlt = 1 */
+  n?: number;
+}
 export interface CutPattern {
   /** Hauptware: Breite (quer) × Höhe in mm */
   w: number;
@@ -30,6 +35,11 @@ export interface CutPattern {
   tb: PatBoard[];
   /** Schnittfuge aller Sägen (mm) */
   kerf: number;
+  /** 0.174: eigenes Maß je Teil (Breite von links / Höhe von unten); fehlt = gleich groß. Das letzte Teil bekommt immer den Rest */
+  su?: number[];
+  sv?: number[];
+  /** 0.174: waagrecht nur die äußeren n Teile je Seite schlitzen (1–4); fehlt = komplett */
+  hN?: number;
 }
 
 export const PATTERN_DEFAULT: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
@@ -39,12 +49,17 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
 };
 const cleanBoards = (v: unknown): PatBoard[] =>
-  (Array.isArray(v) ? v : []).slice(0, 6).map((b) => ({ t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150) }));
+  (Array.isArray(v) ? v : []).slice(0, 6).map((b) => {
+    const n = Math.round(clamp(b?.n, 1, 4, 1));
+    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}) };
+  });
+const cleanSizes = (v: unknown, n: number): number[] | undefined =>
+  Array.isArray(v) && n > 1 ? Array.from({ length: n - 1 }, (_, i) => clamp(v[i], 5, 2000, 50)) : undefined;
 
 export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
   const d = PATTERN_DEFAULT;
   if (!v || typeof v !== 'object') return { ...d, lr: d.lr.map((b) => ({ ...b })), tb: [] };
-  return {
+  const out: CutPattern = {
     w: clamp(v.w, 10, 2000, d.w),
     h: clamp(v.h, 10, 2000, d.h),
     nu: Math.round(clamp(v.nu, 1, 20, d.nu)),
@@ -53,6 +68,19 @@ export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
     tb: cleanBoards(v.tb),
     kerf: clamp(v.kerf, 0, 50, d.kerf),
   };
+  const su = cleanSizes(v.su, out.nu), sv = cleanSizes(v.sv, out.nv);
+  if (su) out.su = su;
+  if (sv) out.sv = sv;
+  const hN = Math.round(clamp(v.hN, 0, 4, 0));
+  if (hN > 0 && out.nv > 1) out.hN = hN;
+  return out;
+}
+
+/** 0.174: Maße aller Teile (das letzte = Rest) bei gesamt `total`, n Teilen und Fuge; eigene Maße oder gleich groß */
+export function pieceSizes(total: number, n: number, kerf: number, sizes?: number[]): number[] {
+  if (!sizes?.length || n < 2) return Array.from({ length: n }, () => pieceSize(total, n, kerf));
+  const first = sizes.slice(0, n - 1);
+  return [...first, total - first.reduce((a, b) => a + b, 0) - (n - 1) * kerf];
 }
 
 /** Abstand der Spanerflächen: Hauptware + alle Bretter + Fugen einer Seite (beidseitig) */
@@ -105,24 +133,27 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
     });
     ops.push({
       group: 'seitenware', label: `Seitenwaresäge ${where}`,
-      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t })), kerf: k }),
+      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}) })), kerf: k }),
     });
   };
   side(p.lr, 'seiten', p.w, 'links/rechts', 'vorschnitt');
   if (turn) ops.push({ group: 'eindrehen', label: 'Eindrehen 90°', fill: (st) => ({ ...base(st), angle: 90 }) });
   side(p.tb, turn ? 'seiten' : 'obenunten', p.h, 'oben/unten', 'nachschnitt');
   // nach dem Eindrehen liegt die Breite des Schnittbilds senkrecht
-  const split = (n: number, patAxisU: boolean, what: string) => {
+  const split = (n: number, patAxisU: boolean, what: string, sizes?: number[], depthN?: number) => {
     if (n < 2) return;
     const vertical = patAxisU !== turn; // Schnitte senkrecht = Positionen quer (u)
     const axis: StepAxis = vertical ? 'seiten' : 'obenunten';
+    // Säge misst von links bzw. unten; nach dem Eindrehen liegt „links im Schnittbild“ oben → Reihenfolge umdrehen
+    let sz = sizes ? pieceSizes(patAxisU ? p.w : p.h, n, k, sizes) : undefined;
+    if (sz && turn && patAxisU) sz = [...sz].reverse();
     ops.push({
       group: 'saege', label: what, prefer: vertical ? 'nachschnittsaege' : 'horizontal',
-      fill: (st) => ({ ...base(st), axis, count: n, kerf: k }),
+      fill: (st) => ({ ...base(st), axis, count: n, kerf: k, ...(sz ? { sizes: sz.slice(0, n - 1) } : {}), ...(depthN ? { depthN } : {}) }),
     });
   };
-  split(p.nu, true, `Hauptware in ${p.nu} Teile (Breite)`);
-  split(p.nv, false, `Hauptware in ${p.nv} Teile (Höhe)`);
+  split(p.nu, true, `Hauptware in ${p.nu} Teile (Breite)`, p.su);
+  split(p.nv, false, p.hN ? `Hauptware waagrecht, äußere ${p.hN} je Seite` : `Hauptware in ${p.nv} Teile (Höhe)`, p.sv, p.hN);
   return ops;
 }
 
@@ -233,22 +264,38 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
 export function patternRects(p: CutPattern): { r: [number, number, number, number]; kind: 'main' | 'side' }[] {
   const out: { r: [number, number, number, number]; kind: 'main' | 'side' }[] = [];
   const k = p.kerf, W = p.w / 2, H = p.h / 2;
-  const pu = pieceSize(p.w, p.nu, k), pv = pieceSize(p.h, p.nv, k);
-  for (let a = 0; a < p.nu; a++) for (let b = 0; b < p.nv; b++) {
-    const u0 = -W + a * (pu + k), v0 = -H + b * (pv + k);
-    out.push({ r: [u0, v0, u0 + pu, v0 + pv], kind: 'main' });
-  }
+  const us = pieceSizes(p.w, p.nu, k, p.su), vs = pieceSizes(p.h, p.nv, k, p.sv);
+  let u0 = -W;
+  us.forEach((pu, a) => {
+    // 0.174: waagrecht nur die äußeren hN Teile je Seite
+    const cut = !p.hN || a < p.hN || a >= p.nu - p.hN;
+    if (!cut) out.push({ r: [u0, -H, u0 + pu, H], kind: 'main' });
+    else { let v0 = -H; for (const pv of vs) { out.push({ r: [u0, v0, u0 + pu, v0 + pv], kind: 'main' }); v0 += pv + k; } }
+    u0 += pu + k;
+  });
+  /** Brett in n Teile geschlitzt (entlang der Achse ax) */
+  const slit = (r: [number, number, number, number], n: number, ax: 0 | 1) => {
+    if (n < 2) { out.push({ r, kind: 'side' }); return; }
+    const lo = r[ax], hi = r[ax + 2], w = (hi - lo - (n - 1) * k) / n;
+    for (let g = 0; g < n; g++) {
+      const q: [number, number, number, number] = [...r];
+      q[ax] = lo + g * (w + k); q[ax + 2] = q[ax] + w;
+      out.push({ r: q, kind: 'side' });
+    }
+  };
   // links/rechts: von innen nach außen aufbauen (Liste ist von außen nach innen)
   let off = W;
   for (const b of [...p.lr].reverse()) {
     off += k;
-    out.push({ r: [off, -b.w / 2, off + b.t, b.w / 2], kind: 'side' }, { r: [-off - b.t, -b.w / 2, -off, b.w / 2], kind: 'side' });
+    slit([off, -b.w / 2, off + b.t, b.w / 2], b.n ?? 1, 1);
+    slit([-off - b.t, -b.w / 2, -off, b.w / 2], b.n ?? 1, 1);
     off += b.t;
   }
   off = H;
   for (const b of [...p.tb].reverse()) {
     off += k;
-    out.push({ r: [-b.w / 2, off, b.w / 2, off + b.t], kind: 'side' }, { r: [-b.w / 2, -off - b.t, b.w / 2, -off], kind: 'side' });
+    slit([-b.w / 2, off, b.w / 2, off + b.t], b.n ?? 1, 0);
+    slit([-b.w / 2, -off - b.t, b.w / 2, -off], b.n ?? 1, 0);
     off += b.t;
   }
   return out;
@@ -264,8 +311,9 @@ export function minDiameter(p: CutPattern): number {
 /** Hinweise zur Eingabe (zu viele Schnitte, Bretter oben/unten breiter als die Hauptware) */
 export function patternWarnings(p: CutPattern): string[] {
   const w: string[] = [];
-  const pu = pieceSize(p.w, p.nu, p.kerf), pv = pieceSize(p.h, p.nv, p.kerf);
-  if (pu < 5 || pv < 5) w.push('Die Teile der Hauptware sind zu schmal für so viele Schnitte.');
+  const us = pieceSizes(p.w, p.nu, p.kerf, p.su), vs = pieceSizes(p.h, p.nv, p.kerf, p.sv);
+  if (Math.min(...us, ...vs) < 5) w.push(p.su || p.sv ? 'Die eigenen Maße sind zusammen zu groß – für das letzte Teil bleibt nichts übrig.' : 'Die Teile der Hauptware sind zu schmal für so viele Schnitte.');
+  if (p.hN && p.hN * 2 >= p.nu && p.nu > 1) w.push(`Bei ${p.nu} Teilen in der Breite sind „äußere ${p.hN}“ schon alle – das ist wie komplett.`);
   if (p.lr.length && p.tb.some((b) => b.w > p.w + 1)) w.push('Ein Brett oben/unten ist breiter als die Hauptware – nach dem Abtrennen der Bretter links/rechts ist dort kein Holz mehr.');
   return w;
 }

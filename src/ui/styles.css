@@ -1755,3 +1755,10 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 6px 8px 0; overflow: visible; }
 .anim-tabs button { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 2px 7px; font-size: .74rem; min-height: 0; border-radius: 0; }
 .anim-tabs button > span { font-size: 1.05rem; }
+/* 0.174: Schnittbild – Maße je Teil, schlitzen */
+.cut-board { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) 30px; }
+.cut-nr { font-size: .72rem; }
+.cut-sizes { display: grid; gap: 8px; padding-top: 4px; }
+.cut-size-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+.cut-piece.bad { color: #dc2626; }
+.cut-hn select { height: 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; padding: 0 8px; }

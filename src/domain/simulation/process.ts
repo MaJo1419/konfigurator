@@ -124,7 +124,12 @@ export interface ProcessStep {
   moves?: Move[];
 }
 
-export interface Board { t: number; w?: number }
+export interface Board {
+  t: number;
+  w?: number;
+  /** 0.174 (Basti) Seitenwaresäge: Brett beim Abtrennen in n Teile schlitzen (quer zur Dicke, gleich groß, Fuge geht ab); fehlt = 1 */
+  n?: number;
+}
 
 export interface ProcessDef { steps: ProcessStep[] }
 
@@ -219,7 +224,10 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
       });
     }
     if (Array.isArray(s.boards)) {
-      const b = s.boards.slice(0, 20).map((x) => ({ t: num(x?.t, 1, 1000) ?? 25, ...(num(x?.w, 1, 5000) !== undefined ? { w: num(x?.w, 1, 5000)! } : {}) }));
+      const b = s.boards.slice(0, 20).map((x) => {
+        const n = s.kind === 'seitenware' ? num(x?.n, 1, 6) : undefined;
+        return { t: num(x?.t, 1, 1000) ?? 25, ...(num(x?.w, 1, 5000) !== undefined ? { w: num(x?.w, 1, 5000)! } : {}), ...(n !== undefined && Math.round(n) > 1 ? { n: Math.round(n) } : {}) };
+      });
       if (b.length) st.boards = b;
     }
     steps.push(st);
@@ -383,17 +391,43 @@ export function applyStep(s: Section, st: ProcessStep): Section {
     case 'seitenware': {
       // Seitenbretter (von außen nach innen, je eigene Dicke) abtrennen
       const [lo, hi] = extent(pieces, i);
-      const ts = stepBoards(st).map((x) => x.t);
+      const bs = stepBoards(st);
       const k = kerfOf(st);
       const cuts: Gap[] = [];
+      /** 0.174: Bänder der Bretter (beide Seiten) mit ihrer Teilezahl fürs Schlitzen */
+      const bands: [number, number, number][] = [];
       let a = lo, b = hi;
       // 0.161: nach jedem Brett (nach innen) geht die Schnittfuge verloren
-      for (const t of ts) { if (a + t + k >= b - t - k) break; cuts.push([a + t, a + t + k], [b - t - k, b - t]); a += t + k; b -= t + k; }
+      for (const bd of bs) {
+        const t = bd.t;
+        if (a + t + k >= b - t - k) break;
+        cuts.push([a + t, a + t + k], [b - t - k, b - t]);
+        bands.push([a, a + t, bd.n ?? 1], [b - t, b, bd.n ?? 1]);
+        a += t + k; b -= t + k;
+      }
       const inner: [number, number] = [a, b];
+      const midOf = (q: P2[], ax: number) => (Math.min(...q.map((x) => x[ax])) + Math.max(...q.map((x) => x[ax]))) / 2;
+      const oldSide = new Set(pieces.filter((p) => p.kind === 'side'));
       pieces = cutAll(pieces, i, cuts, (q) => {
-        const m = (Math.min(...q.map((x) => x[i])) + Math.max(...q.map((x) => x[i]))) / 2;
+        const m = midOf(q, i);
         return m < inner[0] || m > inner[1] ? 'side' : undefined;
       });
+      // 0.174 (Basti): Seitenbretter schlitzen – quer zur Dicke in n gleiche Teile
+      if (bands.some((x) => x[2] > 1)) {
+        const j = 1 - i;
+        pieces = pieces.flatMap((p) => {
+          if (p.kind !== 'side' || oldSide.has(p)) return [p];
+          const m = midOf(p.pts, i);
+          const n = bands.find(([b0, b1]) => m >= b0 - 0.01 && m <= b1 + 0.01)?.[2] ?? 1;
+          if (n < 2) return [p];
+          const vs = p.pts.map((x) => x[j]);
+          const p0 = Math.min(...vs), p1 = Math.max(...vs);
+          const w = (p1 - p0 - (n - 1) * k) / n;
+          if (w <= 0) return [p];
+          const gaps: Gap[] = Array.from({ length: n - 1 }, (_, g) => { const c = p0 + (g + 1) * w + g * k; return [c, c + k] as Gap; });
+          return cutAll([{ ...p, kind: 'main' }], j, gaps, () => 'side').map((q) => ({ ...q, kind: 'side' as const }));
+        });
+      }
       round = false;
       break;
     }

@@ -4,7 +4,7 @@
  * Die Rechnung steckt in domain/simulation/cut-pattern.ts, hier nur Eingabe und Anzeige.
  */
 import { CAPA_DEFAULTS, capacity, lineSteps } from '@/domain/simulation/capacity';
-import { assignPattern, cleanPattern, minDiameter, patternSteps, patternWarnings, pieceSize, type CutPattern, type PatBoard } from '@/domain/simulation/cut-pattern';
+import { assignPattern, cleanPattern, minDiameter, patternSteps, patternWarnings, pieceSizes, type CutPattern, type PatBoard } from '@/domain/simulation/cut-pattern';
 import type { SimSettings } from '@/domain/simulation/flow';
 import { area, sections, stepLabel, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { esc } from '@/ui/dom';
@@ -34,11 +34,27 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   const boards = (k: 'lr' | 'tb', list: PatBoard[]) => `
     <div class="cut-boards">${list.length ? list.map((b, i) => `
       <div class="cut-board"><span class="cut-nr" title="${i === 0 ? 'außen' : ''}">${i + 1}${i === 0 && list.length > 1 ? ' außen' : ''}</span>
-        ${numIn(`min="5" max="300" step="1" data-b="${k}" data-i="${i}" data-f="t"`, 'Dicke', 'mm', b.t)}
-        ${numIn(`min="10" max="2000" step="1" data-b="${k}" data-i="${i}" data-f="w"`, k === 'lr' ? 'Höhe' : 'Breite', 'mm', b.w)}
+        ${numIn(`min="5" max="300" step="1" data-b="${k}" data-i="${i}" data-f="t"`, 'Dicke mm', '', b.t)}
+        ${numIn(`min="10" max="2000" step="1" data-b="${k}" data-i="${i}" data-f="w"`, k === 'lr' ? 'Höhe mm' : 'Breite mm', '', b.w)}
+        ${numIn(`min="1" max="4" step="1" data-b="${k}" data-i="${i}" data-f="n"`, 'Teile', '', b.n ?? 1, `Brett ${k === 'lr' ? 'waagrecht' : 'senkrecht'} schlitzen: in so viele gleiche Teile (Schnittfuge geht ab)`)}
         <button type="button" class="anim-ic" data-del="${k}" data-i="${i}" title="Brett entfernen" aria-label="Brett entfernen" ${ro ? 'disabled' : ''}>✕</button></div>`).join('')
       : '<p class="muted small">Keine Seitenbretter.</p>'}
       <button type="button" class="btn small" data-add="${k}" ${ro || list.length >= 6 ? 'disabled' : ''}>＋ Brett</button></div>`;
+
+  /** 0.174: Maß je Teil – gleich groß oder eigene Maße (das letzte Teil bekommt den Rest) */
+  const sizesBlock = (ax: 'u' | 'v') => {
+    const n = ax === 'u' ? p.nu : p.nv;
+    if (n < 2) return '';
+    const own = ax === 'u' ? p.su : p.sv;
+    const all = pieceSizes(ax === 'u' ? p.w : p.h, n, p.kerf, own);
+    const what = ax === 'u' ? 'Breite je Teil (von links)' : 'Höhe je Teil (von unten)';
+    return `<div class="cut-sizes">
+      <label class="anim-sw"><input type="checkbox" role="switch" data-own="${ax}" ${own ? 'checked' : ''} ${ro ? 'disabled' : ''} /><i aria-hidden="true"></i><span>${what}: ${own ? 'eigene Maße' : `gleich, je ${fmt(all[0], 1)} mm`}</span></label>
+      ${own ? `<div class="cut-size-row">${all.map((z, i) => i < n - 1
+        ? numIn(`min="5" max="2000" step="1" data-s="${ax}" data-i="${i}"`, `Teil ${i + 1}`, 'mm', z)
+        : `<div class="anim-num"><span>Teil ${i + 1} (Rest)</span><b class="cut-piece${z < 5 ? ' bad' : ''}" data-rest="${ax}">${fmt(z, 1)} mm</b></div>`).join('')}</div>` : ''}
+    </div>`;
+  };
 
   function draw() {
     o.el.innerHTML = `
@@ -51,8 +67,11 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         ${numIn('min="1" max="20" step="1" data-pk="nu"', 'Teile in der Breite', 'Stück', p.nu, 'Nachschnittsäge: Hauptware senkrecht auftrennen')}
         ${numIn('min="1" max="20" step="1" data-pk="nv"', 'Teile in der Höhe', 'Stück', p.nv, 'Horizontalkreissäge: Hauptware waagrecht auftrennen')}
         ${numIn('min="0" max="50" step="0.5" data-pk="kerf"', 'Schnittfuge', 'mm', p.kerf, 'Gilt für alle Sägen der Linie')}
-        <div class="anim-num"><span>Je Teil</span><b class="cut-piece" data-piece></b></div>
-      </div></section>
+      </div>
+      ${sizesBlock('u')}${sizesBlock('v')}
+      ${p.nv > 1 && p.nu > 2 ? `<label class="anim-num cut-hn" title="Horizontalkreissäge: nur die äußeren Teile je Seite waagrecht schlitzen"><span>Waagrecht schlitzen</span>
+        <select data-hn ${ro ? 'disabled' : ''}>${[0, 1, 2, 3, 4].filter((n) => n * 2 < p.nu).map((n) => `<option value="${n}" ${(p.hN ?? 0) === n ? 'selected' : ''}>${n ? `nur äußere ${n} je Seite` : 'komplett'}</option>`).join('')}</select></label>` : ''}
+      </section>
       <section class="anim-grp"><h4>Seitenbretter links/rechts</h4><p class="muted small">Von außen nach innen, je Seite gleich.</p>${boards('lr', p.lr)}</section>
       <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}</section>
       <button type="button" class="btn accent cut-apply" data-apply ${ro ? 'disabled' : ''}>⇣ Auf die Linie übertragen</button>
@@ -84,8 +103,12 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     else if (need > s.diaTop + 0.5) warn.push(`Am Zopf (Ø ${fmt(s.diaTop)} mm) gibt es Baumkante – ohne braucht es Ø ${fmt(need)} mm.`);
     const w = o.el.querySelector<HTMLElement>('[data-warn]');
     if (w) w.innerHTML = warn.map((x) => `<p class="cut-warn">⚠ ${esc(x)}</p>`).join('');
-    const pc = o.el.querySelector<HTMLElement>('[data-piece]');
-    if (pc) pc.textContent = `${fmt(pieceSize(p.w, p.nu, p.kerf), 1)} × ${fmt(pieceSize(p.h, p.nv, p.kerf), 1)} mm`;
+    for (const ax of ['u', 'v'] as const) {
+      const el = o.el.querySelector<HTMLElement>(`[data-rest="${ax}"]`);
+      if (!el) continue;
+      const z = pieceSizes(ax === 'u' ? p.w : p.h, ax === 'u' ? p.nu : p.nv, p.kerf, ax === 'u' ? p.su : p.sv).at(-1)!;
+      el.textContent = `${fmt(z, 1)} mm`; el.classList.toggle('bad', z < 5);
+    }
   }
 
   function changed(full: boolean) {
@@ -99,13 +122,30 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     const raw = el.value.trim().replace(',', '.');
     if (raw === '' || !Number.isFinite(Number(raw))) return;
     const v = Number(raw);
+    if (el.type === 'checkbox' || el.tagName === 'SELECT') return;
     if (el.dataset.pk) (p as unknown as Record<string, number>)[el.dataset.pk] = v;
-    else if (el.dataset.b) p[el.dataset.b as 'lr' | 'tb'][Number(el.dataset.i)][el.dataset.f as 't' | 'w'] = v;
+    else if (el.dataset.b) p[el.dataset.b as 'lr' | 'tb'][Number(el.dataset.i)][el.dataset.f as 't' | 'w' | 'n'] = v;
+    else if (el.dataset.s) { const k = el.dataset.s === 'u' ? 'su' : 'sv'; const arr = [...(p[k] ?? [])]; arr[Number(el.dataset.i)] = v; p[k] = arr; }
     else return;
     changed(false);
   };
   // beim Verlassen des Felds die bereinigten Werte zeigen
-  o.el.onchange = (e) => { if ((e.target as HTMLElement).matches('input')) draw(); };
+  o.el.onchange = (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.own) {
+      const k = el.dataset.own === 'u' ? 'su' : 'sv';
+      const n = el.dataset.own === 'u' ? p.nu : p.nv;
+      if (el.checked) p[k] = pieceSizes(el.dataset.own === 'u' ? p.w : p.h, n, p.kerf).slice(0, n - 1).map((z) => Math.round(z));
+      else delete p[k];
+      changed(true);
+      return;
+    }
+    if (el.matches('[data-hn]')) { p.hN = Number(el.value) || undefined; changed(true); return; }
+    // Anzahl geändert: eigene Maße passen nicht mehr → neu gleich verteilen
+    if (el.dataset.pk === 'nu' && p.su && p.su.length !== p.nu - 1) p.su = p.nu > 1 ? pieceSizes(p.w, p.nu, p.kerf).slice(0, p.nu - 1).map((z) => Math.round(z)) : undefined;
+    if (el.dataset.pk === 'nv' && p.sv && p.sv.length !== p.nv - 1) p.sv = p.nv > 1 ? pieceSizes(p.h, p.nv, p.kerf).slice(0, p.nv - 1).map((z) => Math.round(z)) : undefined;
+    if (el.matches('input')) changed(true);
+  };
   o.el.onclick = (e) => {
     const t = e.target as HTMLElement;
     const add = t.closest<HTMLElement>('[data-add]'), del = t.closest<HTMLElement>('[data-del]');
@@ -167,9 +207,12 @@ function svg(pieces: { pts: [number, number][]; kind: string }[], dMid: number, 
   const labels = pieces.filter((x) => x.kind !== 'side' && area(x.pts) > 1).map((x) => {
     const us = x.pts.map((q) => q[0]), vs = x.pts.map((q) => q[1]);
     const w = Math.max(...us) - Math.min(...us), h = Math.max(...vs) - Math.min(...vs);
-    if (w < fs * 2.2) return '';
+    const txt = `${fmt(w)}×${fmt(h)}`;
+    // Schrift passt in das Teil, sonst kleiner oder gar nicht
+    const f = Math.min(fs, (w * 0.9) / (txt.length * 0.6), h * 0.5);
+    if (f < fs * 0.45) return '';
     const cu = (Math.max(...us) + Math.min(...us)) / 2, cv = (Math.max(...vs) + Math.min(...vs)) / 2;
-    return `<text x="${cu.toFixed(1)}" y="${(-cv).toFixed(1)}" font-size="${fs.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${fmt(w)}×${fmt(h)}</text>`;
+    return `<text x="${cu.toFixed(1)}" y="${(-cv).toFixed(1)}" font-size="${f.toFixed(1)}" text-anchor="middle" dominant-baseline="middle">${txt}</text>`;
   }).join('');
   return `<svg viewBox="${-R} ${-R} ${2 * R} ${2 * R}" role="img" aria-label="Schnittbild im Querschnitt">
     <circle r="${dMid / 2}" class="cut-log" />
