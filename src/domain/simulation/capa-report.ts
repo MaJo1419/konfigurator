@@ -1,0 +1,86 @@
+/**
+ * 0.190 (Basti): Kapazität als fertiger Bericht – dieselben Zahlen wie im Reiter 📊 Kapazität, für das Angebot
+ * und als eigenes PDF. Rechnet nur, zeichnet nichts.
+ */
+import type { SimSettings } from './flow';
+import type { ProcessDef } from './process';
+import { capacity, capacityMix, cleanCapa, lineSteps, periods, type CapaResult, type CapaTimes, type MixResult } from './capacity';
+import { assignPattern } from './cut-pattern';
+
+export interface CapaReport {
+  r: CapaResult;
+  mix: MixResult | null;
+  /** aktive Schnittbilder (mit Stammwerten), leer = Linie wie eingestellt */
+  act: { name: string; length: number; diaButt: number; diaTop: number }[];
+  tm: CapaTimes;
+  sim: SimSettings;
+  per: { k: string; label: string; h: number }[];
+  /** Tabelle: Zeile je Menge, Spalte je Zeitraum (fertig formatiert) */
+  rows: { label: string; unit: string; values: string[] }[];
+  /** Kennzahlen oben */
+  kpis: { label: string; value: string; hl?: boolean }[];
+  /** je Stamm */
+  perLog: { label: string; value: string; hint?: string }[];
+  /** Grundlage der Rechnung (ein Satz) */
+  note: string;
+}
+
+export const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const m3 = (v: number) => fmtN(v, v < 10 ? 2 : v < 1000 ? 1 : 0);
+
+/** Arbeitszeit-Felder (Eingabe im Reiter und Zeile im PDF) */
+export const CAPA_FIELDS: [keyof CapaTimes, string, string, string][] = [
+  ['hours', 'Stunden je Schicht', 'h', 'min="0.5" max="24" step="0.5"'],
+  ['shifts', 'Schichten je Tag', '', 'min="1" max="4" step="1"'],
+  ['days', 'Arbeitstage je Woche', '', 'min="1" max="7" step="1"'],
+  ['weeks', 'Arbeitswochen je Jahr', '', 'min="1" max="53" step="1"'],
+  ['avail', 'Verfügbarkeit', '%', 'min="1" max="100" step="1"'],
+];
+
+/**
+ * Kapazität der Linie: mehrere Schnittbilder (Haken „rechnen“) als Mix nach Anteil, sonst die Linie wie eingestellt.
+ * `stations` = Positionen der Linie in Förderrichtung, `lineProc` = Bearbeitung je Position (wie gerade gezeigt).
+ */
+export function capaReport(stations: { uid: string }[], lineProc: Map<string, ProcessDef | undefined>, s: SimSettings): CapaReport | null {
+  if (!stations.length) return null;
+  const tm = cleanCapa(s.capa);
+  const act = (s.patterns ?? []).filter((e) => e.on);
+  const mix = act.length ? capacityMix(act.map((e) => {
+    let proc: Map<string, ProcessDef | undefined> = lineProc;
+    if (e.id !== s.shown) {
+      const over = e.procs ? new Map(Object.entries(e.procs)) : assignPattern(e.pattern, stations as never, lineProc).procs;
+      proc = new Map(stations.map((st) => [st.uid, over.get(st.uid) ?? lineProc.get(st.uid)]));
+    }
+    return { name: e.name, share: e.share, steps: lineSteps(stations as never, proc), sim: { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop } };
+  }), tm) : null;
+  const r = mix ?? capacity(lineSteps(stations as never, lineProc), s, tm);
+  const per = periods(tm);
+  const q: [string, string, (h: number) => string][] = [
+    ['Stämme', 'Stück', (h) => fmtN(r.logsPerHour * h)],
+    ['Rundholz', 'fm', (h) => m3(r.logsPerHour * h * r.logM3)],
+    ['Hauptware', 'm³', (h) => m3(r.logsPerHour * h * r.mainM3)],
+    ['Seitenware', 'm³', (h) => m3(r.logsPerHour * h * r.sideM3)],
+    ['Schnittholz gesamt', 'm³', (h) => m3(r.logsPerHour * h * (r.mainM3 + r.sideM3))],
+    ['Hackschnitzel', 'm³', (h) => m3(r.logsPerHour * h * r.chipM3)],
+    ['Späne', 'm³', (h) => m3(r.logsPerHour * h * r.dustM3)],
+  ];
+  const many = !!mix && mix.parts.length > 1;
+  return {
+    r, mix, act, tm, sim: s, per,
+    rows: q.map(([label, unit, f]) => ({ label, unit, values: per.map((p) => f(p.h)) })),
+    kpis: [
+      { label: 'Takt', value: `${fmtN(r.period, 1)} s` },
+      { label: 'Stämme / h', value: fmtN(r.logsPerHour) },
+      { label: 'Rundholz/h', value: `${m3(r.logsPerHour * r.logM3)} fm` },
+      { label: 'Ausbeute', value: r.round ? '–' : `${fmtN(r.yieldPct, 1)} %`, hl: true },
+    ],
+    perLog: [
+      { label: 'Rundholz', value: `${fmtN(r.logM3, 3)} fm` },
+      { label: `Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.mainM3, 3)} m³` },
+      { label: `Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
+      { label: 'Hackschnitzel', value: `${fmtN(r.chipM3, 3)} m³`, hint: 'Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, runde Reste mit Baumkante)' },
+      { label: 'Späne (Schnittfugen)', value: `${fmtN(r.dustM3, 3)} m³`, hint: 'Alles aus den Schnittfugen der Sägen' },
+    ],
+    note: `Gerechnet mit Vorschub ${fmtN(s.feed)} m/min, ${many ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${fmtN(s.length / 1000, 1)} m (Ø ${fmtN(s.diaButt)}/${fmtN(s.diaTop)} mm)`}, Lücke ${fmtN(s.gap / 1000, 1)} m und ${fmtN(tm.avail)} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie – nur kantiges Holz zählt, Teile mit Baumkante nur mit ihrem kantigen Kern. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.`,
+  };
+}

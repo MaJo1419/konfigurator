@@ -1840,3 +1840,6 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cut-sum.bad { color: #b45309; font-weight: 600; }
 .capa-mix td, .capa-mix th { white-space: nowrap; }
 .capa-mix thead th:first-child { text-align: left; }
+
+/* 0.190: Kapazität als PDF */
+.capa-pdf-row { display: flex; justify-content: flex-end; margin-top: 8px; }
