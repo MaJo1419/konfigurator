@@ -21,6 +21,16 @@ function numField(st: ProcessStep, k: keyof ProcessStep, label: string, unit: st
   return `<label>${esc(label)} <input type="number" inputmode="decimal" min="${min}" step="${step}" data-proc-k="${k}" value="${v ?? ''}" />${unit ? ` ${esc(unit)}` : ''}</label>`;
 }
 
+/** 0.177 (Basti): geschlitztes Seitenbrett – Teile gleich breit oder eigene Breite je Teil (Rest = letztes Teil) */
+function slitHtml(b: { n?: number; ns?: number[] }, dirTxt: string): string {
+  const n = b.n ?? 1;
+  const own = !!b.ns?.length;
+  const ins = own ? Array.from({ length: n - 1 }, (_, z) => `<label>Teil ${z + 1} <input type="number" inputmode="decimal" min="1" step="1" data-board-ns="${z}" value="${b.ns![z] ?? ''}" placeholder="gleich" /> mm</label>`).join('') + `<span class="muted small">Teil ${n} = Rest</span>` : '';
+  return `<label title="Breite der Teile ${dirTxt}">Breite <select data-board-k="nsMode">
+      <option value="gleich" ${own ? '' : 'selected'}>gleich</option>
+      <option value="je" ${own ? 'selected' : ''}>je Teil</option></select></label>${ins}`;
+}
+
 /** 0.149: Seitenbretter einzeln – Dicke (und beim Profilieren die Höhe) je Brett, von außen nach innen */
 function boardsHtml(st: ProcessStep): string {
   const withH = st.kind === 'profilieren';
@@ -30,6 +40,7 @@ function boardsHtml(st: ProcessStep): string {
       <label>Dicke <input type="number" inputmode="decimal" min="1" step="1" data-board-k="t" value="${b.t}" /> mm</label>
       ${withH ? `<label>${hLabel} <input type="number" inputmode="decimal" min="1" step="1" data-board-k="w" value="${b.w ?? 100}" /> mm</label>` : ''}
       ${st.kind === 'seitenware' ? `<label title="Brett beim Abtrennen ${st.axis === 'obenunten' ? 'senkrecht' : 'waagrecht'} in so viele gleiche Teile schlitzen (die Schnittfuge geht ab)">geschlitzt in <input type="number" inputmode="numeric" min="1" max="6" step="1" data-board-k="n" value="${b.n ?? 1}" /> Teile</label>` : ''}
+      ${st.kind === 'seitenware' && (b.n ?? 1) > 1 ? slitHtml(b, st.axis === 'obenunten' ? 'von links' : 'von unten') : ''}
       <button type="button" class="btn small ghost" data-board-del="${k}" aria-label="Brett entfernen" title="Brett entfernen">✕</button>
     </div>`).join('');
   return `<div class="proc-boards"><span class="muted small">Seitenbretter je Seite, von außen nach innen:</span>${rows}
@@ -199,7 +210,28 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   // Werte ändern: Liste nicht neu zeichnen (sonst springt der Cursor), nur Vorschau
   const onInput = (e: Event) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
-    const bk = el.dataset.boardK as 't' | 'w' | 'n' | undefined;
+    const bk = el.dataset.boardK as 't' | 'w' | 'n' | 'nsMode' | undefined;
+    if (bk === 'nsMode' || el.dataset.boardNs !== undefined) {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const bi = Number(el.closest<HTMLElement>('[data-board]')?.dataset.board);
+      if (!st) return;
+      const list = stepBoards(st).map((b) => ({ ...b, ...(b.ns ? { ns: [...b.ns] } : {}) }));
+      const bd = list[bi];
+      if (!bd) return;
+      if (bk === 'nsMode') {
+        if (el.value === 'je') bd.ns = Array.from({ length: (bd.n ?? 2) - 1 }, () => Math.max(1, Math.round((bd.w ?? 100) / (bd.n ?? 2))));
+        else delete bd.ns;
+        st.boards = list; delete st.count; delete st.thick; delete st.width;
+        draw(); onChange(cur, true);
+        return;
+      }
+      const v = Number(el.value.trim().replace(',', '.'));
+      if (!Number.isFinite(v) || v <= 0 || !bd.ns) return;
+      bd.ns[Number(el.dataset.boardNs)] = v;
+      st.boards = list; delete st.count; delete st.thick; delete st.width;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
     if (bk) {
       const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
       const bi = Number(el.closest<HTMLElement>('[data-board]')?.dataset.board);
@@ -207,7 +239,13 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       if (!st || !Number.isFinite(v) || v <= 0) return;
       const list = stepBoards(st).map((b) => ({ ...b }));
       if (!list[bi]) return;
-      if (bk === 'n') { const n = Math.min(6, Math.round(v)); if (n > 1) list[bi].n = n; else delete list[bi].n; } else list[bi][bk] = v;
+      if (bk === 'n') {
+        const n = Math.min(6, Math.round(v));
+        if (n > 1) list[bi].n = n; else delete list[bi].n;
+        // 0.177: eigene Breiten an die Teilezahl anpassen
+        const ns = list[bi].ns;
+        if (ns) { if (n > 1) { const f = ns[ns.length - 1] ?? 50; list[bi].ns = Array.from({ length: n - 1 }, (_, z) => ns[z] ?? f); } else delete list[bi].ns; }
+      } else list[bi][bk] = v;
       st.boards = list; delete st.count; delete st.thick; delete st.width;
       drawPreview(); onChange(cur, false);
       return;
@@ -271,10 +309,13 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     drawPreview();
     onChange(cur, false);
   };
+  // 0.177: nach Ändern der Teilezahl neu zeichnen (Breite-Auswahl/Felder je Teil erscheinen)
+  const onChangeEv = (e: Event) => { if ((e.target as HTMLElement).dataset?.boardK === 'n') draw(); };
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
+  root.addEventListener('change', onChangeEv);
   return {
     set(steps) { cur = steps.map((s) => ({ ...s })); draw(); },
-    dispose() { root.removeEventListener('click', onClick); root.removeEventListener('input', onInput); },
+    dispose() { root.removeEventListener('click', onClick); root.removeEventListener('input', onInput); root.removeEventListener('change', onChangeEv); },
   };
 }

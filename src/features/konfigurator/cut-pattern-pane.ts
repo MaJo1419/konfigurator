@@ -40,10 +40,25 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       <div class="cut-board"><span class="cut-nr" title="${i === 0 ? 'außen' : ''}">${i + 1}${i === 0 && list.length > 1 ? ' außen' : ''}</span>
         ${numIn(`min="5" max="300" step="1" data-b="${k}" data-i="${i}" data-f="t"`, 'Dicke mm', '', b.t)}
         ${numIn(`min="10" max="2000" step="1" data-b="${k}" data-i="${i}" data-f="w"`, k === 'lr' ? 'Höhe mm' : 'Breite mm', '', b.w)}
-        ${numIn(`min="1" max="4" step="1" data-b="${k}" data-i="${i}" data-f="n"`, 'Teile', '', b.n ?? 1, `Brett ${k === 'lr' ? 'waagrecht' : 'senkrecht'} schlitzen: in so viele gleiche Teile (Schnittfuge geht ab)`)}
-        <button type="button" class="anim-ic" data-del="${k}" data-i="${i}" title="Brett entfernen" aria-label="Brett entfernen" ${ro ? 'disabled' : ''}>✕</button></div>`).join('')
+        ${numIn(`min="1" max="4" step="1" data-b="${k}" data-i="${i}" data-f="n"`, 'Teile', '', b.n ?? 1, `Brett ${k === 'lr' ? 'waagrecht' : 'senkrecht'} schlitzen: in so viele Teile (Schnittfuge geht ab)`)}
+        <button type="button" class="anim-ic" data-del="${k}" data-i="${i}" title="Brett entfernen" aria-label="Brett entfernen" ${ro ? 'disabled' : ''}>✕</button>
+        ${slitBlock(k, i, b)}</div>`).join('')
       : '<p class="muted small">Keine Seitenbretter.</p>'}
       <button type="button" class="btn small" data-add="${k}" ${ro || list.length >= 6 ? 'disabled' : ''}>＋ Brett</button></div>`;
+
+  /** 0.177 (Basti): geschlitztes Seitenbrett – Teile gleich breit oder eigene Breite je Teil (das letzte bekommt den Rest) */
+  function slitBlock(k: 'lr' | 'tb', i: number, b: PatBoard): string {
+    const n = b.n ?? 1;
+    if (n < 2) return '';
+    const all = pieceSizes(b.w, n, p.kerf, b.ns);
+    const what = k === 'lr' ? 'Höhe je Teil (von unten)' : 'Breite je Teil (von links)';
+    return `<div class="cut-sizes cut-board-sizes">
+      <label class="anim-sw"><input type="checkbox" role="switch" data-bown="${k}" data-i="${i}" ${b.ns ? 'checked' : ''} ${ro ? 'disabled' : ''} /><i aria-hidden="true"></i><span>${what}: ${b.ns ? 'eigene Maße' : `gleich, je ${fmt(all[0], 1)} mm`}</span></label>
+      ${b.ns ? `<div class="cut-size-row">${all.map((z, j) => j < n - 1
+        ? numIn(`min="5" max="2000" step="1" data-bs="${k}" data-i="${i}" data-j="${j}"`, `Teil ${j + 1}`, 'mm', z)
+        : `<div class="anim-num"><span>Teil ${j + 1} (Rest)</span><b class="cut-piece${z < 5 ? ' bad' : ''}" data-brest="${k}-${i}">${fmt(z, 1)} mm</b></div>`).join('')}</div>` : ''}
+    </div>`;
+  }
 
   /** 0.174: Maß je Teil – gleich groß oder eigene Maße (das letzte Teil bekommt den Rest) */
   const sizesBlock = (ax: 'u' | 'v') => {
@@ -143,6 +158,13 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       const z = pieceSizes(ax === 'u' ? p.w : p.h, ax === 'u' ? p.nu : p.nv, p.kerf, ax === 'u' ? p.su : p.sv).at(-1)!;
       el.textContent = `${fmt(z, 1)} mm`; el.classList.toggle('bad', z < 5);
     }
+    // 0.177: Rest der geschlitzten Seitenbretter
+    for (const k of ['lr', 'tb'] as const) p[k].forEach((b, i) => {
+      const el = o.el.querySelector<HTMLElement>(`[data-brest="${k}-${i}"]`);
+      if (!el || !b.n) return;
+      const z = pieceSizes(b.w, b.n, p.kerf, b.ns).at(-1)!;
+      el.textContent = `${fmt(z, 1)} mm`; el.classList.toggle('bad', z < 5);
+    });
   }
 
   function changed(full: boolean) {
@@ -182,7 +204,14 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       return;
     }
     if (el.dataset.pk) (p as unknown as Record<string, number>)[el.dataset.pk] = v;
-    else if (el.dataset.b) p[el.dataset.b as 'lr' | 'tb'][Number(el.dataset.i)][el.dataset.f as 't' | 'w' | 'n'] = v;
+    else if (el.dataset.b) {
+      const b = p[el.dataset.b as 'lr' | 'tb'][Number(el.dataset.i)];
+      if (!b) return;
+      b[el.dataset.f as 't' | 'w' | 'n'] = v;
+      // 0.177: Teilezahl geändert → eigene Breiten neu gleich verteilen
+      if (el.dataset.f === 'n' && b.ns) { const n = Math.round(Math.min(4, Math.max(1, v))); if (n > 1) b.ns = pieceSizes(b.w, n, p.kerf).slice(0, n - 1).map((z) => Math.round(z)); else delete b.ns; }
+    }
+    else if (el.dataset.bs) { const b = p[el.dataset.bs as 'lr' | 'tb'][Number(el.dataset.i)]; if (!b?.ns) return; b.ns = [...b.ns]; b.ns[Number(el.dataset.j)] = v; }
     else if (el.dataset.s) { const k = el.dataset.s === 'u' ? 'su' : 'sv'; const arr = [...(p[k] ?? [])]; arr[Number(el.dataset.i)] = v; p[k] = arr; }
     else return;
     changed(false);
@@ -204,6 +233,14 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       const n = el.dataset.own === 'u' ? p.nu : p.nv;
       if (el.checked) p[k] = pieceSizes(el.dataset.own === 'u' ? p.w : p.h, n, p.kerf).slice(0, n - 1).map((z) => Math.round(z));
       else delete p[k];
+      changed(true);
+      return;
+    }
+    if (el.dataset.bown) {
+      const b = p[el.dataset.bown as 'lr' | 'tb'][Number(el.dataset.i)];
+      if (!b) return;
+      if (el.checked && (b.n ?? 1) > 1) b.ns = pieceSizes(b.w, b.n!, p.kerf).slice(0, b.n! - 1).map((z) => Math.round(z));
+      else delete b.ns;
       changed(true);
       return;
     }
