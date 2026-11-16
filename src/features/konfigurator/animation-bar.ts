@@ -73,6 +73,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <label class="anim-f">Stammlücke <input type="number" inputmode="decimal" min="0" step="0.1" data-k="gap" data-scale="1000" /> m</label>
       <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
       <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
+      <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
     </div>`;
   o.host.append(bar);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
@@ -86,6 +87,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       if (k === 'height') inp.placeholder = `auto ${fmt(autoHeight, 0)}`;
     });
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
+    $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
   };
   fill();
 
@@ -94,8 +96,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const el = e.target as HTMLElement;
     if (el.matches('[data-tempo]')) { tempo = Number((el as HTMLSelectElement).value) || 1; return; }
     if (el.matches('[data-follow]')) { follow = (el as HTMLInputElement).checked; followN = -1; if (!follow) o.scene.follow(null); return; }
-    if (!el.matches('[data-k], [data-spread]')) return;
-    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked };
+    if (!el.matches('[data-k], [data-spread], [data-transport]')) return;
+    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
       const raw = inp.value.trim().replace(',', '.');
@@ -149,7 +151,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (sinceCheck > 0.5) { sinceCheck = 0; rebuild(); }
     if (!path || path.length <= 0) { anim.draw([]); info.textContent = 'Noch keine Maschinen in der Anlage'; return; }
     if (playing) t += dt * tempo;
-    const logs = logsAt(s, path.length, t);
+    const logs = logsAt(s, path.length + anim.extraLength(), t);
     anim.draw(logs);
     if (follow) {
       let c = anim.centerOf(logs, followN);

@@ -10,7 +10,67 @@
  */
 
 export type StepKind =
-  | 'eindrehen' | 'entrinden' | 'vorschnitt' | 'nachschnitt' | 'profilieren' | 'seitenware' | 'nachschnittsaege' | 'horizontal' | 'messung';
+  | 'eindrehen' | 'entrinden' | 'vorschnitt' | 'nachschnitt' | 'profilieren' | 'seitenware' | 'nachschnittsaege' | 'horizontal' | 'messung'
+  | 'abtransport';
+
+/**
+ * 0.151 (Basti): Abtransport der Seitenbretter. Sie laufen nach dem Abtrennen mit dem Stamm mit und werden erst an der
+ * Maschine abgeworfen, an der die Funktion „Abtransport“ sitzt. Dann fahren sie diese Bewegungen nacheinander ab
+ * (Richtungen bezogen auf die Maschine an der Abwurfstelle). Später: „auf Förderer übergeben“ (platzierte Maschine).
+ */
+export type MoveKind = 'fallen' | 'quer' | 'laengs' | 'kippen' | 'drehen' | 'warten';
+export interface Move {
+  kind: MoveKind;
+  /** fallen: mm nach unten (− = heben) · quer: mm nach außen (− = nach innen) · laengs: mm nach vorne (− = nach hinten)
+   *  · kippen: Grad um die Längsachse (+ = Oberkante nach außen) · drehen: Grad um die Hochachse · warten: Sekunden */
+  d: number;
+  /** Geschwindigkeit m/min (fallen/quer/laengs) bzw. Dauer in s (kippen/drehen); fehlt = Standard */
+  v?: number;
+}
+/** Welche Seitenbretter abgeworfen werden */
+export type BoardPick = 'alle' | 'links' | 'rechts' | 'oben' | 'unten';
+
+export const MOVE_KINDS: { id: MoveKind; label: string; icon: string; unit: string; d: number; v: number; vUnit: string }[] = [
+  { id: 'fallen', label: 'Fallen', icon: '⬇', unit: 'mm nach unten', d: 300, v: 30, vUnit: 'm/min' },
+  { id: 'quer', label: 'Quer', icon: '↔', unit: 'mm nach außen', d: 1000, v: 30, vUnit: 'm/min' },
+  { id: 'laengs', label: 'Längs', icon: '⬆', unit: 'mm nach vorne (− = hinten)', d: -5000, v: 60, vUnit: 'm/min' },
+  { id: 'kippen', label: 'Kippen', icon: '⟳', unit: '° um die Längsachse', d: 90, v: 1, vUnit: 's' },
+  { id: 'drehen', label: 'Drehen', icon: '↻', unit: '° um die Hochachse', d: 90, v: 1, vUnit: 's' },
+  { id: 'warten', label: 'Warten', icon: '⏸', unit: 's', d: 2, v: 0, vUnit: '' },
+];
+export const moveInfo = (k: MoveKind) => MOVE_KINDS.find((m) => m.id === k)!;
+
+/** Dauer einer Bewegung in Sekunden */
+export function moveTime(m: Move): number {
+  const info = moveInfo(m.kind);
+  if (m.kind === 'warten') return Math.max(0, m.d);
+  if (m.kind === 'kippen' || m.kind === 'drehen') return Math.max(0.05, m.v ?? info.v);
+  const v = Math.max(0.1, m.v ?? info.v) * 1000 / 60;
+  return Math.abs(m.d) / v;
+}
+export const movesTime = (ms: Move[] | undefined): number => (ms ?? []).reduce((t, m) => t + moveTime(m), 0);
+
+/** Lage eines abgeworfenen Bretts nach `t` s (bezogen auf die Maschine: quer nach außen, oben, vorne) */
+export interface MovePose { out: number; up: number; ahead: number; tilt: number; turn: number }
+export function poseAfter(ms: Move[] | undefined, t: number): MovePose {
+  const p: MovePose = { out: 0, up: 0, ahead: 0, tilt: 0, turn: 0 };
+  let left = Math.max(0, t);
+  for (const m of ms ?? []) {
+    const T = moveTime(m);
+    const f = T <= 0 ? 1 : Math.min(1, left / T);
+    switch (m.kind) {
+      case 'fallen': p.up -= m.d * f; break;
+      case 'quer': p.out += m.d * f; break;
+      case 'laengs': p.ahead += m.d * f; break;
+      case 'kippen': p.tilt += m.d * f; break;
+      case 'drehen': p.turn += m.d * f; break;
+      case 'warten': break;
+    }
+    left -= T;
+    if (left <= 0) break;
+  }
+  return p;
+}
 
 /** Seiten, an denen ein Werkzeug arbeitet: links+rechts (senkrechte Flächen) oder oben+unten (waagrechte Flächen) */
 export type StepAxis = 'seiten' | 'obenunten';
@@ -36,6 +96,10 @@ export interface ProcessStep {
   axis?: StepAxis;
   /** freie Bezeichnung, z. B. „VPM 1“ */
   note?: string;
+  /** 0.151 Abtransport: welche Seitenbretter (Standard alle) und welches Brett von außen (1 = äußerstes, fehlt = alle) */
+  pick?: BoardPick;
+  nr?: number;
+  moves?: Move[];
 }
 
 export interface Board { t: number; w?: number }
@@ -54,10 +118,11 @@ export const STEP_KINDS: { id: StepKind; label: string; hint: string; axis: Step
   { id: 'vorschnitt', label: 'Vorschnittspaner', hint: '2 parallele Flächen, der Rest wird zu Hackschnitzeln', axis: 'seiten' },
   { id: 'nachschnitt', label: 'Nachschnittspaner', hint: '2 weitere Flächen → Kantholz (vorher um 90° eindrehen oder Seite oben/unten wählen)', axis: 'seiten' },
   { id: 'profilieren', label: 'Profilieraggregat', hint: 'Profil für die Seitenbretter fräsen (Kanten der Seitenware)', axis: 'seiten' },
-  { id: 'seitenware', label: 'Seitenwaresäge', hint: 'Seitenbretter abtrennen – sie laufen zur Seite weg', axis: 'seiten' },
+  { id: 'seitenware', label: 'Seitenwaresäge', hint: 'Seitenbretter abtrennen – sie laufen mit, bis eine Funktion „Abtransport“ sie abwirft', axis: 'seiten' },
   { id: 'nachschnittsaege', label: 'Nachschnittsäge', hint: 'Hauptware in Teile auftrennen', axis: 'seiten' },
   { id: 'horizontal', label: 'Horizontalkreissäge', hint: 'Hauptware waagrecht auftrennen (z. B. Kreuzholz)', axis: 'obenunten' },
   { id: 'messung', label: 'Messung', hint: 'Vermessen – wird nur angezeigt, ändert nichts', axis: 'seiten' },
+  { id: 'abtransport', label: 'Abtransport', hint: 'Hier fallen Seitenbretter raus – danach fahren sie die Bewegungen ab (fallen, quer, längs, kippen …)', axis: 'seiten' },
 ];
 export const stepLabel = (k: StepKind) => STEP_KINDS.find((x) => x.id === k)?.label ?? k;
 
@@ -72,6 +137,7 @@ export function newStep(kind: StepKind, id: string, at: number): ProcessStep {
     case 'seitenware': return { ...base, axis, boards: [{ t: 25 }] };
     case 'nachschnittsaege': return { ...base, axis, count: 2 };
     case 'horizontal': return { ...base, axis, count: 2 };
+    case 'abtransport': return { ...base, pick: 'alle', moves: [{ kind: 'fallen', d: 300 }, { kind: 'quer', d: 1000 }] };
     default: return base;
   }
 }
@@ -100,6 +166,19 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
     if (count !== undefined) st.count = Math.round(count);
     if (s.axis === 'seiten' || s.axis === 'obenunten') st.axis = s.axis;
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
+    if (s.kind === 'abtransport') {
+      st.pick = (['alle', 'links', 'rechts', 'oben', 'unten'] as const).includes(s.pick as BoardPick) ? s.pick : 'alle';
+      const nr = num(s.nr, 1, 20);
+      if (nr !== undefined) st.nr = Math.round(nr);
+      const mk = new Set(MOVE_KINDS.map((m) => m.id));
+      st.moves = (Array.isArray(s.moves) ? s.moves : []).slice(0, 30).filter((m) => m && mk.has(m.kind)).map((m) => {
+        const lim = m.kind === 'kippen' || m.kind === 'drehen' ? 360 : m.kind === 'warten' ? 600 : 100000;
+        const mv: Move = { kind: m.kind, d: num(m.d, m.kind === 'warten' ? 0 : -lim, lim) ?? moveInfo(m.kind).d };
+        const v = num(m.v, m.kind === 'kippen' || m.kind === 'drehen' ? 0.05 : 0.1, 1000);
+        if (v !== undefined && m.kind !== 'warten') mv.v = v;
+        return mv;
+      });
+    }
     if (Array.isArray(s.boards)) {
       const b = s.boards.slice(0, 20).map((x) => ({ t: num(x?.t, 1, 1000) ?? 25, ...(num(x?.w, 1, 5000) !== undefined ? { w: num(x?.w, 1, 5000)! } : {}) }));
       if (b.length) st.boards = b;
@@ -119,6 +198,31 @@ export interface Piece {
   /** Seitenware: Nummer des Schritts (in Reihenfolge der Werkzeuge), der sie abgetrennt hat */
   from?: number;
 }
+/** 0.151: Seitenbretter, die ein Schritt „Abtransport“ aus dem Querschnitt `s` abwirft (Nummern in s.pieces) */
+export function ejected(s: Section, st: ProcessStep): number[] {
+  if (st.kind !== 'abtransport') return [];
+  const cen = s.pieces.map((p) => centroid(p.pts));
+  const groups = new Map<string, number[]>();
+  s.pieces.forEach((p, j) => {
+    if (p.kind !== 'side') return;
+    const [cx, cy] = cen[j];
+    const g = Math.abs(cx) >= Math.abs(cy) ? (cx < 0 ? 'links' : 'rechts') : (cy < 0 ? 'unten' : 'oben');
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g)!.push(j);
+  });
+  const out: number[] = [];
+  for (const [g, list] of groups) {
+    if (st.pick && st.pick !== 'alle' && st.pick !== g) continue;
+    const i = g === 'links' || g === 'rechts' ? 0 : 1;
+    // von außen nach innen
+    list.sort((x, y) => Math.abs(cen[y][i]) - Math.abs(cen[x][i]));
+    list.forEach((j, k) => { if (!st.nr || st.nr === k + 1) out.push(j); });
+  }
+  return out.sort((a, b) => a - b);
+}
+
+export const centroid = (pts: P2[]): P2 => [pts.reduce((t, q) => t + q[0], 0) / pts.length, pts.reduce((t, q) => t + q[1], 0) / pts.length];
+
 export interface Section {
   /** noch rund (keine Fläche angespant) – dann zeigt die Grafik einen Kegelstumpf */
   round: boolean;
@@ -259,6 +363,10 @@ export function applyStep(s: Section, st: ProcessStep): Section {
       break;
     }
     case 'messung': break;
+    case 'abtransport': {
+      const gone = new Set(ejected(s, st));
+      return { round, bark, angle, pieces: pieces.filter((_, j) => !gone.has(j)), chips: s.chips };
+    }
   }
   return { round, bark, angle, pieces, chips: s.chips + Math.max(0, before - keepArea(pieces)) };
 }

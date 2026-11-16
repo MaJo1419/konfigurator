@@ -110,6 +110,8 @@ export interface SimSettings {
   height?: number;
   /** 0.148: mehrere Seitenbretter einer Seite auseinanderziehen (nicht ganz echt, aber besser zu erkennen); fehlt = an */
   spread?: boolean;
+  /** 0.151: Abtransport der Seitenbretter zeigen; aus = Seitenware nach der erzeugenden Maschine ausblenden. Fehlt = an */
+  transport?: boolean;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -133,6 +135,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   const h = Number(v?.height);
   if (v?.height !== undefined && Number.isFinite(h) && h >= 0 && h <= 10000) s.height = h;
   if (v?.spread === false) s.spread = false;
+  if (v?.transport === false) s.transport = false;
   return s;
 }
 

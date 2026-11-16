@@ -1603,3 +1603,5 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc-boards { display: grid; gap: 4px; flex-basis: 100%; }
 .proc-board { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-left: 8px; border-left: 3px solid #c99a5b; }
 .proc-boards [data-board-add] { justify-self: start; }
+.proc-move-add { display: flex; flex-wrap: wrap; gap: 4px; }
+.proc-move { border-left-color: #3b82f6; }
