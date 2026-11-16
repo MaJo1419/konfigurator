@@ -1699,8 +1699,29 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .anim-list-head { display: flex; align-items: center; gap: 8px; }
 .anim-list-head .pill-btn.round { width: 36px; min-height: 36px; box-shadow: none; }
 .anim-list p { margin: 0; }
-.anim-mach { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
-.anim-mach > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.anim-mach { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+/* 0.194: Maschinen-Liste zum Auf-/Zuklappen */
+.mach-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mach-tools .anim-seg button b { font-weight: 600; opacity: .7; margin-left: 4px; }
+.mach-list { display: grid; gap: 6px; }
+.anim-mach > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; min-height: 44px; }
+.anim-mach > summary::-webkit-details-marker { display: none; }
+.anim-mach > summary::after { content: '▸'; color: var(--muted); margin-left: auto; transition: transform .15s; }
+.anim-mach[open] > summary::after { transform: rotate(90deg); }
+.anim-mach[open] > summary { border-bottom: 1px solid var(--border); }
+.anim-mach.empty > summary { min-height: 36px; padding-block: 4px; }
+.anim-mach.empty .mach-name strong { font-weight: 500; color: var(--muted); }
+.mach-nr { flex: 0 0 auto; min-width: 26px; height: 26px; border-radius: 999px; display: inline-grid; place-items: center; font-size: .78rem; font-weight: 700; background: var(--surface); color: var(--muted); }
+.anim-mach:not(.empty) .mach-nr { background: var(--accent); color: var(--accent-fg); }
+.mach-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mach-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mach-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.mach-chip { font-size: .75rem; padding: 1px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }
+.mach-chip.tr { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.anim-mach > summary .badge { font-size: .7rem; padding: 2px 8px; flex: 0 0 auto; }
+.mach-body { display: grid; gap: 8px; padding: 10px; }
+.mach-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.mach-acts:not(:has(button:not([hidden]))) { display: none; }
 .anim-mach .proc-step { background: var(--surface); }
 .anim-mach .proc-step input, .anim-mach .proc-step select { background: var(--bg); }
 .proc-add-box > summary { list-style: none; display: inline-flex; cursor: pointer; }

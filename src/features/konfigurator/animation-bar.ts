@@ -6,7 +6,7 @@
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
-import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
+import { cleanProcess, itemProcess, STEP_KINDS, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
 import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
 import type { LineInfo } from '@/domain/catalog';
@@ -467,45 +467,98 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       ? `🚚 Abtransport bearbeiten: <b>eigen für „${esc(sh.name)}“</b><small>Gilt nur für dieses Schnittbild. Der Master bleibt, wie er ist.</small>`
       : `🚚 Abtransport bearbeiten: <b>Master</b><small>Gilt für alle Schnittbilder mit „Master“ (gezeigt wird „${esc(sh.name)}“).</small>`;
   }
+  /**
+   * 0.194 (Basti): Maschinen-Liste übersichtlich – jede Maschine als Zeile zum Auf-/Zuklappen (in Durchlauf-Reihenfolge, mit Nummer),
+   * in der Zeile stehen schon die Funktionen (🚚 = Abtransport). Filter „mit Funktion“ blendet Maschinen ohne Bearbeitung aus.
+   * Editor wird erst beim Aufklappen gebaut (bei 30+ Maschinen schneller). Offene Zeilen + Filter merkt sich der Browser.
+   */
+  const LIST_OPEN_KEY = 'konfigurator.maschinen-offen', LIST_FILTER_KEY = 'konfigurator.maschinen-filter';
+  const listOpen = new Set<string>((() => { try { return JSON.parse(lsGet(LIST_OPEN_KEY) ?? '[]') as string[]; } catch { return []; } })());
+  let listFilter: 'alle' | 'mit' = lsGet(LIST_FILTER_KEY) === 'alle' ? 'alle' : 'mit';
+  const saveOpen = () => lsSet(LIST_OPEN_KEY, JSON.stringify([...listOpen].slice(-60)));
+  const stepsOf = (uid: string) => itemProcess(o.ownProcess(uid), o.catalogProcess(uid))?.steps ?? [];
+  /** Funktionen kurz für die Zeile: „Vorschnittspaner · 🚚 Abtransport“ */
+  function chipsHtml(steps: ProcessStep[]) {
+    if (!steps.length) return '<span class="muted small">keine Funktion</span>';
+    return steps.map((x) => {
+      const k = STEP_KINDS.find((z) => z.id === x.kind);
+      return `<span class="mach-chip${x.kind === 'abtransport' ? ' tr' : ''}">${x.kind === 'abtransport' ? '🚚 ' : ''}${esc(x.note || k?.label || x.kind)}</span>`;
+    }).join('');
+  }
   function drawList() {
     if (!listEl) return;
     editors.forEach((e) => e.dispose()); editors = [];
     listKey = lineUids.join();
     const ro = o.readOnly();
+    const withFn = lineUids.filter((uid) => stepsOf(uid).length).length;
     listEl.innerHTML = `
-      <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Eine Maschine kann mehrere Funktionen haben.
+      <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Zum Bearbeiten eine Maschine aufklappen.
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      ${lineUids.length ? '' : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
-      ${lineUids.map((uid) => `<section class="anim-mach" data-uid="${esc(uid)}">
-        <header><strong>${esc(o.labelOf(uid))}</strong><span class="badge" data-src></span><span class="spacer"></span>
+      ${lineUids.length ? `<div class="mach-tools">
+        <div class="anim-seg" role="group" aria-label="Filter">
+          <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
+          <button type="button" data-mach-filter="alle" aria-pressed="${listFilter === 'alle'}">alle <b>${lineUids.length}</b></button>
+        </div><span class="spacer"></span>
+        <button type="button" class="link small" data-mach-all="1">alle auf</button>
+        <button type="button" class="link small" data-mach-all="0">alle zu</button></div>` : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
+      <div class="mach-list">${lineUids.map((uid, i) => {
+        const steps = stepsOf(uid);
+        return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
+        <summary><span class="mach-nr">${i + 1}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span></span>
+          <span class="badge" data-src></span></summary>
+        <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
-          <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></header>
-        <div data-ed></div></section>`).join('')}`;
+          <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></div>
+        <div data-ed></div></div></details>`;
+      }).join('')}</div>
+      ${listFilter === 'mit' && withFn < lineUids.length ? `<p class="muted small">${lineUids.length - withFn} Maschinen ohne Funktion ausgeblendet – „alle“ zeigt sie, z. B. um dort eine Funktion anzulegen.</p>` : ''}`;
     trHint();
-    for (const sec of listEl.querySelectorAll<HTMLElement>('.anim-mach')) {
+    listEl.querySelectorAll<HTMLButtonElement>('[data-mach-filter]').forEach((bt) => bt.addEventListener('click', () => {
+      listFilter = bt.dataset.machFilter === 'alle' ? 'alle' : 'mit';
+      lsSet(LIST_FILTER_KEY, listFilter);
+      drawList();
+    }));
+    listEl.querySelectorAll<HTMLButtonElement>('[data-mach-all]').forEach((bt) => bt.addEventListener('click', () => {
+      const on = bt.dataset.machAll === '1';
+      listEl!.querySelectorAll<HTMLDetailsElement>('.anim-mach').forEach((d) => { if (!d.hidden) d.open = on; });
+    }));
+    for (const sec of listEl.querySelectorAll<HTMLDetailsElement>('.anim-mach')) {
       const uid = sec.dataset.uid!;
       const badge = sec.querySelector<HTMLElement>('[data-src]')!;
+      const chips = sec.querySelector<HTMLElement>('[data-chips]')!;
       const reset = sec.querySelector<HTMLButtonElement>('[data-reset]')!;
       const toCat = sec.querySelector<HTMLButtonElement>('[data-to-cat]')!;
+      let ed: ProcessEditor | null = null;
       const mark = () => {
         const own = !!o.ownProcess(uid);
-        badge.textContent = own ? 'nur diese Anlage' : o.catalogProcess(uid)?.steps.length ? 'wie im Katalog' : 'nur Transport';
+        const steps = stepsOf(uid);
+        badge.textContent = own ? 'nur diese Anlage' : steps.length ? 'wie im Katalog' : '';
+        badge.hidden = !badge.textContent;
         badge.classList.toggle('warn', own);
+        chips.innerHTML = chipsHtml(steps);
+        sec.classList.toggle('empty', !steps.length);
         reset.hidden = !own || ro;
         toCat.hidden = !own || ro;
       };
-      const steps = itemProcess(o.ownProcess(uid), o.catalogProcess(uid))?.steps ?? [];
-      const ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, steps, (next, structural) => {
-        if (ro) return;
-        o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
-        key = ''; mark();
+      const build = () => {
+        if (ed) return;
+        ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, stepsOf(uid), (next, structural) => {
+          if (ro) return;
+          o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
+          key = ''; mark();
+        });
+        editors.push(ed);
+        if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('.mach-body input, .mach-body select, .mach-body button:not([data-reset]):not([data-to-cat]), .mach-body details').forEach((x) => {
+          if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
+        });
+      };
+      sec.addEventListener('toggle', () => {
+        if (sec.open) { listOpen.add(uid); build(); } else listOpen.delete(uid);
+        saveOpen();
       });
-      editors.push(ed);
-      if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input, select, button:not([data-reset]):not([data-to-cat]), details').forEach((x) => {
-        if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
-      });
+      if (sec.open) build();
       toCat.addEventListener('click', async () => {
         const own = o.ownProcess(uid);
         if (!own) return;
@@ -517,7 +570,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       });
       reset.addEventListener('click', () => {
         o.setOwnProcess(uid, undefined, true);
-        ed.set(o.catalogProcess(uid)?.steps ?? []);
+        ed?.set(o.catalogProcess(uid)?.steps ?? []);
         key = ''; mark();
       });
       mark();
