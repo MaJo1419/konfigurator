@@ -9,7 +9,7 @@ import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain
 import { centroid, ejected, movesTime, poseAfter, type MovePose, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
 
 /** Werkzeugebene auf dem Weg */
-export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[] }
+export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[]; /** 0.162: Position und Schritt (zum Ziehen) */ uid?: string; stepId?: string }
 
 export interface LogAnimation {
   group: THREE.Group;
@@ -17,6 +17,10 @@ export interface LogAnimation {
   setLine(path: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number): void;
   /** Stämme zeichnen */
   draw(logs: LogPose[]): void;
+  /** 0.162: Fläche unter dem Sichtstrahl (Position + Schritt), null = keine (oder Flächen ausgeblendet) */
+  pickPlane(ray: THREE.Ray): { uid: string; stepId: string } | null;
+  /** 0.162: Stelle auf dem Weg (mm ab Anfang), die dem Sichtstrahl am nächsten liegt */
+  sAlong(ray: THREE.Ray): number | null;
   /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
   centerOf(logs: LogPose[], n: number): THREE.Vector3 | null;
   /** so viel mm müssen Stämme über das Ende des Wegs hinaus „leben“, damit abgeworfene Bretter ihren Weg zu Ende fahren */
@@ -153,12 +157,13 @@ export function createLogAnimation(): LogAnimation {
   function setLine(p: FlowPath, process: Map<string, ProcessDef | undefined>, s: SimSettings, height: number) {
     path = p; sim = s; lift = height;
     // alle Werkzeuge der Linie in Reihenfolge – ein Stamm kommt an allen nacheinander vorbei
-    const all: { s: number; end: number; step: NonNullable<ProcessDef>['steps'][number] }[] = [];
+    const all: { s: number; end: number; uid: string; step: NonNullable<ProcessDef>['steps'][number] }[] = [];
     for (const st of p.stations) {
-      for (const step of sortedSteps(process.get(st.uid)?.steps ?? [])) all.push({ s: st.s0 + step.at, end: Math.max(st.s1, st.s0 + step.at), step });
+      for (const step of sortedSteps(process.get(st.uid)?.steps ?? [])) all.push({ s: st.s0 + step.at, end: Math.max(st.s1, st.s0 + step.at), uid: st.uid, step });
     }
     all.sort((a, b) => a.s - b.s);
-    marks = all.map((x) => ({ s: x.s, kind: x.step.kind, end: x.end, moves: x.step.moves }));
+    marks = all.map((x) => ({ s: x.s, kind: x.step.kind, end: x.end, moves: x.step.moves, uid: x.uid, stepId: x.step.id }));
+    tools.visible = s.planes !== false;
     const steps = all.map((x, i) => ({ ...x.step, at: i }));
     states = sections(steps, (s.diaButt + s.diaTop) / 2);
     ejects = new Map();
@@ -246,13 +251,40 @@ export function createLogAnimation(): LogAnimation {
       const fr = frameAt(m.s);
       // Ebene senkrecht zur Förderrichtung: Plane-Normale (Z) → f
       const at = new THREE.Matrix4().makeBasis(fr.right, fr.up, fr.f).setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + sim.diaButt / 2)));
-      if (m.kind === 'messung') { lightCurtain(at, size, m.s); continue; }
-      const mesh = new THREE.Mesh(g.clone(), m.kind === 'abtransport' ? mDrop : mTool);
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(at);
-      tools.add(mesh);
+      const n0 = tools.children.length;
+      if (m.kind === 'messung') lightCurtain(at, size, m.s);
+      else {
+        const mesh = new THREE.Mesh(g.clone(), m.kind === 'abtransport' ? mDrop : mTool);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(at);
+        tools.add(mesh);
+      }
+      // 0.162: jede Fläche weiß, zu welchem Werkzeug sie gehört (zum Ziehen)
+      for (const c of tools.children.slice(n0)) { c.userData.mark = marks.indexOf(m); c.matrixWorldNeedsUpdate = true; }
     }
     g.dispose();
+  }
+
+  function pickPlane(ray: THREE.Ray) {
+    if (!tools.visible || !tools.children.length) return null;
+    group.updateMatrixWorld(true);
+    const rc = new THREE.Raycaster(ray.origin, ray.direction);
+    const hit = rc.intersectObjects(tools.children, false)[0];
+    const m = hit ? marks[hit.object.userData.mark as number] : undefined;
+    return m?.uid && m.stepId ? { uid: m.uid, stepId: m.stepId } : null;
+  }
+
+  function sAlong(ray: THREE.Ray) {
+    if (!path || !sim || path.pts.length < 2) return null;
+    const up = new THREE.Vector3(0, 0, lift + sim.diaButt / 2);
+    let best = Infinity, s = 0;
+    const onSeg = new THREE.Vector3();
+    for (let i = 0; i + 1 < path.pts.length; i++) {
+      const a = new THREE.Vector3(...path.pts[i]).add(up), b = new THREE.Vector3(...path.pts[i + 1]).add(up);
+      const d = ray.distanceSqToSegment(a, b, undefined, onSeg);
+      if (d < best) { best = d; s = path.cum[i] + onSeg.distanceTo(a); }
+    }
+    return s;
   }
 
   /** 0.157: Messung als Lichtvorhang – zwei Pfosten, senkrechte rote Lichtstrahlen, leuchtet auf solange ein Stamm durchläuft */
@@ -432,7 +464,7 @@ export function createLogAnimation(): LogAnimation {
   }
 
   return {
-    group, setLine, draw, centerOf, extraLength,
+    group, setLine, draw, centerOf, extraLength, pickPlane, sAlong,
     dispose() {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();

@@ -6,7 +6,7 @@
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
-import { cleanProcess, itemProcess, type ProcessDef } from '@/domain/simulation/process';
+import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
@@ -73,6 +73,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <label class="anim-f">Stammlücke <input type="number" inputmode="decimal" min="0" step="0.1" data-k="gap" data-scale="1000" /> m</label>
       <label class="anim-f" title="Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik">Förderhöhe <input type="number" inputmode="numeric" min="0" step="1" data-k="height" /> mm</label>
       <label class="anim-chk" title="Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)"><input type="checkbox" data-spread /> Seitenbretter auseinanderziehen</label>
+      <label class="anim-chk" title="Farbige Flächen an den Werkzeugen (orange), Abtransport-Stellen (blau) und Messungen (Lichtvorhang). Mit der Maus/dem Finger entlang der Förderrichtung ziehen = Lage ändern"><input type="checkbox" data-planes /> Flächen zeigen</label>
       <label class="anim-chk" title="An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet"><input type="checkbox" data-transport /> Abtransport der Seitenbretter zeigen</label>
     </div>`;
   o.host.append(bar);
@@ -88,6 +89,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     });
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
+    $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
   };
   fill();
 
@@ -96,8 +98,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const el = e.target as HTMLElement;
     if (el.matches('[data-tempo]')) { tempo = Number((el as HTMLSelectElement).value) || 1; return; }
     if (el.matches('[data-follow]')) { follow = (el as HTMLInputElement).checked; followN = -1; if (!follow) o.scene.follow(null); return; }
-    if (!el.matches('[data-k], [data-spread], [data-transport]')) return;
-    const next: Partial<SimSettings> = { spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked };
+    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
+    const next: Partial<SimSettings> = {
+      spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
+      planes: $<HTMLInputElement>('[data-planes]').checked,
+    };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
       const raw = inp.value.trim().replace(',', '.');
@@ -135,7 +140,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;
-    const proc = new Map(stations.map((st) => [st.uid, itemProcess(o.ownProcess(st.uid), o.catalogProcess(st.uid))]));
+    const proc = new Map(stations.map((st) => [st.uid,
+      planeDrag?.uid === st.uid ? { steps: planeDrag.steps } : itemProcess(o.ownProcess(st.uid), o.catalogProcess(st.uid))]));
     lineUids = stations.map((st) => st.uid);
     if (listEl && lineUids.join() !== listKey) drawList();
     const k = JSON.stringify([stations, s, autoHeight, [...proc]]);
@@ -159,7 +165,53 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       o.scene.follow(c);
     }
     const T = logPeriod(s);
+    if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); info.innerHTML = `${esc(o.labelOf(planeDrag.uid))}: Lage <b>${esc(fmt(st?.at ?? 0, 0))} mm</b> ab YE`; return; }
     info.innerHTML = `Takt <b>${esc(fmt(T))} s</b> · ${esc(fmt(60 / T))} Stämme/min · ${esc(fmt(path.length / 1000))} m Weg`;
+  });
+
+  // ---------- 0.162: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
+  let planeDrag: { uid: string; stepId: string; steps: ProcessStep[]; s0: number; grab: number; pointer: number } | null = null;
+  const onPlaneMove = (e: PointerEvent) => {
+    if (!planeDrag || e.pointerId !== planeDrag.pointer) return;
+    const sAt = anim.sAlong(o.scene.rayAt(e.clientX, e.clientY));
+    const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId);
+    if (sAt === null || !st) return;
+    const at = Math.round(sAt - planeDrag.grab - planeDrag.s0);
+    if (at === st.at) return;
+    st.at = at;
+    key = ''; rebuild();
+  };
+  const onPlaneUp = (e: PointerEvent) => {
+    if (!planeDrag || e.pointerId !== planeDrag.pointer) return;
+    document.removeEventListener('pointermove', onPlaneMove);
+    document.removeEventListener('pointerup', onPlaneUp);
+    document.removeEventListener('pointercancel', onPlaneUp);
+    const d = planeDrag;
+    planeDrag = null;
+    // nur speichern, wenn sich die Lage wirklich geändert hat (gilt dann nur für diese Anlage)
+    const before = itemProcess(o.ownProcess(d.uid), o.catalogProcess(d.uid))?.steps.find((x) => x.id === d.stepId)?.at;
+    const now = d.steps.find((x) => x.id === d.stepId)?.at;
+    if (before !== now) o.setOwnProcess(d.uid, cleanProcess({ steps: d.steps }, true), false);
+    key = ''; rebuild();
+    if (listEl) drawList();
+  };
+  o.scene.setLayerInput({
+    down(e, ray) {
+      if (o.readOnly() || !path || planeDrag) return false;
+      const hit = anim.pickPlane(ray);
+      const st = hit && path.stations.find((x) => x.uid === hit.uid);
+      if (!hit || !st) return false;
+      const steps = (itemProcess(o.ownProcess(hit.uid), o.catalogProcess(hit.uid))?.steps ?? []).map((x) => ({ ...x }));
+      const step = steps.find((x) => x.id === hit.stepId);
+      const sAt = anim.sAlong(ray);
+      if (!step || sAt === null) return false;
+      planeDrag = { uid: hit.uid, stepId: hit.stepId, steps, s0: st.s0, grab: sAt - (st.s0 + step.at), pointer: e.pointerId };
+      document.addEventListener('pointermove', onPlaneMove);
+      document.addEventListener('pointerup', onPlaneUp);
+      document.addEventListener('pointercancel', onPlaneUp);
+      return true;
+    },
+    hover(ray) { return !o.readOnly() && !!anim.pickPlane(ray); },
   });
 
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
@@ -247,6 +299,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (unsaved) o.save({ ...s });
     document.removeEventListener('keydown', onKey);
     o.scene.onFrame(null);
+    o.scene.setLayerInput(null);
+    document.removeEventListener('pointermove', onPlaneMove);
+    document.removeEventListener('pointerup', onPlaneUp);
+    document.removeEventListener('pointercancel', onPlaneUp);
     o.scene.follow(null);
     o.scene.setLayer(null);
     anim.dispose();

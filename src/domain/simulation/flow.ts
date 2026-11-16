@@ -116,6 +116,8 @@ export interface SimSettings {
   spread?: boolean;
   /** 0.151: Abtransport der Seitenbretter zeigen; aus = Seitenware nach der erzeugenden Maschine ausblenden. Fehlt = an */
   transport?: boolean;
+  /** 0.162: Flächen der Werkzeuge/Abtransporte/Messungen zeigen (und ziehbar); fehlt = an */
+  planes?: boolean;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -140,6 +142,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.height !== undefined && Number.isFinite(h) && h >= 0 && h <= 10000) s.height = h;
   if (v?.spread === false) s.spread = false;
   if (v?.transport === false) s.transport = false;
+  if (v?.planes === false) s.planes = false;
   return s;
 }
 

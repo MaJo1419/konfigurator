@@ -53,5 +53,8 @@ describe('Stämme', () => {
     expect(simDefaults({ speed: 120, diaMax: 600, woodMin: 200 })).toMatchObject({ feed: 120, diaButt: 600, diaTop: 200 });
     expect(cleanSim({ feed: -5, diaTop: 900, diaButt: 500, height: 750 })).toMatchObject({ feed: 1, diaButt: 500, diaTop: 500, height: 750 });
     expect(cleanSim(undefined).height).toBeUndefined();
+    // 0.162: Flächen ausblenden bleibt gespeichert, fehlt = an
+    expect(cleanSim({ planes: false }).planes).toBe(false);
+    expect(cleanSim({}).planes).toBeUndefined();
   });
 });
