@@ -28,12 +28,25 @@ export interface ProcessStep {
   thick?: number;
   /** Profilieren/Seitenware: Bretter je Seite; Sägen: Anzahl Teile der Hauptware */
   count?: number;
+  /**
+   * 0.149 (Basti): Profilieraggregat/Seitenwaresäge – jedes Seitenbrett einzeln, von außen nach innen:
+   * t = Dicke, w = Höhe (Brettbreite, nur Profilieren). Fehlt = count × thick/width (ältere Einträge).
+   */
+  boards?: Board[];
   axis?: StepAxis;
   /** freie Bezeichnung, z. B. „VPM 1“ */
   note?: string;
 }
 
+export interface Board { t: number; w?: number }
+
 export interface ProcessDef { steps: ProcessStep[] }
+
+/** Seitenbretter eines Schritts von außen nach innen (aus `boards` oder count × thick/width) */
+export function stepBoards(st: ProcessStep): Board[] {
+  if (st.boards?.length) return st.boards;
+  return Array.from({ length: st.count ?? 1 }, () => ({ t: st.thick ?? 25, ...(st.kind === 'profilieren' ? { w: st.width ?? 100 } : {}) }));
+}
 
 export const STEP_KINDS: { id: StepKind; label: string; hint: string; axis: StepAxis }[] = [
   { id: 'eindrehen', label: 'Eindrehen', hint: 'Spanereinzug/Drehvorrichtung: Stamm um einen Winkel drehen', axis: 'seiten' },
@@ -55,8 +68,8 @@ export function newStep(kind: StepKind, id: string, at: number): ProcessStep {
   switch (kind) {
     case 'eindrehen': return { ...base, angle: 90 };
     case 'vorschnitt': case 'nachschnitt': return { ...base, axis, width: 200 };
-    case 'profilieren': return { ...base, axis, count: 1, thick: 25, width: 100 };
-    case 'seitenware': return { ...base, axis, count: 1, thick: 25 };
+    case 'profilieren': return { ...base, axis, boards: [{ t: 25, w: 100 }] };
+    case 'seitenware': return { ...base, axis, boards: [{ t: 25 }] };
     case 'nachschnittsaege': return { ...base, axis, count: 2 };
     case 'horizontal': return { ...base, axis, count: 2 };
     default: return base;
@@ -87,6 +100,10 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
     if (count !== undefined) st.count = Math.round(count);
     if (s.axis === 'seiten' || s.axis === 'obenunten') st.axis = s.axis;
     if (typeof s.note === 'string' && s.note.trim()) st.note = s.note.trim().slice(0, 60);
+    if (Array.isArray(s.boards)) {
+      const b = s.boards.slice(0, 20).map((x) => ({ t: num(x?.t, 1, 1000) ?? 25, ...(num(x?.w, 1, 5000) !== undefined ? { w: num(x?.w, 1, 5000)! } : {}) }));
+      if (b.length) st.boards = b;
+    }
     steps.push(st);
   });
   return steps.length || keepEmpty ? { steps } : undefined;
@@ -194,29 +211,38 @@ export function applyStep(s: Section, st: ProcessStep): Section {
       break;
     }
     case 'profilieren': {
-      // in der Zone der Seitenbretter (je Seite count × Dicke ab der Fläche) bleibt nur die Brettbreite stehen
+      // 0.149: je Seitenbrett (von außen nach innen) eine Zone mit eigener Dicke; darin bleibt nur seine Höhe stehen
       const [lo, hi] = extent(pieces, i);
-      const depth = (st.count ?? 1) * (st.thick ?? 25), w = (st.width ?? 100) / 2;
+      const boards = stepBoards(st);
       const j = 1 - i, c = j === 0 ? 1 : 0, d = j === 0 ? 0 : 1;
+      const trim = (q: P2[], w: number) => clipHalf(clipHalf(q, c, d, w / 2), -c, -d, w / 2);
       const next: Piece[] = [];
       for (const p of pieces) {
         if (p.kind === 'side') { next.push(p); continue; }
-        const [left, rest] = split(p.pts, i, lo + depth);
-        const [mid, right] = split(rest, i, hi - depth);
-        const trim = (q: P2[]) => clipHalf(clipHalf(q, c, d, w), -c, -d, w);
-        for (const q of [trim(left), mid, trim(right)]) if (q.length) next.push({ kind: p.kind, pts: q });
+        let rest = p.pts;
+        let a = lo, b = hi;
+        for (const bd of boards) {
+          const w = bd.w ?? 100;
+          if (a + bd.t >= b - bd.t) break; // kein Platz mehr
+          const [l, r1] = split(rest, i, a + bd.t);
+          const [m, r] = split(r1, i, b - bd.t);
+          for (const q of [trim(l, w), trim(r, w)]) if (q.length) next.push({ kind: p.kind, pts: q });
+          rest = m; a += bd.t; b -= bd.t;
+        }
+        if (rest.length) next.push({ kind: p.kind, pts: rest });
       }
       pieces = next;
       round = false;
       break;
     }
     case 'seitenware': {
-      // Seitenbretter (je Seite count × Dicke ab der Fläche) abtrennen
+      // Seitenbretter (von außen nach innen, je eigene Dicke) abtrennen
       const [lo, hi] = extent(pieces, i);
-      const n = st.count ?? 1, t = st.thick ?? 25;
-      const cuts = [...Array.from({ length: n }, (_, k) => lo + (k + 1) * t), ...Array.from({ length: n }, (_, k) => hi - (k + 1) * t)]
-        .filter((x) => x > lo && x < hi);
-      const inner: [number, number] = [lo + n * t, hi - n * t];
+      const ts = stepBoards(st).map((x) => x.t);
+      const cuts: number[] = [];
+      let a = lo, b = hi;
+      for (const t of ts) { if (a + t >= b - t) break; a += t; b -= t; cuts.push(a, b); }
+      const inner: [number, number] = [a, b];
       pieces = cutAll(pieces, i, cuts, (q) => {
         const m = (Math.min(...q.map((x) => x[i])) + Math.max(...q.map((x) => x[i]))) / 2;
         return m < inner[0] || m > inner[1] ? 'side' : undefined;
@@ -244,7 +270,8 @@ function cutAll(pieces: Piece[], i: number, cuts: number[], kindOf: (q: P2[]) =>
     if (p.kind === 'side') { out.push(p); continue; }
     let parts: P2[][] = [p.pts];
     for (const c of [...cuts].sort((x, y) => x - y)) parts = parts.flatMap((q) => split(q, i, c)).filter((q) => q.length);
-    for (const q of parts) out.push({ pts: q, kind: parts.length > 1 ? kindOf(q) ?? p.kind : p.kind });
+    // 0.149: auch ungeteilte Stücke einordnen (z. B. vom Profilieraggregat schon getrennte Brett-Zonen)
+    for (const q of parts) out.push({ pts: q, kind: cuts.length ? kindOf(q) ?? p.kind : p.kind });
   }
   return out;
 }
