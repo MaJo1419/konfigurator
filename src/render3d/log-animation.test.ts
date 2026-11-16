@@ -21,4 +21,27 @@ describe('Abtransport-Animation', () => {
     expect(je).toBeGreaterThan(same);
     expect(eb).toBeGreaterThan(same);
   });
+  it('0.189: nach Fallen auf eine Höhe + Kippen liegen alle Bretter auf derselben Höhe', async () => {
+    const THREE = await import('three');
+    const ports = [{ name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] }, { name: 'out', source: 'cad', pos: [0, 3000, 0], dir: [0, 1, 0] }];
+    const items = [{ uid: 'a', parent: null, ports, place: { x: 0, y: 0, z: 0, rot: 0 }, length: 3000 }] as never;
+    const path = buildPath(mainLine(items));
+    const an = createLogAnimation();
+    const proc = new Map<string, ProcessDef>([['a', { steps: [{ ...newStep('vorschnitt', 'v', 100), width: 300 }, { ...newStep('seitenware', 's', 500), boards: [{ t: 25 }, { t: 25 }] },
+      { ...newStep('abtransport', 't', 1500), moves: [{ kind: 'fallen', d: 422, v: 30, fall: 'ebene' }, { kind: 'kippen', d: 90, v: 1 }] }] }]]);
+    const sim = cleanSim({ length: 2000, diaButt: 400, diaTop: 400 });
+    an.setLine(path, proc, sim, 800);
+    // Stammende 3 s hinter der Abwurfstelle: alle Bewegungen sind fertig
+    an.draw([{ n: 0, head: 1500 + 2000 + 3 * sim.feed * 1000 / 60 }]);
+    const lows: number[] = [];
+    an.group.updateMatrixWorld(true);
+    an.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const box = new THREE.Box3().setFromObject(m);
+      if (box.max.z < 1300) lows.push(Math.round(box.min.z));
+    });
+    expect(lows.length).toBe(4);
+    for (const z of lows) expect(z).toBeCloseTo(422, -1);
+  });
 });

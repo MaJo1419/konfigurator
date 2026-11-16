@@ -413,9 +413,15 @@ export function createLogAnimation(): LogAnimation {
     const [cx, cy] = centroid(pc.pts);
     const [dx, dy] = ride(pc.pts, pc.from, ranks[m]?.[j] ?? 0, marks[m].s + L / 2);
     const side = Math.sign(cx) || 1;
+    // 0.189 (Basti): Kippen auf der Unterlage – die Unterkante bleibt liegen (sonst landen verschieden hohe Bretter
+    // nach dem Kippen auf verschiedenen Höhen, obwohl sie vorher auf einer Höhe lagen)
+    const phi = (-side * pose.tilt * Math.PI) / 180, sn = Math.sin(phi), cs = Math.cos(phi);
+    let lo0 = Infinity, lo1 = Infinity;
+    for (const [x, y] of pc.pts) { lo0 = Math.min(lo0, y - cy); lo1 = Math.min(lo1, (x - cx) * sn + (y - cy) * cs); }
+    const keep = pose.tilt && Number.isFinite(lo0) ? lo0 - lo1 : 0;
     return new THREE.Matrix4()
       .makeTranslation(dx + side * (pose.out + (flatSep.get(`${m}:${j}`) ?? 0) * Math.abs(Math.sin((pose.tilt * Math.PI) / 180))) + pose.right + cx,
-        dy + pose.up + cy, pose.ahead + L / 2)
+        dy + pose.up + cy + keep, pose.ahead + L / 2)
       .multiply(new THREE.Matrix4().makeRotationY((pose.turn * Math.PI) / 180))
       .multiply(new THREE.Matrix4().makeRotationZ((-side * pose.tilt * Math.PI) / 180))
       .multiply(new THREE.Matrix4().makeTranslation(-cx, -cy, -L / 2))
