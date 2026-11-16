@@ -11,6 +11,7 @@ import { capacity, cleanCapa, lineSteps, periods, type CapaTimes } from '@/domai
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
+import { mountCutPane, type CutPane } from './cut-pattern-pane';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -38,7 +39,7 @@ export interface AnimationBar { close(): void }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
 /** 0.172: Reiter im Seitenfenster */
-type Tab = 'set' | 'capa' | 'list';
+type Tab = 'set' | 'capa' | 'list' | 'cut';
 const SIDE_KEY = 'konfigurator.animation-seite', PIN_KEY = 'konfigurator.animation-angeheftet', TAB_KEY = 'konfigurator.animation-reiter';
 /** wie Positionen: erst ab dieser Breite angeheftet */
 const PIN_MIN = 900;
@@ -72,6 +73,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     ['set', '⚙', 'Einstellungen', 'Stamm, Förderung, Anzeige'],
     ['capa', '📊', 'Kapazität', 'Leistung und Ausbeute je Schicht, Tag, Woche, Monat, Jahr'],
     ['list', '📋', 'Maschinen', 'Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht'],
+    ['cut', '✂', 'Schnittbild', 'Schnittbild zeichnen und auf die Bearbeitung der Linie übertragen'],
   ];
   bar.innerHTML = `
     <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Animation zeigen" title="Animation – mit der Maus darüberfahren oder antippen">
@@ -118,6 +120,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         </div>
         <div class="anim-pane anim-capa" data-pane="capa" role="tabpanel" hidden></div>
         <div class="anim-pane anim-list" data-pane="list" role="tabpanel" hidden></div>
+        <div class="anim-pane anim-cut" data-pane="cut" role="tabpanel" hidden></div>
       </div>
     </div>`;
   o.host.append(bar);
@@ -183,16 +186,18 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // ungeheftet: beim Öffnen einmal ausfahren, damit man sieht, wo es ist
   if (!pinnedNow()) show(true);
 
-  let tab: Tab = (['set', 'capa', 'list'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
+  let tab: Tab = (['set', 'capa', 'list', 'cut'] as Tab[]).find((x) => x === lsGet(TAB_KEY)) ?? 'set';
   function setTab(next: Tab) {
     if (next !== 'capa') closeCapa();
     if (next !== 'list') closeList();
+    if (next !== 'cut') { cutPane?.dispose(); cutPane = null; }
     tab = next;
     lsSet(TAB_KEY, next);
     bar.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === next)));
     bar.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== next; });
     if (next === 'capa' && !capaEl) openCapa();
     if (next === 'list' && !listEl) openList();
+    if (next === 'cut' && !cutPane) openCut();
   }
   let lastInfo = '';
 
@@ -216,7 +221,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
     const next: Partial<SimSettings> = {
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa,
+      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa, pattern: s.pattern,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
@@ -275,6 +280,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     anim.setLine(path, proc, s, s.height ?? autoHeight);
     lineProc = proc;
     drawCapaResult();
+    cutPane?.refresh();
     fill();
   }
 
@@ -485,12 +491,34 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     }
   }
 
+  // ---------- 0.173: ✂ Schnittbild ----------
+  let cutPane: CutPane | null = null;
+  function openCut() {
+    cutPane = mountCutPane({
+      el: $('[data-pane=cut]'),
+      get: () => ({ s, stations: path?.stations ?? [], proc: lineProc }),
+      labelOf: o.labelOf,
+      readOnly: o.readOnly,
+      savePattern(pat) {
+        s = { ...s, pattern: pat };
+        clearTimeout(saveTimer);
+        unsaved = true;
+        saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 800);
+      },
+      apply(procs) {
+        for (const [uid, proc] of procs) o.setOwnProcess(uid, cleanProcess(proc, true), true);
+        key = ''; rebuild();
+      },
+    });
+  }
+
   setTab(tab);
 
   let closed = false;
   function close() {
     closeList();
     closeCapa();
+    cutPane?.dispose(); cutPane = null;
     if (closed) return;
     closed = true;
     clearTimeout(saveTimer);
