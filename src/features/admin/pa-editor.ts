@@ -38,12 +38,12 @@ const FORMULA = '=f';
 export function paEditorHtml(def: PaDef, fixed = false): string {
   return `<input type="hidden" name="pa-json" value="${esc(JSON.stringify(def))}" data-pa-json data-selected="${esc(def.elements[0]?.id ?? '')}" />
   <fieldset${fixed ? ' hidden' : ''}>
-    <legend>Variablen und Optionen</legend>
-    <p class="muted small">Variablen sind Werte, die man im Konfigurator je Position einstellt (ohne Haken „einstellbar“ gilt immer der Standard). Optionen sind Schalter ja/nein: damit blendest du Elemente im Konfigurator ein oder aus. In den Elementen kannst du jedes Maß aus Variablen rechnen lassen.</p>
+    <legend>Variablen (Maße) und GO</legend>
+    <p class="muted small">Variablen sind Maße, die man im Konfigurator je Position einstellt (ohne Haken „einstellbar“ gilt immer der Standard). <strong>GO (grafische Optionen)</strong> sind Schalter ja/nein: sie blenden Elemente im 3D ein oder aus (beim Element unter „Sichtbar: nur mit …“) und können einen eigenen Aufpreis haben. In den Elementen kannst du jedes Maß aus Variablen rechnen lassen. Nicht grafische Optionen (z. B. Motoren) sind NGO und stehen im Reiter „NGO (nicht grafisch)“.</p>
     <div data-pa-vars></div>
     <div class="row-btns">
       <button type="button" class="btn small" data-pa="add-var">＋ Variable</button>
-      <button type="button" class="btn small" data-pa="add-toggle">＋ Option (ja/nein)</button>
+      <button type="button" class="btn small" data-pa="add-toggle" title="Grafische Option: Schalter ja/nein, blendet Elemente ein/aus, mit Aufpreis">＋ GO (grafische Option)</button>
       <button type="button" class="btn small" data-pa="add-angle" title="Winkel in Grad, im Konfigurator auch als Höhenunterschied in mm einzugeben">＋ Winkel (° oder mm)</button>
     </div>
   </fieldset>
@@ -135,8 +135,9 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     varsBox.innerHTML = `<div class="table-scroll"><table class="gen-table pa-vars">
       <thead><tr><th>Name</th><th>Einheit</th><th>Standard</th><th>Min</th><th>Max</th><th>Raster</th><th>einstellbar</th><th></th></tr></thead>
       <tbody>${def.vars.map((v) => (v.toggle
-        ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td class="muted small">Option</td>
-            <td colspan="4"><label class="check"><input type="checkbox" data-var="${esc(v.id)}" data-f="default" ${v.default >= 0.5 ? 'checked' : ''} /> Standard: ja</label></td>${edit(v)}${del(v)}</tr>`
+        ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td class="muted small">GO</td>
+            <td colspan="2"><label class="check"><input type="checkbox" data-var="${esc(v.id)}" data-f="default" ${v.default >= 0.5 ? 'checked' : ''} /> Standard: ja</label></td>
+            <td colspan="2"><label class="pa-go-price">Aufpreis € <input type="number" inputmode="decimal" step="any" min="0" data-var="${esc(v.id)}" data-f="price" value="${v.price ?? ''}" aria-label="Aufpreis von ${esc(v.name)} in €" /></label></td>${edit(v)}${del(v)}</tr>`
         : `<tr${v.editable === false ? ' class="off"' : ''}>
             ${inp(v, 'name', 'Name', 'text')}${v.angle ? '<td class="muted small">Winkel °</td>' : inp(v, 'unit', 'Einheit', 'text')}${inp(v, 'default', 'Standard')}${inp(v, 'min', 'Kleinster Wert')}${inp(v, 'max', 'Größter Wert')}${inp(v, 'step', 'Raster')}${edit(v)}${del(v)}</tr>${v.angle ? angleRow(v) : ''}`)).join('')}</tbody></table></div>`;
     refreshAngles();
@@ -169,6 +170,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       v.name = t.value;
     } else if (f === 'unit') v.unit = t.value;
     else if (t.type === 'checkbox') v.default = t.checked ? 1 : 0;
+    else if (f === 'price') { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n) && n > 0) v.price = n; else delete v.price; }
     else { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n)) (v[f] as number) = n; }
     commit();
     if (f === 'name') { drawList(); drawProps(); drawTurn(); } else { drawList(); refreshValues(); refreshAngles(); }
@@ -292,7 +294,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       ${shape === 'ausschnitt' ? `<h4 class="pa-h">Schneidet aus</h4>
         <p class="muted small">Ohne Haken: aus allen Körpern (außer Ketten und Bausteinen).</p>
         <div class="pa-cuts">${targets.map((x) => `<label class="check"><input type="checkbox" data-cut="${esc(x.id)}" ${el.cuts?.includes(x.id) ? 'checked' : ''} /> ${esc(x.name)}</label>`).join('') || '<span class="muted small">Noch keine anderen Elemente.</span>'}</div>` : ''}
-      ${hooks.fixed ? '' : `<h4 class="pa-h">Option und Preis</h4>
+      ${hooks.fixed ? '' : `<h4 class="pa-h">GO und Preis</h4>
       <div class="grid2">
         <label>Sichtbar
           <select data-f="when">
@@ -301,7 +303,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
           </select></label>
         ${shape === 'ausschnitt' ? '' : `<label>Preis je Stück (€)<input type="number" inputmode="decimal" step="any" min="0" data-f="price" value="${el.price ?? ''}" /></label>`}
       </div>
-      ${toggles.length ? '' : '<p class="muted small">Für „nur mit …“ zuerst oben eine Option (ja/nein) anlegen.</p>'}`}`;
+      ${toggles.length ? '' : '<p class="muted small">Für „nur mit …“ zuerst oben eine GO (grafische Option) anlegen.</p>'}`}`;
     refreshValues();
   };
   /** nur die „= …“-Werte und die Liste neu (Felder behalten den Fokus) */
@@ -451,7 +453,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         drawList(); drawProps(); commit();
       }); return;
       case 'add-var': def.vars.push(newVar(name('Variable'))); break;
-      case 'add-toggle': def.vars.push(newToggle(name('Option'))); break;
+      case 'add-toggle': def.vars.push(newToggle(name('GO'))); break;
       case 'add-angle': def.vars.push(newAngle(name('Winkel'), def)); break;
       case 'del-var': {
         const v = def.vars.find((x) => x.id === b.dataset.id);

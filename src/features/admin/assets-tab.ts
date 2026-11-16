@@ -244,7 +244,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
     ngo: !a ? `
       <fieldset>
         <legend>NGO (wählbar im Konfigurator)</legend>
-        <p class="muted small">Die Maschine bekommt beim Anlegen die <strong>NGO-Vorlage, deren Name im Maschinennamen vorkommt</strong> (z. B. Vorlage „VZO“ für „VZO 2000“, Admin → Reiter „NGO-Vorlagen“). Danach kannst du im Reiter „Optionen (NGO)“ einzelne Einträge abwählen.</p>
+        <p class="muted small">Die Maschine bekommt beim Anlegen die <strong>NGO-Vorlage, deren Name im Maschinennamen vorkommt</strong> (z. B. Vorlage „VZO“ für „VZO 2000“, Admin → Reiter „NGO-Vorlagen“). Danach kannst du im Reiter „NGO (nicht grafisch)“ einzelne Einträge abwählen.</p>
       </fieldset>` : (() => {
       const ngos = assetNgos(a, c);
       const tpl = c.ngoTemplates.find((x) => x.id === a.ngoTemplate);
@@ -253,7 +253,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
         <legend>NGO (wählbar im Konfigurator)</legend>
         <p class="muted small">${tpl ? `NGO-Vorlage: <strong>${esc(tpl.name)}</strong>. ` : ''}Haken = diese Maschine bekommt den Eintrag. Punkt rechts = <strong>Standard</strong> bei dieser Maschine (im Konfigurator vorausgewählt). Die Einträge selbst pflegst du in der NGO-Vorlage (Reiter „NGO-Vorlagen“).</p>
         ${ngos.length ? `${ngoToolbarHtml()}<div class="ngo-assign" data-ngo-list>${ngos.map((n) => ngoAssignHtml(n, a)).join('')}</div>
-          <p class="muted small" data-ngo-empty hidden>Keine Option passt zum Filter.</p>`
+          <p class="muted small" data-ngo-empty hidden>Keine NGO passt zum Filter.</p>`
           : '<p class="muted small">Dieser Maschine ist noch keine NGO-Vorlage zugeordnet. Zuordnen: Admin → Reiter „NGO-Vorlagen“ → Vorlage öffnen → unten in der Tabelle anhaken → Übernehmen.</p>'}
       </fieldset>`;
     })(),
@@ -414,7 +414,7 @@ export function readNgoAssign(d: FormData, ngos: Ngo[]): Required<NgoOwner> {
 /** Suche, Filter und Sortierung über der NGO-Liste */
 export function ngoToolbarHtml(): string {
   return `<div class="ngo-tools">
-    <input type="search" class="grow" placeholder="Suchen in Optionen und Einträgen" aria-label="Optionen durchsuchen" data-ngo-search />
+    <input type="search" class="grow" placeholder="Suchen in NGO und Einträgen" aria-label="NGO durchsuchen" data-ngo-search />
     <select data-ngo-filter aria-label="Filter">
       <option value="">Alle Optionen</option>
       <option value="on">Nur zugeordnete</option>
