@@ -1720,3 +1720,38 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .capa-table tbody tr:nth-child(5) td { font-weight: 700; color: var(--accent); }
 .anim-capa p.small { font-size: .8rem; }
 .capa-table tbody th small { display: inline; margin-left: 6px; }
+/* 0.173: Schnittbild */
+.anim-tabs button { padding: 8px 7px; font-size: .82rem; gap: 4px; }
+.cut-view { display: grid; gap: 6px; padding: 10px; border-radius: 14px; background: var(--bg); border: 1px solid var(--border); }
+.cut-view svg { width: 100%; max-height: 300px; aspect-ratio: 1; }
+.cut-log { fill: color-mix(in srgb, #8b5a2b 18%, transparent); stroke: #8b5a2b; stroke-width: 6; }
+.cut-top { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.cut-main { fill: #e9c27d; stroke: #92400e; stroke-width: 1.2; }
+.cut-side { fill: #f6e2b8; stroke: #b45309; stroke-width: 1.2; }
+.cut-view text { fill: #451a03; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cut-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .76rem; color: var(--muted); }
+.cut-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.cut-sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+.cut-sw.main { background: #e9c27d; border: 1px solid #92400e; } .cut-sw.side { background: #f6e2b8; border: 1px solid #b45309; }
+.cut-sw.log { border-radius: 50%; border: 2px solid #8b5a2b; } .cut-sw.top { border-radius: 50%; border: 1.5px dashed var(--muted); }
+.cut-piece { font-size: .95rem; color: var(--fg); font-variant-numeric: tabular-nums; padding-top: 6px; }
+.cut-boards { display: grid; gap: 6px; }
+.cut-boards > .btn { justify-self: start; }
+.cut-board { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 34px; gap: 6px; align-items: end; }
+.cut-board .anim-ic { height: 34px; min-width: 34px; padding: 0; }
+.cut-nr { align-self: center; padding-top: 16px; font-size: .78rem; font-weight: 700; color: var(--muted); }
+.anim-cut .anim-grp p { margin: 0; }
+.cut-warn { margin: 0; padding: 8px 10px; border-radius: 10px; font-size: .82rem; background: color-mix(in srgb, #f59e0b 14%, var(--surface)); border: 1px solid color-mix(in srgb, #f59e0b 50%, transparent); }
+.cut-apply { justify-self: stretch; min-height: 44px; font-weight: 700; }
+.cut-result:empty { display: none; }
+.cut-result { display: grid; gap: 6px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); font-size: .85rem; }
+.cut-result h5 { margin: 0; font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.cut-result h5.warn { color: #b45309; }
+.cut-result ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.cut-result p { margin: 0; }
+.cut-ok { color: #15803d; font-weight: 600; }
+.anim-stat.ok { border-color: #22c55e; } .anim-stat.ok b { color: #15803d; }
+:root[data-theme="dark"] .cut-ok, :root[data-theme="dark"] .anim-stat.ok b { color: #4ade80; }
+.anim-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 6px 8px 0; overflow: visible; }
+.anim-tabs button { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 2px 7px; font-size: .74rem; min-height: 0; border-radius: 0; }
+.anim-tabs button > span { font-size: 1.05rem; }

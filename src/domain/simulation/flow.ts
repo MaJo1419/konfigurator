@@ -5,6 +5,7 @@
  * Welt in mm, Z oben, Y = Förderrichtung.
  */
 import { cleanCapa, type CapaTimes } from './capacity';
+import { cleanPattern, type CutPattern } from './cut-pattern';
 import type { LineInfo, Placement } from '../catalog';
 import { anchorPoint, refPoint } from '../chain';
 import { rotZ } from '../docking';
@@ -121,6 +122,8 @@ export interface SimSettings {
   planes?: boolean;
   /** 0.170: Arbeitszeit für die Kapazitätsberechnung; fehlt = Standard */
   capa?: Partial<CapaTimes>;
+  /** 0.173: 2D-Schnittbild dieser Anlage (überträgt sich auf die Bearbeitung der Linie); fehlt = noch keins */
+  pattern?: CutPattern;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -147,6 +150,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
+  if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   return s;
 }
 
