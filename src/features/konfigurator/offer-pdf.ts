@@ -13,7 +13,7 @@ import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interf
 import { formatEuro, kennung } from '@/domain/catalog';
 import type { Offer, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
-import { CAPA_FIELDS, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
+import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
 
 const ACCENT = '#2563eb';
 const INK = '#1f2328';
@@ -484,19 +484,6 @@ function capaContent(c: CapaReport): Content[] {
     table: { widths: CAPA_FIELDS.map(() => '*'), body: [CAPA_FIELDS.map(([, label]) => th(label)), CAPA_FIELDS.map(([k, , unit]) => ({ text: `${fmtN(tm[k], tm[k] % 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`, bold: true }))] },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
-  // Schnittbilder
-  if (many) {
-    out.push({ text: 'Schnittbilder', bold: true, margin: [0, 0, 0, 4] }, {
-      table: {
-        headerRows: 1, widths: ['*', 50, 110, 56, 70],
-        body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Schnittholz je Stamm', true)],
-          ...mix!.parts.map((x, i) => [{ text: x.name, bold: true }, { text: `${fmtN(x.weight * 100, 1)} %`, alignment: 'right' },
-            `${fmtN(act[i].length / 1000, 1)} m · Ø ${fmtN(act[i].diaButt)}/${fmtN(act[i].diaTop)} mm`,
-            { text: x.round ? '–' : `${fmtN(x.yieldPct, 1)} %`, alignment: 'right' }, { text: `${fmtN(x.mainM3 + x.sideM3, 3)} m³`, alignment: 'right' }])],
-      },
-      layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
-    } as Content);
-  }
   // je Stamm
   out.push({ text: `Je Stamm${many ? ' (Durchschnitt)' : ''}`, bold: true, margin: [0, 0, 0, 4] }, {
     table: { widths: ['*', 90], body: c.perLog.map((x) => [x.label, { text: x.value, alignment: 'right', bold: true }]) },
@@ -504,14 +491,103 @@ function capaContent(c: CapaReport): Content[] {
     fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
   // Mengen je Zeitraum
-  out.push({ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
+  out.push({ unbreakable: true, stack: [{ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
     table: {
       headerRows: 1, widths: ['*', ...per.map(() => 62)],
       body: [[th(''), ...per.map((p) => ({ stack: [th(p.label, true), { text: `${fmtN(p.h, p.h % 1 ? 1 : 0)} h`, fontSize: 7, color: MUTED, alignment: 'right' }] }))],
         ...c.rows.map((x) => [{ text: [{ text: x.label, bold: true }, { text: `  ${x.unit}`, color: MUTED, fontSize: 7.5 }] }, ...x.values.map((v) => ({ text: v, alignment: 'right' }))])],
     },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 10],
-  } as Content);
+  }] } as Content);
   out.push({ text: c.note, style: 'caption' });
+  // 0.196 (Basti): Schnittbilder mit Bild, Anteil und Ausbeute je Schnittbild, darunter alle zusammen
+  // 0.196 (Basti): am Ende, untereinander – Bild links, Daten geordnet daneben
+  out.push({ text: 'Schnittbilder', bold: true, fontSize: 11, pageBreak: 'before', margin: [0, 0, 0, 8] });
+  // alle im gleichen Maßstab, damit man die Stämme vergleichen kann
+  const scale = Math.max(...c.cuts.map(cutRadius));
+  c.cuts.forEach((x, i) => out.push(cutRow(x, i + 1, many, scale)));
+  const t = c.total;
+  const right = (v: string, bold = false) => ({ text: v, alignment: 'right', bold });
+  const m3 = (v: number) => `${fmtN(v, 3)} m³`;
+  out.push({ unbreakable: true, stack: [{ text: many ? 'Alle Schnittbilder im Vergleich' : 'Übersicht', bold: true, margin: [0, 6, 0, 4] }, {
+    table: {
+      headerRows: 1, widths: ['*', 42, 96, 46, 52, 52, 58],
+      body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Hauptware', true), th('Seitenware', true), th('Schnittholz je Stamm', true)],
+        ...c.cuts.map((x) => [{ text: x.name, bold: true }, right(`${fmtN(x.sharePct, 1)} %`),
+          `${fmtN(x.length / 1000, 1)} m · Ø ${fmtN(x.diaButt)}/${fmtN(x.diaTop)} mm`,
+          right(x.r.round ? '–' : `${fmtN(x.r.yieldPct, 1)} %`, true), right(m3(x.r.mainM3)), right(m3(x.r.sideM3)), right(m3(x.r.mainM3 + x.r.sideM3))]),
+        ...(t ? [[{ text: 'Alle zusammen', bold: true, color: ACCENT }, right('100,0 %', true), { text: `Ø ${m3(t.logM3).replace(' m³', ' fm')} je Stamm`, color: MUTED },
+          { text: r.round ? '–' : `${fmtN(t.yieldPct, 1)} %`, alignment: 'right', bold: true, color: ACCENT }, right(m3(t.mainM3), true), right(m3(t.sideM3), true), right(m3(t.mainM3 + t.sideM3), true)]] : []),
+      ],
+    },
+    layout: { ...plainLayout, hLineWidth: (i: number, node: ContentTable) => (i === 0 ? 0 : t && i === node.table.body.length - 1 ? 1 : 0.5),
+      hLineColor: (i: number, node: ContentTable) => (t && i === node.table.body.length - 1 ? INK : LINE) },
+    fontSize: 8.5, margin: [0, 0, 0, 4],
+  }, { text: many ? 'Anteil = Anteil an den Stämmen. „Alle zusammen“ = Mengen je Stamm nach Anteil gemittelt, Ausbeute = Schnittholz aller Schnittbilder / Rundholz aller Schnittbilder.' : 'Ausbeute = Schnittholz / Rundholz.', style: 'caption', margin: [0, 0, 0, 12] }] } as Content);
   return out;
+}
+
+/** 0.196: ein Schnittbild als Zeile – Querschnitt links (wie im Reiter ✂), Daten geordnet rechts */
+function cutRow(x: CapaCut, no: number, many: boolean, scale: number): Content {
+  const r = x.r;
+  const pic: Content = x.pieces.length ? { svg: cutSvg(x, scale), width: 150 } as Content
+    : { text: 'noch rund – keine Bearbeitung', style: 'muted', fontSize: 8, alignment: 'center', margin: [0, 60, 0, 60] };
+  const sizes = (side: boolean) => {
+    const m = new Map<string, number>();
+    for (const p of x.pieces.filter((q) => (q.kind === 'side') === side)) {
+      const us = p.pts.map((q) => q[0]), vs = p.pts.map((q) => q[1]);
+      const k = `${fmtN(Math.max(...us) - Math.min(...us))} × ${fmtN(Math.max(...vs) - Math.min(...vs))} mm`;
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return [...m].map(([k, n]) => `${n} Stück ${k}`).join('\n');
+  };
+  const m3 = (v: number) => `${fmtN(v, 3)} m³`;
+  const row = (label: string, value: string, hint = '', hl = false) => [
+    { text: label, color: MUTED },
+    { text: hint, fontSize: 7.5, color: MUTED },
+    { text: value, alignment: 'right', bold: true, color: hl ? ACCENT : INK },
+  ];
+  const body = [
+    ...(many ? [row('Anteil an den Stämmen', `${fmtN(x.sharePct, 1)} %`)] : []),
+    row('Ausbeute', r.round ? '–' : `${fmtN(r.yieldPct, 1)} %`, 'Schnittholz / Rundholz', true),
+    row('Stamm', `${fmtN(x.length / 1000, 1)} m`, `Ø ${fmtN(x.diaButt)} / ${fmtN(x.diaTop)} mm (Stockende / Zopf)`),
+    row('Rundholz', `${fmtN(r.logM3, 3)} fm`),
+    row('Hauptware', m3(r.mainM3), sizes(false)),
+    row('Seitenware', m3(r.sideM3), sizes(true)),
+    row('Schnittholz gesamt', m3(r.mainM3 + r.sideM3)),
+    row('Hackschnitzel', m3(r.chipM3)),
+    row('Späne (Schnittfugen)', m3(r.dustM3)),
+  ];
+  return {
+    unbreakable: true, margin: [0, 0, 0, 10],
+    table: { widths: ['*'], body: [[{ stack: [
+      { text: [{ text: `${no}  `, color: MUTED }, x.name], bold: true, fontSize: 10.5, margin: [0, 0, 0, 6] },
+      { columns: [
+        { width: 160, stack: [pic, { text: [{ text: '■ ', color: '#e9c27d' }, 'Hauptware   ', { text: '■ ', color: '#f6e2b8' }, 'Seitenware   ', { text: '- - ', color: '#8c959f' }, 'Zopf'], fontSize: 7, color: MUTED, margin: [0, 4, 0, 0] }] },
+        { width: '*', table: { widths: [92, '*', 62], body },
+          layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 2, paddingRight: () => 2, paddingTop: () => 3.5, paddingBottom: () => 3.5 },
+          fontSize: 8.5 },
+      ], columnGap: 14 },
+    ] }]] },
+    layout: { hLineWidth: () => 0.5, vLineWidth: () => 0.5, hLineColor: () => LINE, vLineColor: () => LINE, paddingLeft: () => 10, paddingRight: () => 10, paddingTop: () => 8, paddingBottom: () => 8 },
+  } as Content;
+}
+
+/** halbe Bildgröße in mm (Stamm oder Teile, was größer ist, plus Rand) */
+function cutRadius(x: CapaCut): number {
+  let R = Math.max(x.diaButt, x.dMid) / 2;
+  for (const p of x.pieces) for (const [u, v] of p.pts) R = Math.max(R, Math.hypot(u, v));
+  return R * 1.04;
+}
+
+/** Querschnitt als eigenständiges SVG (feste Farben, keine Schrift) – Maße in mm, v nach oben */
+export function cutSvg(x: CapaCut, scale = cutRadius(x)): string {
+  const R = scale;
+  const sw = R / 90;
+  const poly = (pts: [number, number][]) => pts.map(([u, v]) => `${u.toFixed(1)},${(-v).toFixed(1)}`).join(' ');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="${(-R).toFixed(1)} ${(-R).toFixed(1)} ${(2 * R).toFixed(1)} ${(2 * R).toFixed(1)}">
+<circle cx="0" cy="0" r="${(x.dMid / 2).toFixed(1)}" fill="#efe4d6" stroke="#8b5a2b" stroke-width="${(sw * 3).toFixed(2)}"/>
+<circle cx="0" cy="0" r="${(x.diaTop / 2).toFixed(1)}" fill="none" stroke="#8c959f" stroke-width="${sw.toFixed(2)}" stroke-dasharray="${(sw * 5).toFixed(1)} ${(sw * 4).toFixed(1)}"/>
+${x.pieces.map((p) => `<polygon points="${poly(p.pts)}" fill="${p.kind === 'side' ? '#f6e2b8' : '#e9c27d'}" stroke="${p.kind === 'side' ? '#b45309' : '#92400e'}" stroke-width="${sw.toFixed(2)}"/>`).join('\n')}
+</svg>`;
 }

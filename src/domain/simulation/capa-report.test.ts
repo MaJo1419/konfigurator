@@ -16,3 +16,14 @@ describe('0.190: Kapazitäts-Bericht', () => {
     expect(rep.note).toContain('Vorschub');
   });
 });
+
+describe('0.196: Durchschnitt ohne Stückzahlen', () => {
+  it('mehrere Schnittbilder: Hauptware/Seitenware ohne „Stück“', async () => {
+    const { cleanPattern, patternSteps } = await import('./cut-pattern');
+    const p = cleanPattern({ w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 });
+    const e = (id: string, share: number) => ({ id, name: id, on: true, share, length: 4000, diaButt: 320, diaTop: 320, pattern: p, procs: { a: { steps: patternSteps(p) } } });
+    const s = { ...cleanSim({}), patterns: [e('1', 50), e('2', 50)], shown: 'x' } as never;
+    const rep = capaReport([{ uid: 'a', s0: 0 } as never], new Map(), s)!;
+    expect(rep.perLog.map((x) => x.label).slice(1, 3)).toEqual(['Hauptware', 'Seitenware']);
+  });
+});

@@ -3,7 +3,7 @@
  * und als eigenes PDF. Rechnet nur, zeichnet nichts.
  */
 import type { SimSettings } from './flow';
-import type { ProcessDef } from './process';
+import { area, sections, type Piece, type ProcessDef, type ProcessStep } from './process';
 import { capacity, capacityMix, cleanCapa, lineSteps, periods, type CapaResult, type CapaTimes, type MixResult } from './capacity';
 import { assignPattern } from './cut-pattern';
 
@@ -23,6 +23,30 @@ export interface CapaReport {
   perLog: { label: string; value: string; hint?: string }[];
   /** Grundlage der Rechnung (ein Satz) */
   note: string;
+  /** 0.196 (Basti): Schnittbilder fürs PDF – Querschnitt am mittleren Ø, Anteil und Ausbeute je Schnittbild */
+  cuts: CapaCut[];
+  /** 0.196: alle Schnittbilder zusammen nach Anteil (nur bei mehr als einem) */
+  total: { mainM3: number; sideM3: number; logM3: number; yieldPct: number; mainN: number; sideN: number } | null;
+}
+
+export interface CapaCut {
+  name: string;
+  /** Anteil an den Stämmen in % (auf 100 % umgerechnet) */
+  sharePct: number;
+  length: number;
+  diaButt: number;
+  diaTop: number;
+  /** mittlerer Durchmesser – an dem wird gerechnet und gezeichnet */
+  dMid: number;
+  /** Teile im Querschnitt nach der letzten Bearbeitung (leer = noch rund) */
+  pieces: Piece[];
+  r: CapaResult;
+}
+
+/** Querschnitt nach der Bearbeitung (wie in der Kapazität: ohne Abtransport) */
+export function cutPieces(steps: ProcessStep[], dMid: number): Piece[] {
+  const last = sections(steps.filter((x) => x.kind !== 'abtransport'), dMid).at(-1)!;
+  return last.round ? [] : last.pieces.filter((p) => area(p.pts) > 1);
 }
 
 /**
@@ -50,15 +74,23 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
   if (!stations.length) return null;
   const tm = cleanCapa(s.capa);
   const act = (s.patterns ?? []).filter((e) => e.on);
-  const mix = act.length ? capacityMix(act.map((e) => {
+  const parts = act.map((e) => {
     let proc: Map<string, ProcessDef | undefined> = lineProc;
     if (e.id !== s.shown) {
       const over = e.procs ? new Map(Object.entries(e.procs)) : assignPattern(e.pattern, stations as never, lineProc).procs;
       proc = new Map(stations.map((st) => [st.uid, over.get(st.uid) ?? lineProc.get(st.uid)]));
     }
     return { name: e.name, share: e.share, steps: lineSteps(stations as never, proc), sim: { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop } };
-  }), tm) : null;
-  const r = mix ?? capacity(lineSteps(stations as never, lineProc), s, tm);
+  });
+  const mix = parts.length ? capacityMix(parts, tm) : null;
+  const lineOnly = lineSteps(stations as never, lineProc);
+  const r = mix ?? capacity(lineOnly, s, tm);
+  const cutOf = (name: string, sharePct: number, steps: ProcessStep[], x: SimSettings, cr: CapaResult): CapaCut => {
+    const dMid = (x.diaButt + x.diaTop) / 2;
+    return { name, sharePct, length: x.length, diaButt: x.diaButt, diaTop: x.diaTop, dMid, pieces: cutPieces(steps, dMid), r: cr };
+  };
+  const cuts = mix ? parts.map((p, i) => cutOf(p.name, mix.parts[i].weight * 100, p.steps, p.sim, mix.parts[i]))
+    : [cutOf('Linie wie eingestellt', 100, lineOnly, s, r)];
   const per = periods(tm);
   const q: [string, string, (h: number) => string][] = [
     ['Stämme', 'Stück', (h) => fmtN(r.logsPerHour * h)],
@@ -81,11 +113,14 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
     ],
     perLog: [
       { label: 'Rundholz', value: `${fmtN(r.logM3, 3)} fm` },
-      { label: `Hauptware (${fmtN(r.mainN, r.mainN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.mainM3, 3)} m³` },
-      { label: `Seitenware (${fmtN(r.sideN, r.sideN % 1 ? 1 : 0)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
+      // 0.196 (Basti): im Durchschnitt mehrerer Schnittbilder keine (halben) Stückzahlen
+      { label: many ? 'Hauptware' : `Hauptware (${fmtN(r.mainN)} Stück)`, value: `${fmtN(r.mainM3, 3)} m³` },
+      { label: many ? 'Seitenware' : `Seitenware (${fmtN(r.sideN)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
       { label: 'Hackschnitzel', value: `${fmtN(r.chipM3, 3)} m³`, hint: 'Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, runde Reste mit Baumkante)' },
       { label: 'Späne (Schnittfugen)', value: `${fmtN(r.dustM3, 3)} m³`, hint: 'Alles aus den Schnittfugen der Sägen' },
     ],
+    cuts,
+    total: many ? { mainM3: r.mainM3, sideM3: r.sideM3, logM3: r.logM3, yieldPct: r.yieldPct, mainN: r.mainN, sideN: r.sideN } : null,
     note: `Gerechnet mit Vorschub ${fmtN(s.feed)} m/min, ${many ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${fmtN(s.length / 1000, 1)} m (Ø ${fmtN(s.diaButt)}/${fmtN(s.diaTop)} mm)`}, Lücke ${fmtN(s.gap / 1000, 1)} m und ${fmtN(tm.avail)} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie – nur kantiges Holz zählt, Teile mit Baumkante nur mit ihrem kantigen Kern. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.`,
   };
 }
