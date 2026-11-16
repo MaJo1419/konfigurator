@@ -71,6 +71,39 @@ const RIDE = 40;
 /** nach dem Ende der Bewegungen bleibt ein abgeworfenes Brett noch so lange liegen (s) */
 const LINGER = 1.5;
 
+/**
+ * Prisma der Länge 1 (z 0…1) über einem Querschnitt. Gruppen: 0 = Stirnseiten, 1 = Schnittflächen, 2 = Rinde.
+ * `bark[k]` sagt, ob die Kante k → k+1 noch Rinde ist.
+ */
+function prismGeometry(pts: [number, number][], bark: boolean[]): THREE.BufferGeometry {
+  let p = pts, b = bark;
+  const ccw = THREE.ShapeUtils.area(p.map((q) => new THREE.Vector2(q[0], q[1]))) > 0;
+  if (!ccw) { p = [...p].reverse(); b = p.map((_, k) => bark[(pts.length - 2 - k + pts.length) % pts.length]); }
+  const pos: number[] = [];
+  const tri = THREE.ShapeUtils.triangulateShape(p.map((q) => new THREE.Vector2(q[0], q[1])), []);
+  for (const t of tri) {
+    const [a, c, d] = t.map((i) => p[i]);
+    const up = (c[0] - a[0]) * (d[1] - a[1]) - (c[1] - a[1]) * (d[0] - a[0]) > 0;
+    const [x, y] = up ? [c, d] : [d, c];
+    pos.push(a[0], a[1], 1, x[0], x[1], 1, y[0], y[1], 1); // vorne
+    pos.push(a[0], a[1], 0, y[0], y[1], 0, x[0], x[1], 0); // hinten
+  }
+  const capCount = pos.length / 3;
+  const quads: number[][] = [[], []];
+  p.forEach((q, k) => {
+    const n = p[(k + 1) % p.length];
+    quads[b[k] ? 1 : 0].push(q[0], q[1], 0, n[0], n[1], 0, n[0], n[1], 1, q[0], q[1], 0, n[0], n[1], 1, q[0], q[1], 1);
+  });
+  pos.push(...quads[0], ...quads[1]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.addGroup(0, capCount, 0);
+  g.addGroup(capCount, quads[0].length / 3, 1);
+  g.addGroup(capCount + quads[0].length / 3, quads[1].length / 3, 2);
+  g.computeVertexNormals();
+  return g;
+}
+
 export function createLogAnimation(): LogAnimation {
   const group = new THREE.Group();
   group.name = 'log-animation';
@@ -88,7 +121,9 @@ export function createLogAnimation(): LogAnimation {
   const mTool = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   const mMess = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
   const mDrop = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop];
+  /** 0.152: Rinde auf den Mantelflächen bearbeiteter Stücke (ohne Bild, Prismen sind in der Länge gestreckt) */
+  const mBarkFlat = new THREE.MeshStandardMaterial({ color: 0x6f5237, roughness: 0.95 });
+  const mats = [mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
 
   let path: FlowPath | null = null;
   let sim: SimSettings | null = null;
@@ -96,7 +131,7 @@ export function createLogAnimation(): LogAnimation {
   let marks: ToolMark[] = [];
   let states: Section[] = [];
   /** Prismen-Geometrien je Zustand und Stück, Länge 1 (werden je Abschnitt in der Länge gestreckt) */
-  let prisms: (THREE.ExtrudeGeometry | null)[][] = [];
+  let prisms: (THREE.BufferGeometry | null)[][] = [];
   let ranks: number[][] = [];
   /** 0.151: je Werkzeug „Abtransport“ (Nummer in marks) die abgeworfenen Stücke des Zustands davor */
   let ejects = new Map<number, number[]>();
@@ -143,8 +178,13 @@ export function createLogAnimation(): LogAnimation {
         const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cy = pts.reduce((a, q) => a + q[1], 0) / pts.length;
         pts = pts.map((q) => [cx + (q[0] - cx) * 0.97, cy + (q[1] - cy) * 0.97]);
       }
-      const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(q[0], q[1])));
-      return new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false, steps: 1 });
+      // 0.152 (Basti): Mantelflächen, die noch auf dem runden Stamm liegen, bleiben Rinde (dunkel)
+      const r = (s.diaButt + s.diaTop) / 4;
+      const bark = pc.pts.map((q, k) => {
+        const n = pc.pts[(k + 1) % pc.pts.length];
+        return st.bark && Math.hypot((q[0] + n[0]) / 2, (q[1] + n[1]) / 2) > r * 0.995;
+      });
+      return prismGeometry(pts, bark);
     }));
     drawTools();
   }
@@ -226,7 +266,7 @@ export function createLogAnimation(): LogAnimation {
             const pc = states[kk].pieces[j], geo = prisms[kk]?.[j];
             if (!geo) return;
             if (pc.kind === 'side' && pc.from !== undefined && !transportOn() && mid > (marks[pc.from]?.end ?? Infinity)) return; // 0.151: ausgeblendet
-            const mesh = new THREE.Mesh(geo, [mCut, pc.kind === 'side' ? mSide : mFlat]);
+            const mesh = new THREE.Mesh(geo, [mCut, pc.kind === 'side' ? mSide : mFlat, mBarkFlat]);
             const at = axis0.clone().addScaledVector(fr.f, za);
             if (pc.kind === 'side') {
               const [dx, dy] = ride(pc.pts, pc.from, ranks[kk]?.[j] ?? 0, mid);
@@ -269,7 +309,7 @@ export function createLogAnimation(): LogAnimation {
           .multiply(new THREE.Matrix4().makeRotationZ((-side * pose.tilt * Math.PI) / 180))
           .multiply(new THREE.Matrix4().makeTranslation(-cx, -cy, -L / 2))
           .multiply(new THREE.Matrix4().makeScale(1, 1, L));
-        const mesh = new THREE.Mesh(geo, [mCut, mSide]);
+        const mesh = new THREE.Mesh(geo, [mCut, mSide, mBarkFlat]);
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(B).multiply(local);
         logs.add(mesh);
