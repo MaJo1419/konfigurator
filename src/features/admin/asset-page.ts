@@ -61,7 +61,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       ...(showProcessTab(asset) ? [{ id: 'bearbeitung' as TabId, label: 'Bearbeitung', html: processTabHtml(asset) }] : []),
       { id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() },
     ]),
-    { id: 'ngo', label: 'Optionen (NGO)', html: parts.ngo },
+    { id: 'ngo', label: 'NGO (nicht grafisch)', html: parts.ngo },
   ];
   let tab: TabId = 'allgemein';
   try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'allgemein'; } catch { /* egal */ }

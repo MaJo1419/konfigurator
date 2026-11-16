@@ -195,6 +195,16 @@ describe('Eigene PA – Schritte 2 bis 5', () => {
     expect(familyOf(cfg)!.params.find((p) => p.key === 'o')).toMatchObject({ toggle: true, default: 0, max: 1 });
     expect(genDerive(cfg, { n: 10, t: 100, o: 1 }, {})!.summary).toMatch(/Antrieb: ja/);
   });
+  it('0.163 GO mit eigenem Aufpreis zählt nur, wenn eingeschaltet', () => {
+    const goVars = vars.map((v) => (v.id === 'o' ? { ...v, price: 300 } : v));
+    const def: PaDef = { vars: goVars, elements: [
+      { id: 'r', name: 'Rolle', shape: 'zylinder', axis: 'x', visible: true, color: '#cccccc', size: { x: num(50), y: num(500), z: num(0) }, pos: { x: num(0), y: num(0), z: num(400) }, repeat: { count: { ref: 'n', op: '*', n: 1 }, pitch: { ref: 't', op: '*', n: 1 }, axis: 'y' }, price: 20 },
+    ] };
+    const cfg: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: paPrices(def), pa: def };
+    expect(genExtraPrice(cfg, { n: 10, t: 100, o: 0 }, {})).toBe(200);
+    expect(genExtraPrice(cfg, { n: 10, t: 100, o: 1 }, {})).toBe(500);
+    expect(familyOf(cfg)!.prices.find((p) => p.key === 'go-o')).toMatchObject({ formula: true });
+  });
 });
 
 describe('Eigene PA – Drehung und Winkel (0.108)', () => {

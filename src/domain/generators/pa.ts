@@ -40,6 +40,8 @@ export interface PaVar {
    * Höhe = sin(Winkel) × Bezugslänge (z. B. Länge eines Steigbands = Abstand der Umlenkungen)
    */
   angle?: { len: PaExpr };
+  /** 0.163 GO (Schalter): Aufpreis in €, wenn die GO eingeschaltet ist */
+  price?: number;
 }
 
 export type PaAxis = 'x' | 'y' | 'z';
@@ -513,6 +515,9 @@ const fmt = (x: number) => (Math.round(x * 10) / 10).toLocaleString('de-DE');
 export const paPriceKey = (el: PaElement) => `el-${el.id}`;
 /** 0.116 Preisschlüssel einer Preisformel (Anzahl = Ergebnis der Formel, Preis je Stück = 1 €) */
 export const paPriceFKey = (p: PaPriceF) => `pf-${p.id}`;
+/** 0.163 Preisbaustein einer GO (Schalter mit Aufpreis): Anzahl = Aufpreis, wenn eingeschaltet (wie eine Preisformel, 1 € je Stück) */
+export const paGoKey = (v: PaVar) => `go-${v.id}`;
+const pricedGos = (d: PaDef | undefined) => (d?.vars ?? []).filter((v) => v.toggle && (Number(v.price) || 0) > 0);
 const priceFs = (def: PaDef | undefined): PaPriceF[] => (def?.priceF ?? []).filter((p) => p.f?.trim());
 
 /** 0.116 Ergebnis einer Preisformel in € (auf Cent); ungültig = NaN */
@@ -536,6 +541,7 @@ export function paFamily(def: PaDef | undefined): GenFamily {
   const prices: GenPriceDef[] = [
     ...priced.map((e) => ({ key: paPriceKey(e), label: `je ${e.name || 'Element'}` })),
     ...formulas.map((p) => ({ key: paPriceFKey(p), label: p.label?.trim() || 'Preisformel', formula: true })),
+    ...pricedGos(d).map((v) => ({ key: paGoKey(v), label: `GO ${v.name || 'GO'}`, formula: true })),
   ];
   return {
     id: PA_FAMILY_ID,
@@ -568,6 +574,7 @@ export function paFamily(def: PaDef | undefined): GenFamily {
         if (!Number.isFinite(v)) warnings.push(`Preisformel ${p.label?.trim() || p.f}: ungültig (zählt als 0 €).`);
         counts[paPriceFKey(p)] = Number.isFinite(v) ? v : 0;
       }
+      for (const v of pricedGos(d)) counts[paGoKey(v)] = (Number(values[v.id]) || 0) >= 0.5 ? Number(v.price) : 0;
       const vars = d.vars.map((v) => (v.toggle
         ? `${v.name}: ${(Number(values[v.id]) || 0) >= 0.5 ? 'ja' : 'nein'}`
         : `${v.name} ${fmt(Number(values[v.id]))}${v.unit ? ` ${v.unit}` : ''}`));
@@ -626,6 +633,7 @@ export function paPrices(def: PaDef | undefined): Record<string, number> {
   return Object.fromEntries([
     ...(def?.elements ?? []).filter((e) => (Number(e.price) || 0) > 0).map((e) => [paPriceKey(e), Number(e.price)]),
     ...priceFs(def).map((p) => [paPriceFKey(p), 1]),
+    ...pricedGos(def).map((v) => [paGoKey(v), 1]),
   ]);
 }
 
@@ -652,7 +660,7 @@ export function newKette(name = 'Kette'): PaElement {
 export function newVar(name = 'Variable'): PaVar {
   return { id: paId('v'), name, default: 0, min: 0, max: 10000, step: 1, editable: true };
 }
-export function newToggle(name = 'Option'): PaVar {
+export function newToggle(name = 'GO'): PaVar {
   return { id: paId('v'), name, default: 0, min: 0, max: 1, step: 1, editable: true, toggle: true };
 }
 
