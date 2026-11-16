@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * Ausrichtungswürfel oben rechts in der 3D-Ansicht.
  * Dreht sich mit der Kamera; ein Klick auf eine Seite dreht die Ansicht gerade auf diese Seite.
- * 0.170: Auch Kanten (12) und Ecken (8) sind klickbar: jede Seite ist in 3×3 Felder geteilt
+ * 0.171: Auch Kanten (12) und Ecken (8) sind klickbar: jede Seite ist in 3×3 Felder geteilt
  * (Mitte = Seite, Rand = Kante → 45° zwischen zwei Seiten, Ecke → Ansicht schräg von dieser Ecke).
  * Achsen der App: Z oben, Y = Förderrichtung. „Vorne“ = Blick in Förderrichtung (Kamera bei −Y).
  */
@@ -50,7 +50,7 @@ export function createViewCube(parent: HTMLElement, onPick: (dir: THREE.Vector3)
     el.className = `viewcube-face f-${f.id}`;
     const [x, y, z] = [f.r, f.u.map((v) => -v), f.n];
     el.style.transform = `matrix3d(${x[0]},${x[1]},${x[2]},0,${y[0]},${y[1]},${y[2]},0,${z[0]},${z[1]},${z[2]},0,${f.n[0] * h},${f.n[1] * h},${f.n[2] * h},1)`;
-    // 0.170: 3×3 Felder – Spalte entlang r (links→rechts), Zeile entlang −u (oben→unten)
+    // 0.171: 3×3 Felder – Spalte entlang r (links→rechts), Zeile entlang −u (oben→unten)
     for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
       const d = [0, 1, 2].map((i) => f.n[i] + (col - 1) * f.r[i] + (1 - row) * f.u[i]) as V3;
       const zone = document.createElement('span');
