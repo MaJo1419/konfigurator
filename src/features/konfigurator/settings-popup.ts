@@ -1,0 +1,364 @@
+import {
+  allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoSurcharge, selectedChoice,
+  type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
+} from '@/domain/catalog';
+import { angleToHeight, heightToAngle } from '@/domain/generators/pa';
+import { cleanValue, familyOf, genDerive, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
+import { openDialog } from '@/ui/dialog';
+import { esc } from '@/ui/dom';
+
+/**
+ * 0.143: EIN Fenster „Einstellungen“ je Position (ersetzt „Maße“ 0.102 und „Optionen“ 0.087).
+ *   Maße – Variablen einer PA (z. B. Länge, Rollenanzahl): ändern 3D und Preis
+ *   GO   – grafische Optionen ja/nein einer PA: blenden Teile ein/aus und ändern den Preis
+ *   NGO  – nicht grafische Optionen (z. B. Motoren): ändern nur den Preis
+ *   Preis – unten, jede Zeile mit Rechenweg, dazu die Summe
+ * Normale Assets (NA) haben nur NGO und Preis; dann gibt es keine 3D-Vorschau.
+ */
+export interface SettingsResult {
+  /** neue Werte der PA (nur wenn die Maschine Maße/GO hat) */
+  values?: GenValues;
+  /** NGO-Auswahl (nur wenn die Maschine NGO hat) */
+  selections?: Record<string, NgoValue>;
+  /** eigene NGO-Kopie der Position (neu oder angepasst) */
+  copy?: ItemNgo;
+}
+
+export function openSettingsPopup(opts: {
+  asset: Asset;
+  item: ProjectItem;
+  byId: Map<string, Asset>;
+  set: NgoSet;
+  onSave: (r: SettingsResult) => void | Promise<void>;
+  /** ↻ Maße/GO neu aus dem Katalog */
+  onRefreshGen: () => void;
+  /** ↻ NGO neu aus dem Katalog */
+  onRefreshNgo: () => void;
+  /** 0.108: Vorgänger in der Kette (wenn parametrisch) – sein Winkel kann übernommen werden */
+  prev?: { cfg: AssetGen; values: GenValues; name: string };
+}): void {
+  const { asset, item, byId, set } = opts;
+  const g = genOf(asset, item);
+  const fam = g ? familyOf(g.cfg) : undefined;
+  const ctx = { wwSeite: asset.wwSeite };
+
+  // ---------- Maße und GO (nur PA) ----------
+  type Param = NonNullable<typeof fam>['params'][number];
+  const params: Param[] = fam?.params ?? [];
+  const isFixed = (p: Param) => g!.cfg.params?.[p.key]?.editable === false || (p.kind === 'number' && p.editable === false);
+  const editable = params.filter((p) => !isFixed(p));
+  const fixed = params.filter(isFixed);
+  const dims = editable.filter((p) => !(p.kind === 'number' && p.toggle));
+  const gos = editable.filter((p) => p.kind === 'number' && p.toggle);
+  const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+
+  const prevAngle = (label: string): number | null => {
+    const vars = opts.prev?.cfg.pa?.vars.filter((v) => v.angle && !v.toggle) ?? [];
+    const v = vars.find((x) => x.name.trim().toLowerCase() === label.trim().toLowerCase()) ?? vars[0];
+    const x = v ? Number(opts.prev!.values[v.id]) : NaN;
+    return Number.isFinite(x) ? x : null;
+  };
+  const prevText = (label: string) => `${opts.prev!.name}: ${(prevAngle(label) ?? 0).toLocaleString('de-DE')}°`;
+
+  const field = (p: Param) => {
+    const v = g!.values[p.key];
+    const hint = p.hint ? ` title="${esc(p.hint)}"` : '';
+    if (p.kind === 'choice') {
+      return `<label${hint}>${esc(p.label)}<select name="${esc(p.key)}">${p.options.map((o) => `<option value="${esc(o.id)}" ${o.id === v ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>`;
+    }
+    if (p.toggle) return `<label class="check big gen-toggle"${hint}><input type="checkbox" name="${esc(p.key)}" ${Number(v) >= 0.5 ? 'checked' : ''} /> ${esc(p.label)}</label>`;
+    const l = paramLimits(p, g!.cfg.params?.[p.key]);
+    const range = l.min === l.max ? '' : `${l.min.toLocaleString('de-DE')} – ${l.max.toLocaleString('de-DE')}`;
+    if (p.angleLen) {
+      return `<div class="gen-angle" data-angle="${esc(p.key)}">
+        <label${hint}>${esc(p.label)} (°)
+          <input name="${esc(p.key)}" type="number" inputmode="decimal" min="${l.min}" max="${l.max}" step="any" value="${esc(v)}" />
+          ${range ? `<span class="muted small">${range}°</span>` : ''}</label>
+        <label>oder Höhenunterschied (mm)
+          <input data-angle-mm="${esc(p.key)}" type="number" inputmode="decimal" step="any" value="${r1(angleToHeight(Number(v) || 0, p.angleLen(g!.values)))}" />
+          <span class="muted small" data-angle-len></span></label>
+        ${prevAngle(p.label) !== null ? `<button type="button" class="btn small" data-angle-prev="${esc(p.key)}">Neigung vom Vorgänger übernehmen (${prevText(p.label)})</button>` : ''}
+      </div>`;
+    }
+    return `<label${hint}>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}
+      <input name="${esc(p.key)}" type="number" inputmode="decimal" min="${l.min}" max="${l.max}" step="${l.step}" value="${esc(v)}" />
+      ${range ? `<span class="muted small">${range}</span>` : ''}</label>`;
+  };
+  const fixedText = (p: Param) => {
+    const v = g!.values[p.key];
+    const shown = p.kind === 'choice' ? p.options.find((o) => o.id === v)?.label ?? String(v) : p.toggle ? (Number(v) >= 0.5 ? 'ja' : 'nein')
+      : `${Number(v).toLocaleString('de-DE')}${p.unit ? ` ${p.unit}` : ''}`;
+    return `${esc(p.label)}: ${esc(shown)}`;
+  };
+
+  // ---------- NGO ----------
+  const { ngos, owner } = set;
+  const list = owner.ngoIds.map((id) => ngos.get(id))
+    .filter((n): n is Ngo => !!n && (n.kind !== 'choice' || allowedChoices(n, owner).length > 0));
+  let editing = false;
+  const ngoVal = (n: Ngo): NgoValue => {
+    const v = item.selections[n.id];
+    if (n.kind === 'choice') { const c = selectedChoice(n, v, owner); return c ? choiceKey(c) : ''; }
+    return v ?? defaultNgoValue(n, owner);
+  };
+  const ngoField = (n: Ngo) => {
+    if (n.kind === 'choice') {
+      const std = defaultChoice(n, owner);
+      return `<fieldset class="ngo-pick"><legend>${esc(n.name)}</legend>
+        ${allowedChoices(n, owner).map((c) => {
+          const k = `${n.id}|${choiceKey(c)}`;
+          return `<label class="ngo-opt">
+          <input type="radio" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${ngoVal(n) === choiceKey(c) ? 'checked' : ''} />
+          <span class="ngo-label grow"><span class="ngo-view">${esc(c.label)}${c === std ? ' <span class="badge">Standard</span>' : ''}</span>
+            <textarea class="ngo-edit" rows="2" data-edit="${esc(k)}|label" aria-label="Bezeichnung für diese Position">${esc(c.label)}</textarea></span>
+          <span class="right"><span class="ngo-view">${c.surcharge ? `+ ${formatEuro(c.surcharge)}` : formatEuro(0)}</span>
+            <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(k)}|price" value="${c.surcharge || 0}" aria-label="Preis in € für diese Position" /></span>
+        </label>`;
+        }).join('')}
+      </fieldset>`;
+    }
+    if (n.kind === 'bool') {
+      return `<label class="check big"><input type="checkbox" name="ngo:${esc(n.id)}" ${ngoVal(n) === true ? 'checked' : ''} /> ${esc(n.name)} <span class="muted ngo-view">(+ ${formatEuro(n.surcharge)})</span>
+        <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(n.id)}|price" value="${n.surcharge || 0}" aria-label="Aufpreis in € für diese Position" /></label>`;
+    }
+    return `<label>${esc(n.name)}${n.unit ? ` (${esc(n.unit)})` : ''} <span class="muted small ngo-view">${formatEuro(n.unitPrice)} je ${esc(n.unit || 'Stück')}</span>
+      <span class="ngo-edit small">Preis je ${esc(n.unit || 'Stück')} in € <input class="ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(n.id)}|price" value="${n.unitPrice || 0}" /></span>
+      <input name="ngo:${esc(n.id)}" type="number" inputmode="decimal" step="any" value="${esc(ngoVal(n))}" ${n.min !== undefined ? `min="${n.min}"` : ''} ${n.max !== undefined ? `max="${n.max}"` : ''} />
+    </label>`;
+  };
+
+  const hasGen = !!(g && fam);
+  const at = (t?: number) => (t ? new Date(t).toLocaleDateString('de-DE') : '');
+  const section = (key: string, title: string, sub: string, inner: string, tools = '') => `
+    <details class="set-sec" data-sec="${key}" open>
+      <summary><strong>${title}</strong> <span class="muted small">${sub}</span></summary>
+      ${tools ? `<div class="ngo-copy-bar">${tools}</div>` : ''}
+      ${inner}
+    </details>`;
+
+  const body = `
+    <div class="set-grid${hasGen ? '' : ' no-3d'}">
+      ${hasGen ? '<div class="viewer set-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
+      <div class="set-main">
+        ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
+        ${hasGen && (dims.length || fixed.length) ? section('dims', 'Maße', 'ändern 3D und Preis', `
+          <div class="grid2 gen-fields">${dims.map(field).join('')}</div>
+          ${fixed.length ? `<p class="muted small">Fest: ${fixed.map(fixedText).join(' · ')}</p>` : ''}
+          ${partsText(g!.cfg, true) ? `<p class="muted small">Aufbau: ${esc(partsText(g!.cfg, true))}</p>` : ''}
+          <p class="small" data-gen-summary></p>
+          <p class="small warn-text" data-gen-warn role="status"></p>`,
+          `<span class="muted small grow">${item.gen ? `Stand dieser Position vom ${at(item.gen.at)}. Änderungen im Katalog wirken erst nach ↻.` : 'Wie im Katalog.'}</span>
+           <button type="button" class="btn small" data-refresh-gen title="Grenzen und Preise neu aus dem Katalog übernehmen (die Maße bleiben, soweit sie passen)">↻ Aus Katalog</button>`) : ''}
+        ${gos.length ? section('go', 'Grafische Optionen (GO)', 'ein/aus, sichtbar im 3D, ändern den Preis', `<div class="set-gos">${gos.map(field).join('')}</div>`) : ''}
+        ${section('ngo', 'Optionen (NGO)', 'nicht grafisch, ändern nur den Preis',
+          list.length ? list.map(ngoField).join('') : '<p class="muted small">Für diese Maschine sind keine NGO hinterlegt.</p>',
+          `<span class="muted small grow">${item.ngo ? `Stand dieser Position vom ${at(item.ngo.at)}. Änderungen im Katalog wirken erst nach ↻.` : 'Wie im Katalog.'}</span>
+           ${list.length ? '<button type="button" class="btn small" data-ngo-editmode aria-pressed="false" title="Preise und Texte nur für diese Position ändern">✎ Anpassen</button>' : ''}
+           <button type="button" class="btn small" data-refresh-ngo title="NGO neu aus dem Katalog übernehmen (eigene Anpassungen dieser Position gehen verloren)">↻ Aus Katalog</button>`)}
+        ${hasGen ? '<p class="muted small">Die nachfolgenden Maschinen rücken beim Übernehmen automatisch nach.</p>' : ''}
+      </div>
+    </div>`;
+
+  const dlg = openDialog({
+    title: `${kennung(asset)} · Einstellungen`,
+    submitLabel: 'Übernehmen',
+    wide: true,
+    large: hasGen,
+    body,
+    onSubmit: async (f) => {
+      const r: SettingsResult = {};
+      if (hasGen) r.values = readGen(f);
+      if (list.length) {
+        r.selections = readNgo(f);
+        if (editing || !item.ngo) r.copy = copyOf(f);
+      }
+      await opts.onSave(r);
+    },
+  });
+  dlg.classList.add('set-dlg');
+  const form = dlg.querySelector('form')!;
+  form.classList.add('ngo-popup');
+  // Preis unten über die ganze Breite (zwischen Inhalt und Knöpfen)
+  const priceEl = document.createElement('div');
+  priceEl.className = 'price-box set-price';
+  dlg.querySelector('.dlg-foot')!.before(priceEl);
+
+  function readGen(f: HTMLFormElement): GenValues {
+    const out: GenValues = { ...g!.values };
+    for (const p of editable) {
+      const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
+      if (el) out[p.key] = cleanValue(p, el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g!.cfg.params?.[p.key]);
+    }
+    return out;
+  }
+  function readNgo(f: HTMLFormElement): Record<string, NgoValue> {
+    const sel: Record<string, NgoValue> = {};
+    for (const n of list) {
+      const name = `ngo:${n.id}`;
+      if (n.kind === 'choice') {
+        const r = f.querySelector<HTMLInputElement>(`input[name="${CSS.escape(name)}"]:checked`);
+        if (r) sel[n.id] = r.value;
+        continue;
+      }
+      const el = f.elements.namedItem(name) as HTMLInputElement | null;
+      if (!el) continue;
+      if (n.kind === 'bool') sel[n.id] = el.checked;
+      else if (n.kind === 'number') {
+        let v = Number(el.value.replace(',', '.')) || 0;
+        if (n.min !== undefined) v = Math.max(n.min, v);
+        if (n.max !== undefined) v = Math.min(n.max, v);
+        sel[n.id] = v;
+      }
+    }
+    return sel;
+  }
+  /** Preise/Texte dieser Position aus den Eingabefeldern (nur im Anpassen-Modus) */
+  function editedList(f: HTMLFormElement): Ngo[] {
+    return list.map((n) => {
+      const v = (key: string) => f.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-edit="${CSS.escape(key)}"]`)?.value;
+      const price = (key: string, old: number) => { const x = v(key); return x === undefined ? old : Number(x.replace(',', '.')) || 0; };
+      if (n.kind === 'choice') {
+        return { ...n, choices: allowedChoices(n, owner).map((c) => {
+          const k = `${n.id}|${choiceKey(c)}`;
+          const label = v(`${k}|label`)?.trim();
+          return { ...c, id: choiceKey(c), label: label || c.label, surcharge: price(`${k}|price`, c.surcharge) };
+        }) };
+      }
+      if (n.kind === 'bool') return { ...n, surcharge: price(`${n.id}|price`, n.surcharge) };
+      return { ...n, unitPrice: price(`${n.id}|price`, n.unitPrice) };
+    });
+  }
+  function copyOf(f: HTMLFormElement): ItemNgo {
+    return {
+      ngos: JSON.parse(JSON.stringify(editing ? editedList(f) : list.map((n) => (n.kind === 'choice' ? { ...n, choices: allowedChoices(n, owner).map((c) => ({ ...c, id: choiceKey(c) })) } : n)))) as Ngo[],
+      defaults: Object.fromEntries(list.flatMap((n) => {
+        if (n.kind !== 'choice') return [];
+        const d = defaultChoice(n, owner);
+        return d ? [[n.id, choiceKey(d)]] : [];
+      })),
+      at: item.ngo?.at ?? Date.now(),
+    };
+  }
+
+  // Winkel ↔ Höhe in mm
+  const angleParams = editable.filter((p) => p.kind === 'number' && p.angleLen);
+  const syncAngles = (from?: HTMLInputElement) => {
+    for (const p of angleParams) {
+      if (p.kind !== 'number' || !p.angleLen) continue;
+      const deg = form.elements.namedItem(p.key) as HTMLInputElement | null;
+      const mm = form.querySelector<HTMLInputElement>(`[data-angle-mm="${CSS.escape(p.key)}"]`);
+      if (!deg || !mm) continue;
+      const L = p.angleLen(readGen(form));
+      if (from === mm) {
+        const h = Number(mm.value.replace(',', '.'));
+        if (Number.isFinite(h)) deg.value = String(Math.round(heightToAngle(h, L) * 1000) / 1000);
+      } else {
+        const d = Number(deg.value.replace(',', '.'));
+        if (Number.isFinite(d)) mm.value = String(r1(angleToHeight(d, L)));
+      }
+      const info = mm.parentElement?.querySelector<HTMLElement>('[data-angle-len]');
+      if (info) info.textContent = `bezogen auf ${r1(L).toLocaleString('de-DE')} mm${Math.abs(Number(mm.value)) > L ? ' – höher als die Länge geht nicht' : ''}`;
+    }
+  };
+
+  // ---------- Preis mit Rechenweg ----------
+  const row = (label: string, value: number, cls = '') => `<span class="${cls}">${label}</span><span class="${cls} right">${formatEuro(value)}</span>`;
+  let preview: ((v: GenValues) => void) | null = null;
+  const update = (e?: Event) => {
+    if (hasGen) syncAngles(e?.target instanceof HTMLInputElement ? e.target : undefined);
+    const values = hasGen ? readGen(form) : undefined;
+    const sel = readNgo(form);
+    const cur = editing ? editedList(form) : list;
+    const curSet: NgoSet = { ngos: new Map(cur.map((n) => [n.id, n])), owner };
+    const rows: string[] = [row('Grundpreis', basePrice(asset, byId))];
+    if (hasGen && values) {
+      const d = genDerive(g!.cfg, values, ctx);
+      if (d) {
+        dlg.querySelector('[data-gen-summary]')?.replaceChildren(d.summary);
+        dlg.querySelector('[data-gen-warn]')?.replaceChildren(d.warnings.join(' '));
+        for (const pr of fam!.prices) {
+          const qty = d.counts[pr.key] ?? 0;
+          const each = Number(g!.cfg.prices?.[pr.key]) || 0;
+          if (!qty || !each) continue;
+          rows.push(pr.formula
+            ? row(esc(pr.label), qty * each)
+            : row(`${esc(pr.label.replace(/^je\s+/i, ''))}: ${qty.toLocaleString('de-DE')} × ${formatEuro(each)}`, qty * each));
+        }
+      }
+    }
+    for (const n of cur) {
+      const add = ngoSurcharge(n, sel[n.id], owner);
+      if (!add) continue;
+      const v = sel[n.id];
+      const what = n.kind === 'choice' ? selectedChoice(n, v, owner)?.label.split('\n')[0] ?? ''
+        : n.kind === 'number' ? `${(Number(v) || 0).toLocaleString('de-DE')} × ${formatEuro(n.unitPrice)}` : '';
+      rows.push(row(`NGO ${esc(n.name)}${what ? `: ${esc(what)}` : ''}`, add));
+    }
+    const total = itemPrice(asset, sel, byId, curSet, values ? { gen: { cfg: g!.cfg, values, at: 0 } } : item);
+    priceEl.innerHTML = `${rows.join('')}<strong>Summe</strong><strong class="right">${formatEuro(total)}</strong>`;
+    if (values) preview?.(values);
+  };
+
+  // ---------- Bedienung ----------
+  const editBtn = dlg.querySelector<HTMLButtonElement>('[data-ngo-editmode]');
+  editBtn?.addEventListener('click', () => {
+    editing = !editing;
+    form.classList.toggle('editing', editing);
+    editBtn.setAttribute('aria-pressed', String(editing));
+    editBtn.textContent = editing ? '✎ Anpassen (an)' : '✎ Anpassen';
+    update();
+  });
+  const closeNow = () => { dlg.close(); dlg.remove(); };
+  dlg.querySelector('[data-refresh-gen]')?.addEventListener('click', () => { closeNow(); opts.onRefreshGen(); });
+  dlg.querySelector('[data-refresh-ngo]')?.addEventListener('click', () => {
+    if (item.ngo && !confirm('NGO dieser Position neu aus dem Katalog übernehmen? Eigene Preise und Texte dieser Position gehen verloren.')) return;
+    closeNow();
+    opts.onRefreshNgo();
+  });
+  form.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-angle-prev]');
+    const p = b && editable.find((x) => x.key === b.dataset.anglePrev);
+    const deg = p ? form.elements.namedItem(p.key) as HTMLInputElement | null : null;
+    const x = p ? prevAngle(p.label) : null;
+    if (!p || !deg || x === null) return;
+    e.preventDefault();
+    deg.value = String(cleanValue(p, x, g!.cfg.params?.[p.key]));
+    update();
+  });
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  form.addEventListener('focusout', (e) => {
+    if (!hasGen) return;
+    const el = e.target as HTMLInputElement;
+    const p = el.type === 'checkbox' ? undefined : editable.find((x) => x.key === el.name && x.kind === 'number');
+    if (p) el.value = String(cleanValue(p, el.value, g!.cfg.params?.[p.key]));
+    const ap = el.dataset.angleMm !== undefined ? editable.find((x) => x.key === el.dataset.angleMm) : undefined;
+    const deg = ap ? form.elements.namedItem(ap.key) as HTMLInputElement | null : null;
+    if (ap && deg) deg.value = String(cleanValue(ap, deg.value, g!.cfg.params?.[ap.key]));
+    if (p || ap) syncAngles();
+  });
+
+  // ---------- 3D-Vorschau (nur PA), wird bei jeder Änderung neu aufgebaut ----------
+  const el = dlg.querySelector<HTMLElement>('[data-viewer]');
+  if (el && hasGen) {
+    let dispose = () => {};
+    dlg.addEventListener('close', () => dispose());
+    void Promise.all([import('@/render3d/viewer'), import('@/render3d/generators')]).then(([m, gens]) => {
+      if (!dlg.isConnected) return;
+      el.innerHTML = '';
+      const v = m.createViewer(el);
+      dispose = () => v.dispose();
+      let timer = 0;
+      preview = (values) => {
+        clearTimeout(timer);
+        timer = window.setTimeout(async () => {
+          await gens.preloadGenerated(g!.cfg);
+          const o = gens.buildGenerated(g!.cfg, values, ctx);
+          if (o && dlg.isConnected) v.showObject(o, true);
+        }, 80);
+      };
+      preview(readGen(form));
+    });
+  }
+  update();
+}

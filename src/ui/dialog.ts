@@ -22,16 +22,18 @@ export function openDialog(opts: {
    * Klappt das Speichern nicht, bleibt das Fenster offen; ✕ ein zweites Mal schließt dann ohne Speichern.
    */
   closeSubmits?: boolean;
+  /** 0.143: groß öffnen (auch außerhalb des Admin-Bereichs); ⤢ schaltet um */
+  large?: boolean;
 }): HTMLDialogElement {
   const dlg = document.createElement('dialog');
   // 0.142: im Admin-Bereich groß (fast ganzer Bildschirm); ⤢ schaltet um, gemerkt im Browser
-  const large = isLarge();
+  const large = opts.large ?? isLarge();
   dlg.className = `dlg${opts.wide ? ' wide' : ''}${large ? ' large' : ''}`;
   dlg.innerHTML = `
     <form method="dialog" novalidate>
       <header class="dlg-head">
         <h2>${esc(opts.title)}</h2>
-        ${inAdmin() ? '<button type="button" class="icon-btn" data-size title="Fenster groß / klein" aria-label="Fenster groß oder klein">⤢</button>' : ''}
+        ${inAdmin() || opts.large ? '<button type="button" class="icon-btn" data-size title="Fenster groß / klein" aria-label="Fenster groß oder klein">⤢</button>' : ''}
         <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
       </header>
       <div class="dlg-body">${opts.body}</div>
@@ -62,7 +64,7 @@ export function openDialog(opts: {
   dlg.querySelector('[data-size]')?.addEventListener('click', () => {
     const on = !dlg.classList.contains('large');
     dlg.classList.toggle('large', on);
-    try { localStorage.setItem(LARGE_KEY, on ? '1' : '0'); } catch { /* egal */ }
+    if (inAdmin()) try { localStorage.setItem(LARGE_KEY, on ? '1' : '0'); } catch { /* egal */ }
     window.dispatchEvent(new Event('resize')); // 3D-Ansichten im Fenster passen sich an
   });
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', tryClose));
