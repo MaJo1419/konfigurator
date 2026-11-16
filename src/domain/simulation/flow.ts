@@ -108,6 +108,8 @@ export interface SimSettings {
   gap: number;
   /** Höhe der Förderebene über dem Einfügepunkt in mm; fehlt = automatisch (Oberkante der Fördertechnik) */
   height?: number;
+  /** 0.148: mehrere Seitenbretter einer Seite auseinanderziehen (nicht ganz echt, aber besser zu erkennen); fehlt = an */
+  spread?: boolean;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -130,6 +132,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (s.diaTop > s.diaButt) s.diaTop = s.diaButt;
   const h = Number(v?.height);
   if (v?.height !== undefined && Number.isFinite(h) && h >= 0 && h <= 10000) s.height = h;
+  if (v?.spread === false) s.spread = false;
   return s;
 }
 

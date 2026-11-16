@@ -62,6 +62,9 @@ const ringTex = () => canvasTex(256, 256, (g) => {
   }
 });
 
+/** Zusätzlicher Abstand je weiterem Seitenbrett (mm), wenn „auseinanderziehen“ an ist */
+const SPREAD = 120;
+
 export function createLogAnimation(): LogAnimation {
   const group = new THREE.Group();
   group.name = 'log-animation';
@@ -87,6 +90,7 @@ export function createLogAnimation(): LogAnimation {
   let states: Section[] = [];
   /** Prismen-Geometrien je Zustand und Stück, Länge 1 (werden je Abschnitt in der Länge gestreckt) */
   let prisms: (THREE.ExtrudeGeometry | null)[][] = [];
+  let ranks: number[][] = [];
   const frameGeoms: THREE.BufferGeometry[] = [];
 
   function clearPrisms() { for (const row of prisms) for (const g of row) g?.dispose(); prisms = []; }
@@ -101,6 +105,24 @@ export function createLogAnimation(): LogAnimation {
     all.sort((a, b) => a.s - b.s);
     marks = all.map((x) => ({ s: x.s, kind: x.step.kind }));
     states = sections(all.map((x, i) => ({ ...x.step, at: i })), (s.diaButt + s.diaTop) / 2);
+    // 0.148: Rang jeder Seitenware auf ihrer Seite (0 = innen) – mehrere Bretter einer Seite gehen auseinander
+    ranks = states.map((st) => {
+      const r = st.pieces.map(() => 0);
+      const cen = st.pieces.map((pc) => [pc.pts.reduce((t, q) => t + q[0], 0) / pc.pts.length, pc.pts.reduce((t, q) => t + q[1], 0) / pc.pts.length]);
+      const groups = new Map<string, number[]>();
+      st.pieces.forEach((pc, j) => {
+        if (pc.kind !== 'side') return;
+        const [cx, cy] = cen[j], i = Math.abs(cx) >= Math.abs(cy) ? 0 : 1;
+        const g = `${i}${Math.sign(cen[j][i])}`;
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g)!.push(j);
+      });
+      for (const [g, list] of groups) {
+        const i = Number(g[0]);
+        list.sort((x, y) => Math.abs(cen[x][i]) - Math.abs(cen[y][i])).forEach((j, k) => { r[j] = k; });
+      }
+      return r;
+    });
     clearPrisms();
     prisms = states.map((st) => st.round ? [] : st.pieces.map((pc) => {
       let pts = pc.pts;
@@ -183,7 +205,9 @@ export function createLogAnimation(): LogAnimation {
               // abgetrennte Seitenware läuft nach außen weg (je weiter hinter der Säge, desto weiter)
               const past = (a + b) / 2 - (marks[pc.from]?.s ?? a);
               const cx = pc.pts.reduce((t, q) => t + q[0], 0) / pc.pts.length, cy = pc.pts.reduce((t, q) => t + q[1], 0) / pc.pts.length;
-              const out = Math.min(sim!.diaButt, Math.max(0, past * 0.25));
+              let out = Math.min(sim!.diaButt, Math.max(0, past * 0.25));
+              // 0.148 (Basti): mehrere Bretter einer Seite auseinanderziehen, damit man sie einzeln erkennt (abschaltbar)
+              if (sim!.spread !== false) out += (ranks[k]?.[j] ?? 0) * SPREAD * Math.min(1, Math.max(0, past) / 1500);
               const d = Math.hypot(cx, cy) || 1;
               at.addScaledVector(fr.right, (cx / d) * out).addScaledVector(fr.up, (cy / d) * out);
             }
