@@ -301,7 +301,12 @@ details ul { margin: 4px 0 0; padding-left: 20px; max-height: 200px; overflow: a
   background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--fg);
   border: 1px solid var(--border); border-radius: 4px; backface-visibility: hidden; cursor: pointer;
 }
-.viewcube-face:hover { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border-color: var(--accent); }
+.viewcube-face { grid-template-columns: 14px 1fr 14px; grid-template-rows: 14px 1fr 14px; place-items: stretch; overflow: hidden; }
+.viewcube-face:hover { border-color: var(--accent); }
+/* 0.170: Felder je Seite – Mitte = Seite, Rand = Kante, Ecke = Ecke */
+.viewcube-zone { display: grid; place-items: center; min-width: 0; }
+.viewcube-zone.hot { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.viewcube-zone.z-face.hot { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .viewcube-face:active { transform: none; }
 .viewcube-home { min-height: 26px; padding: 0 8px; font-size: 0.7rem; }
 .viewcube-row { display: flex; gap: 4px; align-items: center; }
