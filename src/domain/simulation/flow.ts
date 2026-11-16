@@ -4,6 +4,7 @@
  * Phase 2 (Schnittbild, Kapazität) rechnet mit denselben Werten weiter (Vorschub, Stammlänge, Stammlücke, Takt).
  * Welt in mm, Z oben, Y = Förderrichtung.
  */
+import { cleanCapa, type CapaTimes } from './capacity';
 import type { LineInfo, Placement } from '../catalog';
 import { anchorPoint, refPoint } from '../chain';
 import { rotZ } from '../docking';
@@ -118,6 +119,8 @@ export interface SimSettings {
   transport?: boolean;
   /** 0.166: Flächen der Werkzeuge/Abtransporte/Messungen zeigen (und ziehbar); fehlt = an */
   planes?: boolean;
+  /** 0.170: Arbeitszeit für die Kapazitätsberechnung; fehlt = Standard */
+  capa?: Partial<CapaTimes>;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -143,6 +146,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.spread === false) s.spread = false;
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
+  if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   return s;
 }
 

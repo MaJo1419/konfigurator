@@ -7,6 +7,7 @@ import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
+import { capacity, cleanCapa, lineSteps, periods, type CapaTimes } from '@/domain/simulation/capacity';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
@@ -70,6 +71,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <div class="anim-stats" data-info aria-live="polite"></div>
       <div class="anim-tools">
         <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+        <button type="button" class="anim-ic wide" data-a="capa" title="Kapazitätsberechnung: Leistung und Ausbeute je Schicht, Tag, Woche, Monat, Jahr" aria-expanded="false">📊<span class="hide-sm"> Kapazität</span></button>
         <button type="button" class="anim-ic wide" data-a="list" title="Alle Maschinen der Linie mit ihren Funktionen – hier festlegen, was jede Maschine macht" aria-expanded="false">📋<span class="hide-sm"> Maschinen</span></button>
         <button type="button" class="anim-ic" data-a="more" title="Einstellungen: Stamm, Förderung, Anzeige" aria-label="Einstellungen" aria-expanded="false">⚙</button>
         <button type="button" class="anim-ic" data-a="close" title="Animation beenden" aria-label="Animation beenden">✕</button>
@@ -119,7 +121,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
     const next: Partial<SimSettings> = {
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked,
+      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
@@ -148,7 +150,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'more') { const v = $('[data-vals]'); v.hidden = !v.hidden; b.setAttribute('aria-expanded', String(!v.hidden)); }
-    else if (a === 'list') toggleList();
+    else if (a === 'list') { closeCapa(); toggleList(); }
+    else if (a === 'capa') { closeList(); toggleCapa(); }
     else if (a === 'close') close();
   });
   const onKey = (e: KeyboardEvent) => {
@@ -174,6 +177,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = k;
     path = buildPath(stations);
     anim.setLine(path, proc, s, s.height ?? autoHeight);
+    lineProc = proc;
+    drawCapaResult();
     fill();
   }
 
@@ -240,12 +245,100 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     hover(ray) { return !o.readOnly() && !!anim.pickPlane(ray); },
   });
 
+  // ---------- 0.170: 📊 Kapazität – Leistung und Ausbeute ----------
+  let lineProc = new Map<string, ProcessDef | undefined>();
+  let capaEl: HTMLElement | null = null;
+  const fmtN = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const CAPA_FIELDS: [keyof CapaTimes, string, string, string][] = [
+    ['hours', 'Stunden je Schicht', 'h', 'min="0.5" max="24" step="0.5"'],
+    ['shifts', 'Schichten je Tag', '', 'min="1" max="4" step="1"'],
+    ['days', 'Arbeitstage je Woche', '', 'min="1" max="7" step="1"'],
+    ['weeks', 'Arbeitswochen je Jahr', '', 'min="1" max="53" step="1"'],
+    ['avail', 'Verfügbarkeit', '%', 'min="1" max="100" step="1"'],
+  ];
+  function toggleCapa() {
+    const b = $('[data-a=capa]');
+    if (capaEl) { closeCapa(); return; }
+    if (listEl) closeList();
+    capaEl = document.createElement('aside');
+    capaEl.className = 'anim-list anim-capa';
+    capaEl.setAttribute('aria-label', 'Kapazitätsberechnung');
+    const tm = cleanCapa(s.capa);
+    capaEl.innerHTML = `
+      <header class="anim-list-head"><strong>📊 Kapazität</strong><span class="spacer"></span>
+        <button type="button" class="pill-btn round" data-capa-close aria-label="Schließen" title="Schließen">✕</button></header>
+      <section class="anim-grp"><h4>Arbeitszeit</h4><div class="anim-fields">
+        ${CAPA_FIELDS.map(([k, label, unit, attrs]) => `<label class="anim-num"><span>${esc(label)}</span><span class="anim-in"><input type="number" inputmode="decimal" ${attrs} data-capa-k="${k}" value="${tm[k]}" /><em>${esc(unit)}</em></span></label>`).join('')}
+      </div></section>
+      <div data-capa-out></div>`;
+    o.host.append(capaEl);
+    b.setAttribute('aria-expanded', 'true');
+    capaEl.querySelector('[data-capa-close]')!.addEventListener('click', closeCapa);
+    capaEl.addEventListener('input', (e) => {
+      const el = e.target as HTMLInputElement;
+      if (!el.dataset.capaK) return;
+      const next: Partial<CapaTimes> = {};
+      capaEl!.querySelectorAll<HTMLInputElement>('[data-capa-k]').forEach((x) => {
+        const raw = x.value.trim().replace(',', '.');
+        if (raw !== '') next[x.dataset.capaK as keyof CapaTimes] = Number(raw);
+      });
+      s = { ...s, capa: cleanCapa(next) };
+      drawCapaResult();
+      clearTimeout(saveTimer);
+      unsaved = true;
+      saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 800);
+    });
+    drawCapaResult();
+  }
+  function closeCapa() {
+    capaEl?.remove(); capaEl = null;
+    $('[data-a=capa]').setAttribute('aria-expanded', 'false');
+  }
+  function drawCapaResult() {
+    const out = capaEl?.querySelector<HTMLElement>('[data-capa-out]');
+    if (!out) return;
+    if (!path || !path.stations.length) { out.innerHTML = '<p class="muted">Noch keine Maschinen in der Linie.</p>'; return; }
+    const tm = cleanCapa(s.capa);
+    const r = capacity(lineSteps(path.stations, lineProc), s, tm);
+    const per = periods(tm);
+    const m3 = (v: number) => fmtN(v, v < 10 ? 2 : v < 1000 ? 1 : 0);
+    const rows: [string, (h: number) => string, string?][] = [
+      ['Stämme', (h) => fmtN(r.logsPerHour * h), 'Stück'],
+      ['Rundholz', (h) => m3(r.logsPerHour * h * r.logM3), 'fm'],
+      ['Hauptware', (h) => m3(r.logsPerHour * h * r.mainM3), 'm³'],
+      ['Seitenware', (h) => m3(r.logsPerHour * h * r.sideM3), 'm³'],
+      ['Schnittholz gesamt', (h) => m3(r.logsPerHour * h * (r.mainM3 + r.sideM3)), 'm³'],
+      ['Hackschnitzel, Späne', (h) => m3(r.logsPerHour * h * r.restM3), 'm³'],
+    ];
+    out.innerHTML = `
+      <div class="capa-kpis">
+        <div class="anim-stat"><small>Takt</small><b>${esc(fmtN(r.period, 1))} s</b></div>
+        <div class="anim-stat"><small>Stämme / h</small><b>${esc(fmtN(r.logsPerHour))}</b></div>
+        <div class="anim-stat"><small>Rundholz/h</small><b>${esc(m3(r.logsPerHour * r.logM3))} fm</b></div>
+        <div class="anim-stat hl"><small>Ausbeute</small><b>${r.round ? '–' : `${esc(fmtN(r.yieldPct, 1))} %`}</b></div>
+      </div>
+      ${r.round ? '<p class="muted small">Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.</p>' : ''}
+      <section class="anim-grp"><h4>Je Stamm</h4>
+        <div class="capa-per">
+          <span>Rundholz</span><b>${esc(fmtN(r.logM3, 3))} fm</b>
+          <span>Hauptware (${r.mainN} Stück)</span><b>${esc(fmtN(r.mainM3, 3))} m³</b>
+          <span>Seitenware (${r.sideN} Stück)</span><b>${esc(fmtN(r.sideM3, 3))} m³</b>
+          <span>Hackschnitzel, Späne, Schnittfugen</span><b>${esc(fmtN(r.restM3, 3))} m³</b>
+        </div></section>
+      <div class="capa-table-wrap"><table class="capa-table">
+        <thead><tr><th></th>${per.map((p) => `<th>${esc(p.label)}<small>${esc(fmtN(p.h, p.h % 1 ? 1 : 0))} h</small></th>`).join('')}</tr></thead>
+        <tbody>${rows.map(([label, f, unit]) => `<tr><th>${esc(label)}<small>${esc(unit ?? '')}</small></th>${per.map((p) => `<td>${esc(f(p.h))}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+      <p class="muted small">Gerechnet mit Vorschub ${esc(fmtN(s.feed))} m/min, Stamm ${esc(fmtN(s.length / 1000, 1))} m (Ø ${esc(fmtN(s.diaButt))}/${esc(fmtN(s.diaTop))} mm), Lücke ${esc(fmtN(s.gap / 1000, 1))} m und ${esc(fmtN(tm.avail))} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie, inkl. Schnittfugen.</p>`;
+  }
+
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
   let listEl: HTMLElement | null = null, listKey = '';
   let editors: ProcessEditor[] = [];
   function toggleList() {
     const b = $('[data-a=list]');
     if (listEl) { closeList(); return; }
+    closeCapa();
     listEl = document.createElement('aside');
     listEl.className = 'anim-list';
     listEl.setAttribute('aria-label', 'Maschinen der Linie');
@@ -319,6 +412,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let closed = false;
   function close() {
     closeList();
+    closeCapa();
     if (closed) return;
     closed = true;
     clearTimeout(saveTimer);

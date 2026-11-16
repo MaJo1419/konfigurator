@@ -1692,3 +1692,25 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .view-pop .vp-sec > summary::before { content: '▸'; font-size: .9rem; transition: transform .15s; }
 .view-pop .vp-sec[open] > summary::before { transform: rotate(90deg); }
 .view-pop .vp-sec[open] { padding-bottom: 6px; }
+/* 0.170: Kapazitätsberechnung */
+.anim-capa .anim-fields { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.capa-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.capa-kpis .anim-stat { display: grid; padding: 6px 10px; }
+.capa-kpis .anim-stat b { font-size: 1.05rem; }
+.capa-per { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: .9rem; }
+.capa-per b { font-variant-numeric: tabular-nums; text-align: right; }
+.capa-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.capa-table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.capa-table th, .capa-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.capa-table tbody tr:last-child th, .capa-table tbody tr:last-child td { border-bottom: 0; }
+.capa-table td { text-align: right; }
+.capa-table thead th { text-align: right; background: var(--surface-2); font-weight: 600; }
+.capa-table th small { display: block; font-size: .68rem; color: var(--muted); font-weight: 400; }
+.capa-table tbody th { text-align: left; font-weight: 500; }
+.capa-table tbody tr:nth-child(5) td { font-weight: 700; color: var(--accent); }
+.anim-capa p.small { font-size: .8rem; }
+@media (max-width: 640px) { .capa-kpis { grid-template-columns: repeat(2, 1fr); } }
+.anim-capa { grid-template-columns: minmax(0, 1fr); width: min(580px, calc(100vw - 24px)); }
+.anim-capa > * { min-width: 0; }
+.capa-table tbody th small { display: inline; margin-left: 6px; }
+@media (max-width: 640px) { .anim-capa { width: 100vw; } .anim-capa .anim-fields { grid-template-columns: 1fr 1fr; } }
