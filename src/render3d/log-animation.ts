@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain/simulation/flow';
-import { centroid, ejected, moveTime, movesTime, poseAfter, type MovePose, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
+import { centroid, ejected, movesTime, poseAfter, type MovePose, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
 
 /** Werkzeugebene auf dem Weg */
 export interface ToolMark { s: number; kind: StepKind; /** Ende der Position, zu der das Werkzeug gehört */ end: number; moves?: Move[] }
@@ -142,8 +142,8 @@ export function createLogAnimation(): LogAnimation {
   let ejects = new Map<number, number[]>();
   /** 0.155: so weit rückt ein abgeworfenes Brett beim Flachlegen (Kippen) zusätzlich nach außen, damit es nicht auf dem Nachbarn liegt */
   let flatSep = new Map<string, number>();
-  /** 0.158: Zusatzwege je Abwurf-Werkzeug und Brett (siehe queueExtra) */
-  let queues = new Map<number, Map<number, number[]>>();
+  /** 0.160: Bewegungen je Abwurf-Werkzeug und Brett (siehe boardMoves) */
+  let queues = new Map<number, Map<number, Move[]>>();
   const frameGeoms: THREE.BufferGeometry[] = [];
   /** 0.157: Lichtvorhänge der Messungen (eigenes Material, damit jeder für sich aufleuchtet) */
   let curtains: Curtain[] = [];
@@ -359,17 +359,17 @@ export function createLogAnimation(): LogAnimation {
       const mk = marks[m];
       if (tail < mk.s || states[m].round) continue;
       const t = (tail - mk.s) / v;
-      if (t > movesTime(mk.moves) + LINGER) continue;
+      const own = boardMoves(m);
+      if (t > Math.max(...list.map((j) => movesTime(own.get(j)))) + LINGER) continue;
       const fr = frameAt(mk.s);
       const B = new THREE.Matrix4().makeBasis(fr.right, fr.up, fr.f)
         .setPosition(fr.pos.clone().add(new THREE.Vector3(0, 0, lift + rB)));
-      const ex = queueExtra(m);
       for (const j of list) {
         const geo = prisms[m]?.[j];
         if (!geo) continue;
         const mesh = new THREE.Mesh(geo, [mCut, mSide, mBarkFlat]);
         mesh.matrixAutoUpdate = false;
-        mesh.matrix.copy(B).multiply(boardLocal(m, j, poseAfter(mk.moves, t, ex.get(j))));
+        mesh.matrix.copy(B).multiply(boardLocal(m, j, poseAfter(own.get(j), t)));
         logs.add(mesh);
       }
     }
@@ -391,43 +391,37 @@ export function createLogAnimation(): LogAnimation {
   }
 
   /**
-   * 0.158 (Basti): „Quer alle nach links/rechts“ – das vorderste Brett fährt den eingestellten Weg, die anderen
-   * schließen dahinter auf (Abstand GAP_FLAT), statt jedes nur um denselben Weg ab seiner eigenen Lage.
-   * Ergebnis je Brett: Zusatzweg je Bewegung (für poseAfter).
+   * 0.160 (Basti): „Quer alle nach links/rechts“ – alle Bretter fahren bis auf dieselbe Achse (Mitte des äußersten
+   * Bretts auf der Abzugseite + eingestellter Weg), damit sie danach z. B. längs auf einem Band in einer Reihe liegen.
+   * Jedes fährt mit der eingestellten Geschwindigkeit, innere Bretter brauchen also länger – dadurch vereinzeln sie sich.
+   * Ergebnis je Brett: eigene Bewegungsliste (quer-Wege angepasst, alles danach entsprechend später).
    */
-  function queueExtra(m: number): Map<number, number[]> {
+  function boardMoves(m: number): Map<number, Move[]> {
     const hit = queues.get(m);
     if (hit) return hit;
     const ms = marks[m].moves ?? [], list = ejects.get(m) ?? [];
-    const ex = new Map(list.map((j) => [j, ms.map(() => 0)]));
-    let t0 = 0;
+    const own = new Map(list.map((j) => [j, ms.map((x) => ({ ...x }))]));
     ms.forEach((mv, i) => {
-      if (mv.kind === 'quer' && (mv.dir === 'links' || mv.dir === 'rechts') && list.length > 1) {
-        const items = list.map((j) => {
-          const M = boardLocal(m, j, poseAfter(ms, t0, ex.get(j)));
-          const xs = states[m].pieces[j].pts.flatMap((q) => [0, 1].map((z) => new THREE.Vector3(q[0], q[1], z).applyMatrix4(M).x));
-          return { j, lo: Math.min(...xs), hi: Math.max(...xs) };
-        });
-        if (mv.dir === 'links') {
-          items.sort((a, b) => a.lo - b.lo);
-          let edge = items[0].lo - mv.d;
-          for (const it of items) { ex.get(it.j)![i] = it.lo - edge - mv.d; edge += it.hi - it.lo + GAP_FLAT; }
-        } else {
-          items.sort((a, b) => b.hi - a.hi);
-          let edge = items[0].hi + mv.d;
-          for (const it of items) { ex.get(it.j)![i] = edge - it.hi - mv.d; edge -= it.hi - it.lo + GAP_FLAT; }
-        }
-      }
-      t0 += moveTime(mv);
+      if (mv.kind !== 'quer' || (mv.dir !== 'links' && mv.dir !== 'rechts') || list.length < 2) return;
+      const items = list.map((j) => {
+        const M = boardLocal(m, j, poseAfter(own.get(j)!.slice(0, i), Infinity));
+        const xs = states[m].pieces[j].pts.flatMap((q) => [0, 1].map((z) => new THREE.Vector3(q[0], q[1], z).applyMatrix4(M).x));
+        const lo = Math.min(...xs), hi = Math.max(...xs);
+        return { j, lo, hi, c: (lo + hi) / 2 };
+      });
+      const links = mv.dir === 'links';
+      const lead = links ? items.reduce((a, b) => (b.lo < a.lo ? b : a)) : items.reduce((a, b) => (b.hi > a.hi ? b : a));
+      const target = lead.c + (links ? -mv.d : mv.d);
+      for (const it of items) own.get(it.j)![i].d = Math.max(0, links ? it.c - target : target - it.c);
     });
-    queues.set(m, ex);
-    return ex;
+    queues.set(m, own);
+    return own;
   }
 
   function extraLength() {
     if (!sim || !transportOn()) return 0;
     let t = 0;
-    for (const m of ejects.keys()) t = Math.max(t, movesTime(marks[m].moves) + LINGER);
+    for (const [m, list] of ejects) for (const j of list) t = Math.max(t, movesTime(boardMoves(m).get(j)) + LINGER);
     return t * sim.feed * 1000 / 60;
   }
 
