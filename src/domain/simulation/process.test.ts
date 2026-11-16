@@ -92,4 +92,16 @@ describe('Bearbeitung', () => {
     const c = cleanProcess({ steps: [{ id: 'x', kind: 'abtransport', at: 5, pick: 'quatsch', moves: [{ kind: 'fallen', d: '200' }, { kind: 'fliegen', d: 1 }] }] });
     expect(c?.steps[0]).toEqual({ id: 'x', kind: 'abtransport', at: 5, pick: 'alle', moves: [{ kind: 'fallen', d: 200 }] });
   });
+  it('Nachschnittsäge: Maß je Stück und Tiefe', () => {
+    const base = [{ ...newStep('vorschnitt', 'a', 0), width: 300 }, { ...newStep('nachschnitt', 'b', 1), axis: 'obenunten' as const, width: 200 }];
+    // senkrecht: 100 + 80 + Rest 120
+    const a = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), sizes: [100, 80] }], 600);
+    expect(a[3].pieces.filter((p) => p.kind === 'board').map((p) => ext(p.pts, 0)).sort((x, y) => x[0] - y[0])).toEqual([[-150, -50], [-50, 30], [30, 150]]);
+    // erst senkrecht in 3, dann waagrecht in 2 – aber nur die äußeren Stiele (je Seite 1)
+    const b = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), count: 3 }, { ...newStep('horizontal', 'd', 3), count: 2, depthN: 1 }], 600);
+    expect(b[4].pieces.filter((p) => p.kind === 'board')).toHaveLength(5);
+    // Tiefe in mm: 60 mm von jeder Seite erreicht nur die äußeren Stiele (Mitte bei ±100)
+    const c = sections([...base, { ...newStep('nachschnittsaege', 'c', 2), count: 3 }, { ...newStep('horizontal', 'd', 3), count: 2, depth: 60 }], 600);
+    expect(c[4].pieces.filter((p) => p.kind === 'board')).toHaveLength(5);
+  });
 });

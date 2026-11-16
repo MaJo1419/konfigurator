@@ -66,7 +66,29 @@ function stepHtml(st: ProcessStep, i: number): string {
     case 'eindrehen': vals.push(numField(st, 'angle', 'Winkel', '°', -360, 1)); break;
     case 'vorschnitt': case 'nachschnitt': vals.push(numField(st, 'width', 'Abstand der Flächen', 'mm', 1, 1)); break;
 
-    case 'nachschnittsaege': case 'horizontal': vals.push(numField(st, 'count', 'Teile', '', 1)); break;
+    case 'nachschnittsaege': case 'horizontal': {
+      // 0.156 (Basti): gleich aufteilen oder Maß je Stück
+      const sized = !!st.sizes?.length;
+      const dirTxt = st.axis === 'obenunten' ? 'von unten' : 'von links';
+      vals.push(`<label>Aufteilung <select data-proc-k="splitMode">
+        <option value="gleich" ${sized ? '' : 'selected'}>gleich große Teile</option>
+        <option value="mass" ${sized ? 'selected' : ''}>Maß je Stück</option></select></label>`);
+      if (!sized) vals.push(numField(st, 'count', 'Teile', '', 1));
+      else vals.push(`<div class="proc-boards"><span class="muted small">Stücke ${dirTxt}, das letzte bekommt den Rest:</span>${st.sizes!.map((z, k) => `<div class="proc-board" data-size="${k}">
+          <span class="muted small">Stück ${k + 1}</span>
+          <label><input type="number" inputmode="decimal" min="1" step="1" data-size-k value="${z}" /> mm</label>
+          <button type="button" class="btn small ghost" data-size-del="${k}" aria-label="Stück entfernen" title="Stück entfernen">✕</button></div>`).join('')}
+          <button type="button" class="btn small" data-size-add>＋ Stück</button></div>`);
+      // 0.156 (Basti): Schnitttiefe – komplett, in mm von jeder Seite oder nur die äußeren Bretter
+      const mode = st.depthN ? 'n' : st.depth ? 'mm' : 'komplett';
+      vals.push(`<label title="Wie weit die Schnitte von den Seiten her reichen">Tiefe <select data-proc-k="depthMode">
+        <option value="komplett" ${mode === 'komplett' ? 'selected' : ''}>komplett durch</option>
+        <option value="mm" ${mode === 'mm' ? 'selected' : ''}>Tiefe in mm (je Seite)</option>
+        <option value="n" ${mode === 'n' ? 'selected' : ''}>äußere Bretter (Anzahl je Seite)</option></select></label>`);
+      if (mode === 'mm') vals.push(numField(st, 'depth', 'Tiefe', 'mm je Seite', 1));
+      if (mode === 'n') vals.push(numField(st, 'depthN', 'Bretter', 'je Seite von außen', 1));
+      break;
+    }
   }
   if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
   if (st.kind === 'abtransport') vals.push(transportHtml(st));
@@ -146,6 +168,17 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       draw(); onChange(cur, true);
       return;
     }
+    const zAdd = t.closest<HTMLElement>('[data-size-add]'), zDel = t.closest<HTMLElement>('[data-size-del]');
+    if (zAdd || zDel) {
+      const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      if (!st) return;
+      const z = [...(st.sizes ?? [])];
+      if (zAdd) z.push(z[z.length - 1] ?? 100);
+      else if (z.length > 1) z.splice(Number(zDel!.dataset.sizeDel), 1);
+      st.sizes = z;
+      draw(); onChange(cur, true);
+      return;
+    }
     const mAdd = t.closest<HTMLElement>('[data-move-add]'), mDel = t.closest<HTMLElement>('[data-move-del]');
     if (mAdd || mDel) {
       const st = cur[Number(t.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
@@ -173,6 +206,15 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       if (!list[bi]) return;
       list[bi][bk] = v;
       st.boards = list; delete st.count; delete st.thick; delete st.width;
+      drawPreview(); onChange(cur, false);
+      return;
+    }
+    if (el.dataset.sizeK !== undefined) {
+      const st = cur[Number(el.closest<HTMLElement>('[data-proc-i]')?.dataset.procI)];
+      const zi = Number(el.closest<HTMLElement>('[data-size]')?.dataset.size);
+      const v = Number(el.value.trim().replace(',', '.'));
+      if (!st?.sizes || !Number.isFinite(v) || v <= 0) return;
+      st.sizes[zi] = v;
       drawPreview(); onChange(cur, false);
       return;
     }
@@ -206,6 +248,18 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     if (k === 'note') st.note = raw || undefined;
     else if (k === 'axis') st.axis = raw === 'obenunten' ? 'obenunten' : 'seiten';
     else if (k === 'pick') st.pick = raw as ProcessStep['pick'];
+    else if ((k as string) === 'splitMode') {
+      if (raw === 'mass') st.sizes = st.sizes?.length ? st.sizes : [100]; else delete st.sizes;
+      draw(); onChange(cur, true);
+      return;
+    }
+    else if ((k as string) === 'depthMode') {
+      if (raw === 'mm') { st.depth = st.depth ?? 100; delete st.depthN; }
+      else if (raw === 'n') { st.depthN = st.depthN ?? 1; delete st.depth; }
+      else { delete st.depth; delete st.depthN; }
+      draw(); onChange(cur, true);
+      return;
+    }
     else if (raw === '') delete st[k];
     else if (Number.isFinite(Number(raw))) (st as unknown as Record<string, number>)[k] = Number(raw);
     const clean = cleanProcess({ steps: cur })?.steps ?? [];
