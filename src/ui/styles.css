@@ -1900,3 +1900,10 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cat-sheet textarea.cell-in { resize: vertical; line-height: 1.3; }
 .cat-sheet .cell-in.saving { border-color: var(--accent); }
 .toolbar .btn[hidden] { display: none; }
+
+/* 0.202 (Basti): 🗑 und Schloss ganz vorne in der Anlagen-Übersicht, Name bleibt beim Scrollen daneben stehen */
+.sheet .act-front { --actw: 150px; position: sticky; left: 0; right: auto; z-index: 1; width: var(--actw); min-width: var(--actw); max-width: var(--actw);
+  border-left: none; border-right: 1px solid var(--border); padding: 0 4px; text-align: left; }
+.sheet thead th.act-front { z-index: 4; }
+.sheet:has(.act-front) .first { left: 150px; }
+.sheet .act-front .lock-ic .lock-who { max-width: 6.5em; }

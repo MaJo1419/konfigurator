@@ -31,10 +31,11 @@ function columns(fields: LineFieldDef[], layout: LineLayout | null): Col[] {
     ? { id: f.key, label: f.short, unit: f.unit, num: f.type === 'number',
       get: (p: Project) => (f.key === 'name' ? p.name : (p.line as Record<string, unknown> | undefined)?.[f.key] as string | number | undefined) }
     : { id: `x_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number', get: (p: Project) => p.line?.extra?.[f.key] }));
+  // 0.202 (Basti): vorne 🗑 und Schloss (eigene Spalte), dann das Datum, dann die Verkaufs-Felder
   return [
+    { id: '_upd', label: 'Geändert', num: true, get: (p) => p.updatedAt },
     ...cols,
     { id: '_pos', label: 'Positionen', num: true, get: (p) => p.items.length },
-    { id: '_upd', label: 'Geändert', num: true, get: (p) => p.updatedAt },
   ];
 }
 
@@ -152,8 +153,8 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     for (const k of Object.keys(filters)) if (!cols.some((c) => c.id === k)) delete filters[k];
     const arrow = (c: Col) => (sort.id === c.id ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
     wrap.querySelector('thead')!.innerHTML = `
-      <tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}${filters[c.id] ? ' filtered' : ''}" aria-sort="${sort.id === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
-        <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(c.id)}">${esc(c.label)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}${arrow(c)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(c.id)}" aria-label="${esc(c.label)} filtern" title="${filters[c.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${filters[c.id] ? '⏷' : '▾'}</button></div></th>`).join('')}<th class="act"></th></tr>`;
+      <tr><th class="act act-front"></th>${cols.map((c) => `<th class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}${filters[c.id] ? ' filtered' : ''}" aria-sort="${sort.id === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
+        <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(c.id)}">${esc(c.label)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}${arrow(c)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(c.id)}" aria-label="${esc(c.label)} filtern" title="${filters[c.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${filters[c.id] ? '⏷' : '▾'}</button></div></th>`).join('')}</tr>`;
   };
 
   const drawBody = () => {
@@ -168,8 +169,8 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
+        <td class="act act-front"><button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button>${lockBtn(p)}</td>
         ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}${c.id === drawCol && drawings.has(p.id) ? ` <button type="button" class="drw-open" data-action="open-drawing" data-id="${esc(p.id)}" title="Zeichnung öffnen" aria-label="Zeichnung öffnen">📐</button>` : ''}</td>`).join('')}
-        <td class="act">${lockBtn(p)}<button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button></td>
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
 
