@@ -22,6 +22,7 @@ import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
 import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
+import { createBackdropPanel } from './backdrop-panel';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -193,6 +194,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
+        <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">🗺</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
@@ -251,6 +253,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const plant = root.querySelector<HTMLElement>('.plant')!;
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]');
+  // 0.219 Hintergründe (DWG/DXF)
+  const backdrops = createBackdropPanel({
+    button: $<HTMLButtonElement>('[data-backdrops]'), host: plant, view: host, projectId: id,
+    readOnly: () => readOnly,
+    save: (list) => { if (project && !readOnly) persist({ ...project, backdrops: list }, { quiet: true, history: false }); },
+  });
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
   // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
   const syncStripSpace = () => {
@@ -1255,6 +1263,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function drawProject() {
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
+    backdrops.sync(project?.backdrops);
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -1572,6 +1581,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       isReadOnly: () => readOnly,
     });
     scene.setGrid(grid);
+    backdrops.attach(scene);
     if (selected) scene.select(selected);
     syncScene();
   });
@@ -2195,6 +2205,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;
+    backdrops.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();

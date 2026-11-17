@@ -29,4 +29,6 @@ export const COLLECTIONS = {
   locks: 'locks',
   /** 0.131: Zeichnung je Anlage (Dokument-ID = Anlagen-ID): Blatt, Maßstab, Lage der Ansicht, Schriftkopf */
   drawings: 'drawings',
+  /** 0.219: Hintergründe (DWG/DXF als Linienliste), komprimiert in Stücken wie modelFiles – schreiben Zugang + Admin */
+  backdropFiles: 'backdropFiles',
 } as const;

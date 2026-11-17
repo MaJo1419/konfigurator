@@ -132,7 +132,8 @@ export interface PlantScene {
   setView(v: '3d' | 'plan'): void;
   /** Bereiche (0.046) */
   setAreas(list: SceneArea[]): void;
-  fitAll(): void;
+  /** alles zeigen; `extra` = zusätzlich diesen Bereich mit ins Bild nehmen (0.219: Hintergrund) */
+  fitAll(extra?: THREE.Box3): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
   /**
@@ -187,6 +188,8 @@ export interface PlantScene {
   flowItems(): FlowItem[];
   /** 0.144 Animation: eigenes 3D dazulegen (null = wieder weg) */
   setLayer(o: THREE.Object3D | null): void;
+  /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
+  setBackdrop(o: THREE.Object3D | null): void;
   /** 0.144 Animation: wird bei jedem Bild aufgerufen (dt in Sekunden); null = aus */
   onFrame(cb: ((dt: number) => void) | null): void;
   /**
@@ -279,6 +282,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   scene.add(world);
   // 0.144 Animation
   let layer: THREE.Object3D | null = null;
+  let backdrop: THREE.Object3D | null = null;
   let frameCb: ((dt: number) => void) | null = null;
   let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
   let followAt: THREE.Vector3 | null = null;
@@ -361,8 +365,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return b;
   }
 
-  function fitAll() {
+  function fitAll(extra?: THREE.Box3) {
     const box = sceneBox();
+    if (extra && !extra.isEmpty()) box.union(extra);
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
     // Achsenkreuz sichtbar: den Nullpunkt der Anlage mit ins Bild nehmen (0.051)
     else if (display.axes) box.expandByPoint(new THREE.Vector3(0, 0, 0));
@@ -489,7 +494,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -2060,6 +2065,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           cx: (n.local.min.x + n.local.max.x) / 2 - (ye?.pos[0] ?? 0) });
       }
       return out;
+    },
+    setBackdrop(o) {
+      if (backdrop) scene.remove(backdrop);
+      backdrop = o;
+      if (o) scene.add(o);
     },
     setLayer(o) {
       if (layer) scene.remove(layer);

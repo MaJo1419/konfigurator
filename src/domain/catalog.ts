@@ -639,6 +639,8 @@ export interface Project {
   line?: LineInfo;
   /** 0.144 Animation: Stamm, Vorschub, Lücke, Förderhöhe (fehlt = Standard aus den Verkaufs-Infos), siehe domain/simulation/flow.ts */
   sim?: Partial<SimSettings>;
+  /** 0.219 Hintergründe (DWG/DXF) als Referenz im 3D/Grundriss, siehe domain/backdrop.ts */
+  backdrops?: import('./backdrop').Backdrop[];
   createdAt: number;
   updatedAt: number;
 }

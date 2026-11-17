@@ -7,6 +7,7 @@ import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { newId } from './catalog-repo';
 import { copyDrawing } from './drawings-repo';
+import { copyBackdrops, deleteBackdropLines } from './backdrop-storage';
 
 export function watchProjects(cb: (p: Project[]) => void): () => void {
   const q = query(collection(getFirebase().db, COLLECTIONS.projects), orderBy('updatedAt', 'desc'));
@@ -27,8 +28,10 @@ export async function createProject(name: string, line?: LineInfo): Promise<Proj
 export const saveProject = (p: Project) =>
   setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), { ...p, updatedAt: Date.now() });
 
-export async function deleteProject(id: string): Promise<void> {
+export async function deleteProject(id: string, p?: Project): Promise<void> {
   await deleteDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
+  // 0.219: Hintergründe (DWG/DXF) mit weg
+  for (const b of p?.backdrops ?? []) await deleteBackdropLines(b.fileId).catch(() => {});
   // 0.131: Zeichnung der Anlage mit weg
   await deleteDoc(doc(getFirebase().db, COLLECTIONS.drawings, id)).catch(() => {});
 }
@@ -40,6 +43,7 @@ export async function deleteProject(id: string): Promise<void> {
 export async function copyProject(src: Project, name: string, line: LineInfo): Promise<Project> {
   const now = Date.now();
   const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
+  if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);
   return p;

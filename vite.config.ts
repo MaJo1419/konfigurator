@@ -11,7 +11,11 @@ export default defineConfig({
   // Hintergrund-Prozess (3D-Import) als ES-Modul, damit er Teile nachladen kann
   worker: { format: 'es' },
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: [
+      { find: /^@\//, replacement: `${fileURLToPath(new URL('./src', import.meta.url))}/` },
+      // 0.219: WebAssembly des DWG-Lesers (das Paket gibt die Datei nicht über „exports“ frei)
+      { find: /^@libredwg\/wasm(\?.*)?$/, replacement: `${fileURLToPath(new URL('./node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm', import.meta.url))}$1` },
+    ],
   },
   plugins: [
     VitePWA({
