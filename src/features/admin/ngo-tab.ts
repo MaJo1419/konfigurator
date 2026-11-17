@@ -5,20 +5,62 @@ import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGrou
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
-import { familyOf } from '@/domain/generators';
+import { familyOf, genValues } from '@/domain/generators';
 
-/** 0.205: Variablennamen der Maschinen dieser Vorlage (für NGO-Preisformeln) */
+/** 0.205/0.206: Variablen der Maschinen dieser Vorlage (für NGO-Preisformeln), als Knöpfe zum Einsetzen */
 function varHint(members: Asset[]): string {
-  const names = new Map<string, string>();
+  const names = new Map<string, { name: string; std: string; at: string[] }>();
   for (const a of members) {
     if (!a.gen) continue;
-    const list = a.gen.pa ? a.gen.pa.vars.map((v) => v.name) : (familyOf(a.gen)?.params ?? []).filter((p) => p.kind === 'number').map((p) => p.label);
-    for (const n of list) if (n.trim()) names.set(n.trim().toLowerCase(), n.trim());
+    const vals = genValues(a.gen);
+    const list = a.gen.pa ? a.gen.pa.vars.map((v) => ({ n: v.name, u: v.angle ? '°' : v.unit ?? '', k: v.id, t: !!v.toggle }))
+      : (familyOf(a.gen)?.params ?? []).filter((p) => p.kind === 'number').map((p) => ({ n: p.label, u: p.unit ?? '', k: p.key, t: false }));
+    for (const v of list) {
+      const n = v.n.trim();
+      if (!n) continue;
+      const key = n.toLowerCase();
+      const e = names.get(key) ?? { name: n, std: v.t ? 'ja = 1 / nein = 0' : `${(Number(vals[v.k]) || 0).toLocaleString('de-DE')}${v.u ? ` ${v.u}` : ''}`, at: [] };
+      e.at.push(kennung(a));
+      names.set(key, e);
+    }
   }
   const vs = [...names.values()];
-  return `<p class="muted small">Preis = Zahl in € <strong>oder Formel</strong> mit den Variablen der Maschine${vs.length ? `, hier: <strong>${vs.map(esc).join(', ')}</strong>` : ''}.
-    Rechnen mit + − * / und Klammern; <strong>runden(…)</strong> rundet ab ,5 auf, <strong>abrunden(…)</strong> und <strong>aufrunden(…)</strong> auf ganze Zahlen.
-    Beispiel: runden(Länge / 500) * 2500. Hat eine Maschine die Variable nicht, kostet der Eintrag dort 0 €.</p>`;
+  return `<div class="pf-vars ngo-vars">
+    <span class="small"><strong>Variablen für Preisformeln</strong> <span class="muted">(Maschinen dieser Vorlage · erst ins Preisfeld klicken, dann Variable antippen)</span></span>
+    ${vs.length ? `<div class="pf-chips">${vs.map((v) => `<button type="button" class="pf-chip" data-ngo-var="${esc(v.name)}" title="Bei: ${esc(v.at.join(', '))}"><b>${esc(v.name)}</b><i>Standard ${esc(v.std)} · bei ${v.at.length} Masch.</i></button>`).join('')}</div>`
+      : '<span class="muted small">Keine Maschine dieser Vorlage hat Variablen (nur Bauart „Eigene PA“ oder Generator haben welche).</span>'}
+    <span class="muted small">Preis = Zahl in € <strong>oder Formel</strong>. Rechnen mit + − * / und Klammern; <strong>runden(…)</strong> rundet ab ,5 auf, <strong>abrunden(…)</strong> / <strong>aufrunden(…)</strong> auf ganze Zahlen. Beispiel: runden(Länge / 500) * 2500. Hat eine Maschine die Variable nicht, kostet der Eintrag dort 0 €.</span>
+  </div>`;
+}
+
+/** 0.206: Variablen-Knopf setzt den Namen ins zuletzt angeklickte Preisfeld (Vorlage und NGO-Fenster) */
+let lastPrice: HTMLInputElement | null = null;
+let varsBound = false;
+function bindVarChips(): void {
+  if (varsBound) return;
+  varsBound = true;
+  document.addEventListener('focusin', (e) => {
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement && t.matches('[data-f="price"], input[name="surcharge"]')) lastPrice = t;
+  });
+  document.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('[data-ngo-var]')) e.preventDefault(); });
+  document.addEventListener('click', (e) => {
+    const chip = (e.target as HTMLElement).closest<HTMLElement>('[data-ngo-var]');
+    if (!chip) return;
+    const scope = chip.closest('dialog, .ngo-tpl');
+    const f = lastPrice && lastPrice.isConnected && scope?.contains(lastPrice) ? lastPrice : null;
+    if (!f) { toast('Erst in ein Preisfeld klicken, dann die Variable antippen.'); return; }
+    const name = chip.dataset.ngoVar!;
+    let v = f.value;
+    if (/^\s*-?\d+([.,]\d+)?\s*$/.test(v) && Number(v.replace(',', '.')) === 0) v = ''; // 0 durch die Variable ersetzen
+    const a = v === f.value ? f.selectionStart ?? v.length : 0, b = v === f.value ? f.selectionEnd ?? v.length : 0;
+    const before = v.slice(0, a), after = v.slice(b);
+    const ins = `${before && !/[\s(]$/.test(before) ? ' ' : ''}${name}${after && !/^[\s)]/.test(after) ? ' ' : ''}`;
+    f.value = before + ins + after;
+    f.focus();
+    f.setSelectionRange(a + ins.length, a + ins.length);
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 const KIND_LABEL = { choice: 'Liste (z. B. Motoren)', bool: 'Ja / Nein', number: 'Zahl' } as const;
 
@@ -81,6 +123,7 @@ function rerender(panel: HTMLElement, c: Catalog): void {
  */
 export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
   FIELDS = c.fields;
+  bindVarChips();
   const t = c.ngoTemplates.find((x) => x.id === openTplId);
   if (!t) { openTplId = ''; renderList(panel, c); return; }
   const ngos = t.ngos ?? [];
