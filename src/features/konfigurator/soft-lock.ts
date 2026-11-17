@@ -153,14 +153,14 @@ export function startSoftLock(o: {
       const act = myReq !== null
         ? `<span class="lock-wait">Anfrage gesendet – warte auf Antwort … ${left} s</span>`
         : `<button type="button" class="btn" data-lock-act="ask">Übernehmen anfragen</button>`;
-      html = `<span class="lock-tag">🔒 Lesemodus</span><span class="lock-text">${who}${note ? `<br /><em>${esc(note)}</em>` : ''}</span>${act}`;
+      html = `<span class="lock-tag">🔓 Lesemodus</span><span class="lock-text">${who}${note ? `<br /><em>${esc(note)}</em>` : ''}</span>${act}`;
     } else {
       const who = lastUser || lock?.user || '';
       const why = lock && lock.holder !== me
         ? `${esc(who || 'Jemand')} hat die Anlage seit über 10 Minuten nicht mehr bearbeitet — du kannst jetzt bearbeiten.`
         : lock?.holder === me ? 'Du bearbeitest die Anlage schon in einem anderen Fenster.'
         : who ? `${esc(who)} hat die Anlage geschlossen — du kannst jetzt bearbeiten.` : 'Die Anlage ist frei — du kannst sie bearbeiten.';
-      html = `<span class="lock-tag free">🔓 Lesemodus</span><span class="lock-text">${why}</span>`
+      html = `<span class="lock-tag free">🔒 Lesemodus</span><span class="lock-text">${why}</span>`
         + `<button type="button" class="btn primary-inline" data-lock-act="take">Bearbeiten übernehmen</button>`;
     }
     if (banner.innerHTML !== html) banner.innerHTML = html;
