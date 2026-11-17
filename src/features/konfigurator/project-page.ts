@@ -875,7 +875,45 @@ export function renderProjectPage(root: HTMLElement): () => void {
     cardsEl.scrollLeft = 0;
   });
 
+  /**
+   * 0.207: Ist eine Maschine aktiv, stehen vorne in der Leiste alle Assets, die an ihre freien Anschlusspunkte passen –
+   * gruppiert je Punkt. Gleiche Logik wie die Suche am ⊕: gibt es Namens-Treffer, zählen nur diese, sonst die laut
+   * Regelwerk erlaubten. Punkte, an die nichts passt, fehlen. Gruppen mit Namens-Treffern zuerst.
+   */
+  let sugTargets: PortRef[] = [];
+  let sugRetry: ReturnType<typeof setTimeout> | null = null;
+  type SugGroup = { target: PortRef; title: string; byName: boolean; list: { a: Asset; r: NonNullable<ReturnType<typeof relate>> }[] };
+  function suggestGroups(list: Asset[]): SugGroup[] {
+    if (sugRetry) { clearTimeout(sugRetry); sugRetry = null; }
+    if (!scene || !catalog || !selected || !project?.items.some((x) => x.uid === selected)) return [];
+    const points = scene.openPoints(selected);
+    // Maschine lädt noch: gleich nochmal versuchen
+    if (!points) { sugRetry = setTimeout(() => { sugRetry = null; drawCards(); }, 300); return []; }
+    const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
+    const fine = (r: { byName?: string }) => r.byName?.replace(/\s+/g, '').length ?? 0;
+    const cand = list.filter(hasPorts).filter((a) => !wws || !a.wwSeite || a.wwSeite === wws);
+    const out: (SugGroup & { k: number })[] = [];
+    points.forEach((t, k) => {
+      const p = scene!.portOf(t);
+      if (!p) return;
+      const rows = cand.map((a) => ({ a, r: relate(t.uid, p, a.id) })).filter((x): x is SugGroup['list'][number] => !!x.r);
+      const byName = rows.filter((x) => x.r.byName);
+      const pool = byName.length ? byName : rows;
+      if (!pool.length) return;
+      pool.sort((x, y) => Number(!x.r.preferred) - Number(!y.r.preferred) || fine(y.r) - fine(x.r)
+        || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
+      out.push({ target: t, title: scene!.portTitle(t), byName: byName.length > 0, list: pool, k });
+    });
+    out.sort((x, y) => Number(!x.byName) - Number(!y.byName) || x.k - y.k);
+    return out;
+  }
+  let cardsSel: string | null = null;
+  let lastSugKey = '';
+
   function drawCards() {
+    // 0.207: andere Maschine aktiv → Leiste wieder von vorne (dort stehen ihre Vorschläge)
+    if (cardsSel !== selected) cardsEl.scrollLeft = 0;
+    cardsSel = selected;
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
     plant.classList.toggle('strip-open', !!strip && !readOnly);
@@ -889,6 +927,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (catFilter) list = list.filter((a) => a.category === catFilter);
     drawTypes(list);
     if (typeFilter) list = list.filter((a) => a.type === typeFilter);
+    const sugg = strip.kind === 'add' ? suggestGroups(list) : [];
     // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
     const rel = new Map<string, ReturnType<typeof relate>>();
     const plusPort = strip.kind === 'plus' ? scene?.portOf(strip.target) ?? null : null;
@@ -930,10 +969,28 @@ export function renderProjectPage(root: HTMLElement): () => void {
       : catFilter ? `Hinzufügen · ${catalog.categories.find((c) => c.code === catFilter)?.name ?? catFilter}` : 'Hinzufügen';
     const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
       : strip.kind === 'swap' ? 'Antippen tauscht, die Lage bleibt'
+      : sugg.length ? `Zuerst, was an ${sugg[0].title.split(' · ')[0]} passt – antippen setzt am Punkt an · Ziehen setzt an einen Anschlusspunkt`
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
     $('[data-strip-title]').textContent = title;
     $('[data-strip-hint]').textContent = hint;
-    cardsEl.innerHTML = list.map((a, i) => {
+    // 0.207: Vorschläge für die aktive Maschine – je freiem Anschlusspunkt eine Gruppe, danach die Leiste wie bisher
+    sugTargets = sugg.map((g) => g.target);
+    const sugHtml = sugg.map((g, gi) => {
+      const [who, ...rest] = g.title.split(' · ');
+      return `<div class="sug-head" aria-hidden="true" title="${esc(`Passt an ${g.title}`)}">
+          <span class="small">an ${esc(who)}</span><strong>${esc(rest.join(' · ') || g.title)}</strong><span class="small">${g.list.length} ${g.list.length === 1 ? 'passt' : 'passen'}</span></div>`
+        + g.list.map(({ a, r }) => `<button type="button" class="pcard ok sug" data-card="${esc(a.id)}" data-sug="${gi}"
+          title="${esc(`${kennung(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
+          <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
+          <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
+          <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+          <strong class="one-line">${esc(displayName(a))}</strong>
+          ${a.description?.trim() ? `<span class="pcard-info small one-line">${esc(a.description.trim())}</span>` : ''}
+          <span class="muted small one-line">${esc(r.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}` : `erlaubt${r.reverse ? ' · rückwärts' : ''}`)}</span>
+          <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
+        </button>`).join('');
+    }).join('') + (sugg.length ? `<div class="strip-sep" aria-hidden="true"><span>alle</span></div>` : '');
+    cardsEl.innerHTML = sugHtml + list.map((a, i) => {
       const r = rel.get(a.id);
       const ok = top(a);
       const cls = ok ? ' ok' : dim ? ' dim' : '';
@@ -954,7 +1011,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
-      : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : 'Nichts gefunden.'}</p>`;
+      : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : sugg.length ? '' : 'Nichts gefunden.'}</p>`;
     drawWws();
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
       const a = byId.get(el.dataset.card!);
@@ -969,6 +1026,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     label: a.kurz?.trim() || a.type || a.id,
     asset: a,
     build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a),
+  });
+
+  // 0.207: Maus über einem Vorschlag → grüner Ghost an seinem Punkt
+  cardsEl.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || press?.dragged) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-sug]');
+    const t = el ? sugTargets[Number(el.dataset.sug)] : undefined;
+    const a = el ? maps().byId.get(el.dataset.card!) : undefined;
+    if (t && a) scene?.previewAt(t, sourceOf(a));
+  });
+  cardsEl.addEventListener('pointerout', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-sug]');
+    if (el && !el.contains(e.relatedTarget as Node) && !quick) scene?.previewAt(null);
   });
 
   // Karten: antippen = ansetzen, ziehen = in die Anlage ziehen
@@ -1000,6 +1070,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     press = null;
     if (!el || wasDrag) return;
     const a = maps().byId.get(el.dataset.card!);
+    // 0.207: Vorschlag → genau an diesem Punkt ansetzen
+    const sug = el.dataset.sug !== undefined ? sugTargets[Number(el.dataset.sug)] : undefined;
+    if (a && sug) { scene?.previewAt(null); void pickCard(a, el.getBoundingClientRect(), sug); return; }
     // mehrere passende Punkte: die Liste klappt am Symbol ▾ (bzw. an der Karte) von selbst auf
     const anchor = (el.querySelector<HTMLElement>('[data-pick-port]') ?? el).getBoundingClientRect();
     if (a) void pickCard(a, anchor);
@@ -1009,7 +1082,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Karte angetippt. Gibt es mehrere gleich gute Punkte (z. B. zwei „VZO“ in der Anlage oder zwei eigene „VZO“
    * an der neuen Maschine), klappt automatisch die Liste auf – der angetippte Eintrag wird genommen (0.050).
    */
-  async function pickCard(a: Asset, anchor: DOMRect) {
+  async function pickCard(a: Asset, anchor: DOMRect, force?: PortRef) {
     if (!project || !strip) return;
     if (strip.kind === 'swap') {
       const uid = strip.uid;
@@ -1057,6 +1130,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     };
     if (strip.kind === 'plus' && scene) {
       if (!(await at(strip.target))) return;
+    } else if (force && scene) {
+      // 0.207: Vorschlag der aktiven Maschine – der Punkt steht schon fest
+      if (!(await at(force))) return;
+      if (place) toast(`Angesetzt an ${scene.portTitle(force)}`);
     } else if (scene) {
       // Regelwerk: bevorzugter freier Anschlusspunkt (zuerst am gewählten Element)
       // auch automatisch per Name: Maschine „VZO …“ kommt an den freien Punkt „VZO“
@@ -1141,6 +1218,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     if (!project || !catalog) return;
+    // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
+    const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
+    if (strip?.kind === 'add' && (selected !== cardsSel || sugKey !== lastSugKey)) { lastSugKey = sugKey; drawCards(); }
     const { byId } = maps();
     const labels = itemLabels(project.items, byId);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
