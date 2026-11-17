@@ -4,6 +4,7 @@ import { migrateNgosOnce, migrateTypeTemplatesOnce, seedDefaultsIfEmpty, seedLin
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAssetsTab } from './assets-tab';
+import { closeSheetFilter } from '@/ui/sheet-filter';
 import { renderCategoriesTab } from './categories-tab';
 import { renderFieldsTab } from './fields-tab';
 import { renderLineFieldsTab } from './line-fields-tab';
@@ -26,6 +27,8 @@ const TAB_KEY = 'konfigurator.adminTab';
 export function renderAdminPage(root: HTMLElement): void | (() => void) {
   const main = renderLayout(root, { title: 'Admin', back: true });
   if (!isAdmin()) return renderAdminLogin(main);
+  // 0.198 (Basti): Katalog nutzt 80 % der Seitenbreite
+  main.classList.add('admin-wide');
 
   let tab: TabId = 'assets';
   try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'assets'; } catch { /* egal */ }
@@ -46,6 +49,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (!catalog) return;
     const c = catalog;
     // Jedes Neuzeichnen bekommt ein frisches Element, damit sich Klick-Handler nicht stapeln.
+    closeSheetFilter();
     const host = document.createElement('div');
     panel.replaceChildren(host);
     if (tab === 'assets') renderAssetsTab(host, c, false);
@@ -67,7 +71,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
 
   void seedDefaultsIfEmpty().catch(() => { /* Fehler zeigt watchCatalog */ });
   void seedLineFieldsOnce().catch(() => { /* egal, dann beim nächsten Mal */ });
-  return watchCatalog(
+  const stop = watchCatalog(
     (c) => {
       catalog = c;
       // 0.087: einmalig NGO von der globalen Liste auf Vorlagen je Maschinenart umstellen
@@ -84,6 +88,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     },
     (e) => { panel.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },
   );
+  return () => { closeSheetFilter(); stop(); };
 }
 
 export function renderAdminLogin(main: HTMLElement): void {

@@ -2038,7 +2038,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     askedLine = true;
   });
   // ---------- 0.128 Soft Lock ----------
-  // 0.198: aus der Übersicht „Nur lesen“ (modus=lesen) oder „Übernehmen anfragen“ (modus=anfrage); danach aus der Adresse nehmen
+  // 0.200: aus der Übersicht „Nur lesen“ (modus=lesen) oder „Übernehmen anfragen“ (modus=anfrage); danach aus der Adresse nehmen
   const startMode = routeParam('modus');
   if (startMode) history.replaceState(null, '', `#/anlage?id=${encodeURIComponent(id)}${wantDrawing ? '&zeichnung=1' : ''}`);
   const softLock = startSoftLock({
@@ -2070,7 +2070,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   const nameIn = $<HTMLInputElement>('[data-my-name]');
   const onNameChange = () => {
-    // 0.198: Name ist Pflicht – leer bleibt der alte
+    // 0.200: Name ist Pflicht – leer bleibt der alte
     if (!nameIn.value.trim()) { nameIn.value = storedName(); toast('Der Name darf nicht leer sein.', 'err'); return; }
     setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`);
   };

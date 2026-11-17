@@ -39,7 +39,7 @@ export function setMyName(name: string): void {
 export function myName(): string {
   return getFirebase().auth.currentUser?.displayName?.trim() || storedName() || 'Jemand';
 }
-/** 0.198 (Basti): Name ist Pflicht. Später kommt er aus dem Anmeldenamen (eigene Konten), dann entfällt die Frage. */
+/** 0.200 (Basti): Name ist Pflicht. Später kommt er aus dem Anmeldenamen (eigene Konten), dann entfällt die Frage. */
 export const hasName = () => !!(getFirebase().auth.currentUser?.displayName?.trim() || storedName());
 
 /** Einmal je Browser nach dem Namen fragen; false = ohne Namen geschlossen */
@@ -99,7 +99,7 @@ export function startSoftLock(o: {
   /** noch nicht gespeicherte Änderungen jetzt speichern (vor dem Übergeben) */
   flush(): Promise<void>;
   /**
-   * 0.198 (aus der Übersicht): 'read' = gleich im Lesemodus öffnen, ohne die Sperre zu holen (stört niemanden);
+   * 0.200 (aus der Übersicht): 'read' = gleich im Lesemodus öffnen, ohne die Sperre zu holen (stört niemanden);
    * 'ask' = ist die Anlage belegt, gleich das Übernehmen anfragen (ohne Rückfrage-Fenster)
    */
   start?: 'read' | 'ask';

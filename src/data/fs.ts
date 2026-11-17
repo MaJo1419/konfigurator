@@ -25,7 +25,7 @@ const pathOf = (ref: unknown): string | undefined => {
 };
 
 /**
- * 0.198 `serverOnly`: nur Stände vom Server weitergeben (der Offline-Speicher kann veraltet sein, z. B. bei Sperren).
+ * 0.200 `serverOnly`: nur Stände vom Server weitergeben (der Offline-Speicher kann veraltet sein, z. B. bei Sperren).
  * Der erste Server-Stand kommt dann immer an, auch wenn er gleich aussieht wie der aus dem Speicher.
  */
 export interface SnapOpts { serverOnly?: boolean }

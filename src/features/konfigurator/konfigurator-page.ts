@@ -11,6 +11,7 @@ import { layoutFields, type LineLayout } from '@/domain/line-layout';
 import { lineKinds, openLineDialog } from './line-info';
 import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
+import { closeSheetFilter, compareCells, EMPTY, filterValues, openSheetFilter } from '@/ui/sheet-filter';
 
 /** Spalte der Anlagentabelle (0.084) */
 interface Col {
@@ -22,8 +23,6 @@ interface Col {
 }
 
 const SORT_KEY = 'konfigurator.anlagen-sortierung';
-/** 0.097: Text für leere Zellen in der Filterliste */
-const EMPTY = '(Leer)';
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
 /** Spalten = Verkaufs-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
@@ -75,8 +74,6 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   /** 0.097: Excel-Filter je Spalte = Menge der angehakten Werte (fehlt = kein Filter) */
   const filters: Record<string, Set<string>> = {};
   let query = '';
-  let pop: HTMLElement | null = null;
-  let popCleanup: (() => void) | null = null;
   const valueOf = (c: Col, p: Project) => cellText(c, p) || EMPTY;
   const passes = (p: Project, skip?: string) => cols.every((c) => c.id === skip || !filters[c.id] || filters[c.id].has(valueOf(c, p)));
   const matchesQuery = (p: Project) => {
@@ -106,7 +103,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     },
     'open-drawing': (el) => navigate(`/anlage?id=${el.dataset.id}&zeichnung=1`),
     open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
-    // 0.198: Schloss in der Zeile – wer bearbeitet gerade, Nur lesen / Übernehmen anfragen
+    // 0.200: Schloss in der Zeile – wer bearbeitet gerade, Nur lesen / Übernehmen anfragen
     lock: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
     sort: (el) => {
@@ -125,126 +122,26 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
 
   search.addEventListener('input', () => { query = search.value; drawBody(); });
 
-  const closeFilter = () => { popCleanup?.(); popCleanup = null; pop?.remove(); pop = null; };
+  const closeFilter = closeSheetFilter;
 
-  /** 0.097: Filter-Menü wie in Excel: sortieren, Werte suchen, Werte an-/abhaken */
+  /** 0.097: Filter-Menü wie in Excel: sortieren, Werte suchen, Werte an-/abhaken (0.198: gemeinsam mit dem Katalog) */
   const openFilter = (btn: HTMLElement) => {
     const id = btn.dataset.col!;
-    const wasOpen = pop?.dataset.col === id;
-    closeFilter();
-    if (wasOpen) return;
     const c = cols.find((x) => x.id === id);
     if (!c) return;
     // Werte aus den Zeilen, die die ANDEREN Filter durchlassen (wie Excel)
     const base = all.filter((p) => passes(p, id) && matchesQuery(p));
-    const map = new Map<string, string | number | undefined>();
-    for (const p of base) { const t = valueOf(c, p); if (!map.has(t)) map.set(t, c.get(p)); }
-    for (const t of filters[id] ?? []) if (!map.has(t)) map.set(t, undefined);
-    const values = [...map.entries()].sort(([ta, va], [tb, vb]) => {
-      if (ta === EMPTY || tb === EMPTY) return ta === tb ? 0 : ta === EMPTY ? 1 : -1;
-      return typeof va === 'number' && typeof vb === 'number' ? va - vb : ta.localeCompare(tb, 'de', { numeric: true });
-    }).map(([t]) => t);
-    const checked = new Set(filters[id] ?? values);
-
-    pop = document.createElement('div');
-    pop.className = 'filter-pop';
-    pop.dataset.col = id;
-    pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', `${c.label} filtern`);
-    pop.innerHTML = `
-      <div class="fp-sort">
-        <button type="button" class="btn" data-fp="asc">${c.num ? '1 → 9' : 'A → Z'} sortieren</button>
-        <button type="button" class="btn" data-fp="desc">${c.num ? '9 → 1' : 'Z → A'} sortieren</button>
-      </div>
-      <input type="search" data-fp-q placeholder="Werte suchen …" autocomplete="off" />
-      <div class="fp-list" data-fp-list></div>
-      <div class="fp-foot">
-        <button type="button" class="btn" data-fp="reset" ${filters[id] ? '' : 'disabled'}>Filter löschen</button>
-        <span class="grow"></span>
-        <button type="button" class="btn" data-fp="cancel">Abbrechen</button>
-        <button type="button" class="btn accent" data-fp="ok">OK</button>
-      </div>`;
-    document.body.appendChild(pop);
-    const list = pop.querySelector<HTMLElement>('[data-fp-list]')!;
-    const q = pop.querySelector<HTMLInputElement>('[data-fp-q]')!;
-    const okBtn = pop.querySelector<HTMLButtonElement>('[data-fp="ok"]')!;
-    const visible = () => { const t = q.value.trim().toLowerCase(); return t ? values.filter((v) => v.toLowerCase().includes(t)) : values; };
-    const drawList = () => {
-      const vis = visible();
-      const allOn = vis.length > 0 && vis.every((v) => checked.has(v));
-      const someOn = vis.some((v) => checked.has(v));
-      list.innerHTML = vis.length ? `
-        <label class="fp-item fp-all"><input type="checkbox" data-all ${allOn ? 'checked' : ''} /> <span>(${q.value.trim() ? 'Alle Treffer auswählen' : 'Alle auswählen'})</span></label>
-        ${vis.map((v, i) => `<label class="fp-item"><input type="checkbox" data-i="${i}" ${checked.has(v) ? 'checked' : ''} /> <span class="${v === EMPTY ? 'muted' : ''}">${esc(v)}</span></label>`).join('')}`
-        : '<p class="muted small fp-none">Keine Werte gefunden.</p>';
-      const a = list.querySelector<HTMLInputElement>('[data-all]');
-      if (a) a.indeterminate = !allOn && someOn;
-      okBtn.disabled = !values.some((v) => checked.has(v));
-    };
-    list.addEventListener('change', (e) => {
-      const t = e.target as HTMLInputElement;
-      const vis = visible();
-      if (t.dataset.all !== undefined) for (const v of vis) { if (t.checked) checked.add(v); else checked.delete(v); }
-      else if (t.dataset.i) { const v = vis[Number(t.dataset.i)]; if (t.checked) checked.add(v); else checked.delete(v); }
-      drawList();
-    });
-    q.addEventListener('input', () => {
-      // wie Excel: beim Suchen sind erst einmal nur die Treffer angehakt
-      const t = q.value.trim().toLowerCase();
-      checked.clear();
-      for (const v of (t ? visible() : (filters[id] ?? values))) checked.add(v);
-      drawList();
-    });
-    const apply = () => {
-      const t = q.value.trim();
-      const sel = t ? new Set(visible().filter((v) => checked.has(v))) : checked;
-      if (!t && values.every((v) => sel.has(v))) delete filters[id];
-      else filters[id] = new Set(sel);
-      closeFilter(); drawHead(); drawBody();
-    };
-    pop.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-fp]');
-      if (!b) return;
-      const act = b.dataset.fp;
-      if (act === 'asc' || act === 'desc') {
-        sort = { id, dir: act === 'asc' ? 1 : -1 };
+    openSheetFilter({
+      btn, id, label: c.label, num: c.num,
+      values: filterValues(base, (p) => cellText(c, p), (p) => c.get(p), filters[id]),
+      current: filters[id],
+      onSort: (dir) => {
+        sort = { id, dir };
         try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* egal */ }
-        closeFilter(); drawHead(); drawBody();
-      } else if (act === 'reset') { delete filters[id]; closeFilter(); drawHead(); drawBody(); }
-      else if (act === 'cancel') closeFilter();
-      else if (act === 'ok') apply();
+        drawHead(); drawBody();
+      },
+      onApply: (sel) => { if (sel) filters[id] = sel; else delete filters[id]; drawHead(); drawBody(); },
     });
-    pop.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); closeFilter(); btn.focus(); }
-      if (e.key === 'Enter' && !okBtn.disabled) { e.preventDefault(); apply(); }
-    });
-    drawList();
-
-    // unter dem Spaltenkopf anzeigen, aber immer im Bildschirm halten
-    const place = () => {
-      if (!pop) return;
-      const r = btn.getBoundingClientRect();
-      const w = pop.offsetWidth, h = pop.offsetHeight;
-      const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
-      let top = r.bottom + 4;
-      if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
-      pop.style.left = `${left}px`; pop.style.top = `${top}px`;
-    };
-    place();
-    const outside = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (pop && !pop.contains(t) && !btn.contains(t)) closeFilter();
-    };
-    const onScroll = (e: Event) => { if (pop && !pop.contains(e.target as Node)) place(); };
-    setTimeout(() => document.addEventListener('pointerdown', outside), 0);
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', onScroll, true);
-    popCleanup = () => {
-      document.removeEventListener('pointerdown', outside);
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-    if (matchMedia('(pointer: fine)').matches) q.focus();
   };
 
   /** Kopf (Überschriften mit Sortier- und Filterknopf) */
@@ -267,13 +164,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     const sc = cols.find((c) => c.id === sort.id) ?? cols[0];
     // 0.136: 📐 bei der Layoutnummer (fehlt die Spalte: bei der ersten)
     const drawCol = cols.some((c) => c.id === 'layout') ? 'layout' : cols[0]?.id;
-    rows.sort((a, b) => {
-      const va = sc.get(a), vb = sc.get(b);
-      const ea = va === undefined || va === '', eb = vb === undefined || vb === '';
-      if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1; // leere Zellen immer unten
-      const r = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'de', { numeric: true });
-      return r * sort.dir;
-    });
+    rows.sort((a, b) => compareCells(sc.get(a), sc.get(b), sort.dir));
     count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
@@ -282,7 +173,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
 
-  /** 0.198: Schloss je Anlage – zu = jemand anderes bearbeitet sie gerade, offen = frei */
+  /** 0.200: Schloss je Anlage – zu = jemand anderes bearbeitet sie gerade, offen = frei */
   function busyLock(p: Project): Lock | null {
     const l = locks.get(p.id) ?? null;
     return isLockActive(l) ? l : null;
@@ -307,7 +198,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   function openChoice(p: Project) {
     const l = busyLock(p);
     const other = l && l.holder !== me ? l : null;
-    // 0.198: belegt → wer bearbeitet, Nur lesen / Übernehmen anfragen statt „Weiter arbeiten“
+    // 0.200: belegt → wer bearbeitet, Nur lesen / Übernehmen anfragen statt „Weiter arbeiten“
     const who = other ? esc(other.user || 'Jemand') : '';
     const first = other ? `
           <p class="lock-note">🔒 <b>${who}</b> bearbeitet diese Anlage gerade (seit ${hhmm(other.since)}).</p>
@@ -369,7 +260,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   /** 0.136: Anlagen mit Zeichnung (einmal beim Öffnen der Übersicht) */
   let drawings = new Set<string>();
   void drawingIds().then((ids) => { drawings = ids; drawBody(); }).catch(() => { /* ohne Zeichen weiter */ });
-  /** 0.198: Sperren live; jede Minute prüfen, ob eine abgelaufen ist */
+  /** 0.200: Sperren live; jede Minute prüfen, ob eine abgelaufen ist */
   const me = clientId();
   let locks = new Map<string, Lock>();
   const lockSig = () => all.map((p) => { const l = busyLock(p); return l ? `${p.id}:${l.holder}:${l.user}:${l.since}` : ''; }).join('|');

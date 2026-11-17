@@ -182,3 +182,13 @@ describe('0.197: Grenze je Funktion', () => {
     expect(overMax({ ...c.steps[0], max: 2 })).toBeNull();
   });
 });
+
+describe('0.199: Grenze kommt immer aus dem Katalog', () => {
+  it('eigene Werte der Anlage bekommen max der Katalog-Funktion (id, sonst Art+Seite), eigenes max zählt nicht', () => {
+    const cat = { steps: [{ ...newStep('seitenware', 'c1', 0), max: 2 }, { ...newStep('nachschnittsaege', 'c2', 100), max: 3 }] };
+    const own = { steps: [{ ...newStep('seitenware', 'c1', 0), max: 5 }, { ...newStep('nachschnittsaege', 'x', 100) }, { ...newStep('profilieren', 'p', 50), max: 4 }] };
+    const r = itemProcess(own, cat)!;
+    expect(r.steps.map((s) => s.max)).toEqual([2, 3, undefined]);
+    expect(itemProcess(undefined, cat)).toBe(cat);
+  });
+});

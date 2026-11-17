@@ -568,7 +568,24 @@ function cutAll(pieces: Piece[], i: number, cuts: Gap[], kindOf: (q: P2[]) => Pi
 }
 
 /** Bearbeitung einer Position: eigene Werte der Anlage, sonst der Vorschlag aus dem Katalog (0.145) */
-export const itemProcess = (own: ProcessDef | undefined, catalog: ProcessDef | undefined): ProcessDef | undefined => own ?? catalog;
+export const itemProcess = (own: ProcessDef | undefined, catalog: ProcessDef | undefined): ProcessDef | undefined => (own ? withCatalogMax(own, catalog) : catalog);
+
+/**
+ * 0.199 (Basti): die Grenze „Maschine kann höchstens …“ gehört zur Maschine im Katalog – sie gilt immer, auch wenn die
+ * Anlage eigene Werte hat. Je Funktion: gleiche Funktion im Katalog (gleiche id, sonst gleiche Art und Seite, sonst gleiche Art).
+ */
+export function withCatalogMax(own: ProcessDef, catalog: ProcessDef | undefined): ProcessDef {
+  const cat = catalog?.steps ?? [];
+  const steps = own.steps.map((st) => {
+    if (!SAW_KINDS.includes(st.kind)) return st;
+    const c = cat.find((x) => x.id === st.id && x.kind === st.kind)
+      ?? cat.find((x) => x.kind === st.kind && (x.axis ?? 'seiten') === (st.axis ?? 'seiten'))
+      ?? cat.find((x) => x.kind === st.kind);
+    const { max: _old, ...rest } = st;
+    return c?.max ? { ...rest, max: c.max } : rest;
+  });
+  return { ...own, steps };
+}
 
 /** Schritte in der Reihenfolge, in der der Stamm an den Werkzeugen vorbeikommt (gleiche Lage: wie in der Liste) */
 export const sortedSteps = (steps: ProcessStep[]): ProcessStep[] =>
