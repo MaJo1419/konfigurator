@@ -1933,7 +1933,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     };
     // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
     const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).map((b) => [`bg:${b.id}`, b.color]));
-    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors });
+    // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
+    const ownerNames = new Map((p.backdrops ?? []).map((b) => [`bg:${b.id}`, b.name]));
+    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames });
   }
 
   function loadOfferChoice(): OfferChoice {

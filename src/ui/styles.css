@@ -1994,3 +1994,10 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .bd-measure .btn.small { min-height: 32px; padding: 0 10px; }
 .bd-measure .icon-btn { width: 32px; min-height: 32px; }
 .bd-todrw { display: flex; align-items: center; gap: 8px; font-size: .9rem; cursor: pointer; }
+/* 0.221 Griffe zum Zuschneiden einer Ansicht */
+.drw-svg .drw-crop { fill: var(--surface, #fff); stroke: var(--accent); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.drw-svg .drw-crop:hover { fill: var(--accent); }
+.drw-svg .drw-crop-nw, .drw-svg .drw-crop-se { cursor: nwse-resize; }
+.drw-svg .drw-crop-ne, .drw-svg .drw-crop-sw { cursor: nesw-resize; }
+.drw-svg .drw-crop-n, .drw-svg .drw-crop-s { cursor: ns-resize; }
+.drw-svg .drw-crop-e, .drw-svg .drw-crop-w { cursor: ew-resize; }

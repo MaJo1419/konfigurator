@@ -213,6 +213,10 @@ export interface SheetView {
    * 'x' = senkrecht übereinander (x folgt der anderen Ansicht), 'y' = nebeneinander (y folgt).
    */
   align?: { to: string; axis: 'x' | 'y' };
+  /** 0.221 in dieser Ansicht ausgeblendete Elemente (uid der Maschine bzw. „bg:…“ für Hintergründe) */
+  off?: string[];
+  /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
+  crop?: ModelBox;
 }
 
 export interface FreeText {
@@ -352,6 +356,45 @@ export interface ModelBox { minX: number; minY: number; maxX: number; maxY: numb
 /** Größe der Draufsicht auf dem Blatt (mm) */
 export function viewSize(box: ModelBox, scale: number): { w: number; h: number } {
   return { w: (box.maxX - box.minX) / scale, h: (box.maxY - box.minY) / scale };
+}
+
+/** 0.221 Strecke a–b auf einen Kasten zuschneiden (Liang–Barsky); null = liegt ganz außerhalb */
+export function clipSeg(ax: number, ay: number, bx: number, by: number, r: ModelBox): [number, number, number, number] | null {
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dy = by - ay;
+  const edges: [number, number][] = [[-dx, ax - r.minX], [dx, r.maxX - ax], [-dy, ay - r.minY], [dy, r.maxY - ay]];
+  for (const [p, q] of edges) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return null; if (t > t0) t0 = t; } else { if (t < t0) return null; if (t < t1) t1 = t; }
+  }
+  return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
+}
+
+/** 0.221 Linien einer Ansicht filtern: ausgeblendete Besitzer weg, auf den Ausschnitt zuschneiden */
+export function filterSegs(segs: Float32Array, owners: Uint16Array, uids: string[], off: Set<string>, crop?: ModelBox): { segs: Float32Array; owners: Uint16Array } {
+  if (!off.size && !crop) return { segs, owners };
+  const outS: number[] = [];
+  const outO: number[] = [];
+  const hide = uids.map((u) => off.has(u));
+  for (let i = 0; i < owners.length; i++) {
+    if (hide[owners[i]]) continue;
+    const a = segs[i * 4], b = segs[i * 4 + 1], c = segs[i * 4 + 2], d = segs[i * 4 + 3];
+    const r = crop ? clipSeg(a, b, c, d, crop) : [a, b, c, d];
+    if (!r) continue;
+    outS.push(...r);
+    outO.push(owners[i]);
+  }
+  return { segs: new Float32Array(outS), owners: new Uint16Array(outO) };
+}
+
+/** 0.221 Ausschnitt auf die ganze Ansicht begrenzen; zu klein oder ohne Wirkung = keiner */
+export function cropBox(full: ModelBox, crop: ModelBox | undefined): ModelBox | undefined {
+  if (!crop) return undefined;
+  const r = { minX: Math.max(full.minX, crop.minX), minY: Math.max(full.minY, crop.minY), maxX: Math.min(full.maxX, crop.maxX), maxY: Math.min(full.maxY, crop.maxY) };
+  if (r.maxX - r.minX < 1 || r.maxY - r.minY < 1) return undefined;
+  if (r.minX <= full.minX && r.minY <= full.minY && r.maxX >= full.maxX && r.maxY >= full.maxY) return undefined;
+  return r;
 }
 
 /** Ausrichtung automatisch: lange Seite der Anlage waagrecht aufs Blatt (Querformat) */
