@@ -1,5 +1,5 @@
 import {
-  deleteField, doc,
+  collection, deleteField, doc,
 } from 'firebase/firestore';
 import { deleteDoc, onSnapshot, runTransaction } from './fs';
 import { COLLECTIONS } from './collections';
@@ -34,9 +34,16 @@ export const isLockActive = (l: Lock | null, now = Date.now()): l is Lock => !!l
 
 const ref = (projectId: string) => doc(getFirebase().db, COLLECTIONS.locks, projectId);
 
+/** 0.200: alle Sperren (für die Schlösser in der Anlagen-Übersicht), Schlüssel = Anlagen-ID */
+export function watchLocks(cb: (m: Map<string, Lock>) => void): () => void {
+  return onSnapshot(collection(getFirebase().db, COLLECTIONS.locks), (s) => {
+    cb(new Map(s.docs.map((d) => [d.id, d.data() as Lock])));
+  }, (e) => console.warn('Sperren nicht lesbar', e), { serverOnly: true });
+}
+
 export function watchLock(projectId: string, cb: (l: Lock | null) => void, onError?: (e: Error) => void): () => void {
   // nur Stände vom Server: der Offline-Speicher kennt oft noch eine alte (schon gelöschte) Sperre
-  return onSnapshot(ref(projectId), (s) => { if (!s.metadata.fromCache) cb(s.exists() ? (s.data() as Lock) : null); }, (e) => onError?.(e));
+  return onSnapshot(ref(projectId), (s) => cb(s.exists() ? (s.data() as Lock) : null), (e) => onError?.(e), { serverOnly: true });
 }
 
 /**

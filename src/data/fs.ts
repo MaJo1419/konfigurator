@@ -24,9 +24,14 @@ const pathOf = (ref: unknown): string | undefined => {
   return r._query?.path?.canonicalString?.();
 };
 
-export function onSnapshot<T>(ref: DocumentReference<T>, next: (s: DocumentSnapshot<T>) => void, error?: (e: FirestoreError) => void): Unsubscribe;
-export function onSnapshot<T>(ref: Query<T>, next: (s: QuerySnapshot<T>) => void, error?: (e: FirestoreError) => void): Unsubscribe;
-export function onSnapshot(ref: DocumentReference | Query, next: (s: never) => void, error?: (e: FirestoreError) => void): Unsubscribe {
+/**
+ * 0.200 `serverOnly`: nur Stände vom Server weitergeben (der Offline-Speicher kann veraltet sein, z. B. bei Sperren).
+ * Der erste Server-Stand kommt dann immer an, auch wenn er gleich aussieht wie der aus dem Speicher.
+ */
+export interface SnapOpts { serverOnly?: boolean }
+export function onSnapshot<T>(ref: DocumentReference<T>, next: (s: DocumentSnapshot<T>) => void, error?: (e: FirestoreError) => void, o?: SnapOpts): Unsubscribe;
+export function onSnapshot<T>(ref: Query<T>, next: (s: QuerySnapshot<T>) => void, error?: (e: FirestoreError) => void, o?: SnapOpts): Unsubscribe;
+export function onSnapshot(ref: DocumentReference | Query, next: (s: never) => void, error?: (e: FirestoreError) => void, o?: SnapOpts): Unsubscribe {
   const isDoc = ref.type === 'document';
   const key = (isDoc ? 'd:' : 'q:') + (pathOf(ref) ?? '?');
   const resumed = recentlyListened(key);
@@ -51,12 +56,17 @@ export function onSnapshot(ref: DocumentReference | Query, next: (s: never) => v
       n = ch.length;
       if (fromServer && !synced) n = resumed ? n : Math.max(1, s.size);
     }
+    const firstServer = fromServer && !synced;
     if (fromServer || synced) {
       if (n) countUsage('reads', area, n);
       synced = true;
       touchListened(key);
     }
     // wie ohne includeMetadataChanges weitergeben: erster Stand und echte Änderungen, keine reinen Metadaten
+    if (o?.serverOnly) {
+      if (fromServer && (firstServer || changed)) next(raw as never);
+      return;
+    }
     if (first || changed) { first = false; next(raw as never); }
   }, error);
   return () => { clearInterval(touch); touchListened(key); unsub(); };

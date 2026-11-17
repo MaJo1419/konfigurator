@@ -1,6 +1,8 @@
 import { copyProject, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { drawingIds } from '@/data/drawings-repo';
+import { isLockActive, watchLocks, type Lock } from '@/data/locks-repo';
+import { clientId } from './soft-lock';
 import { navigate } from '@/core/router';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { bumpVersion, versionField } from '@/domain/line-vars';
@@ -101,6 +103,8 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     },
     'open-drawing': (el) => navigate(`/anlage?id=${el.dataset.id}&zeichnung=1`),
     open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
+    // 0.200: Schloss in der Zeile – wer bearbeitet gerade, Nur lesen / Übernehmen anfragen
+    lock: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
     sort: (el) => {
       const id = el.dataset.col!;
@@ -165,9 +169,23 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
         ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}${c.id === drawCol && drawings.has(p.id) ? ` <button type="button" class="drw-open" data-action="open-drawing" data-id="${esc(p.id)}" title="Zeichnung öffnen" aria-label="Zeichnung öffnen">📐</button>` : ''}</td>`).join('')}
-        <td class="act"><button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button></td>
+        <td class="act">${lockBtn(p)}<button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button></td>
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
+
+  /** 0.200: Schloss je Anlage – zu = jemand anderes bearbeitet sie gerade, offen = frei */
+  function busyLock(p: Project): Lock | null {
+    const l = locks.get(p.id) ?? null;
+    return isLockActive(l) ? l : null;
+  }
+  const hhmm = (t: number) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  function lockBtn(p: Project): string {
+    const l = busyLock(p);
+    if (!l) return `<button type="button" class="icon-btn lock-ic free" data-action="lock" data-id="${esc(p.id)}" title="Frei – niemand bearbeitet diese Anlage gerade" aria-label="Frei – öffnen">🔓</button>`;
+    const mine = l.holder === me;
+    const t = mine ? `Von dir geöffnet (in einem anderen Fenster, seit ${hhmm(l.since)})` : `${l.user || 'Jemand'} bearbeitet diese Anlage gerade (seit ${hhmm(l.since)}) – antippen: Nur lesen oder Übernehmen anfragen`;
+    return `<button type="button" class="icon-btn lock-ic busy${mine ? ' mine' : ''}" data-action="lock" data-id="${esc(p.id)}" title="${esc(t)}" aria-label="${esc(t)}">🔒<span class="lock-who">${esc(mine ? 'du' : l.user || 'Jemand')}</span></button>`;
+  }
 
   // Tastatur: Enter auf einer Zeile öffnet die Anlage
   wrap.addEventListener('keydown', (e) => {
@@ -178,22 +196,39 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
 
   /** 0.099 (Basti): beim Öffnen fragen – im aktuellen Stand weiterarbeiten oder gleich eine neue Version anlegen */
   function openChoice(p: Project) {
+    const l = busyLock(p);
+    const other = l && l.holder !== me ? l : null;
+    // 0.200: belegt → wer bearbeitet, Nur lesen / Übernehmen anfragen statt „Weiter arbeiten“
+    const who = other ? esc(other.user || 'Jemand') : '';
+    const first = other ? `
+          <p class="lock-note">🔒 <b>${who}</b> bearbeitet diese Anlage gerade (seit ${hhmm(other.since)}).</p>
+          <button type="button" class="choice-btn" data-choice="read" autofocus>
+            <span class="choice-ic" aria-hidden="true">👁</span>
+            <span><b>Nur lesen</b><small>Anlage ansehen, alles live mitverfolgen, nichts ändern. ${who} merkt davon nichts.</small></span>
+          </button>
+          <button type="button" class="choice-btn" data-choice="ask">
+            <span class="choice-ic" aria-hidden="true">✋</span>
+            <span><b>Übernehmen anfragen</b><small>${who} bekommt eine Frage (60 Sekunden). Nimmt ${who} an, kannst du bearbeiten. Bis dahin Lesemodus.</small></span>
+          </button>` : `
+          <button type="button" class="choice-btn" data-choice="cont" autofocus>`;
     const dlg = openDialog({
       title: p.name,
       closeLabel: 'Abbrechen',
       body: `
-        <div class="open-choice">
-          <button type="button" class="choice-btn" data-choice="cont" autofocus>
+        <div class="open-choice">${first}${other ? '' : `
             <span class="choice-ic" aria-hidden="true">▶</span>
             <span><b>Weiter arbeiten</b><small>Diese Anlage öffnen. Änderungen werden direkt hier gespeichert.</small></span>
-          </button>
+          </button>`}
           <button type="button" class="choice-btn" data-choice="ver">
             <span class="choice-ic" aria-hidden="true">⧉</span>
             <span><b>Neue Version anlegen</b><small>Verkaufs-Infos vorausgefüllt prüfen (z. B. Version ändern), dann wird eine Kopie erzeugt und geöffnet. Diese Anlage bleibt wie sie ist.</small></span>
           </button>
         </div>`,
     });
-    dlg.querySelector('[data-choice=cont]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); navigate(`/anlage?id=${p.id}`); });
+    const go = (sel: string, fn: () => void) => dlg.querySelector(sel)?.addEventListener('click', () => { dlg.close(); dlg.remove(); fn(); });
+    go('[data-choice=cont]', () => navigate(`/anlage?id=${p.id}`));
+    go('[data-choice=read]', () => navigate(`/anlage?id=${p.id}&modus=lesen`));
+    go('[data-choice=ask]', () => navigate(`/anlage?id=${p.id}&modus=anfrage`));
     dlg.querySelector('[data-choice=ver]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); newVersion(p); });
   }
 
@@ -225,6 +260,14 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   /** 0.136: Anlagen mit Zeichnung (einmal beim Öffnen der Übersicht) */
   let drawings = new Set<string>();
   void drawingIds().then((ids) => { drawings = ids; drawBody(); }).catch(() => { /* ohne Zeichen weiter */ });
+  /** 0.200: Sperren live; jede Minute prüfen, ob eine abgelaufen ist */
+  const me = clientId();
+  let locks = new Map<string, Lock>();
+  const lockSig = () => all.map((p) => { const l = busyLock(p); return l ? `${p.id}:${l.holder}:${l.user}:${l.since}` : ''; }).join('|');
+  let lastSig = '';
+  const redrawLocks = () => { const sig = lockSig(); if (sig !== lastSig) { lastSig = sig; drawBody(); } };
+  const stopLocks = watchLocks((m) => { locks = m; redrawLocks(); });
+  const lockTimer = window.setInterval(redrawLocks, 60_000);
   const stopProjects = watchProjects((projects) => { all = projects; const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
-  return () => { closeFilter(); stopFields(); stopLayout(); stopProjects(); };
+  return () => { closeFilter(); stopLocks(); clearInterval(lockTimer); stopFields(); stopLayout(); stopProjects(); };
 }
