@@ -136,7 +136,9 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       return gens.buildGenerated(g.cfg, g.values, g.ctx, { selected: paSelected(form), editor: true });
     },
     // 0.105: Klick auf ein Element der eigenen PA wählt es im Editor
-    onPick: (hit) => {
+    onPick: (hit, at) => {
+      // 0.204: Skizze auf Fläche – getroffene Fläche zuerst melden
+      if (at) form.dispatchEvent(new CustomEvent('pa-face', { detail: at }));
       let o: import('three').Object3D | null = hit;
       while (o && !o.userData.paEl) o = o.parent;
       form.dispatchEvent(new CustomEvent('pa-pick', { detail: o?.userData.paEl ?? null }));

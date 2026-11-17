@@ -62,8 +62,11 @@ export interface ViewerOptions {
   align?: { onChange: (align: THREE.Matrix4 | null) => void };
   /** nach jedem Einpassen (neues Modell, anderer Nullpunkt) */
   onFit?: () => void;
-  /** 0.105: Klick (ohne Ziehen) auf ein Teil – userData des getroffenen Meshs bzw. seiner Eltern, null = ins Leere */
-  onPick?: (hit: THREE.Object3D | null) => void;
+  /**
+   * 0.105: Klick (ohne Ziehen) auf ein Teil – userData des getroffenen Meshs bzw. seiner Eltern, null = ins Leere.
+   * 0.204: `at` = getroffener Punkt und Flächen-Normale in Koordinaten des gezeigten Inhalts (z. B. der PA)
+   */
+  onPick?: (hit: THREE.Object3D | null, at?: { point: [number, number, number]; normal: [number, number, number] }) => void;
   /** 0.106: Teil mit userData.paGizmo bekommt Zieh-Pfeile; nach dem Loslassen die Verschiebung (mm, Koordinaten des Teils) */
   onGizmo?: (delta: [number, number, number]) => void;
 }
@@ -226,7 +229,16 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       const ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
       const hit = ray.intersectObject(content, true).find((h) => (h.object as THREE.Mesh).isMesh);
-      options.onPick!(hit ? hit.object : null);
+      let at: { point: [number, number, number]; normal: [number, number, number] } | undefined;
+      if (hit?.face) {
+        content.updateMatrixWorld(true);
+        const p = content.worldToLocal(hit.point.clone());
+        const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).transformDirection(content.matrixWorld.clone().invert());
+        // Normale zur Kamera hin (Rückseiten bei offenen Flächen)
+        if (n.clone().transformDirection(content.matrixWorld).dot(ray.ray.direction) > 0) n.negate();
+        at = { point: [p.x, p.y, p.z], normal: [n.x, n.y, n.z] };
+      }
+      options.onPick!(hit ? hit.object : null, at);
     });
   }
 

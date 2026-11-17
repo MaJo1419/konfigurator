@@ -1,4 +1,4 @@
-import { PLANE_AXES, type PaAxis, type PaSketch } from '@/domain/generators/pa';
+import { PLANE_AXES, type PaAxis, type PaPlane, type PaSketch } from '@/domain/generators/pa';
 import {
   addRect, allIntersections, arcFrom3, arcInfo, arcTangent, cleanGeoForSave, cloneGeo, entMid, entPoints, filletAt, filletCorners, geoBounds,
   nearestOn, ORIGIN, profileArea, profileOf, pruneRefs, ptAt, ptMap, sketchGeoOf, skId, trimAt, trimPiece,
@@ -24,6 +24,8 @@ type SnapKind = 'end' | 'center' | 'mid' | 'cross' | 'on' | 'grid' | 'free';
 interface Snap { p: V2; kind: SnapKind; ptId?: string; h?: V2; v?: V2; hv?: 'h' | 'v' }
 
 const AXIS_NAME: Record<PaAxis, string> = { x: 'X quer', y: 'Y Förderrichtung', z: 'Z hoch' };
+/** 0.203: Ebene schon im Skizzenmodus wählen */
+const PLANE_NAME: Record<PaPlane, string> = { xy: 'Draufsicht (X/Y), Tiefe nach oben', xz: 'Vorderansicht (X/Z), Tiefe in Förderrichtung', yz: 'Seitenansicht (Y/Z), Tiefe quer' };
 const GRIDS = [1, 5, 10, 25, 50, 100];
 const TOOLS: { id: Tool; icon: string; label: string; key: string; hint: string }[] = [
   { id: 'select', icon: '⬚', label: 'Auswählen', key: 'Esc', hint: 'Klick wählt Linie, Bogen, Kreis oder Punkt (Umschalt = dazu). Punkt, Linie oder Kreisrand ziehen = ändern. Leere Fläche ziehen = Ansicht schieben, Umschalt + ziehen = Rahmen. Entf löscht.' },
@@ -57,7 +59,8 @@ const dist = (a: V2, b: V2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void {
   let g: SkGeo = cloneGeo(sketchGeoOf(start));
-  const ax = PLANE_AXES[start.plane] ?? PLANE_AXES.xy;
+  let plane: PaPlane = PLANE_AXES[start.plane] ? start.plane : 'xy';
+  let ax = PLANE_AXES[plane];
   let tool: Tool = g.ents.length ? 'select' : 'rect';
   let grid = 10, gridOn = true, snapOn = true;
   let filletR = 20;
@@ -92,6 +95,11 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     wide: true,
     submitLabel: 'Übernehmen',
     body: `<div class="sk">
+      <div class="sk-bar sk-bar2 sk-planebar">
+        <label class="sk-grid sk-plane"><strong>Ebene</strong>
+          <select data-plane aria-label="Ebene der Skizze">${(Object.keys(PLANE_NAME) as PaPlane[]).map((x) => `<option value="${x}" ${x === plane ? 'selected' : ''}>${esc(PLANE_NAME[x])}</option>`).join('')}</select></label>
+        <span class="small muted">Die Zeichnung bleibt beim Wechseln erhalten, sie liegt dann nur in der anderen Ebene.</span>
+      </div>
       <div class="sk-bar" role="toolbar" aria-label="Werkzeuge">
         ${TOOLS.map((t) => `<button type="button" class="btn small sk-tool" data-tool="${t.id}" aria-pressed="false" title="${esc(`${t.label} (${t.key}) – ${t.hint}`)}"><span class="sk-ic">${t.icon}</span> ${t.label}</button>`).join('')}
       </div>
@@ -128,7 +136,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       if (prof.bad.length) throw new Error('Der Umriss ist nicht geschlossen (rote Punkte). Bitte schließen, überstehende Stücke trimmen oder offene Linien zu Hilfslinien machen.');
       if (!prof.regions.length) throw new Error('Noch keine geschlossene Fläche. Zeichne z. B. ein Rechteck oder einen Kreis.');
       const { pts: _p, r: _r, ...rest } = start;
-      done({ ...rest, geo: cleanGeoForSave(g) });
+      done({ ...rest, plane, geo: cleanGeoForSave(g) });
     },
   });
   dlg.classList.add('sk-dlg');
@@ -1031,6 +1039,17 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     }
   });
   dlg.querySelector<HTMLSelectElement>('[data-dimmode]')!.addEventListener('change', (e) => { dimMode = (e.target as HTMLSelectElement).value as DimMode; });
+  // 0.203: Ebene wechseln – Achsen-Beschriftung und „Gleiche X/Y/Z“ passen sich an
+  dlg.querySelector<HTMLSelectElement>('[data-plane]')!.addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value as PaPlane;
+    if (!PLANE_AXES[v]) return;
+    plane = v; ax = PLANE_AXES[v];
+    dlg.querySelectorAll<HTMLButtonElement>('[data-rel]').forEach((b) => {
+      const r = REL.find((x) => x.k === b.dataset.rel);
+      if (r) { b.title = `${relLabel(r)} – ${r.hint}`; b.innerHTML = `<span class="sk-ic">${r.icon}</span> ${esc(relLabel(r))}`; }
+    });
+    drawHint(); all();
+  });
   dlg.querySelector<HTMLSelectElement>('[data-grid]')!.addEventListener('change', (e) => { grid = Number((e.target as HTMLSelectElement).value) || 10; });
   dlg.querySelector<HTMLInputElement>('[data-gridon]')!.addEventListener('change', (e) => { gridOn = (e.target as HTMLInputElement).checked; });
   dlg.querySelector<HTMLInputElement>('[data-snap]')!.addEventListener('change', (e) => { snapOn = (e.target as HTMLInputElement).checked; });

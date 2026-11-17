@@ -240,7 +240,17 @@ function buildDialog(c: Catalog, part: Part | null): void {
     const viewerEl = dlg.querySelector<HTMLElement>('[data-viewer]')!;
     if (!dlg.isConnected) return;
     viewerEl.innerHTML = '';
-    const v = m.createViewer(viewerEl);
+    const form = dlg.querySelector('form')!;
+    // 0.204: wie im PA-Editor: Klick wählt ein Element bzw. eine Fläche für „Skizze auf Fläche“, Pfeile verschieben
+    const v = m.createViewer(viewerEl, {
+      onPick: (hit, at) => {
+        if (at) form.dispatchEvent(new CustomEvent('pa-face', { detail: at }));
+        let o: import('three').Object3D | null = hit;
+        while (o && !o.userData.paEl) o = o.parent;
+        form.dispatchEvent(new CustomEvent('pa-pick', { detail: o?.userData.paEl ?? null }));
+      },
+      onGizmo: (delta) => form.dispatchEvent(new CustomEvent('pa-move', { detail: delta })),
+    });
     dispose = () => v.dispose();
     view = { v, build: pa.buildPa, preload: pp.preloadPaParts };
     void draw();
