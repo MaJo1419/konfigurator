@@ -515,17 +515,20 @@ button.measure-val:hover { border-color: currentColor; }
 .type-chip { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 34px; padding: 3px; border-radius: 99px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); font: inherit; font-size: .82rem; cursor: pointer; white-space: nowrap; }
 .type-chip b { display: grid; place-items: center; min-width: 30px; height: 28px; padding: 0 8px; border-radius: 99px; font-size: .72rem; font-weight: 700;
-  background: color-mix(in srgb, var(--c) 22%, var(--surface)); color: var(--fg); }
+  /* 0.215: neutral grau – Farbe gibt es nur noch für den aktiven Knopf (blau) */
+  background: color-mix(in srgb, var(--fg) 6%, var(--surface)); color: var(--fg); }
 .type-chip i { font-style: normal; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .type-chip:hover { border-color: var(--accent); }
+.type-chip:hover b { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 /* 0.209: Knopf „⊕ Passend“ ganz links in der Leiste */
 .sug-toggle { margin-right: 6px; }
 .sug-toggle b { --c: var(--accent); white-space: nowrap; }
 .sug-toggle[hidden] { display: none; }
 .sug-more { flex: 0 0 180px; align-self: center; margin: 0 6px; white-space: normal; }
 .type-chip.sug-toggle.on b { background: var(--accent); color: var(--accent-fg); }
-.type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
-.type-chip.on b { background: var(--accent-fg); color: var(--accent); }
+.type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.type-chip.on b { background: var(--accent); color: var(--accent-fg); }
 .type-chip.on i { color: var(--accent-fg); }
 /* 0.207: Vorschläge für die aktive Maschine – Kopf je Anschlusspunkt */
 .sug-head { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 92px; padding: 8px 10px;
