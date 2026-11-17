@@ -180,7 +180,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     bar.classList.toggle('open', open);
     tabBtn.setAttribute('aria-expanded', String(open));
   }
-  // 0.215 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren oder Klick daneben
+  // 0.216 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren oder Klick daneben
   tabBtn.addEventListener('click', () => show(!bar.classList.contains('open')));
   wideMq.addEventListener('change', layout);
   layout();

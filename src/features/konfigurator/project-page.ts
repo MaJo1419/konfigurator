@@ -285,7 +285,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     posTab.hidden = pin;
     $('[data-pos-close]').hidden = pin;
   }
-  /** 0.215 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren */
+  /** 0.216 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren */
   function posShow(open: boolean) {
     clearTimeout(posTimer);
     posEl.classList.toggle('open', open);
@@ -1704,7 +1704,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'pos-pin': () => {
       posPinned = !posPinned;
       try { localStorage.setItem(POS_PIN_KEY, posPinned ? '1' : '0'); } catch { /* egal */ }
-      // 0.215: nach dem Lösen bleibt es offen, bis ✕ oder die Lasche angeklickt wird
+      // 0.216: nach dem Lösen bleibt es offen, bis ✕ oder die Lasche angeklickt wird
       posShow(!posPinned);
       layoutPos();
     },
