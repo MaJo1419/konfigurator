@@ -2021,7 +2021,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       dlg.querySelectorAll<HTMLInputElement>('.dlg-body input, .dlg-body select, .dlg-body textarea').forEach((el) => {
         if (el.matches('select, [type=checkbox], [type=radio]')) el.disabled = true; else el.readOnly = true;
       });
-      dlg.querySelector('.dlg-body')?.insertAdjacentHTML('afterbegin', '<p class="lock-note">🔒 Lesemodus – jemand anderes bearbeitet die Anlage gerade, hier nur ansehen.</p>');
+      dlg.querySelector('.dlg-body')?.insertAdjacentHTML('afterbegin', '<p class="lock-note">🔓 Lesemodus – jemand anderes bearbeitet die Anlage gerade, hier nur ansehen.</p>');
     }
   }
   let askedLine = false;

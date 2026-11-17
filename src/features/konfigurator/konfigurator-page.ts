@@ -173,7 +173,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
 
-  /** 0.200: Schloss je Anlage – zu = jemand anderes bearbeitet sie gerade, offen = frei */
+  /** 0.200: Schloss je Anlage; 0.201 (Basti): offen 🔓 = jemand bearbeitet sie gerade (aufgeschlossen), zu 🔒 = frei */
   function busyLock(p: Project): Lock | null {
     const l = locks.get(p.id) ?? null;
     return isLockActive(l) ? l : null;
@@ -181,10 +181,10 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   const hhmm = (t: number) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   function lockBtn(p: Project): string {
     const l = busyLock(p);
-    if (!l) return `<button type="button" class="icon-btn lock-ic free" data-action="lock" data-id="${esc(p.id)}" title="Frei – niemand bearbeitet diese Anlage gerade" aria-label="Frei – öffnen">🔓</button>`;
+    if (!l) return `<button type="button" class="icon-btn lock-ic free" data-action="lock" data-id="${esc(p.id)}" title="Frei – niemand bearbeitet diese Anlage gerade" aria-label="Frei – öffnen">🔒</button>`;
     const mine = l.holder === me;
     const t = mine ? `Von dir geöffnet (in einem anderen Fenster, seit ${hhmm(l.since)})` : `${l.user || 'Jemand'} bearbeitet diese Anlage gerade (seit ${hhmm(l.since)}) – antippen: Nur lesen oder Übernehmen anfragen`;
-    return `<button type="button" class="icon-btn lock-ic busy${mine ? ' mine' : ''}" data-action="lock" data-id="${esc(p.id)}" title="${esc(t)}" aria-label="${esc(t)}">🔒<span class="lock-who">${esc(mine ? 'du' : l.user || 'Jemand')}</span></button>`;
+    return `<button type="button" class="icon-btn lock-ic busy${mine ? ' mine' : ''}" data-action="lock" data-id="${esc(p.id)}" title="${esc(t)}" aria-label="${esc(t)}">🔓<span class="lock-who">${esc(mine ? 'du' : l.user || 'Jemand')}</span></button>`;
   }
 
   // Tastatur: Enter auf einer Zeile öffnet die Anlage
@@ -201,7 +201,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     // 0.200: belegt → wer bearbeitet, Nur lesen / Übernehmen anfragen statt „Weiter arbeiten“
     const who = other ? esc(other.user || 'Jemand') : '';
     const first = other ? `
-          <p class="lock-note">🔒 <b>${who}</b> bearbeitet diese Anlage gerade (seit ${hhmm(other.since)}).</p>
+          <p class="lock-note">🔓 <b>${who}</b> bearbeitet diese Anlage gerade (seit ${hhmm(other.since)}).</p>
           <button type="button" class="choice-btn" data-choice="read" autofocus>
             <span class="choice-ic" aria-hidden="true">👁</span>
             <span><b>Nur lesen</b><small>Anlage ansehen, alles live mitverfolgen, nichts ändern. ${who} merkt davon nichts.</small></span>
