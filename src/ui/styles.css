@@ -627,9 +627,11 @@ button.measure-val:hover { border-color: currentColor; }
   border: 2px solid var(--accent); background: color-mix(in srgb, var(--surface) 94%, transparent); color: var(--accent);
   font: inherit; font-size: 1.15rem; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
 .ps-mini:hover { background: var(--accent); color: var(--accent-fg); }
-.ps-tools.open .ps-mini, .ps-dims.open .ps-mini { border-color: var(--border); color: var(--muted); }
+.ps-tools.open .ps-mini[data-panel], .ps-dims.open .ps-mini { border-color: var(--border); color: var(--muted); }
 .ps-tools:not(.open) .ps-tool, .ps-dims:not(.open) .ps-chip { display: none; }
 .ps-tools .ps-mini { align-self: start; margin-top: 8px; }
+/* 0.208: ⚙ Einstellungen direkt neben ⋯, auch zugeklappt */
+.ps-tools .ps-opt { margin-left: -4px; }
 
 /* 0.051: Koordinatensystem der Anlage, erstes Element fixieren */
 .ps-axis { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 0.78rem; font-weight: 700; transform-origin: left; }
