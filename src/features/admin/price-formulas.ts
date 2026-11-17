@@ -74,7 +74,7 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
     if (box.innerHTML !== chips) box.innerHTML = chips;
     root.querySelector<HTMLElement>('[data-pf-varbox]')!.hidden = !vars.length;
     root.querySelector('[data-pf-vars]')!.textContent = vars.length
-      ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern.'
+      ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern; runden(…) rundet ab ,5 auf, abrunden(…) / aufrunden(…) auf ganze Zahlen.'
       : 'Die PA hat noch keine Variablen (Reiter „Bauart“). Eine Formel kann auch nur Zahlen enthalten.';
     let sum = 0;
     for (const r of list.querySelectorAll<HTMLElement>('[data-pf-row]')) {

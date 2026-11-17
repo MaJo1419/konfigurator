@@ -334,3 +334,30 @@ describe('0.116 Preisformeln', () => {
     expect(familyOf(cfgPa)!.prices.filter((p) => p.formula).map((p) => p.label)).toEqual(['Mehrlänge', 'Preisformel', 'kaputt']);
   });
 });
+
+describe('0.205 NGO-Preisformeln', () => {
+  it('Formel mit den Variablen der Position, sonst fester Preis', async () => {
+    const { ngoPrice, ngoSurcharge, readNgoPrice, itemNames } = await import('../catalog');
+    expect(readNgoPrice('2000')).toEqual({ surcharge: 2000 });
+    expect(readNgoPrice('Anzahl Rollen * 300')).toEqual({ surcharge: 0, surchargeF: 'Anzahl Rollen * 300' });
+    expect(ngoPrice({ surcharge: 0, surchargeF: 'Anzahl Rollen * 300' }, { 'anzahl rollen': 6 })).toBe(1800);
+    expect(ngoPrice({ surcharge: 50, surchargeF: 'Anzahl Rollen * 300' }, {})).toBe(50);
+    const ngo = { id: 'n', name: 'Option', kind: 'bool' as const, surcharge: 0, surchargeF: '(Anzahl Rollen - 4) * 100' };
+    expect(ngoSurcharge(ngo, true, undefined, { 'anzahl rollen': 7 })).toBe(300);
+    expect(ngoSurcharge(ngo, false, undefined, { 'anzahl rollen': 7 })).toBe(0);
+    const def: PaDef = { vars: [{ id: 'v1', name: 'Anzahl Rollen', default: 4, min: 4, max: 20, step: 1 }], elements: [] };
+    const g: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
+    expect(itemNames(asset(g), { gen: { cfg: g, values: { v1: 9 }, at: 0 } })).toEqual({ 'anzahl rollen': 9 });
+  });
+});
+
+describe('0.205 Runden in Formeln', () => {
+  it('abrunden, aufrunden, runden', () => {
+    const n = { länge: 1700 };
+    expect(evalFormula('abrunden(Länge / 500)', n)).toBe(3);
+    expect(evalFormula('aufrunden(Länge / 500)', n)).toBe(4);
+    expect(evalFormula('runden(3,5)', n)).toBe(4);
+    expect(evalFormula('abrunden(Länge / 500) * 2500', n)).toBe(7500);
+    expect(evalFormula('Abrunden( 6 / 3 )', n)).toBe(2);
+  });
+});

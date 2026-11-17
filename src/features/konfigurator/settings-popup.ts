@@ -1,9 +1,9 @@
 import {
-  allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoSurcharge, selectedChoice,
+  allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
   type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
 } from '@/domain/catalog';
 import { angleToHeight, heightToAngle } from '@/domain/generators/pa';
-import { cleanValue, familyOf, genDerive, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
+import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
@@ -96,6 +96,9 @@ export function openSettingsPopup(opts: {
   const list = owner.ngoIds.map((id) => ngos.get(id))
     .filter((n): n is Ngo => !!n && (n.kind !== 'choice' || allowedChoices(n, owner).length > 0));
   let editing = false;
+  // 0.205: Werte der Position für NGO-Preisformeln (z. B. Anzahl Rollen)
+  let names = g ? genNames(g.cfg, g.values) : {};
+  const amt = (x: { surcharge: number; surchargeF?: string }) => ngoPrice(x, names);
   const ngoVal = (n: Ngo): NgoValue => {
     const v = item.selections[n.id];
     if (n.kind === 'choice') { const c = selectedChoice(n, v, owner); return c ? choiceKey(c) : ''; }
@@ -111,15 +114,15 @@ export function openSettingsPopup(opts: {
           <input type="radio" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${ngoVal(n) === choiceKey(c) ? 'checked' : ''} />
           <span class="ngo-label grow"><span class="ngo-view">${esc(c.label)}${c === std ? ' <span class="badge">Standard</span>' : ''}</span>
             <textarea class="ngo-edit" rows="2" data-edit="${esc(k)}|label" aria-label="Bezeichnung für diese Position">${esc(c.label)}</textarea></span>
-          <span class="right"><span class="ngo-view">${c.surcharge ? `+ ${formatEuro(c.surcharge)}` : formatEuro(0)}</span>
-            <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(k)}|price" value="${c.surcharge || 0}" aria-label="Preis in € für diese Position" /></span>
+          <span class="right"><span class="ngo-view" data-ngo-amt="${esc(k)}">${amt(c) ? `+ ${formatEuro(amt(c))}` : formatEuro(0)}</span>
+            <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(k)}|price" value="${amt(c)}" data-was="${amt(c)}" aria-label="Preis in € für diese Position" /></span>
         </label>`;
         }).join('')}
       </fieldset>`;
     }
     if (n.kind === 'bool') {
-      return `<label class="check big"><input type="checkbox" name="ngo:${esc(n.id)}" ${ngoVal(n) === true ? 'checked' : ''} /> ${esc(n.name)} <span class="muted ngo-view">(+ ${formatEuro(n.surcharge)})</span>
-        <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(n.id)}|price" value="${n.surcharge || 0}" aria-label="Aufpreis in € für diese Position" /></label>`;
+      return `<label class="check big"><input type="checkbox" name="ngo:${esc(n.id)}" ${ngoVal(n) === true ? 'checked' : ''} /> ${esc(n.name)} <span class="muted ngo-view" data-ngo-amt="${esc(n.id)}">(+ ${formatEuro(amt(n))})</span>
+        <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(n.id)}|price" value="${amt(n)}" data-was="${amt(n)}" aria-label="Aufpreis in € für diese Position" /></label>`;
     }
     return `<label>${esc(n.name)}${n.unit ? ` (${esc(n.unit)})` : ''} <span class="muted small ngo-view">${formatEuro(n.unitPrice)} je ${esc(n.unit || 'Stück')}</span>
       <span class="ngo-edit small">Preis je ${esc(n.unit || 'Stück')} in € <input class="ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(n.id)}|price" value="${n.unitPrice || 0}" /></span>
@@ -217,14 +220,22 @@ export function openSettingsPopup(opts: {
     return list.map((n) => {
       const v = (key: string) => f.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-edit="${CSS.escape(key)}"]`)?.value;
       const price = (key: string, old: number) => { const x = v(key); return x === undefined ? old : Number(x.replace(',', '.')) || 0; };
+      // 0.205: Preisformel bleibt, solange der Preis dieser Position nicht von Hand geändert wurde
+      const priced = <T extends { surcharge: number; surchargeF?: string }>(x: T, key: string): T => {
+        const el = f.querySelector<HTMLInputElement>(`[data-edit="${CSS.escape(key)}"]`);
+        if (!el || !x.surchargeF || el.value === el.dataset.was) return x;
+        const { surchargeF: _drop, ...rest } = x;
+        return { ...rest, surcharge: price(key, x.surcharge) } as T;
+      };
       if (n.kind === 'choice') {
         return { ...n, choices: allowedChoices(n, owner).map((c) => {
           const k = `${n.id}|${choiceKey(c)}`;
           const label = v(`${k}|label`)?.trim();
+          if (c.surchargeF) return { ...priced(c, `${k}|price`), id: choiceKey(c), label: label || c.label };
           return { ...c, id: choiceKey(c), label: label || c.label, surcharge: price(`${k}|price`, c.surcharge) };
         }) };
       }
-      if (n.kind === 'bool') return { ...n, surcharge: price(`${n.id}|price`, n.surcharge) };
+      if (n.kind === 'bool') return n.surchargeF ? priced(n, `${n.id}|price`) : { ...n, surcharge: price(`${n.id}|price`, n.surcharge) };
       return { ...n, unitPrice: price(`${n.id}|price`, n.unitPrice) };
     });
   }
@@ -268,6 +279,21 @@ export function openSettingsPopup(opts: {
     if (hasGen) syncAngles(e?.target instanceof HTMLInputElement ? e.target : undefined);
     const values = hasGen ? readGen(form) : undefined;
     const sel = readNgo(form);
+    // 0.205: NGO-Preisformeln mit den aktuellen Maßen
+    if (values && g) {
+      names = genNames(g.cfg, values);
+      for (const n of list) {
+        const xs = n.kind === 'choice' ? allowedChoices(n, owner).map((c) => [`${n.id}|${choiceKey(c)}`, c] as const) : n.kind === 'bool' ? [[n.id, n] as const] : [];
+        for (const [k, x] of xs) {
+          if (!x.surchargeF) continue;
+          const el = form.querySelector<HTMLElement>(`[data-ngo-amt="${CSS.escape(k)}"]`);
+          const a = amt(x);
+          if (el) el.textContent = n.kind === 'bool' ? `(+ ${formatEuro(a)})` : a ? `+ ${formatEuro(a)}` : formatEuro(0);
+          const inp = form.querySelector<HTMLInputElement>(`[data-edit="${CSS.escape(`${k}|price`)}"]`);
+          if (inp && inp.value === inp.dataset.was) { inp.value = String(a); inp.dataset.was = String(a); }
+        }
+      }
+    }
     const cur = editing ? editedList(form) : list;
     const curSet: NgoSet = { ngos: new Map(cur.map((n) => [n.id, n])), owner };
     const rows: string[] = [row('Grundpreis', basePrice(asset, byId))];
@@ -287,7 +313,7 @@ export function openSettingsPopup(opts: {
       }
     }
     for (const n of cur) {
-      const add = ngoSurcharge(n, sel[n.id], owner);
+      const add = ngoSurcharge(n, sel[n.id], owner, names);
       if (!add) continue;
       const v = sel[n.id];
       const what = n.kind === 'choice' ? selectedChoice(n, v, owner)?.label.split('\n')[0] ?? ''

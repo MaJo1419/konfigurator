@@ -7,7 +7,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -534,7 +534,7 @@ export function ngoToolbarHtml(): string {
 export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
   const on = !!a?.ngoIds.includes(n.id);
   const price = n.kind === 'bool' ? n.surcharge : n.kind === 'number' ? n.unitPrice : 0;
-  const info = n.kind === 'bool' ? `Ja/Nein${n.surcharge ? ` · + ${formatEuro(n.surcharge)}` : ''}`
+  const info = n.kind === 'bool' ? `Ja/Nein${n.surcharge || n.surchargeF ? ` · + ${esc(ngoPriceText(n))}` : ''}`
     : n.kind === 'number' ? `Zahl${n.unit ? ` in ${esc(n.unit)}` : ''} · ${formatEuro(n.unitPrice)} je Einheit`
       : `${n.choices.length} Einträge`;
   const check = `<input type="checkbox" name="ngo" value="${esc(n.id)}" ${on ? 'checked' : ''} aria-label="${esc(n.name)} zuordnen" />`;
@@ -569,7 +569,7 @@ export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
             <input type="checkbox" name="ngoch-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${isOn(ch) ? 'checked' : ''} aria-label="bei dieser Maschine anbieten" />
             <span class="grow"><span class="ngo-label">${esc(ch.label)}</span>${ch.info ? `<span class="ngo-info muted small">${esc(ch.info)}</span>` : ''}</span>
           </label>
-          <span class="muted small right">${formatEuro(ch.surcharge || 0)}</span>
+          <span class="muted small right">${esc(ngoPriceText(ch))}</span>
           <label class="ngo-std" title="Standard bei dieser Maschine"><input type="radio" name="ngodef-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${choiceKey(ch) === stdKey ? 'checked' : ''} ${isOn(ch) ? '' : 'disabled'} aria-label="Standard bei dieser Maschine" /></label>
         </div>`).join('')}
       </div>

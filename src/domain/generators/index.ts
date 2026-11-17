@@ -4,7 +4,7 @@
  * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
  */
 import { AR_FAMILY } from './ar';
-import { PA_FAMILY_ID, paFamily } from './pa';
+import { PA_FAMILY_ID, paFamily, paNames, type PaNames } from './pa';
 import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenPartDef, GenValue, GenValues, ItemGen } from './types';
 
 export * from './types';
@@ -87,6 +87,21 @@ export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cf
   if (item?.gen && familyOf(item.gen.cfg)) return { cfg: item.gen.cfg, values: genValues(item.gen.cfg, item.gen.values) };
   if (asset.gen && familyOf(asset.gen)) return { cfg: asset.gen, values: genValues(asset.gen) };
   return null;
+}
+
+/**
+ * 0.205 Werte nach Name für Formeln außerhalb der PA (z. B. NGO-Preisformel „Anzahl Rollen * 300“):
+ * eigene PA = ihre Variablen, Generator = Bezeichnungen seiner Zahl-Parameter. Groß/klein egal.
+ */
+export function genNames(cfg: AssetGen, values: GenValues): PaNames {
+  const v = genValues(cfg, values);
+  if (cfg.family === PA_FAMILY_ID) return paNames(cfg.pa ?? { vars: [], elements: [] }, v);
+  const out: PaNames = {};
+  for (const p of familyOf(cfg)?.params ?? []) {
+    const n = Number(v[p.key]);
+    if (p.kind === 'number' && Number.isFinite(n)) out[p.label.trim().toLowerCase()] = n;
+  }
+  return out;
 }
 
 export function genDerive(cfg: AssetGen, values: GenValues, ctx: GenContext): GenDerived | null {

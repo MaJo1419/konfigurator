@@ -179,7 +179,8 @@ export function evalFormula(text: string, names: PaNames): number {
     if (c === '(') { i++; const v = sum(); ws(); if (src[i] !== ')') fail(); i++; return v; }
     if (c === '-') { i++; return -atom(); }
     // 0.108: Winkelfunktionen in Grad und Wurzel, z. B. sin(Neigung) * Länge
-    const fn = /^(asin|acos|atan|sin|cos|tan|wurzel|sqrt)\s*\(/.exec(src.slice(i));
+    // 0.205: Runden (abrunden 3,4 → 3; aufrunden 3,4 → 4; runden 3,5 → 4)
+    const fn = /^(abrunden|aufrunden|runden|floor|ceil|round|asin|acos|atan|sin|cos|tan|wurzel|sqrt)\s*\(/.exec(src.slice(i));
     if (fn) {
       i += fn[0].length;
       const x = sum(); ws(); if (src[i] !== ')') fail(); i++;
@@ -191,6 +192,9 @@ export function evalFormula(text: string, names: PaNames): number {
         case 'asin': return deg(Math.asin(x));
         case 'acos': return deg(Math.acos(x));
         case 'atan': return deg(Math.atan(x));
+        case 'abrunden': case 'floor': return Math.floor(x + 1e-9);
+        case 'aufrunden': case 'ceil': return Math.ceil(x - 1e-9);
+        case 'runden': case 'round': return Math.round(x);
         default: return Math.sqrt(x);
       }
     }

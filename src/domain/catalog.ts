@@ -11,7 +11,8 @@ import type { ProcessDef } from './simulation/process';
 
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
-import { genExtraPrice, genOf, type AssetGen, type ItemGen } from './generators';
+import { genExtraPrice, genNames, genOf, type AssetGen, type ItemGen } from './generators';
+import { evalFormula, type PaNames } from './generators/pa';
 import type { PaDef } from './generators/pa';
 
 export const GROUP_CATEGORY = 'MG';
@@ -81,7 +82,7 @@ export interface FieldDef {
  */
 export type Ngo =
   | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
-  | { id: string; name: string; kind: 'bool'; surcharge: number; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
+  | { id: string; name: string; kind: 'bool'; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
   | { id: string; name: string; kind: 'number'; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
 export type NgoValue = string | boolean | number;
@@ -95,6 +96,11 @@ export interface NgoChoice {
   /** Bezeichnung, kommt ins Angebot; darf Zeilenumbrüche enthalten */
   label: string;
   surcharge: number;
+  /**
+   * 0.205 Preisformel mit den Variablen der Maschine (z. B. „Anzahl Rollen * 300“); hat Vorrang vor surcharge,
+   * solange sie bei der Maschine ausgerechnet werden kann, sonst gilt surcharge (meist 0).
+   */
+  surchargeF?: string;
   /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
   info?: string;
   /** 0.129: Infowerte dieses Eintrags (z. B. Motorleistung 5,5 kW), Schlüssel = FieldDef.key; kommen in die technischen Listen des Angebots */
@@ -356,11 +362,43 @@ export function selectedChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unk
 }
 
 /** Aufpreis einer gewählten Option. */
-export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: NgoAsset): number {
+export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: NgoAsset, names?: PaNames): number {
   const v = value ?? defaultNgoValue(ngo, asset);
-  if (ngo.kind === 'choice') return selectedChoice(ngo, v, asset)?.surcharge ?? 0;
-  if (ngo.kind === 'bool') return v === true ? ngo.surcharge : 0;
+  if (ngo.kind === 'choice') { const c = selectedChoice(ngo, v, asset); return c ? ngoPrice(c, names) : 0; }
+  if (ngo.kind === 'bool') return v === true ? ngoPrice(ngo, names) : 0;
   return (Number(v) || 0) * ngo.unitPrice;
+}
+
+/**
+ * 0.205 Preis eines NGO-Eintrags: Formel (mit den Werten der Maschine), sonst fester Preis.
+ * Formel nicht ausrechenbar (Variable fehlt bei dieser Maschine, Tippfehler) = fester Preis.
+ */
+export function ngoPrice(x: { surcharge: number; surchargeF?: string }, names?: PaNames): number {
+  if (x.surchargeF?.trim()) {
+    const r = evalFormula(x.surchargeF, names ?? {});
+    if (Number.isFinite(r)) return Math.round(r * 100) / 100 + 0;
+  }
+  return Number(x.surcharge) || 0;
+}
+
+/** 0.205 Preis-Feld im Admin: Zahl = fester Preis, sonst Formel (fester Preis dann 0) */
+export function readNgoPrice(raw: string): { surcharge: number; surchargeF?: string } {
+  const t = raw.trim();
+  if (t === '') return { surcharge: 0 };
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) ? { surcharge: n } : { surcharge: 0, surchargeF: t };
+}
+/** 0.205 Wert fürs Preis-Feld im Admin (Formel oder Zahl) */
+export const ngoPriceInput = (x?: { surcharge?: number; surchargeF?: string }): string =>
+  x?.surchargeF?.trim() ? x.surchargeF : String(x?.surcharge ?? 0);
+/** 0.205 Kurzanzeige: Formel oder Euro */
+export const ngoPriceText = (x: { surcharge?: number; surchargeF?: string }): string =>
+  x.surchargeF?.trim() ? `ƒ ${x.surchargeF}` : formatEuro(x.surcharge || 0);
+
+/** 0.205 Werte nach Name einer Maschine/Position für NGO-Preisformeln (leer ohne parametrisches Bauteil) */
+export function itemNames(asset: Asset, item?: Pick<ProjectItem, 'gen'>): PaNames {
+  const g = genOf(asset, item);
+  return g ? genNames(g.cfg, g.values) : {};
 }
 
 /**
@@ -454,9 +492,10 @@ export function machinePrice(asset: Asset, byId: Map<string, Asset>, item?: Pick
 /** Preis einer Position im Konfigurator: Maschinenpreis (siehe machinePrice) + gewählte NGO-Aufpreise. */
 export function itemPrice(asset: Asset, selections: Record<string, NgoValue>, byId: Map<string, Asset>, set: NgoSet, item?: Pick<ProjectItem, 'gen'>): number {
   let sum = machinePrice(asset, byId, item);
+  const names = itemNames(asset, item);
   for (const id of set.owner.ngoIds) {
     const ngo = set.ngos.get(id);
-    if (ngo) sum += ngoSurcharge(ngo, selections[id], set.owner);
+    if (ngo) sum += ngoSurcharge(ngo, selections[id], set.owner, names);
   }
   return sum;
 }
