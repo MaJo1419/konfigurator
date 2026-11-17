@@ -1892,6 +1892,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)${k < 0.995 ? ` scale(${k.toFixed(3)})` : ''}`;
   };
   /**
+   * 0.209 (Basti): Kurzzeichen schweben mittig über dem Asset (Fuß des Schilds = Oberkante Mitte).
+   * Ohne Runden auf ganze Pixel, sonst springt das Schild beim Drehen pixelweise hin und her (Flackern).
+   */
+  const placeTag = (el: HTMLElement, x: number, y: number, k = 1) => {
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)${k < 0.995 ? ` scale(${k.toFixed(3)})` : ''} translate(-50%, calc(-100% - 22px))`;
+  };
+  /**
    * 0.083 (Basti): Symbole richten ihre Größe nach dem Zoom – je weiter herausgezoomt, desto kleiner,
    * stufenlos (0.082 hing an der Bildschirmgröße der gewählten Maschine und stand weit draußen sofort auf der Mindestgröße).
    * Nah dran normal groß (nie größer), weit draußen nie kleiner als `min`, damit man sie noch erkennt und antippen kann.
@@ -1925,6 +1932,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (t >= 1) anim = null;
     }
     controls.update();
+    // 0.209: Kamera-Matrix sofort nachziehen – sonst rechnen die Kurzzeichen mit der Kamera vom letzten Bild
+    // und hinken beim Drehen ein Bild hinterher (Flackern)
+    camera.updateMatrixWorld();
     cube.update(camera);
     const w = container.clientWidth, h = container.clientHeight;
     const ppm = pxPerM();
@@ -1941,8 +1951,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const b = wbox(n);
       if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
+      // 0.209: über dem höchsten sichtbaren Eck des Assets schweben (stetig beim Drehen, kein Springen)
+      for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) s.y = Math.min(s.y, toScreen(new THREE.Vector3(x, y, b.max[2])).y);
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
-      place(n.tag, s.x, s.y, n.tag.hidden ? 1 : kTag);
+      if (!n.tag.hidden) placeTag(n.tag, s.x, s.y, kTag);
     }
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
     if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y, kPlus); }
@@ -1967,9 +1979,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const minY = Math.min(...corners.map((c) => c.y)), maxY = Math.max(...corners.map((c) => c.y));
       const cx = corners.reduce((s, c) => s + c.x, 0) / corners.length;
       const tw = tools.offsetWidth, dw = dims.offsetWidth;
+      // 0.209: Werkzeuge über dem schwebenden Kurzzeichen, nicht darauf
       // verkleinert: Werkzeuge wachsen von unten Mitte, Lage-Menü von oben Mitte (0.082)
       const clampX = (x: number, wd: number) => Math.min(Math.max(x, wd * kTools / 2 + 8), w - wd * kTools / 2 - 8);
-      place(tools, clampX(cx, tw) - tw / 2, Math.max(70 - tools.offsetHeight * (1 - kTools), minY - tools.offsetHeight - 26 * kTools), kTools);
+      place(tools, clampX(cx, tw) - tw / 2, Math.max(70 - tools.offsetHeight * (1 - kTools), minY - tools.offsetHeight - 26 * kTools - (n && !n.tag.hidden ? (n.tag.offsetHeight + 22) * kTag : 0)), kTools);
       place(dims, clampX(cx, dw) - dw / 2, Math.min(h - 150, maxY + 22 * kTools), kTools);
     }
     if (drag?.active) {

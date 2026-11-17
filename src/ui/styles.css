@@ -6,6 +6,8 @@
 :root {
   --accent: #2563eb;
   --accent-fg: #ffffff;
+  --tag-bg: #d61f8c; /* 0.209: Kurzzeichen Magenta */
+  --tag-on: #a3166b;
   --bg: #f4f4f5;
   --surface: #ffffff;
   --surface-2: #fafafa;
@@ -31,6 +33,8 @@
 :root[data-theme="dark"] {
   --accent: #60a5fa;
   --accent-fg: #0b1220;
+  --tag-bg: #db2f93;
+  --tag-on: #b0136f;
   --bg: #09090b;
   --surface: #18181b;
   --surface-2: #1f1f23;
@@ -578,9 +582,15 @@ button.measure-val:hover { border-color: currentColor; }
 /* in der 3D-Szene */
 .ps-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .ps-overlay [hidden] { display: none !important; }
-.ps-tag { position: absolute; left: 0; top: 0; margin: -30px 0 0 -22px; padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
-  background: var(--surface); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; }
-.ps-tag.on, .ps-tag.new { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.ps-tag { position: absolute; left: 0; top: 0; padding: 2px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; letter-spacing: .02em;
+  /* 0.209 (Basti): Kurzzeichen in Magenta, schweben mit kleinem Stiel ein Stück über dem Asset */
+  background: var(--tag-bg); color: #fff; border: 1.5px solid var(--tag-bg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--surface) 75%, transparent), 0 3px 10px rgba(0,0,0,.22); white-space: nowrap;
+  will-change: transform; backface-visibility: hidden; }
+.ps-tag::before { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 20px; margin-left: -1px; background: var(--tag-bg); border-radius: 1px; }
+.ps-tag.on, .ps-tag.new { background: var(--tag-on); border-color: var(--tag-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-bg) 35%, transparent), 0 3px 12px rgba(0,0,0,.28); }
+.ps-tag.on::before, .ps-tag.new::before { background: var(--tag-on); }
 .ps-plus { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 3; width: 50px; height: 50px; min-height: 0; margin: -25px 0 0 -25px; padding: 0;
   border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-fg); font-size: 2rem; line-height: 1; font-weight: 400; cursor: pointer;
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent), 0 6px 18px rgba(0,0,0,.25); transition: box-shadow .15s; }
@@ -903,7 +913,7 @@ button.measure-val:hover { border-color: currentColor; }
 .usage-box .pill-btn { justify-self: start; }
 
 /* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
-.ps-tag { transform-origin: 22px 30px; }
+.ps-tag { transform-origin: 0 0; } /* 0.209: Anker = Fuß des Stiels (Versatz steckt im transform) */
 .ps-plus.group { transform-origin: 30px 50%; }
 .ps-tools { transform-origin: 50% 100%; }
 .ps-dims { transform-origin: 50% 0; }
