@@ -885,8 +885,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let sugTargets: PortRef[] = [];
   /** 0.212: Knopf „⊕ Passend“ – geht bei jeder neu angeklickten Maschine wieder an */
   let sugOn = true;
-  /** 0.214: zugeklappte Gruppen (uid|Punkt), gilt bis eine andere Maschine angeklickt wird */
-  const sugFolded = new Set<string>();
+  /** 0.214/0.215: aufgeklappte Gruppen (uid|Punkt) – Standard zu, gilt bis eine andere Maschine angeklickt wird */
+  const sugOpen = new Set<string>();
   $('[data-sug-toggle]').addEventListener('click', () => {
     sugOn = !sugOn;
     if (!sugOn) scene?.previewAt(null);
@@ -925,7 +925,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   function drawCards() {
     // 0.207: andere Maschine aktiv → Leiste wieder von vorne (dort stehen ihre Vorschläge)
-    if (cardsSel !== selected) { cardsEl.scrollLeft = 0; sugOn = true; sugFolded.clear(); }
+    if (cardsSel !== selected) { cardsEl.scrollLeft = 0; sugOn = true; sugOpen.clear(); }
     cardsSel = selected;
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
@@ -1000,7 +1000,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const [who, ...rest] = g.title.split(' · ');
       // 0.214: bei mehreren Anschlusspunkten ist jede Gruppe einzeln ein-/ausklappbar (Kopf antippen)
       const key = `${g.target.uid}|${g.target.port}`;
-      const foldable = sugg.length > 1, folded = foldable && sugFolded.has(key);
+      const foldable = sugg.length > 1, folded = foldable && !sugOpen.has(key);
       const n = `${g.list.length} ${g.list.length === 1 ? 'passt' : 'passen'}`;
       const inner = `<span class="small">an ${esc(who)}</span><strong>${esc(rest.join(' · ') || g.title)}</strong><span class="small">${n}</span>`;
       const head = foldable
@@ -1097,7 +1097,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const fold = (e.target as HTMLElement).closest<HTMLElement>('[data-sug-fold]');
     if (fold) {
       const k = fold.dataset.sugFold!;
-      if (sugFolded.has(k)) sugFolded.delete(k); else sugFolded.add(k);
+      if (sugOpen.has(k)) sugOpen.delete(k); else sugOpen.add(k);
       const x = cardsEl.scrollLeft;
       drawCards();
       cardsEl.scrollLeft = x;
