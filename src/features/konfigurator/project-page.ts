@@ -885,6 +885,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let sugTargets: PortRef[] = [];
   /** 0.212: Knopf „⊕ Passend“ – geht bei jeder neu angeklickten Maschine wieder an */
   let sugOn = true;
+  /** 0.214: zugeklappte Gruppen (uid|Punkt), gilt bis eine andere Maschine angeklickt wird */
+  const sugFolded = new Set<string>();
   $('[data-sug-toggle]').addEventListener('click', () => {
     sugOn = !sugOn;
     if (!sugOn) scene?.previewAt(null);
@@ -923,7 +925,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   function drawCards() {
     // 0.207: andere Maschine aktiv → Leiste wieder von vorne (dort stehen ihre Vorschläge)
-    if (cardsSel !== selected) { cardsEl.scrollLeft = 0; sugOn = true; }
+    if (cardsSel !== selected) { cardsEl.scrollLeft = 0; sugOn = true; sugFolded.clear(); }
     cardsSel = selected;
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
@@ -996,9 +998,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     sugTargets = sugg.map((g) => g.target);
     const sugHtml = sugg.map((g, gi) => {
       const [who, ...rest] = g.title.split(' · ');
-      return `<div class="sug-head" aria-hidden="true" title="${esc(`Passt an ${g.title}`)}">
-          <span class="small">an ${esc(who)}</span><strong>${esc(rest.join(' · ') || g.title)}</strong><span class="small">${g.list.length} ${g.list.length === 1 ? 'passt' : 'passen'}</span></div>`
-        + g.list.map(({ a, r }) => `<button type="button" class="pcard ok sug" data-card="${esc(a.id)}" data-sug="${gi}"
+      // 0.214: bei mehreren Anschlusspunkten ist jede Gruppe einzeln ein-/ausklappbar (Kopf antippen)
+      const key = `${g.target.uid}|${g.target.port}`;
+      const foldable = sugg.length > 1, folded = foldable && sugFolded.has(key);
+      const n = `${g.list.length} ${g.list.length === 1 ? 'passt' : 'passen'}`;
+      const inner = `<span class="small">an ${esc(who)}</span><strong>${esc(rest.join(' · ') || g.title)}</strong><span class="small">${n}</span>`;
+      const head = foldable
+        ? `<button type="button" class="sug-head fold${folded ? ' folded' : ''}" data-sug-fold="${esc(key)}" aria-expanded="${!folded}"
+            title="${esc(`Passt an ${g.title} – antippen ${folded ? 'klappt auf' : 'klappt zu'}`)}">${inner}<b class="sug-fold-ico" aria-hidden="true">${folded ? '▸' : '◂'}</b></button>`
+        : `<div class="sug-head" aria-hidden="true" title="${esc(`Passt an ${g.title}`)}">${inner}</div>`;
+      return head + (folded ? '' : g.list.map(({ a, r }) => `<button type="button" class="pcard ok sug" data-card="${esc(a.id)}" data-sug="${gi}"
           title="${esc(`${kennung(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
           <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
           <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
@@ -1007,7 +1016,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           ${a.description?.trim() ? `<span class="pcard-info small one-line">${esc(a.description.trim())}</span>` : ''}
           <span class="muted small one-line">${esc(r.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}` : `erlaubt${r.reverse ? ' · rückwärts' : ''}`)}</span>
           <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
-        </button>`).join('');
+        </button>`).join(''));
     }).join('') + (sugOnly ? `<p class="muted small sug-more">Andere Assets: Kategorie oben wählen, suchen oder „⊕ Passend“ ausschalten.</p>`
       : sugg.length ? `<div class="strip-sep" aria-hidden="true"><span>alle</span></div>` : '');
     cardsEl.innerHTML = sugHtml + list.map((a, i) => {
@@ -1085,6 +1094,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.addEventListener('pointercancel', done);
   });
   cardsEl.addEventListener('click', (e) => {
+    const fold = (e.target as HTMLElement).closest<HTMLElement>('[data-sug-fold]');
+    if (fold) {
+      const k = fold.dataset.sugFold!;
+      if (sugFolded.has(k)) sugFolded.delete(k); else sugFolded.add(k);
+      const x = cardsEl.scrollLeft;
+      drawCards();
+      cardsEl.scrollLeft = x;
+      return;
+    }
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-card]');
     const wasDrag = press?.dragged;
     press = null;

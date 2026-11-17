@@ -531,7 +531,12 @@ button.measure-val:hover { border-color: currentColor; }
 .sug-head { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 92px; padding: 8px 10px;
   border-radius: 12px; border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); scroll-snap-align: start; }
 .sug-head strong { font-size: .85rem; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.sug-head .small { color: var(--muted); }
+.sug-head .small { color: var(--muted); white-space: nowrap; }
+/* 0.214: Kopf antippen klappt die Gruppe ein/aus */
+.sug-head.fold { width: 112px; position: relative; border: 0; border-left: 4px solid var(--accent); font: inherit; text-align: left; cursor: pointer; padding-right: 22px; }
+.sug-head.fold:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.sug-head.fold.folded { background: var(--surface-2); outline: 1px dashed var(--border); }
+.sug-fold-ico { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); color: var(--accent); font-size: .9rem; }
 .strip-sep { flex: 0 0 auto; display: grid; place-items: center; width: 22px; margin: 0 2px; border-left: 2px dashed var(--border); }
 .strip-sep span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .7rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
 .plant.dragging .plant-strip { opacity: .35; pointer-events: none; }
