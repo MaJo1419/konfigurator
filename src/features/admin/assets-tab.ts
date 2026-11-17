@@ -15,6 +15,7 @@ import { navigate } from '@/core/router';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { stepLabel } from '@/domain/simulation/process';
+import { closeSheetFilter, compareCells, EMPTY, filterValues, openSheetFilter } from '@/ui/sheet-filter';
 
 /** 0.153 (Basti): sieht man in der Liste, ob bei einer Maschine eine Bearbeitung (Animation) angelegt ist */
 function processBadge(a: Asset): string {
@@ -26,27 +27,34 @@ function processBadge(a: Asset): string {
 
 /**
  * 0.127: Zustand der Liste über das Neuzeichnen hinweg (jede Katalog-Änderung zeichnet neu):
- * Bearbeiten entsperrt, Suche, Filter und das Feld, in dem gerade getippt wird.
+ * Bearbeiten entsperrt, Suche und das Feld, in dem gerade getippt wird.
+ * 0.198: dazu Excel-Filter je Spalte (angehakte Werte) und Sortierung.
  */
-const listState: Record<'assets' | 'groups', { edit: boolean; q: string; f: string; p: string; focus: string | null }> = {
-  assets: { edit: false, q: '', f: '', p: '', focus: null },
-  groups: { edit: false, q: '', f: '', p: '', focus: null },
+interface ListState { edit: boolean; q: string; focus: string | null; filters: Record<string, Set<string>>; sort: { id: string; dir: 1 | -1 } }
+const listState: Record<'assets' | 'groups', ListState> = {
+  assets: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 } },
+  groups: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 } },
 };
+const SORT_KEY = (groups: boolean) => `konfigurator.katalog-sortierung${groups ? '-gruppen' : ''}`;
+for (const g of [false, true]) {
+  try { const s = JSON.parse(localStorage.getItem(SORT_KEY(g)) ?? 'null'); if (s?.id) listState[g ? 'groups' : 'assets'].sort = s; } catch { /* egal */ }
+}
 
-/** Eine Zeile im Bearbeiten-Modus: Name, Kurzzeichen, WW-Seite, Eigenpreis, Info direkt änderbar */
-function editRowHtml(a: Asset, groups: boolean, sub: string): string {
-  const id = esc(a.id);
-  const f = (field: string) => `data-edit-id="${id}" data-edit-field="${field}"`;
-  return `<div class="list-row edit-row" data-edit-row="${id}">
-    <div class="edit-head"><strong>${esc(a.id)}</strong><span class="muted small">${sub}</span></div>
-    <div class="edit-fields${groups ? ' group' : ''}">
-      <label>Name<input ${f('name')} value="${esc(a.name)}" autocomplete="off" /></label>
-      ${groups ? '' : `<label>Kurzzeichen<input ${f('kurz')} value="${esc(a.kurz ?? '')}" maxlength="6" autocomplete="off" /></label>
-      <label>WW-Seite<select ${f('wwSeite')}><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
-      ${a.gen || groups ? '' : `<label>Eigenpreis €<input ${f('price')} type="number" inputmode="decimal" step="any" min="0" value="${a.price ?? 0}" /></label>`}
-      <label class="edit-info">Info<textarea ${f('description')} rows="${Math.min(4, Math.max(1, (a.description ?? '').split('\n').length))}">${esc(a.description ?? '')}</textarea></label>
-    </div>
-  </div>`;
+/** 0.198: Spalte der Katalog-Tabelle */
+interface ACol {
+  id: string;
+  label: string;
+  unit?: string;
+  num?: boolean;
+  /** Wert zum Sortieren */
+  get: (a: Asset) => string | number | undefined;
+  /** angezeigter Text (auch für Filter und Suche); fehlt = get */
+  text?: (a: Asset) => string;
+  /** eigene Darstellung in der Zelle (sonst text) */
+  html?: (a: Asset) => string;
+  /** im Bearbeiten-Modus direkt änderbar */
+  edit?: (a: Asset) => string | null;
+  cls?: string;
 }
 
 /** 0.127: ein Feld aus der Liste speichern (liest frisch und ändert nur dieses Feld) */
@@ -71,69 +79,149 @@ async function saveListField(id: string, field: string, raw: string, el: HTMLInp
   } finally { el.classList.remove('saving'); }
 }
 
-/** Liste der Einzel-Assets bzw. Maschinengruppen (groups = true). */
-export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
-  const st = listState[groups ? 'groups' : 'assets'];
+/** 0.198: Eingabefeld in einer Tabellenzelle (Bearbeiten-Modus) */
+function cellInput(a: Asset, field: string): string {
+  const f = `data-edit-id="${esc(a.id)}" data-edit-field="${field}" aria-label="${field}"`;
+  if (field === 'wwSeite') return `<select class="cell-in" ${f}><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a.wwSeite === w.id ? 'selected' : ''}>${esc(w.id)}</option>`).join('')}</select>`;
+  if (field === 'price') return `<input class="cell-in num" ${f} type="number" inputmode="decimal" step="any" min="0" value="${a.price ?? 0}" />`;
+  if (field === 'description') return `<textarea class="cell-in info" ${f} rows="1">${esc(a.description ?? '')}</textarea>`;
+  if (field === 'kurz') return `<input class="cell-in kurz" ${f} value="${esc(a.kurz ?? '')}" maxlength="6" autocomplete="off" />`;
+  return `<input class="cell-in" ${f} value="${esc(a.name)}" autocomplete="off" />`;
+}
+
+const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+
+/** Spalten der Tabelle: Assets bzw. Maschinengruppen (groups = true) */
+function assetColumns(c: Catalog, groups: boolean): ACol[] {
   const byId = new Map(c.assets.map((a) => [a.id, a]));
-  const items = c.assets.filter((a) => isGroup(a) === groups);
-  const cats = c.categories.filter((x) => (x.code === GROUP_CATEGORY) === groups);
   const catName = new Map(c.categories.map((x) => [x.code, x.name]));
   const typeName = new Map(c.types.map((t) => [t.id, t.name]));
+  const steps = (a: Asset) => a.process?.steps?.length ?? 0;
+  const cols: (ACol | false)[] = [
+    { id: 'nr', label: 'Nr.', get: (a) => a.id, cls: 'first' },
+    { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || a.type, edit: groups ? undefined : () => 'kurz' },
+    { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
+    !groups && { id: 'ww', label: 'WW-Seite', get: (a) => a.wwSeite ?? '', edit: () => 'wwSeite' },
+    !groups && { id: 'cat', label: 'Kategorie', get: (a) => catName.get(a.category) ?? a.category },
+    { id: 'type', label: 'Maschinenart', get: (a) => typeName.get(`${a.category}-${a.type}`) ?? a.type },
+    groups && { id: 'comps', label: 'Bestandteile', num: true, get: (a) => a.components?.length ?? 0 },
+    !groups && { id: 'proc', label: 'Bearbeitung', num: true, get: steps,
+      text: (a) => (steps(a) ? `${steps(a)} ${steps(a) === 1 ? 'Funktion' : 'Funktionen'}` : 'keine'), html: processBadge },
+    !groups && { id: 'model', label: '3D-Modell', get: (a) => (a.model ? 'ja' : a.gen ? 'PA' : 'nein'),
+      html: (a) => (a.model ? '✓ ja' : a.gen ? '<span class="muted">PA</span>' : '<span class="muted">–</span>') },
+    { id: 'ngo', label: 'NGO', num: true, get: (a) => a.ngoIds.length || undefined },
+    ...c.fields.map((f): ACol => ({ id: `f_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number',
+      get: (a) => { const v = a.fields?.[f.key]; return v === '' ? undefined : v; } })),
+    { id: 'info', label: 'Info', get: (a) => a.description ?? '', edit: () => 'description', cls: 'info' },
+    { id: 'price', label: 'Preis', num: true, get: (a) => basePrice(a, byId), text: (a) => formatEuro(basePrice(a, byId)),
+      edit: (a) => (a.gen || groups ? null : 'price') },
+  ];
+  return cols.filter((x): x is ACol => !!x);
+}
+
+const colText = (k: ACol, a: Asset): string => {
+  if (k.text) return k.text(a);
+  const v = k.get(a);
+  return v === undefined || v === null ? '' : typeof v === 'number' ? fmtNum(v) : String(v);
+};
+
+/** 0.198 (Basti): Katalog als Tabelle wie in Excel – Spalten sortieren (Kopf anklicken) und filtern (▾). */
+export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean): void {
+  closeSheetFilter();
+  const st = listState[groups ? 'groups' : 'assets'];
+  const items = c.assets.filter((a) => isGroup(a) === groups);
+  const cols = assetColumns(c, groups);
+  for (const k of Object.keys(st.filters)) if (!cols.some((x) => x.id === k)) delete st.filters[k];
 
   panel.innerHTML = `
     <div class="toolbar">
-      <input type="search" class="grow" placeholder="Suchen nach ID, Name, WWR/WWL oder Info" aria-label="Suchen" data-search />
-      ${!groups && cats.length > 1 ? `<select data-filter aria-label="Kategorie"><option value="">Alle Kategorien</option>${cats.map((x) => `<option value="${esc(x.code)}">${esc(x.name)}</option>`).join('')}</select>` : ''}
-      ${groups ? '' : `<select data-proc-filter aria-label="Bearbeitung"><option value="">Bearbeitung: alle</option><option value="mit">mit Bearbeitung</option><option value="ohne">ohne Bearbeitung</option></select>`}
+      <input type="search" class="grow" placeholder="🔍 In allen Spalten suchen (Nr., Name, Kurzzeichen, Info …)" aria-label="Suchen" data-search autocomplete="off" />
+      <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
+      <span class="muted small" data-count></span>
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
-        title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Liste ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
+        title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
     ${st.edit ? '<p class="small edit-note">🔓 Bearbeiten ist offen: Änderungen werden beim Verlassen eines Felds sofort gespeichert. Zum Sperren oben auf 🔓 tippen.</p>' : ''}
-    ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}
-    <div class="list" data-list></div>`;
+    <div class="sheet-wrap cat-sheet" data-wrap><table class="sheet"><thead></thead><tbody data-list></tbody></table></div>
+    <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Maschine öffnen, <b>↗</b> = in eigenem Fenster.</p>
+    ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}`;
   if (!groups) void drawStorage(panel.querySelector<HTMLElement>('[data-storage]')!, c);
 
+  const head = panel.querySelector<HTMLElement>('thead')!;
   const list = panel.querySelector<HTMLElement>('[data-list]')!;
   const search = panel.querySelector<HTMLInputElement>('[data-search]')!;
-  const filter = panel.querySelector<HTMLSelectElement>('[data-filter]');
-  const pFilter = panel.querySelector<HTMLSelectElement>('[data-proc-filter]');
-  const draw = () => {
-    const q = search.value.trim().toLowerCase();
-    const f = filter?.value ?? '', pf = pFilter?.value ?? '';
-    const hasProc = (a: Asset) => !!a.process?.steps?.length;
-    const rows = items.filter((a) => (!f || a.category === f) && (!pf || (pf === 'mit') === hasProc(a))
-      && (!q || [kennung(a), a.description].some((x) => x.toLowerCase().includes(q))));
-    st.q = search.value; st.f = filter?.value ?? ''; st.p = pf;
-    const subOf = (a: Asset) => `${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}`;
-    if (st.edit) {
-      list.innerHTML = rows.map((a) => `<div class="list-row-split">${editRowHtml(a, groups, subOf(a))}
-        <button type="button" class="btn open-win" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button></div>`).join('')
-        || `<p class="muted">${items.length ? 'Nichts gefunden.' : 'Noch nichts angelegt.'}</p>`;
-      if (st.focus) {
-        const [fid, ff] = st.focus.split('|');
-        list.querySelector<HTMLElement>(`[data-edit-id="${CSS.escape(fid)}"][data-edit-field="${CSS.escape(ff)}"]`)?.focus({ preventScroll: true });
-      }
-      return;
-    }
-    list.innerHTML = rows.map((a) => `
-      <div class="list-row-split">
-      <button type="button" class="list-row" data-action="edit" data-id="${esc(a.id)}">
-        <span class="grow"><strong>${esc(kennung(a))}</strong><br /><span class="muted small">${esc(catName.get(a.category) ?? a.category)} · ${esc(typeName.get(`${a.category}-${a.type}`) ?? a.type)}${a.description ? ` · ${esc(a.description)}` : ''}${groups ? ` · ${a.components?.length ?? 0} Bestandteile` : ''}${a.ngoIds.length ? ` · ${a.ngoIds.length} NGO` : ''}</span>${groups ? '' : `<br />${processBadge(a)}`}</span>
-        <strong class="price">${formatEuro(basePrice(a, byId))}</strong>
-      </button>
-      <button type="button" class="btn open-win" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>
-      </div>`).join('')
-      || `<p class="muted">${items.length ? 'Nichts gefunden.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</p>`;
+  const count = panel.querySelector<HTMLElement>('[data-count]')!;
+  const clearAll = panel.querySelector<HTMLButtonElement>('[data-action="clear-all"]')!;
+  const valueOf = (k: ACol, a: Asset) => colText(k, a) || EMPTY;
+  const passes = (a: Asset, skip?: string) => cols.every((k) => k.id === skip || !st.filters[k.id] || st.filters[k.id].has(valueOf(k, a)));
+  const matchesQuery = (a: Asset) => {
+    const q = st.q.trim().toLowerCase();
+    return !q || kennung(a).toLowerCase().includes(q) || cols.some((k) => colText(k, a).toLowerCase().includes(q));
   };
+
+  const drawHead = () => {
+    const arrow = (k: ACol) => (st.sort.id === k.id ? (st.sort.dir === 1 ? ' ▲' : ' ▼') : '');
+    head.innerHTML = `<tr>${cols.map((k) => `<th class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${st.filters[k.id] ? ' filtered' : ''}" aria-sort="${st.sort.id === k.id ? (st.sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
+      <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(k.id)}">${esc(k.label)}${k.unit ? ` <span class="unit">${esc(k.unit)}</span>` : ''}${arrow(k)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(k.id)}" aria-label="${esc(k.label)} filtern" title="${st.filters[k.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${st.filters[k.id] ? '⏷' : '▾'}</button></div></th>`).join('')}<th class="act"></th></tr>`;
+  };
+
+  const draw = () => {
+    const rows = items.filter((a) => passes(a) && matchesQuery(a));
+    const sc = cols.find((k) => k.id === st.sort.id) ?? cols[0];
+    rows.sort((x, y) => compareCells(sc.get(x), sc.get(y), st.sort.dir) || x.id.localeCompare(y.id));
+    clearAll.hidden = !st.q.trim() && !Object.keys(st.filters).length;
+    count.textContent = rows.length === items.length ? `${items.length} ${groups ? 'Gruppe(n)' : 'Maschine(n)'}` : `${rows.length} von ${items.length}`;
+    const cell = (k: ACol, a: Asset) => {
+      const field = st.edit ? k.edit?.(a) : null;
+      const t = colText(k, a);
+      const inner = field ? cellInput(a, field) : k.html ? k.html(a) : esc(t);
+      return `<td class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${field ? ' editing' : ''}"${k.id === 'info' && t && !field ? ` title="${esc(t)}"` : ''}>${inner}</td>`;
+    };
+    list.innerHTML = rows.map((a) => `
+      <tr ${st.edit ? 'class="edit-mode"' : `data-action="edit" tabindex="0"`} data-id="${esc(a.id)}">
+        ${cols.map((k) => cell(k, a)).join('')}
+        <td class="act">${st.edit
+          ? `<button type="button" class="icon-btn" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button>`
+          : `<button type="button" class="icon-btn" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>`}</td>
+      </tr>`).join('')
+      || `<tr><td class="empty" colspan="${cols.length + 1}">${items.length ? 'Nichts passt zu Suche/Filter.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</td></tr>`;
+    if (st.edit && st.focus) {
+      const [fid, ff] = st.focus.split('|');
+      list.querySelector<HTMLElement>(`[data-edit-id="${CSS.escape(fid)}"][data-edit-field="${CSS.escape(ff)}"]`)?.focus({ preventScroll: true });
+    }
+  };
+
+  const openFilter = (btn: HTMLElement) => {
+    const id = btn.dataset.col!;
+    const k = cols.find((x) => x.id === id);
+    if (!k) return;
+    // Werte aus den Zeilen, die die ANDEREN Filter durchlassen (wie Excel)
+    const base = items.filter((a) => passes(a, id) && matchesQuery(a));
+    openSheetFilter({
+      btn, id, label: k.label, num: k.num,
+      values: filterValues(base, (a) => colText(k, a), (a) => k.get(a), st.filters[id]),
+      current: st.filters[id],
+      onSort: (dir) => setSort({ id, dir }),
+      onApply: (sel) => { if (sel) st.filters[id] = sel; else delete st.filters[id]; drawHead(); draw(); },
+    });
+  };
+  const setSort = (s: ListState['sort']) => {
+    st.sort = s;
+    try { localStorage.setItem(SORT_KEY(groups), JSON.stringify(s)); } catch { /* egal */ }
+    drawHead(); draw();
+  };
+
   search.value = st.q;
-  if (filter) filter.value = st.f;
-  if (pFilter) pFilter.value = st.p;
-  search.addEventListener('input', draw);
-  filter?.addEventListener('change', draw);
-  pFilter?.addEventListener('change', draw);
+  search.addEventListener('input', () => { st.q = search.value; draw(); });
+  drawHead();
   draw();
+  // Tastatur: Enter auf einer Zeile öffnet die Maschine
+  list.addEventListener('keydown', (e) => {
+    const tr = e.target as HTMLElement;
+    if (e.key === 'Enter' && tr.matches('tr[data-action="edit"]')) navigate(assetHref(tr.dataset.id!).slice(1));
+  });
   // 0.127: Bearbeiten in der Liste – speichern beim Verlassen des Felds (bzw. sofort bei der Auswahl), Enter = fertig, Esc = verwerfen
   list.addEventListener('focusin', (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-edit-field]');
@@ -168,6 +256,16 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
     window: (el) => openAssetWindow(el.dataset.id!),
+    sort: (el) => {
+      const id = el.dataset.col!;
+      setSort(st.sort.id === id ? { id, dir: (st.sort.dir * -1) as 1 | -1 } : { id, dir: 1 });
+    },
+    filter: (el) => openFilter(el),
+    'clear-all': () => {
+      for (const k of Object.keys(st.filters)) delete st.filters[k];
+      st.q = ''; search.value = '';
+      drawHead(); draw();
+    },
   });
 }
 
