@@ -106,7 +106,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     // 0.200: Schloss in der Zeile – wer bearbeitet gerade, Nur lesen / Übernehmen anfragen
     lock: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
-    del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!); },
+    del: (el) => { if (confirm('Anlage wirklich löschen?')) void deleteProject(el.dataset.id!, all.find((x) => x.id === el.dataset.id)); },
     sort: (el) => {
       const id = el.dataset.col!;
       sort = sort.id === id ? { id, dir: (sort.dir * -1) as 1 | -1 } : { id, dir: 1 };

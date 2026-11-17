@@ -37,6 +37,15 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
     }
+    // 0.219 Hintergründe je Anlage (DWG/DXF als Linienliste), gleiche Stückelung wie modelFiles – Zugang und Admin
+    match /backdropFiles/{fileId} {
+      allow read, write: if hasAccess();
+      match /chunks/{chunkId} {
+        allow read, delete: if hasAccess();
+        allow create, update: if hasAccess() && request.resource.data.data is bytes
+          && request.resource.data.data.size() <= 1000000;
+      }
+    }
     // Anlagen aus dem Konfigurator: Zugang und Admin
     match /projects/{projectId} {
       allow read, write: if hasAccess();

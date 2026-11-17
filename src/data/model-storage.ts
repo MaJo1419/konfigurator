@@ -34,14 +34,14 @@ async function gunzip(parts: Uint8Array[], mime: string): Promise<Blob> {
 }
 
 /** Speichert eine Datei komprimiert in Stücken. */
-export async function putFile(id: string, blob: Blob | Uint8Array, mime: string, size = blob instanceof Blob ? blob.size : blob.byteLength): Promise<number> {
+export async function putFile(id: string, blob: Blob | Uint8Array, mime: string, size = blob instanceof Blob ? blob.size : blob.byteLength, col: string = COLLECTIONS.modelFiles): Promise<number> {
   const { db } = getFirebase();
   const data = blob instanceof Blob ? await gzip(blob) : blob;
   if (data.byteLength > MAX_FILE_BYTES) {
     throw new Error(`Die Datei ist auch komprimiert zu groß (${(data.byteLength / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_FILE_BYTES / 1024 / 1024} MB). Bitte das Modell vereinfachen.`);
   }
   const n = Math.max(1, Math.ceil(data.byteLength / CHUNK));
-  const head = doc(db, COLLECTIONS.modelFiles, id);
+  const head = doc(db, col, id);
   for (let i = 0; i < n; i += CHUNKS_PER_BATCH) {
     const batch = writeBatch(db);
     for (let j = i; j < Math.min(n, i + CHUNKS_PER_BATCH); j++) {
@@ -53,15 +53,15 @@ export async function putFile(id: string, blob: Blob | Uint8Array, mime: string,
   const batch = writeBatch(db);
   batch.set(head, h);
   await batch.commit();
-  headCache?.set(id, data.byteLength);
+  if (col === COLLECTIONS.modelFiles) headCache?.set(id, data.byteLength);
   return data.byteLength;
 }
 
 /** Liest eine gespeicherte Datei wieder ein. */
-export async function getFile(id: string): Promise<Blob> {
+export async function getFile(id: string, col: string = COLLECTIONS.modelFiles): Promise<Blob> {
   const cached = await cacheGet(id);
   if (cached) return cached;
-  const blob = await getFileFromDb(id);
+  const blob = await getFileFromDb(id, col);
   void cachePut(id, blob);
   return blob;
 }
@@ -89,9 +89,9 @@ async function cacheDelete(id: string): Promise<void> {
   try { await (await openCache())?.delete(cacheKey(id)); } catch { /* egal */ }
 }
 
-async function getFileFromDb(id: string): Promise<Blob> {
+async function getFileFromDb(id: string, col: string): Promise<Blob> {
   const { db } = getFirebase();
-  const head = doc(db, COLLECTIONS.modelFiles, id);
+  const head = doc(db, col, id);
   const h = (await getDoc(head)).data() as FileHead | undefined;
   if (!h) throw new Error('Datei nicht gefunden');
   const snap = await getDocs(collection(head, 'chunks'));
@@ -222,9 +222,9 @@ export async function removeModel(asset: Asset): Promise<Asset> {
 const filesOf = (m: ModelRef) => [m.glbPath, m.previewPath, m.stepPath].filter((x): x is string => !!x);
 
 /** Eine gespeicherte Datei samt aller Stücke löschen. */
-export async function deleteFile(id: string): Promise<void> {
+export async function deleteFile(id: string, col: string = COLLECTIONS.modelFiles): Promise<void> {
   const { db } = getFirebase();
-  const head = doc(db, COLLECTIONS.modelFiles, id);
+  const head = doc(db, col, id);
   const chunks = await getDocs(collection(head, 'chunks'));
   const refs = [...chunks.docs.map((d) => d.ref), head];
   for (let i = 0; i < refs.length; i += 400) {
