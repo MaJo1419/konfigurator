@@ -1079,7 +1079,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   ];
   // 0.044: zugeklappt nur ein kleines Symbol, Antippen klappt Tauschen … Löschen aus
   // 0.208 (Basti): „Einstellungen“ (0.143: Maße, GO und NGO) sitzt immer sichtbar direkt neben dem Werkzeug-Knopf
-  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
+  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Kopie, Löschen) – auch per Rechtsklick auf das Element" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
     + `<button type="button" class="ps-mini ps-opt" data-tool="options" title="Einstellungen" aria-label="Einstellungen"><span aria-hidden="true">⚙</span></button>`
     + TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
   overlay.append(tools);
@@ -1125,7 +1125,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const [el, k, what] of [[tools, 'tools', 'Werkzeuge'], [dims, 'dims', 'Lage und Maße']] as const) {
       const b = el.querySelector<HTMLElement>('[data-panel]')!; // nicht der ⚙-Knopf
       b.setAttribute('aria-expanded', String(panels[k]));
-      b.title = panels[k] ? `${what} zuklappen` : `${what} zeigen`;
+      b.title = panels[k] ? `${what} zuklappen` : `${what} zeigen${k === 'tools' ? ' (auch per Rechtsklick auf das Element)' : ''}`;
       b.setAttribute('aria-label', b.title);
       b.querySelector('span')!.textContent = panels[k] ? '✕' : k === 'tools' ? '⋯' : '⌖';
     }
@@ -1666,6 +1666,24 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     e.stopImmediatePropagation();
     cycleOwn();
   };
+  // 0.209 (Basti): Rechtsklick auf ein Element = wählen und Werkzeugmenü aufklappen (wie ⋯).
+  // Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
+  let rightDown: { x: number; y: number } | null = null;
+  const onRightDown = (e: PointerEvent) => { if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY }; };
+  const onContext = (e: MouseEvent) => {
+    const r = rightDown;
+    rightDown = null;
+    if (drag?.active || opts.isReadOnly?.()) return;
+    if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) > 5) { e.preventDefault(); return; }
+    const uid = pick(e.clientX, e.clientY);
+    if (!uid || !nodes.get(uid)?.place) return;
+    e.preventDefault();
+    if (selected !== uid) setSelected(uid);
+    if (!panels.tools) { panels.tools = true; opts.onPanels?.({ ...panels }); }
+    updateSelection();
+  };
+  dom.addEventListener('pointerdown', onRightDown, { capture: true });
+  dom.addEventListener('contextmenu', onContext);
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onCanvasUp);
   dom.addEventListener('pointermove', onHover);
