@@ -17,9 +17,10 @@ export function genTabHtml(a: Asset): string {
       <select name="gen-family" data-gen-family>
         <option value="">3D-Modell (hochgeladen) bzw. Quader</option>
         <option value="${PA_FAMILY_ID}" ${a.gen?.family === PA_FAMILY_ID ? 'selected' : ''}>Eigene PA (Variablen und Elemente)</option>
-        ${FAMILIES.map((f) => `<option value="${esc(f.id)}" ${a.gen?.family === f.id ? 'selected' : ''}>Generator: ${esc(f.code)} – ${esc(f.name)}</option>`).join('')}
+        ${/* 0.198 (Basti): feste Generatoren nicht mehr wählbar – nur noch sichtbar, wenn ein Asset schon einen nutzt */
+        FAMILIES.filter((f) => a.gen?.family === f.id).map((f) => `<option value="${esc(f.id)}" selected>Generator: ${esc(f.code)} – ${esc(f.name)}</option>`).join('')}
       </select></label>
-    <p class="muted small">Beim Generator baut die App das 3D aus den Maßen, die man im Konfigurator je Position einstellt. Die nachfolgenden Maschinen rücken bei Längenänderung automatisch nach. Nullpunkt, Einfügepunkt und Anschlusspunkte legst du wie gewohnt fest; die automatischen Punkte und der Einfügepunkt wandern mit den Maßen mit.</p>
+    <p class="muted small">Bei der eigenen PA baut die App das 3D aus den Maßen, die man im Konfigurator je Position einstellt. Die nachfolgenden Maschinen rücken bei Längenänderung automatisch nach. Nullpunkt, Einfügepunkt und Anschlusspunkte legst du wie gewohnt fest; die automatischen Punkte und der Einfügepunkt wandern mit den Maßen mit.</p>
   </fieldset>
   <div data-gen-body>${a.gen && familyOf(a.gen) ? bodyHtml(a.gen) : ''}</div>`;
 }
