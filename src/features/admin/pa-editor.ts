@@ -1,5 +1,5 @@
 import {
-  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, paTurnMatrix, MAX_REPEAT,
+  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, paTurnMatrix, sketchDimsOf, evalFormula, MAX_REPEAT,
   type PaAxis, type PaDef, type PaDir, type PaElement, type PaExpr, type PaPlane, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
 import { openSketcher, sketchSummary, sketchThumb } from '../sketcher/sketcher';
@@ -168,6 +168,8 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       if (old && now && old.toLowerCase() !== now.toLowerCase()) {
         const re = new RegExp(`(^|[^a-zäöüß0-9_])${old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-zäöüß0-9_])`, 'gi');
         for (const ex of [...def.elements.flatMap(allExprs), ...defExprs(def)]) if (ex.f) ex.f = ex.f.replace(re, (_m, pre: string) => `${pre}${now}`);
+        // 0.218: auch Maße in Skizzen
+        for (const d of def.elements.flatMap(sketchDimsOf)) if (d.x) d.x = d.x.replace(re, (_m, pre: string) => `${pre}${now}`);
       }
       v.name = t.value;
     } else if (f === 'unit') v.unit = t.value;
@@ -440,13 +442,13 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         def.elements.push(n); sel = n.id;
         drawList(); drawProps(); commit();
         // gleich zum Zeichnen
-        openSketcher(n.sketch!, (s) => { n.sketch = s; drawList(); drawProps(); commit(); });
+        openSketcher(n.sketch!, (s) => { n.sketch = s; drawList(); drawProps(); commit(); }, sketchVars());
         return;
       }
       case 'sketch': {
         if (!el?.sketch) return;
         const target = el;
-        openSketcher(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); });
+        openSketcher(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); }, sketchVars());
         return;
       }
       case 'face-sketch': setFaceMode(!faceMode); return;
@@ -522,6 +524,11 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     });
   };
 
+  /** 0.218: Variablen für Maße in der Skizze (ohne Optionen ja/nein); im Baustein ohne Variablen keine */
+  const sketchVars = () => {
+    const names = def.vars.filter((v) => !v.toggle && v.name.trim()).map((v) => v.name.trim());
+    return names.length ? { names, evalText: (t: string) => evalFormula(t, scope().names) } : undefined;
+  };
   // ---------- 0.204 Skizze auf Fläche ----------
   let faceMode = false;
   let pendingFace: { point: [number, number, number]; normal: [number, number, number] } | null = null;
@@ -535,6 +542,42 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     faceNote.hidden = !on && !note;
     faceNote.className = `small pa-face-note${note ? ' warn-text' : ''}`;
     faceNote.textContent = note || (on ? '👆 Klick jetzt in der 3D-Ansicht auf eine ebene Fläche eines Körpers (waagerecht oder senkrecht). Noch einmal auf den Knopf = abbrechen.' : '');
+  };
+  /**
+   * 0.218: Lage der neuen Skizze an das angeklickte Element gebunden (Formeln aus dessen Position und Maßen),
+   * damit sie mitwandert, wenn sich das Element über Variablen ändert. Fläche quer zur Achse a:
+   * Quader ± Maß/2, Zylinder-Stirnseite ± Länge/2, sonst fester Abstand zur Position des Elements.
+   */
+  const linkedPos = (p: number[], n: number[], a: number, hitId: string | null): PaElement['pos'] | undefined => {
+    const host = def.elements.find((x) => x.id === hitId);
+    if (!host || host.shape === 'baustein' || host.shape === 'kette') return undefined;
+    const rot = host.rotE ? [host.rotE.x, host.rotE.y, host.rotE.z].some((e) => e.ref || e.f || Math.abs(e.n % 360) > 1e-9) : (host.rot ?? []).some((d) => Math.abs(Number(d) % 360) > 1e-9);
+    if (rot) return undefined;
+    const { v, names } = scope();
+    const val = (e: PaExpr) => evalExpr(e, v, names);
+    const isVar = (e: PaExpr) => !!e.ref || (e.f !== undefined && e.f.trim() !== '');
+    const txt = (e: PaExpr) => (e.f !== undefined && e.f.trim() !== '' ? `(${e.f})` : e.ref ? `(${exprTextFor(e, def.vars)})` : String(Math.round(val(e) * 10) / 10).replace('.', ','));
+    const numTxt = (x: number) => { const r2 = Math.round(x * 10) / 10 + 0; return r2 === 0 ? '' : ` ${r2 < 0 ? '-' : '+'} ${String(Math.abs(r2)).replace('.', ',')}`; };
+    const AX: PaAxis[] = ['x', 'y', 'z'];
+    const out = {} as PaElement['pos'];
+    AX.forEach((ax, i) => {
+      const pe = host.pos[ax];
+      const cands: { t: string; vars: boolean; value: number }[] = [];
+      if (i === a) {
+        const sgn = n[a] > 0 ? '+' : '-';
+        const half = (e: PaExpr) => ({ t: `${txt(pe)} ${sgn} ${txt(e)} / 2`, vars: isVar(pe) || isVar(e), value: val(pe) + (n[a] > 0 ? 1 : -1) * val(e) / 2 });
+        const boxLike = host.shape === 'quader' || (host.shape === 'ausschnitt' && (host.cutForm ?? 'quader') === 'quader');
+        if (boxLike) cands.push(half(host.size[ax]));
+        const cyl = host.shape === 'zylinder' || (host.shape === 'ausschnitt' && host.cutForm === 'zylinder');
+        if (cyl && (host.axis ?? 'z') === ax) cands.push(half(host.size.y));
+        if (cyl && (host.axis ?? 'z') !== ax) cands.push(half(host.size.x));
+      }
+      const hit = cands.find((c) => Math.abs(c.value - p[i]) < 0.5);
+      if (hit) { out[ax] = hit.vars ? { n: 0, f: hit.t } : num(Math.round(hit.value * 10) / 10 + 0); return; }
+      // fester Abstand zur Position des Elements (wandert mit, wenn die Position variabel ist)
+      out[ax] = isVar(pe) ? { n: 0, f: `${txt(pe)}${numTxt(p[i] - val(pe))}` } : num(Math.round(p[i] * (i === a ? 10 : 1)) / (i === a ? 10 : 1) + 0);
+    });
+    return out;
   };
   /** Fläche getroffen: Ebene aus der Normalen, Nullpunkt der Skizze = Klickpunkt */
   const onFace = (at: { point: [number, number, number]; normal: [number, number, number] }, hitId: string | null) => {
@@ -566,11 +609,11 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       const el = newExtrusion(name(cut ? 'Ausschnitt' : 'Skizze'), cut);
       el.sketch!.plane = plane;
       el.sketch!.dir = cut ? inn : out;
-      el.pos = { x: num(r(p[0], 0)), y: num(r(p[1], 1)), z: num(r(p[2], 2)) };
+      el.pos = linkedPos(p, n, a, hitId) ?? { x: num(r(p[0], 0)), y: num(r(p[1], 1)), z: num(r(p[2], 2)) };
       if (cut && hitId && def.elements.some((x) => x.id === hitId && x.shape !== 'ausschnitt')) el.cuts = [hitId];
       def.elements.push(el); sel = el.id;
       drawList(); drawProps(); commit();
-      openSketcher(el.sketch!, (s2) => { el.sketch = s2; drawList(); drawProps(); commit(); });
+      openSketcher(el.sketch!, (s2) => { el.sketch = s2; drawList(); drawProps(); commit(); }, sketchVars());
     });
   };
   const name = (base: string) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addRect, arcFrom3, arcTangent, cleanGeoForSave, emptyGeo, filletAt, filletCorners, legacyToGeo, profileArea, profileOf, ptAt, skId, trimAt, trimPiece,
-  type SkGeo,
+  addRect, arcFrom3, chamferAt, extendAt, mirrorEnts, offsetAt, ptMap, splitAt, arcTangent, cleanGeoForSave, emptyGeo, filletAt, filletCorners, legacyToGeo, profileArea, profileOf, ptAt, skId, trimAt, trimPiece,
+  type SkGeo, type SkLine,
 } from './geo';
 import { extrusionBox, newExtrusion, num, paBounds, rectGeo, type PaDef } from '../generators/pa';
 
@@ -127,5 +127,40 @@ describe('0.118 Extrusion beidseitig', () => {
     expect(b.min).toEqual([-200, -100, -30]);
     expect(b.max).toEqual([200, 100, 100]);
     expect(extrusionBox(el.sketch, 100, 30).size).toEqual([400, 200, 130]);
+  });
+});
+
+describe('0.219 Verlängern, Teilen, Versatz, Spiegeln, Fase', () => {
+  const lineGeo = (): SkGeo => ({
+    pts: [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 50, y: 0 }, { id: 'c', x: 100, y: -50 }, { id: 'd', x: 100, y: 50 }],
+    ents: [{ id: 'l', t: 'line', a: 'a', b: 'b' }, { id: 'w', t: 'line', a: 'c', b: 'd' }],
+  });
+  it('verlängert bis zur nächsten Linie', () => {
+    const g = lineGeo();
+    expect(extendAt(g, 'l', [45, 0])).toBeNull();
+    const m = ptMap(g); const l = g.ents.find((e) => e.id === 'l') as SkLine;
+    expect(m.get(l.b)!.x).toBeCloseTo(100);
+  });
+  it('teilt eine Linie in zwei', () => {
+    const g = lineGeo();
+    expect(splitAt(g, 'l', [20, 0])).toBeNull();
+    expect(g.ents.filter((e) => e.t === 'line').length).toBe(3);
+  });
+  it('Versatz zur Klickseite', () => {
+    const g = lineGeo();
+    expect(offsetAt(g, 'l', [10, 5], 10)).toBeNull();
+    const m = ptMap(g); const n = g.ents[g.ents.length - 1] as SkLine;
+    expect(m.get(n.a)!.y).toBeCloseTo(10);
+  });
+  it('spiegelt an einer Linie', () => {
+    const g = lineGeo();
+    expect(mirrorEnts(g, ['l'], 'w')).toBeNull();
+    const m = ptMap(g); const n = g.ents[g.ents.length - 1] as SkLine;
+    expect([m.get(n.a)!.x, m.get(n.b)!.x].sort((x, y) => x - y)).toEqual([150, 200]);
+  });
+  it('Fase an einer Ecke', () => {
+    const g: SkGeo = { pts: [{ id: 'a', x: 100, y: 0 }, { id: 'o', x: 0, y: 0 }, { id: 'b', x: 0, y: 100 }], ents: [{ id: 'l1', t: 'line', a: 'a', b: 'o' }, { id: 'l2', t: 'line', a: 'o', b: 'b' }] };
+    expect(chamferAt(g, [0, 0], 10)).toBeNull();
+    expect(g.ents.length).toBe(3);
   });
 });

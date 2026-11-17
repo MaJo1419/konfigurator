@@ -1,6 +1,6 @@
 import { PLANE_AXES, type PaAxis, type PaPlane, type PaSketch } from '@/domain/generators/pa';
 import {
-  addRect, allIntersections, arcFrom3, arcInfo, arcTangent, cleanGeoForSave, cloneGeo, entMid, entPoints, filletAt, filletCorners, geoBounds,
+  addRect, allIntersections, chamferAt, extendAt, mirrorEnts, offsetAt, splitAt, arcFrom3, arcInfo, arcTangent, cleanGeoForSave, cloneGeo, entMid, entPoints, filletAt, filletCorners, geoBounds,
   nearestOn, ORIGIN, profileArea, profileOf, pruneRefs, ptAt, ptMap, sketchGeoOf, skId, trimAt, trimPiece,
   type SkCons, type SkConsKind, type SkDim, type SkEnt, type SkGeo, type SkLine, type SkProfile, type SkPt, type V2,
 } from '@/domain/sketch/geo';
@@ -18,7 +18,9 @@ import { esc } from '@/ui/dom';
  * Bemaßung mit änderbarem Wert (Länge, Abstand, waagerecht/senkrecht, Winkel, Radius, Durchmesser); ein Löser hält alles stimmig.
  */
 
-type Tool = 'select' | 'line' | 'poly' | 'arc3' | 'arcT' | 'circle' | 'rect' | 'trim' | 'fillet' | 'dim' | 'rel';
+type Tool = 'select' | 'line' | 'poly' | 'arc3' | 'arcT' | 'circle' | 'rect' | 'trim' | 'fillet' | 'dim' | 'rel' | 'extend' | 'split' | 'offset' | 'chamfer' | 'mirror';
+/** 0.219: Werkzeuge, die ein Element anklicken */
+const ENT_TOOLS: Tool[] = ['extend', 'split', 'offset', 'mirror'];
 type DimMode = 'auto' | 'dx' | 'dy';
 type SnapKind = 'end' | 'center' | 'mid' | 'cross' | 'on' | 'grid' | 'free';
 interface Snap { p: V2; kind: SnapKind; ptId?: string; h?: V2; v?: V2; hv?: 'h' | 'v' }
@@ -37,6 +39,11 @@ const TOOLS: { id: Tool; icon: string; label: string; key: string; hint: string 
   { id: 'rect', icon: '▭', label: 'Rechteck', key: 'R', hint: 'Eine Ecke klicken, dann die gegenüberliegende Ecke klicken (oder ziehen).' },
   { id: 'trim', icon: '✂', label: 'Trimmen', key: 'T', hint: 'Auf das Stück klicken, das weg soll. Es wird bis zu den nächsten Schnittpunkten entfernt (rot = Vorschau).' },
   { id: 'fillet', icon: '◜', label: 'Rundung', key: 'F', hint: 'Radius eingeben, dann auf eine Ecke zwischen zwei Linien klicken (Kreise zeigen die möglichen Ecken).' },
+  { id: 'extend', icon: '⇥', label: 'Verlängern', key: 'V', hint: 'Linie nahe dem Ende anklicken, das länger werden soll: sie wird bis zum nächsten Element verlängert.' },
+  { id: 'split', icon: '⫶', label: 'Teilen', key: 'I', hint: 'Linie oder Bogen an der Stelle anklicken, an der er in zwei Stücke getrennt werden soll.' },
+  { id: 'offset', icon: '⫽', label: 'Versatz', key: 'O', hint: 'Abstand eingeben, dann eine Linie, einen Bogen oder Kreis anklicken – auf der Seite, auf der die Kopie entstehen soll.' },
+  { id: 'chamfer', icon: '◺', label: 'Fase', key: 'A', hint: 'Abstand eingeben, dann auf eine Ecke zwischen zwei Linien klicken (Kreise zeigen die möglichen Ecken).' },
+  { id: 'mirror', icon: '⇋', label: 'Spiegeln', key: 'S', hint: 'Erst mit „Auswählen“ die Elemente markieren, dann „Spiegeln“ und die Linie anklicken, an der gespiegelt wird.' },
   { id: 'dim', icon: '↔', label: 'Bemaßen', key: 'M', hint: 'Linie anklicken, dann daneben klicken = Länge (oder eine zweite Linie = Winkel). Zwei Punkte = Abstand. Kreis = Durchmesser, Bogen = Radius. Den Wert dann rechts eintippen.' },
 ];
 /** 0.119 Beziehungen: Zeichen, Name, Hinweis */
@@ -57,13 +64,22 @@ const fmt = (x: number) => (Math.round(x * 100) / 100).toLocaleString('de-DE');
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const dist = (a: V2, b: V2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
-export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void {
+/** 0.218: Variablen der PA für Maße als Formel (Namen zur Anzeige, Formel ausrechnen mit den Standardwerten) */
+export interface SketchVars { names: string[]; evalText: (text: string) => number }
+
+export function openSketcher(start: PaSketch, done: (s: PaSketch) => void, vars?: SketchVars): void {
   let g: SkGeo = cloneGeo(sketchGeoOf(start));
+  // 0.218: Maße aus Variablen mit den aktuellen Standardwerten
+  if (vars && g.dims?.some((d) => d.x)) {
+    for (const d of g.dims) if (d.x) { const v = vars.evalText(d.x); if (Number.isFinite(v) && (d.k === 'ang' || v > 0)) d.v = v; }
+    solveSketch(g);
+  }
   let plane: PaPlane = PLANE_AXES[start.plane] ? start.plane : 'xy';
   let ax = PLANE_AXES[plane];
   let tool: Tool = g.ents.length ? 'select' : 'rect';
   let grid = 10, gridOn = true, snapOn = true;
   let filletR = 20;
+  let distD = 10;
   const sel = new Set<string>();
   let selPt: string | null = null;
   /** gesetzte Punkte des laufenden Befehls */
@@ -112,6 +128,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
         <button type="button" class="btn small" data-act="redo" title="Wiederholen (Strg+Y)">↷</button>
         <button type="button" class="btn small" data-act="aux" title="Gewählte Elemente zu Hilfslinien machen (werden nicht extrudiert) oder zurück (H)">┄ Hilfslinie</button>
         <button type="button" class="btn small" data-act="del" title="Gewählte Elemente löschen (Entf)">🗑 Löschen</button>
+        <label class="sk-grid sk-fr" data-dist-box hidden>Abstand <input type="number" inputmode="decimal" min="0" step="any" data-dist value="${distD}" /> mm</label>
         <label class="sk-grid sk-fr" data-fillet-box hidden>Radius <input type="number" inputmode="decimal" min="0" step="any" data-fillet value="${filletR}" /> mm</label>
         <label class="sk-grid sk-fr" data-dim-box hidden>Richtung <select data-dimmode><option value="auto">automatisch</option><option value="dx">waagerecht</option><option value="dy">senkrecht</option></select></label>
         <span class="sk-sep"></span>
@@ -146,6 +163,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   const hint = dlg.querySelector<HTMLElement>('[data-hint]')!;
   const cursorOut = dlg.querySelector<HTMLElement>('[data-cursor]')!;
   const filletBox = dlg.querySelector<HTMLElement>('[data-fillet-box]')!;
+  const distBox = dlg.querySelector<HTMLElement>('[data-dist-box]')!;
   const dimBox = dlg.querySelector<HTMLElement>('[data-dim-box]')!;
 
   // ---------- Ansicht: Mitte in mm, Maßstab Pixel je mm ----------
@@ -320,7 +338,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     for (const b of prof.bad) { const [x, y] = toScr(b); s += `<circle cx="${x}" cy="${y}" r="6" class="sk-badpt"/>`; }
     for (const id of [...relPick.p, ...(dimPick?.p ? [dimPick.p] : []), ...(hoverPt ? [hoverPt] : [])]) { const [x, y] = toScr(ptPos(id, m)); s += `<circle cx="${x}" cy="${y}" r="7" class="sk-ptpick"/>`; }
     s += dimsSvg(m) + glyphsSvg(m);
-    if (tool === 'fillet') for (const c of corners) { const [x, y] = toScr(c); s += `<circle cx="${x}" cy="${y}" r="9" class="sk-corner"/>`; }
+    if (tool === 'fillet' || tool === 'chamfer') for (const c of corners) { const [x, y] = toScr(c); s += `<circle cx="${x}" cy="${y}" r="9" class="sk-corner"/>`; }
     s += previewSvg();
     for (const q of pick) { const [x, y] = toScr(q.p); s += `<circle cx="${x}" cy="${y}" r="4" class="sk-pick"/>`; }
     if (cur) {
@@ -350,7 +368,8 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   const dimsSvg = (m: Map<string, SkPt>): string => {
     let out = '';
     for (const d of g.dims ?? []) {
-      const val = d.k === 'ang' ? `${fmt(d.v)}°` : d.k === 'rad' ? `R ${fmt(d.v)}` : d.k === 'dia' ? `⌀ ${fmt(d.v)}` : fmt(d.v);
+      const val0 = d.k === 'ang' ? `${fmt(d.v)}°` : d.k === 'rad' ? `R ${fmt(d.v)}` : d.k === 'dia' ? `⌀ ${fmt(d.v)}` : fmt(d.v);
+      const val = d.x ? `${d.x} = ${val0}` : val0;
       const cls = `sk-dimln${sel.has(d.id) ? ' on' : ''}`;
       if (d.k === 'len' || d.k === 'dist' || d.k === 'dx' || d.k === 'dy') {
         const ends = dimEnds(d, m);
@@ -467,8 +486,10 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     }
     // alle Maße zum Eintippen
     if (g.dims?.length) {
-      html += `<h4 class="pa-h">Maße</h4><div class="sk-dims">${g.dims.map((d) => `<div class="sk-dimrow${sel.has(d.id) ? ' on' : ''}">
-        <label>${DIM_LABEL[d.k]}${d.k === 'ang' ? ' °' : ' mm'}<input type="number" inputmode="decimal" step="any" ${d.k === 'ang' ? '' : 'min="0"'} data-dimv="${d.id}" value="${r2(d.v)}"/></label>
+      html += `<h4 class="pa-h">Maße</h4>${vars?.names.length ? `<p class="small muted">Zahl, Variable oder Formel, z. B. ${esc(vars.names[0])} / 2. Variablen: ${vars.names.map(esc).join(', ')}</p>` : ''}<div class="sk-dims">${g.dims.map((d) => `<div class="sk-dimrow${sel.has(d.id) ? ' on' : ''}">
+        <label>${DIM_LABEL[d.k]}${d.k === 'ang' ? ' °' : ' mm'}${vars
+          ? `<input type="text" data-dimv="${d.id}" value="${esc(d.x ?? String(r2(d.v)).replace('.', ','))}"/>${d.x ? `<span class="small muted">= ${fmt(d.v)}</span>` : ''}`
+          : `<input type="number" inputmode="decimal" step="any" ${d.k === 'ang' ? '' : 'min="0"'} data-dimv="${d.id}" value="${r2(d.v)}"/>`}</label>
         <button type="button" class="icon-btn" data-dimdel="${d.id}" title="Maß löschen" aria-label="Maß löschen">🗑</button></div>`).join('')}</div>`;
     }
     // Zustand
@@ -497,10 +518,12 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     cancelOp();
     tool = t;
     msg = '';
-    if (t !== 'select') { sel.clear(); selPt = null; }
+    // Spiegeln behält die Auswahl (das wird gespiegelt)
+    if (t !== 'select' && t !== 'mirror') { sel.clear(); selPt = null; }
     dlg.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
     dlg.querySelectorAll<HTMLButtonElement>('[data-rel]').forEach((b) => b.setAttribute('aria-pressed', String(t === 'rel' && b.dataset.rel === relK)));
     filletBox.hidden = t !== 'fillet';
+    distBox.hidden = t !== 'offset' && t !== 'chamfer';
     dimBox.hidden = t !== 'dim';
     canvas.dataset.mode = t;
     drawHint(); render(); drawSide();
@@ -783,6 +806,35 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       drag = { kind: 'pan', x: e.clientX, y: e.clientY, cx, cy };
       render(); drawSide(); return;
     }
+    // 0.219 Verlängern, Teilen, Versatz, Spiegeln
+    if (ENT_TOOLS.includes(tool)) {
+      const eid = hitEnt(x, y);
+      if (!eid) return;
+      const trial = cloneGeo(g), p = toMm(x, y);
+      const err = tool === 'extend' ? extendAt(trial, eid, p) : tool === 'split' ? splitAt(trial, eid, p)
+        : tool === 'offset' ? offsetAt(trial, eid, p, distD) : mirrorEnts(trial, [...sel], eid);
+      if (err) { setMsg(err); return; }
+      snapshot(); g = trial;
+      if (tool === 'extend' || tool === 'split') forgetSizes([eid]);
+      solveSketch(g);
+      msg = ''; drawHint(); all(); return;
+    }
+    if (tool === 'chamfer') {
+      calc();
+      const p = toMm(x, y);
+      let best: V2 | null = null, d = 14 / k;
+      for (const c of corners) if (dist(c, p) < d) { d = dist(c, p); best = c; }
+      if (!best) { setMsg('Bitte genauer auf eine Ecke zwischen zwei Linien klicken (Kreise markieren die Ecken).'); return; }
+      const trial = cloneGeo(g);
+      const tm = ptMap(trial);
+      const corner = best;
+      const touched = trial.ents.filter((q) => q.t === 'line' && [q.a, q.b].some((id) => dist(ptPos(id, tm), corner) < 1e-3)).map((q) => q.id);
+      const err = chamferAt(trial, best, distD);
+      if (err) { setMsg(err); return; }
+      snapshot(); g = trial;
+      forgetSizes(touched);
+      msg = ''; drawHint(); all(); return;
+    }
     if (tool === 'trim') {
       const eid = hitEnt(x, y);
       if (!eid) return;
@@ -823,7 +875,8 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
     if (!drag) {
       if (tool === 'select') { const h = hitPt(x, y) ? null : hitEnt(x, y); if (h !== hoverEnt) { hoverEnt = h; render(); } showCursor(toMm(x, y)); return; }
       if (tool === 'trim') { const h = hitEnt(x, y); hoverEnt = h; trimPrev = h ? trimPiece(g, h, toMm(x, y)) : []; render(); showCursor(toMm(x, y)); return; }
-      if (tool === 'fillet') { showCursor(toMm(x, y)); return; }
+      if (tool === 'fillet' || tool === 'chamfer') { showCursor(toMm(x, y)); return; }
+      if (ENT_TOOLS.includes(tool)) { const h = hitEnt(x, y); if (h !== hoverEnt) { hoverEnt = h; render(); } showCursor(toMm(x, y)); return; }
       if (tool === 'rel' || tool === 'dim') {
         const wantPt = tool === 'dim' || relK === 'ax' || relK === 'ay' || relK === 'fix' || relK === 'h' || relK === 'v';
         const hp = wantPt ? hitPt(x, y, 9, !(tool === 'rel' && relK === 'fix')) : null;
@@ -930,7 +983,14 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   // ---------- Seitenleiste: Eingaben ----------
   side.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
-    const n = Number(t.value.replace(',', '.'));
+    let n = Number(t.value.replace(',', '.'));
+    // 0.218: Maß als Variable oder Formel
+    let formula: string | undefined;
+    if (t.dataset.dimv && vars && t.value.trim() !== '' && !Number.isFinite(n)) {
+      n = vars.evalText(t.value);
+      if (!Number.isFinite(n)) { setMsg(`„${t.value}“ kann ich nicht ausrechnen. Erlaubt: Zahlen, Variablen (${vars.names.join(', ')}), + − × ÷ und Klammern.`); return; }
+      formula = t.value.trim();
+    }
     if (!Number.isFinite(n) || t.value.trim() === '') return;
     // 0.119 Maß geändert: Wert setzen und alles nachziehen
     if (t.dataset.dimv) {
@@ -939,6 +999,7 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
       snapshot();
       const backup = undo[undo.length - 1];
       d.v = n;
+      if (formula) d.x = formula; else delete d.x;
       if (!settle(new Set(), backup)) { undo.pop(); setMsg('Dieser Wert passt nicht zu den anderen Maßen und Beziehungen.'); }
       all(); return;
     }
@@ -1053,6 +1114,9 @@ export function openSketcher(start: PaSketch, done: (s: PaSketch) => void): void
   dlg.querySelector<HTMLSelectElement>('[data-grid]')!.addEventListener('change', (e) => { grid = Number((e.target as HTMLSelectElement).value) || 10; });
   dlg.querySelector<HTMLInputElement>('[data-gridon]')!.addEventListener('change', (e) => { gridOn = (e.target as HTMLInputElement).checked; });
   dlg.querySelector<HTMLInputElement>('[data-snap]')!.addEventListener('change', (e) => { snapOn = (e.target as HTMLInputElement).checked; });
+  const distIn = dlg.querySelector<HTMLInputElement>('[data-dist]')!;
+  distIn.addEventListener('input', () => { const n = Number(distIn.value.replace(',', '.')); if (Number.isFinite(n)) distD = n; });
+  distIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); distIn.blur(); } });
   const filletIn = dlg.querySelector<HTMLInputElement>('[data-fillet]')!;
   filletIn.addEventListener('input', () => { const n = Number(filletIn.value.replace(',', '.')); if (Number.isFinite(n)) filletR = n; });
   filletIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); filletIn.blur(); } });
