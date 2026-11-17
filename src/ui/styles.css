@@ -522,7 +522,8 @@ button.measure-val:hover { border-color: currentColor; }
 .sug-toggle { margin-right: 6px; }
 .sug-toggle b { --c: var(--accent); white-space: nowrap; }
 .sug-toggle[hidden] { display: none; }
-.sug-toggle.on b { background: var(--accent); color: var(--accent-fg); }
+.sug-more { flex: 0 0 180px; align-self: center; margin: 0 6px; white-space: normal; }
+.type-chip.sug-toggle.on b { background: var(--accent); color: var(--accent-fg); }
 .type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .type-chip.on b { background: var(--accent-fg); color: var(--accent); }
 .type-chip.on i { color: var(--accent-fg); }

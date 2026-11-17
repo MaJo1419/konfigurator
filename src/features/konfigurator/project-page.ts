@@ -36,8 +36,6 @@ const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
 const WWS_KEY = 'konfigurator.wws';
-/** 0.209: Knopf „⊕ Passend“ in der Leiste (Vorschläge je Anschlusspunkt), Standard an */
-const SUG_KEY = 'konfigurator.vorschlaege-aus';
 /** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
 const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
@@ -885,14 +883,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Regelwerk erlaubten. Punkte, an die nichts passt, fehlen. Gruppen mit Namens-Treffern zuerst.
    */
   let sugTargets: PortRef[] = [];
-  let sugOn = (() => { try { return localStorage.getItem(SUG_KEY) !== '1'; } catch { return true; } })();
+  /** 0.212: Knopf „⊕ Passend“ – geht bei jeder neu angeklickten Maschine wieder an */
+  let sugOn = true;
   $('[data-sug-toggle]').addEventListener('click', () => {
     sugOn = !sugOn;
-    try { localStorage.setItem(SUG_KEY, sugOn ? '0' : '1'); } catch { /* egal */ }
     if (!sugOn) scene?.previewAt(null);
     drawCards();
     cardsEl.scrollLeft = 0;
-    toast(sugOn ? 'Passende Assets je Anschlusspunkt: an' : 'Passende Assets je Anschlusspunkt: aus');
+    toast(sugOn ? 'Nur passende Assets je Anschlusspunkt' : 'Alle Assets');
   });
   let sugRetry: ReturnType<typeof setTimeout> | null = null;
   type SugGroup = { target: PortRef; title: string; byName: boolean; list: { a: Asset; r: NonNullable<ReturnType<typeof relate>> }[] };
@@ -925,7 +923,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   function drawCards() {
     // 0.207: andere Maschine aktiv → Leiste wieder von vorne (dort stehen ihre Vorschläge)
-    if (cardsSel !== selected) cardsEl.scrollLeft = 0;
+    if (cardsSel !== selected) { cardsEl.scrollLeft = 0; sugOn = true; }
     cardsSel = selected;
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
@@ -941,6 +939,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawTypes(list);
     if (typeFilter) list = list.filter((a) => a.type === typeFilter);
     const sugg = strip.kind === 'add' && sugOn ? suggestGroups(list) : [];
+    // 0.212: passt etwas an die aktive Maschine, zeigt die Leiste NUR diese – alles andere erst über Kategorie, Suche oder „⊕ Passend“ aus
+    const sugOnly = sugg.length > 0 && !query && !catFilter && !typeFilter;
+    if (sugOnly) list = [];
     const sugBtn = $('[data-sug-toggle]');
     sugBtn.hidden = strip.kind !== 'add';
     sugBtn.classList.toggle('on', sugOn);
@@ -972,7 +973,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const fitCount = checking ? list.filter(fits).length : 0;
     const only = checking && (strip.kind === 'plus' ? strip.only ?? onlyAllowed : onlyAllowed);
     const onlyEl = $('[data-only]');
-    onlyEl.hidden = !checking;
+    onlyEl.hidden = !checking || sugOnly;
     onlyEl.querySelector('span')!.textContent = `nur passende (${fitCount})`;
     $<HTMLInputElement>('[data-only-input]').checked = only;
     if (only) list = list.filter(fits);
@@ -986,6 +987,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       : catFilter ? `Hinzufügen · ${catalog.categories.find((c) => c.code === catFilter)?.name ?? catFilter}` : 'Hinzufügen';
     const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
       : strip.kind === 'swap' ? 'Antippen tauscht, die Lage bleibt'
+      : sugOnly ? `Nur, was an ${sugg[0].title.split(' · ')[0]} passt – antippen setzt am Punkt an`
       : sugg.length ? `Zuerst, was an ${sugg[0].title.split(' · ')[0]} passt – antippen setzt am Punkt an · Ziehen setzt an einen Anschlusspunkt`
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
     $('[data-strip-title]').textContent = title;
@@ -1006,7 +1008,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <span class="muted small one-line">${esc(r.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}` : `erlaubt${r.reverse ? ' · rückwärts' : ''}`)}</span>
           <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
         </button>`).join('');
-    }).join('') + (sugg.length ? `<div class="strip-sep" aria-hidden="true"><span>alle</span></div>` : '');
+    }).join('') + (sugOnly ? `<p class="muted small sug-more">Andere Assets: Kategorie oben wählen, suchen oder „⊕ Passend“ ausschalten.</p>`
+      : sugg.length ? `<div class="strip-sep" aria-hidden="true"><span>alle</span></div>` : '');
     cardsEl.innerHTML = sugHtml + list.map((a, i) => {
       const r = rel.get(a.id);
       const ok = top(a);
