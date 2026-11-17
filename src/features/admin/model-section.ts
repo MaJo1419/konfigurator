@@ -114,7 +114,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   /** 0.102: parametrisches Bauteil – 3D aus dem Generator (null = Bauart 3D-Modell) */
   generated?: () => Promise<import('three').Object3D | null>;
   /** 0.105: Klick auf ein Teil in der 3D-Ansicht (PA-Editor) */
-  onPick?: (hit: import('three').Object3D | null) => void;
+  onPick?: import('@/render3d/viewer').ViewerOptions['onPick'];
   /** 0.106: gewähltes PA-Element im 3D gezogen (mm) */
   onGizmo?: (delta: [number, number, number]) => void;
 } = {}): { latest: () => Asset; viewer: () => import('@/render3d/viewer').Viewer | null; reshow: (keepView?: boolean) => Promise<void>; dispose: () => void } {

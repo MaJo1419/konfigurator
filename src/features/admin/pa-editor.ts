@@ -1,5 +1,5 @@
 import {
-  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, MAX_REPEAT,
+  allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, paTurnMatrix, MAX_REPEAT,
   type PaAxis, type PaDef, type PaDir, type PaElement, type PaExpr, type PaPlane, type PaRepeat, type PaVar,
 } from '@/domain/generators/pa';
 import { openSketcher, sketchSummary, sketchThumb } from '../sketcher/sketcher';
@@ -63,7 +63,9 @@ export function paEditorHtml(def: PaDef, fixed = false): string {
       <button type="button" class="btn small" data-pa="add-kette" title="Kette oder Riemen als Schlaufe zwischen zwei Rädern">＋ Kette</button>
       <button type="button" class="btn small" data-pa="add-extrusion" title="Umriss zeichnen und in die Tiefe ziehen (z. B. Blechwinkel, Konsole, Profil)">＋ Skizze (Extrusion)</button>
       <button type="button" class="btn small" data-pa="add-baustein" title="3D-Teil aus der Bibliothek (Admin → Bausteine), z. B. ein Motor">＋ Baustein</button>
+      <button type="button" class="btn small" data-pa="face-sketch" aria-pressed="false" title="Im 3D auf eine Fläche eines Körpers klicken: die neue Skizze liegt genau dort (ansetzen oder entfernen)">＋ Skizze auf Fläche</button>
     </div>
+    <p class="small pa-face-note" data-face-note role="status" hidden></p>
   </fieldset>
   <fieldset data-pa-props></fieldset>`;
 }
@@ -447,6 +449,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         openSketcher(target.sketch!, (s) => { target.sketch = s; drawProps(); commit(); });
         return;
       }
+      case 'face-sketch': setFaceMode(!faceMode); return;
       case 'add-baustein': pickPart((p) => {
         const n = newBaustein(name(p.name), { id: p.id, dims: partDims(p) });
         def.elements.push(n); sel = n.id;
@@ -519,10 +522,72 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     });
   };
 
+  // ---------- 0.204 Skizze auf Fläche ----------
+  let faceMode = false;
+  let pendingFace: { point: [number, number, number]; normal: [number, number, number] } | null = null;
+  const faceNote = body.querySelector<HTMLElement>('[data-face-note]')!;
+  const faceBtn = body.querySelector<HTMLElement>('[data-pa="face-sketch"]')!;
+  const setFaceMode = (on: boolean, note = '') => {
+    faceMode = on;
+    pendingFace = null;
+    faceBtn.setAttribute('aria-pressed', String(on));
+    faceBtn.classList.toggle('accent', on);
+    faceNote.hidden = !on && !note;
+    faceNote.className = `small pa-face-note${note ? ' warn-text' : ''}`;
+    faceNote.textContent = note || (on ? '👆 Klick jetzt in der 3D-Ansicht auf eine ebene Fläche eines Körpers (waagerecht oder senkrecht). Noch einmal auf den Knopf = abbrechen.' : '');
+  };
+  /** Fläche getroffen: Ebene aus der Normalen, Nullpunkt der Skizze = Klickpunkt */
+  const onFace = (at: { point: [number, number, number]; normal: [number, number, number] }, hitId: string | null) => {
+    // gedrehte ganze PA: zurück in den ungedrehten Bezug der Elemente
+    const T = paTurnMatrix(def, hooks.values(def));
+    const back = (v: number[]) => (T ? [0, 1, 2].map((i) => T[0][i] * v[0] + T[1][i] * v[1] + T[2][i] * v[2]) : v);
+    const p = back(at.point), n = back(at.normal);
+    const a = [0, 1, 2].reduce((m, i) => (Math.abs(n[i]) > Math.abs(n[m]) ? i : m), 0);
+    if (Math.abs(n[a]) < 0.99) { setFaceMode(true, 'Diese Fläche ist schräg. Eine Skizze geht nur auf waagerechte oder senkrechte Flächen – bitte eine andere Fläche anklicken.'); faceMode = true; return; }
+    const plane: PaPlane = a === 2 ? 'xy' : a === 1 ? 'xz' : 'yz';
+    const out: PaDir = n[a] > 0 ? 'plus' : 'minus';
+    const inn: PaDir = out === 'plus' ? 'minus' : 'plus';
+    const r = (x: number, i: number) => (i === a ? Math.round(x * 10) / 10 : Math.round(x)) + 0;
+    setFaceMode(false);
+    const dlg = openDialog({
+      title: 'Skizze auf Fläche',
+      body: `<p>Die neue Skizze liegt auf der angeklickten Fläche (${plane === 'xy' ? 'waagerecht, X/Y' : plane === 'xz' ? 'senkrecht, X/Z' : 'senkrecht, Y/Z'}). Was soll sie tun?</p>
+        <div class="row-btns pa-face-choice">
+          <button type="button" class="btn accent" data-face="add">＋ Ansetzen (Körper nach außen)</button>
+          <button type="button" class="btn" data-face="cut">− Entfernen (Ausschnitt nach innen)</button>
+        </div>`,
+      closeLabel: 'Abbrechen',
+    });
+    dlg.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-face]');
+      if (!b) return;
+      const cut = b.dataset.face === 'cut';
+      dlg.querySelector<HTMLElement>('[data-close]')!.click();
+      const el = newExtrusion(name(cut ? 'Ausschnitt' : 'Skizze'), cut);
+      el.sketch!.plane = plane;
+      el.sketch!.dir = cut ? inn : out;
+      el.pos = { x: num(r(p[0], 0)), y: num(r(p[1], 1)), z: num(r(p[2], 2)) };
+      if (cut && hitId && def.elements.some((x) => x.id === hitId && x.shape !== 'ausschnitt')) el.cuts = [hitId];
+      def.elements.push(el); sel = el.id;
+      drawList(); drawProps(); commit();
+      openSketcher(el.sketch!, (s2) => { el.sketch = s2; drawList(); drawProps(); commit(); });
+    });
+  };
+  const name = (base: string) => {
+    let i = 1;
+    while (def.elements.some((x) => x.name === `${base} ${i}`) || def.vars.some((x) => x.name === `${base} ${i}`)) i++;
+    return `${base} ${i}`;
+  };
+
   const form = body.closest('form');
+  form?.addEventListener('pa-face', (e) => { if (faceMode) pendingFace = (e as CustomEvent<typeof pendingFace>).detail; });
   // Klick in der 3D-Ansicht (asset-page schickt „pa-pick“ mit der Kennung des Elements)
   form?.addEventListener('pa-pick', (e) => {
     const id = (e as CustomEvent<string | null>).detail;
+    if (faceMode) {
+      if (pendingFace) { const f = pendingFace; pendingFace = null; onFace(f, id); }
+      return;
+    }
     if (id && def.elements.some((x) => x.id === id) && id !== sel) select(id);
   });
   // 0.106: mit den Pfeilen verschoben – Zahl bzw. Zuschlag der Variablen ändern; Formel / „× Zahl“ bleibt
