@@ -186,7 +186,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-ngo-auto ${ngoAuto ? 'checked' : ''} />Fenster „Einstellungen“ beim Platzieren automatisch öffnen, wenn die Maschine NGO hat</label>
             <label><input type="checkbox" data-go-auto ${goAuto ? 'checked' : ''} />… auch, wenn die Maschine GO (grafische Optionen) hat</label>
             <h4>Dein Name</h4>
-            <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Jemand" autocomplete="given-name" /></label>
+            <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Pflicht" required autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
             <h4>Datenbank-Zugriffe (Test)</h4>
             <div class="usage-box" data-usage></div>
@@ -2038,8 +2038,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     askedLine = true;
   });
   // ---------- 0.128 Soft Lock ----------
+  // 0.198: aus der Übersicht „Nur lesen“ (modus=lesen) oder „Übernehmen anfragen“ (modus=anfrage); danach aus der Adresse nehmen
+  const startMode = routeParam('modus');
+  if (startMode) history.replaceState(null, '', `#/anlage?id=${encodeURIComponent(id)}${wantDrawing ? '&zeichnung=1' : ''}`);
   const softLock = startSoftLock({
     projectId: id,
+    ...(startMode === 'lesen' ? { start: 'read' as const } : startMode === 'anfrage' ? { start: 'ask' as const } : {}),
     host: plant,
     flush: flushSave,
     onMode: (m: LockMode) => {
@@ -2065,7 +2069,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     resetUsage(); drawUsage();
   });
   const nameIn = $<HTMLInputElement>('[data-my-name]');
-  const onNameChange = () => { setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`); };
+  const onNameChange = () => {
+    // 0.198: Name ist Pflicht – leer bleibt der alte
+    if (!nameIn.value.trim()) { nameIn.value = storedName(); toast('Der Name darf nicht leer sein.', 'err'); return; }
+    setMyName(nameIn.value); softLock.nameChanged(); toast(`Andere sehen dich jetzt als „${myName()}“.`);
+  };
   nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;

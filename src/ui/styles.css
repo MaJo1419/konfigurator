@@ -1871,3 +1871,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .proc .proc-max input { width: 4.5em; }
 .proc-over { flex-basis: 100%; color: var(--danger, #c62828); font-size: .8rem; font-weight: 600; }
 .proc-over:empty { display: none; }
+
+/* 0.198: Schloss je Anlage in der Übersicht */
+.sheet td.act { white-space: nowrap; }
+.sheet .lock-ic { font-size: 1rem; gap: 4px; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+.sheet .lock-ic.free { opacity: 0.7; }
+.sheet .lock-ic.free:hover { opacity: 1; }
+.sheet .lock-ic.busy { width: auto; min-height: 30px; padding: 0 10px; margin-right: 2px; border-radius: 999px; background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; }
+.sheet .lock-ic.busy.mine { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--fg); border-color: var(--accent); }
+.sheet .lock-ic .lock-who { font-size: 0.8rem; font-weight: 600; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+:root[data-theme="dark"] .sheet .lock-ic.busy:not(.mine) { background: #2a1f05; color: #fde68a; border-color: #d97706; }
+.open-choice .lock-note { margin: 0; }

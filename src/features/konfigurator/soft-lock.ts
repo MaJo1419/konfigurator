@@ -6,6 +6,7 @@ import {
 } from '@/data/locks-repo';
 import { openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
+import { navigate } from '@/core/router';
 
 /**
  * 0.128 Soft Lock: Wer eine Anlage öffnet, bekommt die Sperre (Firestore `locks/<Anlagen-ID>`), sofern niemand sonst
@@ -16,7 +17,6 @@ export type LockMode = 'edit' | 'read';
 
 const CLIENT_KEY = 'konfigurator.browser-id';
 const NAME_KEY = 'konfigurator.name';
-const NAME_ASKED_KEY = 'konfigurator.name-gefragt';
 
 let memId = '';
 /** Kennung dieses Browsers (bleibt gespeichert) */
@@ -33,26 +33,31 @@ export function storedName(): string {
   try { return localStorage.getItem(NAME_KEY)?.trim() ?? ''; } catch { return ''; }
 }
 export function setMyName(name: string): void {
-  try { localStorage.setItem(NAME_KEY, name.trim()); localStorage.setItem(NAME_ASKED_KEY, '1'); } catch { /* egal */ }
+  try { localStorage.setItem(NAME_KEY, name.trim()); } catch { /* egal */ }
 }
 /** Name, den die anderen sehen: Anzeigename aus der Anmeldung, sonst der hier eingegebene, sonst „Jemand“ */
 export function myName(): string {
   return getFirebase().auth.currentUser?.displayName?.trim() || storedName() || 'Jemand';
 }
-const nameAsked = () => { try { return localStorage.getItem(NAME_ASKED_KEY) === '1' || !!storedName(); } catch { return true; } };
+/** 0.198 (Basti): Name ist Pflicht. Später kommt er aus dem Anmeldenamen (eigene Konten), dann entfällt die Frage. */
+export const hasName = () => !!(getFirebase().auth.currentUser?.displayName?.trim() || storedName());
 
-/** Einmal je Browser nach dem Namen fragen (leer lassen = „Jemand“) */
-function askName(): Promise<void> {
-  if (getFirebase().auth.currentUser?.displayName || nameAsked()) return Promise.resolve();
+/** Einmal je Browser nach dem Namen fragen; false = ohne Namen geschlossen */
+function askName(): Promise<boolean> {
+  if (hasName()) return Promise.resolve(true);
   return new Promise((resolve) => {
     const dlg = openDialog({
       title: 'Wie heißt du?',
       body: `<p>Damit die anderen sehen, wer eine Anlage gerade bearbeitet (z. B. „Max bearbeitet diese Anlage gerade“).</p>
         <label>Dein Name <input name="name" maxlength="40" autocomplete="given-name" /></label>
-        <p class="muted small">Wird nur in diesem Browser gemerkt. Leer lassen = „Jemand“. Ändern kannst du ihn später im 👁-Menü.</p>`,
+        <p class="muted small">Pflichtfeld. Wird in diesem Browser gemerkt, ändern kannst du ihn später im 👁-Menü.</p>`,
       submitLabel: 'Weiter',
-      onSubmit: (form) => { setMyName(String(new FormData(form).get('name') ?? '')); },
-      onClose: () => { if (!nameAsked()) setMyName(''); resolve(); },
+      onSubmit: (form) => {
+        const n = String(new FormData(form).get('name') ?? '').trim();
+        if (!n) throw new Error('Bitte deinen Namen eingeben – ohne Namen lässt sich keine Anlage öffnen.');
+        setMyName(n);
+      },
+      onClose: () => resolve(hasName()),
     });
     setTimeout(() => dlg.querySelector<HTMLInputElement>('input[name=name]')?.focus(), 0);
   });
@@ -93,6 +98,11 @@ export function startSoftLock(o: {
   onMode(mode: LockMode): void;
   /** noch nicht gespeicherte Änderungen jetzt speichern (vor dem Übergeben) */
   flush(): Promise<void>;
+  /**
+   * 0.198 (aus der Übersicht): 'read' = gleich im Lesemodus öffnen, ohne die Sperre zu holen (stört niemanden);
+   * 'ask' = ist die Anlage belegt, gleich das Übernehmen anfragen (ohne Rückfrage-Fenster)
+   */
+  start?: 'read' | 'ask';
 }): SoftLock {
   const me = clientId();
   const pid = o.projectId;
@@ -145,9 +155,12 @@ export function startSoftLock(o: {
         : `<button type="button" class="btn" data-lock-act="ask">Übernehmen anfragen</button>`;
       html = `<span class="lock-tag">🔒 Lesemodus</span><span class="lock-text">${who}${note ? `<br /><em>${esc(note)}</em>` : ''}</span>${act}`;
     } else {
-      const who = lastUser || lock?.user || 'Jemand';
-      const why = lock ? `${esc(who)} hat die Anlage seit über 10 Minuten nicht mehr bearbeitet` : `${esc(who)} hat die Anlage geschlossen`;
-      html = `<span class="lock-tag free">🔓 Lesemodus</span><span class="lock-text">${why} — du kannst jetzt bearbeiten.</span>`
+      const who = lastUser || lock?.user || '';
+      const why = lock && lock.holder !== me
+        ? `${esc(who || 'Jemand')} hat die Anlage seit über 10 Minuten nicht mehr bearbeitet — du kannst jetzt bearbeiten.`
+        : lock?.holder === me ? 'Du bearbeitest die Anlage schon in einem anderen Fenster.'
+        : who ? `${esc(who)} hat die Anlage geschlossen — du kannst jetzt bearbeiten.` : 'Die Anlage ist frei — du kannst sie bearbeiten.';
+      html = `<span class="lock-tag free">🔓 Lesemodus</span><span class="lock-text">${why}</span>`
         + `<button type="button" class="btn primary-inline" data-lock-act="take">Bearbeiten übernehmen</button>`;
     }
     if (banner.innerHTML !== html) banner.innerHTML = html;
@@ -273,7 +286,7 @@ export function startSoftLock(o: {
       return;
     }
     // Lesemodus
-    if (l && l.holder === me) {
+    if (l && l.holder === me && myReq !== null) {
       myReq = null; note = ''; handedOver = false;
       busyDlg?.close(); busyDlg = null;
       toast('Anfrage angenommen – du kannst die Anlage jetzt bearbeiten.');
@@ -286,7 +299,7 @@ export function startSoftLock(o: {
         note = 'Anfrage wurde abgelehnt.';
         toast('Anfrage wurde abgelehnt.', 'err');
         void clearRequest(pid, me).catch(() => {});
-      } else if (!l || l.request?.fromId !== me) myReq = null;
+      } else if (!isLockActive(l)) myReq = null; // sonst läuft die Anfrage bis Antwort oder Ablauf (60 s)
     }
     if (!isLockActive(l)) { busyDlg?.close(); busyDlg = null; }
     render();
@@ -322,15 +335,23 @@ export function startSoftLock(o: {
 
   let unwatch: (() => void) | null = null;
   void (async () => {
-    await askName();
+    if (!(await askName())) {
+      if (!stopped) { toast('Ohne Namen lässt sich keine Anlage öffnen.', 'err'); navigate('/konfigurator'); }
+      return;
+    }
     if (stopped) return;
-    const r = await tryAcquire();
-    if (stopped) return;
-    if (r && r !== 'error') {
-      lock = r;
-      lastUser = r.user;
+    if (o.start === 'read') {
+      // nur lesen: die Sperre bleibt, wie sie ist
       setMode('read');
-      showBusy(r);
+    } else {
+      const r = await tryAcquire();
+      if (stopped) return;
+      if (r && r !== 'error') {
+        lock = r;
+        lastUser = r.user;
+        setMode('read');
+        if (o.start === 'ask') void ask(); else showBusy(r);
+      }
     }
     unwatch = watchLock(pid, onLock, (e) => console.warn('Soft Lock: Beobachten nicht möglich', e));
   })();
