@@ -88,6 +88,7 @@ export function createBackdropPanel(o: {
             <label title="Maßstab der Zeichnung, z. B. 100 bei 1:100 – die Linien werden dann 100-fach groß gezeigt (1:1 wie dein 3D)"><span class="muted">Maßstab 1&nbsp;:</span>
               <input type="number" step="any" min="0" data-bd-num="scale" value="${b.scale ?? 1}" ${dis} /></label>
           </div>
+          <label class="bd-todrw" title="Linien in der Zeichnung (📐, Ansicht von oben) in dieser Farbe mitzeichnen"><input type="checkbox" class="bd-check" data-bd-drw ${b.toDrawing ? 'checked' : ''} ${dis} />📐 In die Zeichnung übernehmen (Ansicht von oben)</label>
           ${measured?.id === b.id ? `<div class="bd-measure">
             <span>Gemessen: <b>${fmtScale(Math.hypot(measured.b.x - measured.a.x, measured.b.y - measured.a.y) * mmPerUnit(b))} mm</b> · in echt:</span>
             <input type="number" step="any" min="0" data-bd-real placeholder="Länge" aria-label="Wahre Länge in mm" /><span class="muted">mm</span>
@@ -113,7 +114,7 @@ export function createBackdropPanel(o: {
         <button type="button" class="icon-btn" data-bd-act="close" aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-progress muted small" data-bd-progress hidden></div>
       ${rows || `<p class="muted small bd-empty">Noch kein Hintergrund. Mit <b>＋ DWG/DXF einfügen</b> z. B. Hallen-Grundriss oder Lageplan als Referenz unter die Anlage legen. Mehrere Dateien gleichzeitig möglich.</p>`}
-      <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot. Ausgeblendete Layer der DWG bleiben weg.</p>
+      <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot; in der Zeichnung nur mit Haken 📐. Ausgeblendete Layer der DWG bleiben weg.</p>
     </div>`);
     o.button.classList.toggle('on', list.some((b) => b.visible));
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
@@ -152,7 +153,7 @@ export function createBackdropPanel(o: {
         const b: Backdrop = {
           id: `bd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
           name: f.name, fileId, color: BACKDROP_COLORS.find((c) => !used.has(c)) ?? BACKDROP_COLORS[list.length % BACKDROP_COLORS.length],
-          visible: true, unit: res.unit, x: 0, y: 0, z: 0, rot: 0, base: res.base, min: res.min, max: res.max, segs, bytes, createdAt: Date.now(),
+          visible: true, toDrawing: true, unit: res.unit, x: 0, y: 0, z: 0, rot: 0, base: res.base, min: res.min, max: res.max, segs, bytes, createdAt: Date.now(),
         };
         open.add(b.id);
         setList([...list, b]);
@@ -314,6 +315,7 @@ export function createBackdropPanel(o: {
     const b = id ? byId(id) : undefined;
     if (!b || !id || o.readOnly()) return;
     if (t.matches('[data-bd-vis]')) patch(id, { visible: t.checked });
+    else if (t.matches('[data-bd-drw]')) patch(id, { toDrawing: t.checked });
     else if (t.matches('[data-bd-color]')) patch(id, { color: t.value });
     else if (t.matches('[data-bd-name]')) patch(id, { name: t.value.trim() || b.name });
     else if (t.matches('[data-bd-unit]')) {

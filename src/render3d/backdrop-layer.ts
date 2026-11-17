@@ -52,6 +52,10 @@ export function createBackdropLayer(onLoaded?: () => void): BackdropLayer {
     l.matrixWorldNeedsUpdate = true;
     (l.material as THREE.LineBasicMaterial).color.set(b.color);
     l.visible = b.visible;
+    // 0.220: für die Zeichnung (Draufsicht)
+    l.userData.uid = `bg:${b.id}`;
+    l.userData.toDrawing = !!b.toDrawing;
+    l.userData.color = b.color;
   }
   function drop(id: string) {
     const o = objs.get(id);
@@ -72,7 +76,10 @@ export function createBackdropLayer(onLoaded?: () => void): BackdropLayer {
           o = { fileId: b.fileId, line: null, data: null, loading: true };
           objs.set(b.id, o);
           const mine = o;
-          void load(b.fileId).then((data) => {
+          // 0.220: Zeichnung wartet, bis alle Linien geladen sind
+          group.userData.pending = (group.userData.pending ?? 0) + 1;
+          const done = () => { group.userData.pending = Math.max(0, (group.userData.pending ?? 1) - 1); };
+          void load(b.fileId).finally(done).then((data) => {
             if (objs.get(b.id) !== mine) return;
             mine.data = data;
             mine.line = build(data);

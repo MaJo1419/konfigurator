@@ -22,6 +22,8 @@ export interface DrawingEditorOptions {
   bom: { rows: BomRow[]; fields: BomField[] };
   /** Ansicht aus dem 3D-Modell berechnen */
   computeView: (spec: ViewSpec) => Promise<ProjectedView | null>;
+  /** 0.220: feste Farbe je Linien-Besitzer, z. B. Hintergründe „bg:…“ (gilt in jeder Farbeinstellung) */
+  fixedColors?: Map<string, string>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
   readOnly: boolean;
   onClose?: () => void;
@@ -164,9 +166,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   /** 0.133: Farbe einer Maschine in dieser Ansicht */
   function colorFn(v: SheetView): (uid: string) => string {
     const mode = v.color ?? 'none';
-    if (mode === 'area') return (uid) => o.marks.get(uid)?.area?.color ?? BLACK;
-    if (mode === 'pos') return (uid) => doc.colors[uid] ?? BLACK;
-    return () => BLACK;
+    const fixed = o.fixedColors;
+    const base = mode === 'area' ? (uid: string) => o.marks.get(uid)?.area?.color ?? BLACK
+      : mode === 'pos' ? (uid: string) => doc.colors[uid] ?? BLACK : () => BLACK;
+    return fixed?.size ? (uid) => fixed.get(uid) ?? base(uid) : base;
   }
   /** Pfade einer Ansicht in ihren Farben (zwischengespeichert je Farbzuordnung) */
   function pathsOf(v: SheetView, g: ViewGeo) {

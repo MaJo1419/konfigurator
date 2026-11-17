@@ -359,3 +359,44 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   return { segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors,
     segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid), cut, cutOwner };
 }
+
+/**
+ * 0.220 Hintergründe (DWG/DXF) in die Draufsicht: flache Linien (lokale Lage × Matrix) als zusätzliche
+ * sichtbare Kanten mit eigenem Besitzer (uid z. B. „bg:…“). Nur Ansicht von oben, nicht im Schnitt.
+ * Ohne Maschinen entsteht eine Ansicht nur aus den Linien.
+ */
+export function appendFlatLines(view: ProjectedView | null, spec: ViewSpec, lines: { uid: string; pos: ArrayLike<number>; matrix: THREE.Matrix4 }[]): ProjectedView | null {
+  if (!lines.length || spec.clip !== undefined || Math.abs(spec.d[2]) < 0.999) return view;
+  const D = new THREE.Vector3(...spec.d), U = new THREE.Vector3(...spec.u);
+  const R = U.clone().cross(D.clone().negate());
+  const out: number[] = [];
+  const own: number[] = [];
+  const uids = view ? [...view.uids] : [];
+  let { minX, minY, maxX, maxY } = view?.box ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  const p = new THREE.Vector3();
+  for (const l of lines) {
+    const oi = uids.length;
+    uids.push(l.uid);
+    const e = l.matrix.elements;
+    for (let i = 0; i < l.pos.length; i += 3) {
+      p.set(l.pos[i], l.pos[i + 1], l.pos[i + 2]);
+      p.set(e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12], e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13], e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]);
+      const u = p.dot(R), v = p.dot(U);
+      out.push(u, v);
+      if (u < minX) minX = u; if (u > maxX) maxX = u; if (v < minY) minY = v; if (v > maxY) maxY = v;
+    }
+    for (let k = 0; k < l.pos.length / 6; k++) own.push(oi);
+  }
+  if (!out.length) return view;
+  const segs = new Float32Array((view?.segs.length ?? 0) + out.length);
+  if (view) segs.set(view.segs);
+  segs.set(out, view?.segs.length ?? 0);
+  const segOwner = new Uint16Array(segs.length / 4);
+  if (view) segOwner.set(view.segOwner);
+  segOwner.set(own, view?.segOwner.length ?? 0);
+  return {
+    segs, segOwner, uids, box: { minX, minY, maxX, maxY },
+    hidden: view?.hidden ?? new Float32Array(0), hiddenOwner: view?.hiddenOwner ?? new Uint16Array(0),
+    anchors: view?.anchors ?? [], cut: view?.cut ?? new Float32Array(0), cutOwner: view?.cutOwner ?? new Uint16Array(0),
+  };
+}

@@ -1931,7 +1931,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
       }),
     };
-    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly });
+    // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
+    const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).map((b) => [`bg:${b.id}`, b.color]));
+    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors });
   }
 
   function loadOfferChoice(): OfferChoice {
