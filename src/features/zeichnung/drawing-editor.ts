@@ -4,7 +4,7 @@ import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
-  type SheetViewDraw, type TitleKey, type ViewKind,
+  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs,
 } from '@/domain/drawing-sheet';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
@@ -24,6 +24,8 @@ export interface DrawingEditorOptions {
   computeView: (spec: ViewSpec) => Promise<ProjectedView | null>;
   /** 0.220: feste Farbe je Linien-Besitzer, z. B. Hintergründe „bg:…“ (gilt in jeder Farbeinstellung) */
   fixedColors?: Map<string, string>;
+  /** 0.221 Anzeigename je Linien-Besitzer, der keine Maschine ist (z. B. „bg:…“ → Hintergrund) */
+  ownerNames?: Map<string, string>;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
   readOnly: boolean;
   onClose?: () => void;
@@ -138,26 +140,50 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return rotateTop(new Float32Array(0), p.box, v ? rotOf(v) : 0).box;
   };
 
-  function geometry(v: SheetView): ViewGeo | null {
+  /** 0.221 ganze Ansicht gedreht (ohne Ausblenden/Ausschnitt): Grundlage für den Ausschnitt */
+  const baseCache = new Map<string, { box: ModelBox; segs: Float32Array; hidden: Float32Array; p: ProjectedView }>();
+  function baseOf(v: SheetView) {
     const p = proj.get(viewKey(v));
     if (!p || (!p.segs.length && !p.hidden.length && !p.cut.length)) return null;
     const rot = rotOf(v);
-    const key = `${viewKey(v)}|${rot}|${scaleOf(v)}`;
+    const key = `${viewKey(v)}|${rot}`;
+    let b = baseCache.get(key);
+    if (!b || b.p !== p) {
+      const r = rotateTop(p.segs, p.box, rot);
+      b = { box: r.box, segs: r.segs, hidden: rotateTop(p.hidden, p.box, rot).segs, p };
+      baseCache.set(key, b);
+    }
+    return b;
+  }
+  function geometry(v: SheetView): ViewGeo | null {
+    const b = baseOf(v);
+    if (!b) return null;
+    const p = b.p;
+    const rot = rotOf(v);
+    const crop = cropBox(b.box, v.crop);
+    const off = new Set(v.off ?? []);
+    const key = `${viewKey(v)}|${rot}|${scaleOf(v)}|${[...off].sort().join(',')}|${crop ? [crop.minX, crop.minY, crop.maxX, crop.maxY].map(Math.round).join(',') : ''}`;
     let g = geoCache.get(key);
     if (!g) {
-      const r = rotateTop(p.segs, p.box, rot);
-      const cx = (r.box.minX + r.box.maxX) / 2, cy = (r.box.minY + r.box.maxY) / 2;
+      const box = crop ?? b.box;
+      const vis = filterSegs(b.segs, p.segOwner, p.uids, off, crop);
+      const hid = filterSegs(b.hidden, p.hiddenOwner, p.uids, off, crop);
+      const cut = filterSegs(p.cut, p.cutOwner, p.uids, off, crop);
+      const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
       g = {
-        box: r.box,
-        segs: r.segs, hidden: rotateTop(p.hidden, p.box, rot).segs, segOwner: p.segOwner, hiddenOwner: p.hiddenOwner, uids: p.uids,
-        cut: p.cut, cutOwner: p.cutOwner,
+        box,
+        segs: vis.segs, hidden: hid.segs, segOwner: vis.owners, hiddenOwner: hid.owners, uids: p.uids,
+        cut: cut.segs, cutOwner: cut.owners,
         paths: new Map(),
-        size: viewSize(r.box, scaleOf(v)),
-        anchors: p.anchors.map((a) => {
+        size: viewSize(box, scaleOf(v)),
+        anchors: p.anchors.flatMap((a) => {
+          if (off.has(a.uid)) return [];
           const [u, w] = rotPoint(a.u, a.v, rot);
-          return { uid: a.uid, x: (u - cx) / scaleOf(v), y: -(w - cy) / scaleOf(v) };
+          if (crop && (u < crop.minX || u > crop.maxX || w < crop.minY || w > crop.maxY)) return [];
+          return [{ uid: a.uid, x: (u - cx) / scaleOf(v), y: -(w - cy) / scaleOf(v) }];
         }),
       };
+      if (geoCache.size > 60) geoCache.clear();
       geoCache.set(key, g);
     }
     return g;
@@ -408,6 +434,21 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (picked.length > 1) { const have = new Set(items().map((x) => keyOf(x.it))); picked = picked.filter((x) => have.has(keyOf(x))); }
     svg?.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
     for (const x of picked) svg?.querySelector(`[data-${x.type}="${CSS.escape(x.id)}"]`)?.classList.add('sel');
+    placeHandles();
+  }
+  /** 0.221 Griffe zum Zuschneiden an der markierten Ansicht (Ecken und Kanten) */
+  function placeHandles() {
+    svg?.querySelectorAll('[data-crop]').forEach((x) => x.remove());
+    if (!svg || o.readOnly || picked.length !== 1 || picked[0].type !== 'view') return;
+    const v = pg().views.find((x) => x.id === picked[0].id);
+    const g = v && geometry(v);
+    const host = svg.querySelector(`[data-view="${CSS.escape(picked[0].id)}"]`);
+    if (!g || !host) return;
+    const px = cam.w / Math.max(1, canvas.getBoundingClientRect().width);
+    const hs = 9 * px, w = g.size.w / 2, h = g.size.h / 2;
+    const at: [string, number, number][] = [['nw', -w, -h], ['n', 0, -h], ['ne', w, -h], ['e', w, 0], ['se', w, h], ['s', 0, h], ['sw', -w, h], ['w', -w, 0]];
+    host.insertAdjacentHTML('beforeend', at.map(([k, x, y]) =>
+      `<rect data-crop="${k}" class="drw-crop drw-crop-${k}" x="${x - hs / 2}" y="${y - hs / 2}" width="${hs}" height="${hs}" rx="${hs * 0.2}"><title>Ziehen = Ansicht zuschneiden</title></rect>`).join(''));
   }
   /** 0.137 Auswahl setzen (ein Element → dessen Einstellungen, mehrere → Sammelfeld) */
   function pick(list: NonNullable<Sel>[]) {
@@ -456,6 +497,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const r = canvas.getBoundingClientRect();
     const h = cam.w * (r.height / Math.max(1, r.width));
     svg.setAttribute('viewBox', `${cam.x - cam.w / 2} ${cam.y - h / 2} ${cam.w} ${h}`);
+    if (svg.querySelector('[data-crop]')) placeHandles();
   }
 
   const dis = () => (o.readOnly ? ' disabled' : '');
@@ -488,8 +530,45 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
           <label class="drw-inline"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /> gestrichelt zeigen</label>
           ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
         ${colorPanel(v)}
+        ${cropPanel(v)}
+        ${visPanel(v)}
         <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch platzieren (europäische Projektion, wenn möglich)">Automatisch platzieren</button></div>
       </div>`;
+  }
+
+  /** 0.221 Ausschnitt: Griffe am Rahmen ziehen, zurücksetzen */
+  function cropPanel(v: SheetView): string {
+    const b = baseOf(v);
+    const on = !!(b && cropBox(b.box, v.crop));
+    return `<div class="drw-row"><span>Ausschnitt</span>
+      <p class="muted small">${o.readOnly ? 'Im Lesemodus nicht änderbar.' : 'An den blauen Griffen am Rahmen der Ansicht ziehen – was außerhalb liegt, wird abgeschnitten.'}</p>
+      ${on ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="crop-reset"${dis()}>⤢ Ganze Ansicht zeigen</button></div>` : ''}</div>`;
+  }
+
+  /** 0.221 Name eines Linien-Besitzers (Maschine oder Hintergrund) */
+  function ownerLabel(uid: string): { text: string; sub: string; bg: boolean } {
+    const extra = o.ownerNames?.get(uid);
+    if (extra || uid.startsWith('bg:')) return { text: extra ?? 'Hintergrund', sub: 'DWG/DXF', bg: true };
+    const m = o.marks.get(uid);
+    const name = o.bom.rows.find((r) => r.uid === uid)?.name ?? '';
+    return { text: [m?.pos, m?.tag].filter(Boolean).join(' ') || uid, sub: name, bg: false };
+  }
+
+  /** 0.221 Elemente dieser Ansicht ein-/ausblenden (Maschinen und Hintergründe) */
+  function visPanel(v: SheetView): string {
+    const b = baseOf(v);
+    if (!b) return '';
+    const uids = [...new Set(b.p.uids)];
+    if (!uids.length) return '';
+    const off = new Set(v.off ?? []);
+    const list = uids.map((u) => ({ u, ...ownerLabel(u) })).sort((a, c) => Number(a.bg) - Number(c.bg) || a.text.localeCompare(c.text, 'de', { numeric: true }));
+    const shown = uids.filter((u) => !off.has(u)).length;
+    return `<details class="drw-excl"${off.size ? ' open' : ''}><summary>Elemente in dieser Ansicht (${shown} von ${uids.length})</summary>
+      <div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${dis()}>Alle zeigen</button>
+        <button type="button" class="btn small" data-drw="vis-bg"${dis()} title="Nur die Hintergründe (DWG/DXF) aus- bzw. einblenden">Hintergründe ein/aus</button></div>
+      ${list.map((x) => `<label class="drw-exrow"><input type="checkbox" data-drw-vis="${esc(x.u)}"${off.has(x.u) ? '' : ' checked'}${dis()} />
+        <span><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span></label>`).join('')}
+    </details>`;
   }
 
   /** 0.136 Ausrichtung: an welcher Ansicht, lösen bzw. wieder ausrichten */
@@ -682,6 +761,17 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   function select(s: Sel) { pick(s ? [s] : []); }
 
   /** Ansicht an ihren jetzigen (automatischen) Platz festschreiben, damit andere sie nicht verschieben */
+  /** 0.221 Ausschnitt setzen; der Inhalt bleibt dabei an seiner Stelle auf dem Blatt */
+  function setCrop(v: SheetView, crop: ModelBox | undefined) {
+    const before = geometry(v);
+    pinCenters();
+    if (crop) v.crop = { ...crop }; else delete v.crop;
+    const after = geometry(v);
+    if (!before || !after || v.x === null || v.y === null) return;
+    const k = scaleOf(v);
+    v.x += ((after.box.minX + after.box.maxX) - (before.box.minX + before.box.maxX)) / 2 / k;
+    v.y -= ((after.box.minY + after.box.maxY) - (before.box.minY + before.box.maxY)) / 2 / k;
+  }
   function pinCenters() {
     const cs = centers();
     for (const v of pg().views) if (v.x === null || v.y === null) { const c = cs.get(v.id)!; v.x = c.x; v.y = c.y; }
@@ -709,6 +799,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       const u = t.dataset.drwBomIncl!, ex = pg().bom!.exclude.filter((x) => x !== u);
       pg().bom!.exclude = t.checked ? ex : [...ex, u];
       keepScroll(() => changed());
+    }
+    else if (t.matches('[data-drw-vis]')) {
+      const v = curView();
+      if (v) {
+        const u = t.dataset.drwVis!, off = (v.off ?? []).filter((x) => x !== u);
+        if (!t.checked) off.push(u);
+        if (off.length) v.off = off; else delete v.off;
+        keepScroll(() => changed());
+      }
     }
     else if (t.matches('[data-drw-bom-merge]') && pg().bom) { pg().bom!.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
@@ -774,6 +873,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'pdf': void pdf(b); break;
       case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
+      case 'crop-reset': if (v) { setCrop(v, undefined); changed(); } break;
+      case 'vis-all': if (v) { delete v.off; keepScroll(() => changed()); } break;
+      case 'vis-bg': if (v) {
+        const bgs = [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => u.startsWith('bg:'));
+        const off = new Set(v.off ?? []);
+        const allOff = bgs.length > 0 && bgs.every((u) => off.has(u));
+        bgs.forEach((u) => (allOff ? off.delete(u) : off.add(u)));
+        if (off.size) v.off = [...off]; else delete v.off;
+        keepScroll(() => changed());
+      } break;
       case 'view-auto': if (v) {
         pinOthers(v.id);
         delete v.align;
@@ -952,8 +1061,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     /** 0.136 Spaltenbreite der Stückliste ziehen */
     | { kind: 'bomcol'; key: string; label: string; start: number; from: number; w: number; moved: boolean; el: Element }
     /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
-    | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element };
+    | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element }
+    /** 0.221 Ausschnitt an einem Griff ziehen; from = Ausschnitt beim Anfassen (Welt-mm), full = ganze Ansicht */
+    | { kind: 'crop'; id: string; h: string; start: { x: number; y: number }; from: ModelBox; full: ModelBox; moved: boolean };
   let drag: Drag | null = null;
+  let cropFrame = 0;
   let pinch: { dist: number; w: number } | null = null;
   /** 0.137 Leertaste gedrückt = Blatt schieben (wie Hand) */
   let spaceDown = false;
@@ -984,6 +1096,17 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       if (c) {
         if (sel?.type !== 'bom') select({ type: 'bom', id: '1' });
         drag = { kind: 'bomcol', key, label: c.label, start: toSheet(e.clientX, e.clientY).x, from: Number(colEl.getAttribute('x1')), w: c.w, moved: false, el: colEl };
+        canvas.classList.add('moving');
+        return;
+      }
+    }
+    const hEl = target.closest('[data-crop]');
+    if (hEl && !o.readOnly && sel?.type === 'view') {
+      const v = pg().views.find((x) => x.id === sel!.id);
+      const b = v && baseOf(v);
+      const g = v && geometry(v);
+      if (v && b && g) {
+        drag = { kind: 'crop', id: v.id, h: hEl.getAttribute('data-crop')!, start: toSheet(e.clientX, e.clientY), from: { ...g.box }, full: { ...b.box }, moved: false };
         canvas.classList.add('moving');
         return;
       }
@@ -1080,6 +1203,29 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       status.textContent = `Schnitt ${s.letter}: ${s.axis.toUpperCase()} = ${Math.round(s.pos).toLocaleString('de-DE')} mm`;
       return;
     }
+    if (drag.kind === 'crop') {
+      const d = drag;
+      const v = pg().views.find((x) => x.id === d.id);
+      if (!v) return;
+      const p = toSheet(e.clientX, e.clientY);
+      const k = scaleOf(v);
+      const dx = (p.x - d.start.x) * k, dy = -(p.y - d.start.y) * k;
+      if (!d.moved && Math.abs(p.x - d.start.x) + Math.abs(p.y - d.start.y) < 0.5) return;
+      d.moved = true;
+      const c = { ...d.from };
+      const minW = 5 * k;
+      if (d.h.includes('e')) c.maxX = Math.min(d.full.maxX, Math.max(c.minX + minW, d.from.maxX + dx));
+      if (d.h.includes('w')) c.minX = Math.max(d.full.minX, Math.min(c.maxX - minW, d.from.minX + dx));
+      if (d.h.includes('n')) c.maxY = Math.min(d.full.maxY, Math.max(c.minY + minW, d.from.maxY + dy));
+      if (d.h.includes('s')) c.minY = Math.max(d.full.minY, Math.min(c.maxY - minW, d.from.minY + dy));
+      // auf 10 mm (Welt) runden
+      for (const key of ['minX', 'minY', 'maxX', 'maxY'] as const) if (c[key] !== d.full[key]) c[key] = Math.round(c[key] / 10) * 10;
+      setCrop(v, c);
+      cropFrame ||= requestAnimationFrame(() => { cropFrame = 0; drawSheet(); });
+      const g = geometry(v);
+      if (g) status.textContent = `Ausschnitt ${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm`;
+      return;
+    }
     if (drag.kind === 'box') {
       drag.cur = toSheet(e.clientX, e.clientY);
       const r = boxRect(drag.start, drag.cur);
@@ -1138,6 +1284,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (drag?.kind === 'box') { drag.el?.remove(); if (drag.moved) boxPick(drag); else if (!drag.add && picked.length) pick([]); }
     canvas.classList.remove('panning');
     if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
+    if (drag?.kind === 'crop' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && picked.length) pick([]);
     if (!pts.size) { drag = null; canvas.classList.remove('moving'); }

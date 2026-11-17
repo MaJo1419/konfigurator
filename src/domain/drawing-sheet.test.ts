@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignedCoord, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { alignedCoord, clipSeg, filterSegs, cropBox, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
   it('A4 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
@@ -184,5 +184,26 @@ describe('0.140 Formate und Feldeinteilung (DIN EN ISO 216 / 5457)', () => {
     expect(g.rows.map((r) => r.label).join('')).toBe('ABCDEF');
     // Überlänge: Felder laufen weiter
     expect(gridFields(sheetFormat('A0+2000')).cols.length).toBeGreaterThan(60);
+  });
+});
+
+describe('0.221 Ausblenden und Ausschnitt', () => {
+  const box = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  it('schneidet Strecken auf den Kasten zu', () => {
+    expect(clipSeg(-50, 50, 150, 50, box)).toEqual([0, 50, 100, 50]);
+    expect(clipSeg(10, 10, 20, 20, box)).toEqual([10, 10, 20, 20]);
+    expect(clipSeg(-10, -10, -5, -5, box)).toBeNull();
+  });
+  it('blendet Besitzer aus und schneidet zu', () => {
+    const segs = new Float32Array([0, 0, 200, 0, 10, 10, 20, 10, -50, 50, 50, 50]);
+    const owners = new Uint16Array([0, 1, 2]);
+    const r = filterSegs(segs, owners, ['a', 'b', 'bg:x'], new Set(['b']), box);
+    expect([...r.owners]).toEqual([0, 2]);
+    expect([...r.segs]).toEqual([0, 0, 100, 0, 0, 50, 50, 50]);
+  });
+  it('Ausschnitt nur innerhalb der Ansicht, ganze Ansicht = keiner', () => {
+    expect(cropBox(box, { minX: -10, minY: 20, maxX: 50, maxY: 200 })).toEqual({ minX: 0, minY: 20, maxX: 50, maxY: 100 });
+    expect(cropBox(box, { minX: -10, minY: -10, maxX: 200, maxY: 200 })).toBeUndefined();
+    expect(cropBox(box, undefined)).toBeUndefined();
   });
 });
