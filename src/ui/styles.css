@@ -1907,3 +1907,6 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .sheet thead th.act-front { z-index: 4; }
 .sheet:has(.act-front) .first { left: 150px; }
 .sheet .act-front .lock-ic .lock-who { max-width: 6.5em; }
+/* 0.203: Ebene im Skizzenmodus */
+.sk-planebar { margin: 0 0 6px; }
+.sk-plane select { min-width: 300px; }
