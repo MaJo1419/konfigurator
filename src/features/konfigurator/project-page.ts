@@ -36,6 +36,8 @@ const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
 const WWS_KEY = 'konfigurator.wws';
+/** 0.209: Knopf „⊕ Passend“ in der Leiste (Vorschläge je Anschlusspunkt), Standard an */
+const SUG_KEY = 'konfigurator.vorschlaege-aus';
 /** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
 const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
@@ -206,6 +208,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
         <div class="strip-head">
           <div class="strip-chips">
+            <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
+              title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
             <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
             <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
           </div>
@@ -881,6 +885,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Regelwerk erlaubten. Punkte, an die nichts passt, fehlen. Gruppen mit Namens-Treffern zuerst.
    */
   let sugTargets: PortRef[] = [];
+  let sugOn = (() => { try { return localStorage.getItem(SUG_KEY) !== '1'; } catch { return true; } })();
+  $('[data-sug-toggle]').addEventListener('click', () => {
+    sugOn = !sugOn;
+    try { localStorage.setItem(SUG_KEY, sugOn ? '0' : '1'); } catch { /* egal */ }
+    if (!sugOn) scene?.previewAt(null);
+    drawCards();
+    cardsEl.scrollLeft = 0;
+    toast(sugOn ? 'Passende Assets je Anschlusspunkt: an' : 'Passende Assets je Anschlusspunkt: aus');
+  });
   let sugRetry: ReturnType<typeof setTimeout> | null = null;
   type SugGroup = { target: PortRef; title: string; byName: boolean; list: { a: Asset; r: NonNullable<ReturnType<typeof relate>> }[] };
   function suggestGroups(list: Asset[]): SugGroup[] {
@@ -927,7 +940,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (catFilter) list = list.filter((a) => a.category === catFilter);
     drawTypes(list);
     if (typeFilter) list = list.filter((a) => a.type === typeFilter);
-    const sugg = strip.kind === 'add' ? suggestGroups(list) : [];
+    const sugg = strip.kind === 'add' && sugOn ? suggestGroups(list) : [];
+    const sugBtn = $('[data-sug-toggle]');
+    sugBtn.hidden = strip.kind !== 'add';
+    sugBtn.classList.toggle('on', sugOn);
+    sugBtn.setAttribute('aria-pressed', String(sugOn));
     // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
     const rel = new Map<string, ReturnType<typeof relate>>();
     const plusPort = strip.kind === 'plus' ? scene?.portOf(strip.target) ?? null : null;

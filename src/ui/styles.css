@@ -514,6 +514,11 @@ button.measure-val:hover { border-color: currentColor; }
   background: color-mix(in srgb, var(--c) 22%, var(--surface)); color: var(--fg); }
 .type-chip i { font-style: normal; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .type-chip:hover { border-color: var(--accent); }
+/* 0.209: Knopf „⊕ Passend“ ganz links in der Leiste */
+.sug-toggle { margin-right: 6px; }
+.sug-toggle b { --c: var(--accent); white-space: nowrap; }
+.sug-toggle[hidden] { display: none; }
+.sug-toggle.on b { background: var(--accent); color: var(--accent-fg); }
 .type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .type-chip.on b { background: var(--accent-fg); color: var(--accent); }
 .type-chip.on i { color: var(--accent-fg); }
