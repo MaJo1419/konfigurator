@@ -552,7 +552,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           if (ro) return;
           o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
           key = ''; mark();
-        });
+        }, { maxFromCatalog: true });
         editors.push(ed);
         if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('.mach-body input, .mach-body select, .mach-body button:not([data-reset]):not([data-to-cat]), .mach-body details').forEach((x) => {
           if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;

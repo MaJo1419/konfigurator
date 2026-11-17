@@ -79,6 +79,8 @@ function transportHtml(st: ProcessStep): string {
       <div class="proc-move-add">${MOVE_KINDS.map((m) => `<button type="button" class="btn small" data-move-add="${m.id}">＋ ${m.icon} ${esc(m.label)}</button>`).join('')}</div></div>`;
 }
 
+/** 0.199: Grenze nur im Katalog (Admin) änderbar – in der Anlage nur anzeigen */
+let maxFromCatalog = false;
 function stepHtml(st: ProcessStep, i: number): string {
   const ax = AXIS_TEXT[st.kind];
   const vals: string[] = [numField(st, 'at', 'Lage', 'mm ab YE', -100000, 1)];
@@ -118,7 +120,9 @@ function stepHtml(st: ProcessStep, i: number): string {
   if (st.kind === 'profilieren' || st.kind === 'seitenware') vals.push(boardsHtml(st));
   // 0.197 (Basti): was die echte Maschine höchstens kann – das Schnittbild warnt, wenn es mehr braucht
   if (SAW_KINDS.includes(st.kind)) {
-    vals.push(`<label class="proc-max" title="Was die Maschine höchstens kann. Leer = keine Grenze. Das Schnittbild warnt beim Übertragen, wenn es mehr braucht.">Maschine kann höchstens <input type="number" inputmode="numeric" min="1" max="20" step="1" data-proc-k="max" value="${st.max ?? ''}" placeholder="–" /> ${esc(maxUnit(st.kind))}</label>`);
+    vals.push(maxFromCatalog
+      ? `<span class="proc-max muted small" title="Die Grenze gehört zur Maschine und wird im Admin beim Katalog-Eintrag (Reiter Bearbeitung) eingetragen">${st.max ? `Maschine kann höchstens <b>${st.max}</b> ${esc(maxUnit(st.kind))} (laut Katalog)` : 'Keine Grenze im Katalog hinterlegt'}</span>`
+      : `<label class="proc-max" title="Was die Maschine höchstens kann. Leer = keine Grenze. Gilt in allen Anlagen mit dieser Maschine; das Schnittbild warnt, wenn es mehr braucht.">Maschine kann höchstens <input type="number" inputmode="numeric" min="1" max="20" step="1" data-proc-k="max" value="${st.max ?? ''}" placeholder="–" /> ${esc(maxUnit(st.kind))}</label>`);
     vals.push(`<span class="proc-over" data-proc-over>${esc(overMax(st) ? `⚠ ${overMax(st)}` : '')}</span>`);
   }
   if (st.kind === 'abtransport') vals.push(transportHtml(st));
@@ -148,7 +152,7 @@ export interface ProcessEditor { set(steps: ProcessStep[]): void; dispose(): voi
  * `structural` = Schritt dazu/weg (dann wird die Liste neu gezeichnet), sonst nur ein Wert geändert.
  */
 export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onChange: (steps: ProcessStep[], structural: boolean) => void,
-  o: { preview?: boolean; addLabel?: string } = {}): ProcessEditor {
+  o: { preview?: boolean; addLabel?: string; maxFromCatalog?: boolean } = {}): ProcessEditor {
   root.classList.add('proc');
   root.innerHTML = `
     <div class="proc-list" data-proc-list></div>
@@ -177,6 +181,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       : `${cur.indexOf(ordered[i - 1]) + 1}. ${esc(stepLabel(ordered[i - 1].kind))}`}</figcaption></figure>`).join('');
   };
   const draw = () => {
+    maxFromCatalog = !!o.maxFromCatalog;
     list.innerHTML = cur.length ? cur.map(stepHtml).join('') : '<p class="muted small">Keine Bearbeitung – die Maschine transportiert den Stamm nur weiter.</p>';
     drawPreview();
   };
