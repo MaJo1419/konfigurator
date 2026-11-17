@@ -12,7 +12,8 @@
  * Reine Daten und Rechenregeln, keine Grafik.
  */
 import type { V3 } from '../ports';
-import { filletOf, polyArea, profileOf, sketchGeoOf, skId, type SkGeo, type SkProfile, type V2 } from '../sketch/geo';
+import { filletOf, polyArea, profileOf, sketchGeoOf, skId, type SkDim, type SkGeo, type SkProfile, type V2 } from '../sketch/geo';
+import { solveSketch } from '../sketch/solve';
 export { filletOf, polyArea };
 import type { GenDerived, GenFamily, GenParamDef, GenPriceDef, GenValues } from './types';
 
@@ -321,6 +322,37 @@ export function sketchProfile(s: PaSketch): SkProfile {
   return p;
 }
 
+const resolvedCache = new WeakMap<object, Map<string, PaSketch>>();
+/**
+ * 0.218 Skizze mit Maßen aus Variablen/Formeln: Maße mit den aktuellen Werten einsetzen und die Skizze neu lösen
+ * (zwischengespeichert je Wertesatz). Ohne solche Maße bleibt die Skizze, wie sie ist.
+ */
+export function sketchFor(s: PaSketch, names: PaNames): PaSketch {
+  const g = s.geo;
+  if (!g?.dims?.some((d) => d.x?.trim())) return s;
+  const vals = g.dims.map((d) => {
+    if (!d.x?.trim()) return d.v;
+    const v = evalFormula(d.x, names);
+    return Number.isFinite(v) && (d.k === 'ang' || v > 0) ? v : d.v;
+  });
+  if (vals.every((v, i) => Math.abs(v - g.dims![i].v) < 1e-9)) return s;
+  const key = vals.map((v) => Math.round(v * 1000) / 1000).join('|');
+  let m = resolvedCache.get(g);
+  if (!m) { m = new Map(); resolvedCache.set(g, m); }
+  let out = m.get(key);
+  if (!out) {
+    const ng = JSON.parse(JSON.stringify(g)) as SkGeo;
+    ng.dims!.forEach((d, i) => { d.v = vals[i]; });
+    solveSketch(ng);
+    out = { ...s, geo: ng };
+    if (m.size > 50) m.clear();
+    m.set(key, out);
+  }
+  return out;
+}
+/** 0.218: Formeln der Skizzen-Maße (zum Umbenennen von Variablen) */
+export function sketchDimsOf(el: PaElement): SkDim[] { return el.sketch?.geo?.dims ?? []; }
+
 /** Ist eine Skizze brauchbar (mind. ein geschlossener Bereich, nichts kreuzt sich)? */
 export function sketchOk(s: PaSketch | undefined): s is PaSketch {
   if (!s) return false;
@@ -427,14 +459,16 @@ export function paInstances(def: PaDef, values: GenValues, withHidden = false, n
       // 0.115 Extrusion: Mittelpunkt des Körpers = Position + Mitte der Skizze; ohne brauchbare Skizze nichts
       if (form === 'extrusion') {
         if (!sketchOk(el.sketch)) continue;
-        const b = extrusionBox(el.sketch, size[2], el.sketch.dir === 'both' ? size[1] : 0);
+        const sk = sketchFor(el.sketch, names);
+        if (sk !== el.sketch && !sketchOk(sk)) continue;
+        const b = extrusionBox(sk, size[2], sk.dir === 'both' ? size[1] : 0);
         if (!(b.size[0] > 0 && b.size[1] > 0 && b.size[2] > 0)) continue;
         // Versatz dreht sich mit dem Element um dessen Position
         const R = rotMatrix(...(rot.map((x) => (x * Math.PI) / 180) as [number, number, number]));
         const o = apply3(R, b.off);
         out.push({
           el, k, form, axis: 'z', center: [center[0] + o[0], center[1] + o[1], center[2] + o[2]], size: b.size, rot,
-          ext: { sketch: el.sketch, du: b.du, dv: b.dv, w0: b.w0, w1: b.w1 }, ...(el.shape === 'ausschnitt' ? { cut: true } : {}),
+          ext: { sketch: sk, du: b.du, dv: b.dv, w0: b.w0, w1: b.w1 }, ...(el.shape === 'ausschnitt' ? { cut: true } : {}),
         });
         continue;
       }

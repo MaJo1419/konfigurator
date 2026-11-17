@@ -30,6 +30,8 @@ export interface SkDim {
   id: string; k: SkDimKind; e?: string[]; p?: string[]; v: number; s?: number; off?: number;
   /** Winkel: Richtung der beiden Schenkel (±1 je Linie), damit der Winkel zwischen den Strahlen ab dem Scheitel gilt */
   f?: number[];
+  /** 0.218: Wert als Variable oder Formel der PA (z. B. „Länge / 2“); v = Wert mit den Standardwerten */
+  x?: string;
 }
 /** Punkt-Kennung des Nullpunkts der Skizze (für Maße und Beziehungen zum Nullpunkt) */
 export const ORIGIN = '0';
@@ -567,4 +569,143 @@ export function cleanGeoForSave(g: SkGeo): SkGeo {
     return out;
   });
   return c;
+}
+
+// ---------- 0.219 weitere Werkzeuge wie in Solid Edge ----------
+
+/** Wie viele Elemente benutzen diesen Punkt (als Ende oder Mitte)? */
+function usesOf(g: SkGeo, id: string): number {
+  let n = 0;
+  for (const e of g.ents) { if (e.t !== 'line' && e.c === id) n++; if (e.t !== 'circle' && (e.a === id || e.b === id)) n++; }
+  return n;
+}
+
+/**
+ * Verlängern bis zum Nächsten: das Ende der Linie, das näher am Klick liegt, bis zum nächsten Element verlängern.
+ * Rückgabe: null = gemacht, sonst ein Hinweis.
+ */
+export function extendAt(g: SkGeo, entId: string, click: V2): string | null {
+  const e = g.ents.find((x) => x.id === entId);
+  if (!e || e.t !== 'line') return 'Verlängern geht mit Linien. Bitte eine Linie anklicken (nahe dem Ende, das länger werden soll).';
+  const m = ptMap(g);
+  const a = xy(m.get(e.a)), b = xy(m.get(e.b));
+  const atB = dist(click, b) <= dist(click, a);
+  const from = atB ? b : a, other = atB ? a : b;
+  const L = dist(a, b);
+  if (L < SAME) return 'Diese Linie ist zu kurz.';
+  const dir: V2 = [(from[0] - other[0]) / L, (from[1] - other[1]) / L];
+  // gedachte lange Linie ab dem Ende
+  const far: V2 = [from[0] + dir[0] * 1e7, from[1] + dir[1] * 1e7];
+  const tm = new Map(m);
+  tm.set('__a', { id: '__a', x: from[0], y: from[1] }); tm.set('__b', { id: '__b', x: far[0], y: far[1] });
+  const ray: SkLine = { id: '__ray', t: 'line', a: '__a', b: '__b' };
+  let best: V2 | null = null, bd = Infinity;
+  for (const o of g.ents) {
+    if (o.id === e.id) continue;
+    for (const p of intersect(ray, o, tm)) {
+      const d = (p[0] - from[0]) * dir[0] + (p[1] - from[1]) * dir[1];
+      if (d > SAME * 10 && d < bd) { bd = d; best = p; }
+    }
+  }
+  if (!best) return 'In dieser Richtung liegt kein anderes Element, bis zu dem die Linie reichen könnte.';
+  const end = atB ? 'b' : 'a';
+  const oldId = e[end];
+  // hängt am alten Ende noch etwas anderes, bekommt die Linie einen eigenen neuen Punkt
+  if (usesOf(g, oldId) > 1) e[end] = ptAt(g, best);
+  else { const p = m.get(oldId)!; const hit = g.pts.find((q) => q.id !== oldId && dist(xy(q), best!) < SAME); if (hit) e[end] = hit.id; else { p.x = best[0]; p.y = best[1]; } }
+  cleanup(g);
+  return null;
+}
+
+/** Teilen: Linie oder Bogen an der Klickstelle in zwei Stücke trennen. null = gemacht, sonst Hinweis. */
+export function splitAt(g: SkGeo, entId: string, click: V2): string | null {
+  const e = g.ents.find((x) => x.id === entId);
+  if (!e) return 'Bitte eine Linie oder einen Bogen anklicken.';
+  if (e.t === 'circle') return 'Ein Kreis lässt sich nicht teilen. Mit „Trimmen“ kannst du ein Stück herausnehmen.';
+  const m = ptMap(g);
+  const t = paramOf(e, m, nearestOn(e, m, click).p);
+  if (t < 0.01 || t > 0.99) return 'Bitte weiter weg vom Ende klicken.';
+  const p = newPt(g, pointAt(e, m, t));
+  g.ents.push({ ...e, id: skId('e'), a: p });
+  e.b = p;
+  // Maße der alten Länge passen nicht mehr
+  if (g.dims) g.dims = g.dims.filter((d) => !(d.k === 'len' && d.e?.includes(e.id)));
+  return null;
+}
+
+/** Versatz: Kopie im Abstand d auf der Seite des Klicks (Linie parallel, Kreis/Bogen mit größerem/kleinerem Radius). */
+export function offsetAt(g: SkGeo, entId: string, click: V2, d: number): string | null {
+  if (!(d > 0)) return 'Bitte zuerst einen Abstand größer 0 eingeben.';
+  const e = g.ents.find((x) => x.id === entId);
+  if (!e) return 'Bitte eine Linie, einen Bogen oder einen Kreis anklicken.';
+  const m = ptMap(g);
+  const aux = e.aux ? { aux: true } : {};
+  if (e.t === 'line') {
+    const a = xy(m.get(e.a)), b = xy(m.get(e.b));
+    const L = dist(a, b);
+    if (L < SAME) return 'Diese Linie ist zu kurz.';
+    let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
+    if ((click[0] - a[0]) * nx + (click[1] - a[1]) * ny < 0) { nx = -nx; ny = -ny; }
+    const pa = newPt(g, [a[0] + nx * d, a[1] + ny * d]), pb = newPt(g, [b[0] + nx * d, b[1] + ny * d]);
+    g.ents.push({ id: skId('e'), t: 'line', a: pa, b: pb, ...aux });
+    return null;
+  }
+  const { c, r } = arcInfo(e, m);
+  const out = dist(click, c) > r;
+  const r2 = out ? r + d : r - d;
+  if (!(r2 > SAME)) return `Nach innen geht höchstens ${Math.floor(r * 10) / 10} mm.`;
+  const cid = e.c;
+  if (e.t === 'circle') { g.ents.push({ id: skId('e'), t: 'circle', c: cid, r: r2, ...aux }); return null; }
+  const k = r2 / r;
+  const A = xy(m.get(e.a)), B = xy(m.get(e.b));
+  const pa = newPt(g, [c[0] + (A[0] - c[0]) * k, c[1] + (A[1] - c[1]) * k]), pb = newPt(g, [c[0] + (B[0] - c[0]) * k, c[1] + (B[1] - c[1]) * k]);
+  g.ents.push({ id: skId('e'), t: 'arc', c: cid, a: pa, b: pb, ...aux });
+  return null;
+}
+
+/** Spiegeln: Kopien der Elemente `ids` an der Linie `axisId`. Punkte auf der Achse werden geteilt. */
+export function mirrorEnts(g: SkGeo, ids: string[], axisId: string): string | null {
+  const ax = g.ents.find((x) => x.id === axisId);
+  if (!ax || ax.t !== 'line') return 'Die Spiegelachse muss eine Linie sein.';
+  const m = ptMap(g);
+  const a = xy(m.get(ax.a)), b = xy(m.get(ax.b));
+  const L = dist(a, b);
+  if (L < SAME) return 'Die Spiegelachse ist zu kurz.';
+  const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+  const mir = (p: V2): V2 => { const t = (p[0] - a[0]) * ux + (p[1] - a[1]) * uy; const fx = a[0] + ux * t, fy = a[1] + uy * t; return [2 * fx - p[0], 2 * fy - p[1]]; };
+  const map = new Map<string, string>();
+  const pt = (id: string) => {
+    let n = map.get(id);
+    if (!n) { const v = xy(m.get(id)); const w = mir(v); n = dist(v, w) < SAME ? id : ptAt(g, w); map.set(id, n); }
+    return n;
+  };
+  const src = g.ents.filter((x) => ids.includes(x.id) && x.id !== axisId);
+  if (!src.length) return 'Bitte zuerst mit „Auswählen“ die Elemente markieren, die gespiegelt werden sollen.';
+  for (const e of src) {
+    const aux = e.aux ? { aux: true } : {};
+    if (e.t === 'line') g.ents.push({ id: skId('e'), t: 'line', a: pt(e.a), b: pt(e.b), ...aux });
+    // gespiegelt läuft ein Bogen andersherum: Anfang und Ende tauschen
+    else if (e.t === 'arc') g.ents.push({ id: skId('e'), t: 'arc', c: pt(e.c), a: pt(e.b), b: pt(e.a), ...aux });
+    else g.ents.push({ id: skId('e'), t: 'circle', c: pt(e.c), r: e.r, ...aux });
+  }
+  return null;
+}
+
+/** Fase an der Ecke `corner` (zwei Linien) mit Abstand d auf beiden Schenkeln. null = gemacht, sonst Hinweis. */
+export function chamferAt(g: SkGeo, corner: V2, d: number): string | null {
+  if (!(d > 0)) return 'Bitte zuerst einen Abstand größer 0 eingeben.';
+  const m = ptMap(g);
+  const at = endsAt(g, m, corner);
+  if (at.length !== 2 || !at.every((x) => x.e.t === 'line')) return 'Eine Fase geht nur an einer Ecke zwischen zwei Linien.';
+  const [l1, l2] = at as { e: SkLine; end: 'a' | 'b' }[];
+  const far1 = xy(m.get(l1.end === 'a' ? l1.e.b : l1.e.a)), far2 = xy(m.get(l2.end === 'a' ? l2.e.b : l2.e.a));
+  const L1 = dist(corner, far1), L2 = dist(corner, far2);
+  if (d >= L1 - SAME || d >= L2 - SAME) return `Die Fase ist zu groß für diese Ecke (höchstens ${Math.floor(Math.min(L1, L2) * 10) / 10} mm).`;
+  const p1 = newPt(g, [corner[0] + (far1[0] - corner[0]) * d / L1, corner[1] + (far1[1] - corner[1]) * d / L1]);
+  const p2 = newPt(g, [corner[0] + (far2[0] - corner[0]) * d / L2, corner[1] + (far2[1] - corner[1]) * d / L2]);
+  l1.e[l1.end] = p1;
+  l2.e[l2.end] = p2;
+  g.ents.push({ id: skId('e'), t: 'line', a: p1, b: p2 });
+  cleanup(g);
+  return null;
 }

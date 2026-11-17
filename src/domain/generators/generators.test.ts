@@ -361,3 +361,20 @@ describe('0.205 Runden in Formeln', () => {
     expect(evalFormula('Abrunden( 6 / 3 )', n)).toBe(2);
   });
 });
+
+describe('Skizzen-Maße aus Variablen (0.218)', () => {
+  it('Breite der Skizze folgt der Variable', () => {
+    const el = newExtrusion('S');
+    const g = el.sketch!.geo!;
+    // untere Linie: Länge = B; Rechteck bleibt rechteckig (waagerecht/senkrecht)
+    g.cons = [
+      { id: 'c1', k: 'h', e: [g.ents[0].id] }, { id: 'c2', k: 'v', e: [g.ents[1].id] },
+      { id: 'c3', k: 'h', e: [g.ents[2].id] }, { id: 'c4', k: 'v', e: [g.ents[3].id] },
+    ] as never;
+    g.dims = [{ id: 'd1', k: 'len', e: [g.ents[0].id], v: 400, x: 'B' }];
+    const def: PaDef = { vars: [{ id: 'vB', name: 'B', unit: 'mm', default: 400, min: 100, max: 2000, step: 1, editable: true }], elements: [el] };
+    const w = (b: number) => { const bx = paBounds(def, { vB: b })!; return Math.round(bx.max[0] - bx.min[0]); };
+    expect(w(400)).toBe(400);
+    expect(w(1000)).toBe(1000);
+  });
+});
