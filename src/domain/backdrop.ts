@@ -22,6 +22,11 @@ export interface Backdrop {
   visible: boolean;
   /** Einheit der Zeichnung (1 Zeichnungseinheit = so viele mm) */
   unit: BackdropUnit;
+  /**
+   * 0.219 Maßstab der Zeichnung als Nenner (1:100 → 100). Fehlt = 1:1.
+   * Eine Zeichnungseinheit ist in echt UNIT_MM[unit] × scale mm.
+   */
+  scale?: number;
   /** Lage: Verschiebung in mm (nach Drehung), Drehung um Z in Grad (um den Nullpunkt der DWG) */
   x: number;
   y: number;
@@ -283,14 +288,17 @@ export function flattenDwg(db: DwgLike): Flattened {
  * Abbildung Zeichnungspunkt (relativ zu base) → Anlage (mm): erst Einheit, dann Drehung um den DWG-Nullpunkt,
  * dann Verschiebung. Liefert a,b,c,d,e,f wie oben (in doppelter Genauigkeit gerechnet).
  */
-export function backdropMatrix(b: Pick<Backdrop, 'unit' | 'rot' | 'x' | 'y' | 'base'>): M {
-  const s = UNIT_MM[b.unit] ?? 1;
+/** echte mm je Zeichnungseinheit (Einheit × Maßstab) */
+export const mmPerUnit = (b: Pick<Backdrop, 'unit' | 'scale'>) => (UNIT_MM[b.unit] ?? 1) * (b.scale && b.scale > 0 ? b.scale : 1);
+
+export function backdropMatrix(b: Pick<Backdrop, 'unit' | 'scale' | 'rot' | 'x' | 'y' | 'base'>): M {
+  const s = mmPerUnit(b);
   return mul(mul(tr(b.x, b.y), rot((b.rot * Math.PI) / 180)), mul(scl(s, s), tr(b.base[0], b.base[1])));
 }
 export const applyM = (m: M, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 
 /** Verschiebung so, dass der Zeichnungspunkt (rel. zu base) auf dem Nullpunkt „Basis“ liegt */
-export function offsetToBasis(b: Pick<Backdrop, 'unit' | 'rot' | 'base'>, px: number, py: number): { x: number; y: number } {
+export function offsetToBasis(b: Pick<Backdrop, 'unit' | 'scale' | 'rot' | 'base'>, px: number, py: number): { x: number; y: number } {
   const [x, y] = applyM(backdropMatrix({ ...b, x: 0, y: 0 }), px, py);
   return { x: -round01(x), y: -round01(y) };
 }
@@ -304,4 +312,18 @@ export function nearestEnd(data: Float32Array, x: number, y: number): { x: numbe
     if (!best || d < best.d) best = { x: data[i], y: data[i + 1], d };
   }
   return best;
+}
+
+/**
+ * Maßstab aus einer gemessenen Strecke: Punkte a, b (Zeichnung, rel. zu base) sind in echt `realMm` lang.
+ * Punkt a bleibt dabei in der Anlage, wo er ist. null = Strecke zu kurz.
+ */
+export function calibrate(b: Pick<Backdrop, 'unit' | 'scale' | 'rot' | 'x' | 'y' | 'base'>, a: { x: number; y: number }, c: { x: number; y: number }, realMm: number):
+  { scale: number; x: number; y: number } | null {
+  const d = Math.hypot(c.x - a.x, c.y - a.y);
+  if (!(d > 0) || !(realMm > 0)) return null;
+  const scale = realMm / (d * (UNIT_MM[b.unit] ?? 1));
+  const before = applyM(backdropMatrix(b), a.x, a.y);
+  const now = applyM(backdropMatrix({ ...b, scale, x: 0, y: 0 }), a.x, a.y);
+  return { scale: Math.round(scale * 1e6) / 1e6, x: round01(before[0] - now[0]), y: round01(before[1] - now[1]) };
 }

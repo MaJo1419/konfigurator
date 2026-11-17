@@ -45,3 +45,16 @@ describe('Lage', () => {
     near(x, 0); near(y, 0);
   });
 });
+
+describe('Maßstab', () => {
+  it('Strecke kalibrieren: 1:100, Punkt a bleibt stehen', async () => {
+    const { calibrate, backdropMatrix: bm, applyM: am } = await import('./backdrop');
+    const b = { unit: 'mm' as const, rot: 30, x: 500, y: -200, base: [0, 0] as [number, number] };
+    const before = am(bm(b), 10, 10);
+    const c = calibrate(b, { x: 10, y: 10 }, { x: 60, y: 10 }, 5000)!; // 50 Einheiten = 5 m → 1:100
+    expect(c.scale).toBe(100);
+    const after = am(bm({ ...b, ...c }), 10, 10);
+    // Lage wird auf 0,1 mm gerundet gespeichert
+    expect(Math.abs(after[0] - before[0])).toBeLessThan(0.1); expect(Math.abs(after[1] - before[1])).toBeLessThan(0.1);
+  });
+});

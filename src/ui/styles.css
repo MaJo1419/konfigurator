@@ -1989,3 +1989,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 @media (max-width: 600px) { .bd-pop { top: 120px; right: 8px; } }
 .bd-head button.primary, .bd-btns button.primary { width: auto; }
 .bd-pop input, .bd-pop select { margin-top: 0; }
+.bd-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: .9rem; }
+.bd-measure input { width: 110px; min-height: 0; height: 32px; padding: 0 6px; }
+.bd-measure .btn.small { min-height: 32px; padding: 0 10px; }
+.bd-measure .icon-btn { width: 32px; min-height: 32px; }

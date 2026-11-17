@@ -1,7 +1,7 @@
 import { errorText } from '@/core/errors';
 import { deleteBackdropLines, loadBackdropLines, saveBackdropLines } from '@/data/backdrop-storage';
 import {
-  backdropMatrix, BACKDROP_COLORS, MAX_BACKDROPS, nearestEnd, offsetToBasis, UNIT_LABEL, UNIT_MM,
+  backdropMatrix, BACKDROP_COLORS, calibrate, mmPerUnit, MAX_BACKDROPS, nearestEnd, offsetToBasis, UNIT_LABEL, UNIT_MM,
   type Backdrop, type BackdropUnit,
 } from '@/domain/backdrop';
 import type { BackdropLayer } from '@/render3d/backdrop-layer';
@@ -34,7 +34,9 @@ export function createBackdropPanel(o: {
   let list: Backdrop[] = [];
   let scene: PlantScene | null = null;
   let layer: BackdropLayer | null = null;
-  let picking: { id: string; off: () => void } | null = null;
+  let picking: { id: string; mode: 'pick' | 'measure'; off: () => void } | null = null;
+  /** zwei gemessene Punkte (Zeichnung), wartet auf die wahre Länge */
+  let measured: { id: string; a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
   const open = new Set<string>();
   let lastRo = false;
 
@@ -52,8 +54,9 @@ export function createBackdropPanel(o: {
   pop.append(file);
 
   const fmtKb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1024)).toLocaleString('de-DE')} KB` : `${(b / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB`);
+  const fmtScale = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: v < 10 ? 4 : 2 });
   const sizeText = (b: Backdrop) => {
-    const s = UNIT_MM[b.unit] / 1000;
+    const s = mmPerUnit(b) / 1000;
     const w = (b.max[0] - b.min[0]) * s, h = (b.max[1] - b.min[1]) * s;
     const m = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: v < 10 ? 2 : 1 });
     return `${m(w)} × ${m(h)} m`;
@@ -80,11 +83,20 @@ export function createBackdropPanel(o: {
             <label><span class="ax y">Y</span><input type="number" step="any" data-bd-num="y" value="${b.y}" ${dis} /><span class="muted">mm</span></label>
             <label><span class="ax z">Z</span><input type="number" step="any" data-bd-num="z" value="${b.z}" ${dis} /><span class="muted">mm</span></label>
             <label><span class="ax">⟳</span><input type="number" step="any" data-bd-num="rot" value="${b.rot}" ${dis} /><span class="muted">°</span></label>
-            <label class="span2"><span class="muted">1 Einheit der Zeichnung =</span>
-              <select data-bd-unit ${dis}>${(Object.keys(UNIT_MM) as BackdropUnit[]).map((u) => `<option value="${u}" ${u === b.unit ? 'selected' : ''}>1 ${UNIT_LABEL[u]}</option>`).join('')}</select></label>
+            <label><span class="muted">Einheit</span>
+              <select data-bd-unit ${dis} title="1 Einheit der Zeichnung = …">${(Object.keys(UNIT_MM) as BackdropUnit[]).map((u) => `<option value="${u}" ${u === b.unit ? 'selected' : ''}>${UNIT_LABEL[u]}</option>`).join('')}</select></label>
+            <label title="Maßstab der Zeichnung, z. B. 100 bei 1:100 – die Linien werden dann 100-fach groß gezeigt (1:1 wie dein 3D)"><span class="muted">Maßstab 1&nbsp;:</span>
+              <input type="number" step="any" min="0" data-bd-num="scale" value="${b.scale ?? 1}" ${dis} /></label>
           </div>
+          ${measured?.id === b.id ? `<div class="bd-measure">
+            <span>Gemessen: <b>${fmtScale(Math.hypot(measured.b.x - measured.a.x, measured.b.y - measured.a.y) * mmPerUnit(b))} mm</b> · in echt:</span>
+            <input type="number" step="any" min="0" data-bd-real placeholder="Länge" aria-label="Wahre Länge in mm" /><span class="muted">mm</span>
+            <button type="button" class="btn small primary" data-bd-act="apply-measure">Übernehmen</button>
+            <button type="button" class="icon-btn" data-bd-act="cancel-measure" aria-label="Abbrechen" title="Abbrechen">✕</button>
+          </div>` : ''}
           ${ro ? '' : `<div class="bd-btns">
-            <button type="button" class="btn small${picking?.id === b.id ? ' primary' : ''}" data-bd-act="pick" title="Danach im 3D/Grundriss auf einen Punkt der Zeichnung klicken (rastet an Linienenden ein) – dieser Punkt kommt auf den Nullpunkt „Basis“">📍 Punkt auf Basis</button>
+            <button type="button" class="btn small${picking?.id === b.id && picking.mode === 'measure' ? ' primary' : ''}" data-bd-act="measure" title="Maßstab ermitteln: zwei Punkte einer bekannten Strecke anklicken (rastet an Linienenden ein), dann die wahre Länge eintippen">📏 Strecke messen → Maßstab</button>
+            <button type="button" class="btn small${picking?.id === b.id && picking.mode === 'pick' ? ' primary' : ''}" data-bd-act="pick" title="Danach im 3D/Grundriss auf einen Punkt der Zeichnung klicken (rastet an Linienenden ein) – dieser Punkt kommt auf den Nullpunkt „Basis“">📍 Punkt auf Basis</button>
             <button type="button" class="btn small" data-bd-act="origin" title="Nullpunkt der DWG auf den Nullpunkt „Basis“ der Anlage">DWG-Nullpunkt auf Basis</button>
             <button type="button" class="btn small" data-bd-act="center" title="Mitte der Zeichnung auf den Nullpunkt „Basis“">Mitte auf Basis</button>
             <button type="button" class="btn small" data-bd-act="rot-90" title="90° nach links drehen (um den Nullpunkt „Basis“)">⟲ 90°</button>
@@ -101,7 +113,7 @@ export function createBackdropPanel(o: {
         <button type="button" class="icon-btn" data-bd-act="close" aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-progress muted small" data-bd-progress hidden></div>
       ${rows || `<p class="muted small bd-empty">Noch kein Hintergrund. Mit <b>＋ DWG/DXF einfügen</b> z. B. Hallen-Grundriss oder Lageplan als Referenz unter die Anlage legen. Mehrere Dateien gleichzeitig möglich.</p>`}
-      <p class="note">Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot. Ausgeblendete Layer der DWG bleiben weg.</p>
+      <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot. Ausgeblendete Layer der DWG bleiben weg.</p>
     </div>`);
     o.button.classList.toggle('on', list.some((b) => b.visible));
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
@@ -184,8 +196,13 @@ export function createBackdropPanel(o: {
     picking = null;
     o.view.classList.remove('bd-picking');
   }
-  function startPick(id: string) {
+  /**
+   * Punkte in der Zeichnung anklicken (rasten an Linienenden ein). `mode` pick = ein Punkt auf Basis,
+   * measure = zwei Punkte einer bekannten Strecke (danach Länge eintippen).
+   */
+  function startPick(id: string, mode: 'pick' | 'measure') {
     stopPick();
+    measured = null;
     const b = byId(id);
     if (!scene || !layer || !b) return;
     if (!b.visible) patch(id, { visible: true });
@@ -196,6 +213,7 @@ export function createBackdropPanel(o: {
       const t = (z - r.origin.z) / r.direction.z;
       return t < 0 ? null : { x: r.origin.x + r.direction.x * t, y: r.origin.y + r.direction.y * t };
     };
+    let first: { x: number; y: number } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -209,20 +227,47 @@ export function createBackdropPanel(o: {
       const det = m[0] * m[3] - m[1] * m[2];
       const dx = w.x - m[4], dy = w.y - m[5];
       const px = (m[3] * dx - m[2] * dy) / det, py = (-m[1] * dx + m[0] * dy) / det;
-      const tol = w2 ? Math.hypot(w2.x - w.x, w2.y - w.y) / (UNIT_MM[bb.unit] ?? 1) : Infinity;
+      const tol = w2 ? Math.hypot(w2.x - w.x, w2.y - w.y) / mmPerUnit(bb) : Infinity;
       const end = nearestEnd(data, px, py);
-      const snap = end && end.d <= tol;
-      const at = snap ? end : { x: px, y: py };
-      patch(id, offsetToBasis(bb, at.x, at.y));
+      const snap = !!end && end.d <= tol;
+      const at = snap && end ? { x: end.x, y: end.y } : { x: px, y: py };
+      if (mode === 'pick') {
+        patch(id, offsetToBasis(bb, at.x, at.y));
+        stopPick();
+        toast(snap ? 'Linienende liegt jetzt auf dem Nullpunkt „Basis“.' : 'Punkt liegt jetzt auf dem Nullpunkt „Basis“ (kein Linienende in der Nähe).');
+        return;
+      }
+      if (!first) {
+        first = at;
+        toast(`1. Punkt gesetzt${snap ? ' (Linienende)' : ''}. Jetzt den 2. Punkt der Strecke anklicken.`);
+        return;
+      }
+      measured = { id, a: first, b: at };
       stopPick();
-      toast(snap ? 'Linienende liegt jetzt auf dem Nullpunkt „Basis“.' : 'Punkt liegt jetzt auf dem Nullpunkt „Basis“ (kein Linienende in der Nähe).');
+      open.add(id);
+      draw();
+      pop.querySelector<HTMLInputElement>('[data-bd-real]')?.focus();
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { stopPick(); draw(); } };
     o.view.addEventListener('pointerdown', onDown, true);
     document.addEventListener('keydown', onKey);
     o.view.classList.add('bd-picking');
-    picking = { id, off: () => { o.view.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); } };
-    toast('Jetzt im 3D/Grundriss auf einen Punkt der Zeichnung klicken (Esc = abbrechen). Tipp: im Grundriss geht es am genauesten.');
+    picking = { id, mode, off: () => { o.view.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey); } };
+    toast(mode === 'pick'
+      ? 'Jetzt im 3D/Grundriss auf einen Punkt der Zeichnung klicken (Esc = abbrechen). Tipp: im Grundriss geht es am genauesten.'
+      : 'Strecke messen: im Grundriss den 1. Punkt einer bekannten Strecke anklicken (z. B. Hallenecke). Esc = abbrechen.');
+  }
+
+  /** gemessene Strecke: wahre Länge übernehmen → Maßstab */
+  function applyMeasure(realMm: number) {
+    if (!measured) return;
+    const b = byId(measured.id);
+    if (!b) { measured = null; draw(); return; }
+    const c = calibrate(b, measured.a, measured.b, realMm);
+    if (!c) { toast('Bitte eine Länge größer 0 eingeben (und zwei verschiedene Punkte messen).', 'err'); return; }
+    measured = null;
+    patch(b.id, c);
+    toast(`Maßstab jetzt 1 : ${fmtScale(c.scale)}.`);
   }
 
   // ---------- Bedienung ----------
@@ -248,7 +293,12 @@ export function createBackdropPanel(o: {
       void deleteBackdropLines(b.fileId).catch(() => {});
       return;
     }
-    if (act === 'pick') { if (picking?.id === id) { stopPick(); draw(); } else { startPick(id); draw(); } return; }
+    if (act === 'pick' || act === 'measure') {
+      if (picking?.id === id && picking.mode === act) { stopPick(); draw(); } else { startPick(id, act); draw(); }
+      return;
+    }
+    if (act === 'apply-measure') { applyMeasure(Number(pop.querySelector<HTMLInputElement>('[data-bd-real]')?.value.replace(',', '.'))); return; }
+    if (act === 'cancel-measure') { measured = null; draw(); return; }
     if (act === 'origin') { patch(id, offsetToBasis(b, -b.base[0], -b.base[1])); return; }
     if (act === 'center') { patch(id, offsetToBasis(b, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2)); return; }
     if (act === 'rot-90' || act === 'rot+90') {
@@ -270,10 +320,15 @@ export function createBackdropPanel(o: {
       // Einheit ändern: der Punkt auf „Basis“ bleibt, wo er ist (DWG-Nullpunkt-Bezug bleibt)
       patch(id, { unit: t.value as BackdropUnit });
     } else if (t.matches('[data-bd-num]')) {
-      const k = t.dataset.bdNum as 'x' | 'y' | 'z' | 'rot';
+      const k = t.dataset.bdNum as 'x' | 'y' | 'z' | 'rot' | 'scale';
       const v = Number(t.value.replace(',', '.'));
+      if (k === 'scale' && !(v > 0)) { draw(); return; }
       if (Number.isFinite(v)) patch(id, { [k]: v });
     }
+  });
+  pop.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (e.key === 'Enter' && t.matches('[data-bd-real]')) { e.preventDefault(); applyMeasure(Number(t.value.replace(',', '.'))); }
   });
   // Farbe beim Ziehen im Farbwähler gleich zeigen (gespeichert wird bei „change“)
   pop.addEventListener('input', (e) => {
