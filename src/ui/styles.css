@@ -573,6 +573,8 @@ button.measure-val:hover { border-color: currentColor; }
   transition: opacity .15s; }
 .plant-pos.left .pos-tab { right: auto; left: -14px; border-right: 1px solid var(--border); border-left: 0; border-radius: 0 16px 16px 0; }
 .pos-tab[hidden] { display: none; }
+/* 0.215: beim Drücken nicht nach unten springen (button:active überschreibt sonst translateY) – sonst geht der Klick daneben */
+.pos-tab:active { transform: translateY(-50%) scale(0.98); }
 .plant-pos.open .pos-tab { opacity: 0; pointer-events: none; }
 .pos-tab-txt { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 600; font-size: .9rem; }
 .plant-pos.left .pos-tab-txt { transform: none; }
