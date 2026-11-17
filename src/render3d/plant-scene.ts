@@ -1074,13 +1074,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const TOOLS: { a: ToolAction; icon: string; text: string }[] = [
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
-    // 0.143: ein Fenster „Einstellungen“ für Maße, GO und NGO
-    { a: 'options', icon: '⚙', text: 'Einstellungen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
   ];
   // 0.044: zugeklappt nur ein kleines Symbol, Antippen klappt Tauschen … Löschen aus
-  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Einstellungen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
+  // 0.208 (Basti): „Einstellungen“ (0.143: Maße, GO und NGO) sitzt immer sichtbar direkt neben dem Werkzeug-Knopf
+  tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
+    + `<button type="button" class="ps-mini ps-opt" data-tool="options" title="Einstellungen" aria-label="Einstellungen"><span aria-hidden="true">⚙</span></button>`
     + TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
   overlay.append(tools);
 
@@ -1123,7 +1123,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     tools.classList.toggle('open', panels.tools);
     dims.classList.toggle('open', panels.dims);
     for (const [el, k, what] of [[tools, 'tools', 'Werkzeuge'], [dims, 'dims', 'Lage und Maße']] as const) {
-      const b = el.querySelector<HTMLElement>('[data-panel]')!;
+      const b = el.querySelector<HTMLElement>('[data-panel]')!; // nicht der ⚙-Knopf
       b.setAttribute('aria-expanded', String(panels[k]));
       b.title = panels[k] ? `${what} zuklappen` : `${what} zeigen`;
       b.setAttribute('aria-label', b.title);
