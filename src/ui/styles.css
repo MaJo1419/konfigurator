@@ -1993,3 +1993,4 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .bd-measure input { width: 110px; min-height: 0; height: 32px; padding: 0 6px; }
 .bd-measure .btn.small { min-height: 32px; padding: 0 10px; }
 .bd-measure .icon-btn { width: 32px; min-height: 32px; }
+.bd-todrw { display: flex; align-items: center; gap: 8px; font-size: .9rem; cursor: pointer; }

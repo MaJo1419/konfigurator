@@ -11,7 +11,7 @@ import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
-import { projectView, type ProjectedView, type ViewSpec } from './view-projection';
+import { appendFlatLines, projectView, type ProjectedView, type ViewSpec } from './view-projection';
 
 /**
  * Anlage in 3D (0.030 „Neue Platzierung“).
@@ -459,7 +459,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
     const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
-    return projectView(renderer, scene, items, spec);
+    for (let i = 0; i < 120 && (backdrop?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
+    // 0.220: Hintergründe mit Haken „in Zeichnung“ (Linien mit userData.toDrawing)
+    const flat: { uid: string; pos: ArrayLike<number>; matrix: THREE.Matrix4 }[] = [];
+    backdrop?.traverse((o) => {
+      const l = o as THREE.LineSegments;
+      if (!l.isLineSegments || !l.userData.toDrawing) return;
+      flat.push({ uid: l.userData.uid as string, pos: l.geometry.getAttribute('position').array, matrix: l.matrix });
+    });
+    const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
+    return appendFlatLines(items0, spec, flat);
   }
 
   function drawing(width: number, height: number): string | null {

@@ -41,7 +41,7 @@ export interface Backdrop {
   segs: number;
   /** gespeicherte Größe (komprimiert, Bytes) */
   bytes: number;
-  /** 0.220 (geplant): Linien auch in der Zeichnung (Ansicht von oben) zeigen */
+  /** 0.220: Linien auch in der Zeichnung (Ansicht von oben) zeigen, in ihrer Farbe */
   toDrawing?: boolean;
   createdAt: number;
 }
