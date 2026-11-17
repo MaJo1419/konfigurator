@@ -151,6 +151,11 @@ export interface PlantScene {
   /** 0.053: freie eigene Punkte (nicht grau-automatisch) eines Elements, wie sie als ⊕ gezeigt werden */
   freePoints(uid: string): PortRef[];
   /**
+   * 0.207: alle freien, sichtbaren Anschlusspunkte von `uid` (automatische, eigene und Einfügepunkt) –
+   * für die Vorschläge in der Leiste. null = Maschine noch nicht geladen.
+   */
+  openPoints(uid: string): PortRef[] | null;
+  /**
    * 0.058: nächster freier Punkt zum Weiterbauen an Element `uid` (null = noch nicht geladen oder keiner frei).
    * Bevorzugt die Richtung, in der angesetzt wurde (`from` = Punkt, an dem `uid` hängt), sonst Förderrichtung +Y.
    */
@@ -1985,6 +1990,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     ownOptions,
     freePoints(uid) { return freeOwn(uid).map((t) => ({ uid: t.uid, port: t.port })); },
+    openPoints(uid) {
+      const n = nodes.get(uid);
+      if (!n?.obj || !n.place) return null;
+      return targets().filter((t) => t.uid === uid && shows(n.ports[t.port])).map((t) => ({ uid: t.uid, port: t.port }));
+    },
     nextPoint(uid, from) {
       const n = nodes.get(uid);
       if (!n?.obj || !n.place) return null;

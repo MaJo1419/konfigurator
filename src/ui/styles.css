@@ -517,6 +517,11 @@ button.measure-val:hover { border-color: currentColor; }
 .type-chip.on { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .type-chip.on b { background: var(--accent-fg); color: var(--accent); }
 .type-chip.on i { color: var(--accent-fg); }
+/* 0.207: Vorschläge für die aktive Maschine – Kopf je Anschlusspunkt */
+.sug-head { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 92px; padding: 8px 10px;
+  border-radius: 12px; border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); scroll-snap-align: start; }
+.sug-head strong { font-size: .85rem; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sug-head .small { color: var(--muted); }
 .strip-sep { flex: 0 0 auto; display: grid; place-items: center; width: 22px; margin: 0 2px; border-left: 2px dashed var(--border); }
 .strip-sep span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .7rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
 .plant.dragging .plant-strip { opacity: .35; pointer-events: none; }
