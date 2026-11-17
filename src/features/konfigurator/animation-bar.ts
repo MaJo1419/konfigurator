@@ -85,13 +85,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     ['cut', '✂', 'Schnittbild', 'Schnittbild zeichnen und auf die Bearbeitung der Linie übertragen'],
   ];
   bar.innerHTML = `
-    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Kapa / Animation zeigen" title="Kapa / Animation – mit der Maus darüberfahren oder antippen">
+    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Kapa / Animation zeigen" title="Kapa / Animation – anklicken zum Ausfahren">
       <span aria-hidden="true">🎬</span><span class="pos-tab-txt">Kapa / Animation</span><b data-tab-state>▶</b></button>
     <div class="pos-panel anim-sidepanel" data-anim-panel>
       <div class="pos-head">
         <strong>🎬 Kapa / Animation</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
         <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
+        <button type="button" class="icon-btn" data-a="close" data-anim-close title="Einfahren – Fenster klappt zur Seite" aria-label="Einfahren">✕</button>
       </div>
       <nav class="anim-tabs" role="tablist" aria-label="Bereiche">${TABS.map(([k, ic, label, tip]) =>
         `<button type="button" role="tab" data-tab="${k}" title="${esc(tip)}" aria-selected="false"><span aria-hidden="true">${ic}</span>${esc(label)}</button>`).join('')}</nav>
@@ -148,13 +149,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
 
   // ---------- 0.172: Seitenfenster – gleiche Logik wie „Positionen“ (0.049) ----------
   const plant = o.host;
-  const tabBtn = $('[data-anim-tab]'), panelEl = $('[data-anim-panel]');
+  const tabBtn = $('[data-anim-tab]');
   const posSide = lsGet('konfigurator.positionen-seite') === 'left' ? 'left' : 'right';
   // Standard: gegenüber den Positionen
   let side: 'left' | 'right' = lsGet(SIDE_KEY) === 'left' ? 'left' : lsGet(SIDE_KEY) === 'right' ? 'right' : posSide === 'right' ? 'left' : 'right';
   let pinned = lsGet(PIN_KEY) === '1';
   const wideMq = window.matchMedia(`(min-width: ${PIN_MIN + 1}px)`);
-  let over = false, hideTimer = 0, lastPointer = 'mouse';
+  let hideTimer = 0;
   const pinnedNow = () => pinned && wideMq.matches;
   function layout() {
     const pin = pinnedNow();
@@ -169,37 +170,18 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     pinBtn.textContent = '📌';
     pinBtn.hidden = !wideMq.matches;
     pinBtn.setAttribute('aria-pressed', String(pinned));
-    pinBtn.title = pinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
+    pinBtn.title = pinned ? 'Lösen – Fenster klappt zur Seite, ausfahren dann mit Klick auf die Lasche' : 'Anheften – Fenster bleibt immer sichtbar';
     pinBtn.setAttribute('aria-label', pinBtn.title);
     tabBtn.hidden = pin;
+    $('[data-anim-close]').hidden = pin;
   }
   function show(open: boolean) {
     clearTimeout(hideTimer);
     bar.classList.toggle('open', open);
     tabBtn.setAttribute('aria-expanded', String(open));
   }
-  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe) */
-  function closeLater(ms = 450) {
-    clearTimeout(hideTimer);
-    hideTimer = window.setTimeout(() => {
-      if (pinnedNow() || !bar.classList.contains('open')) return;
-      const typing = document.activeElement?.matches('input, textarea, select') && panelEl.contains(document.activeElement);
-      if (over || typing) closeLater(400); else show(false);
-    }, ms);
-  }
-  bar.addEventListener('pointerenter', (e) => { over = e.pointerType === 'mouse'; if (over && !pinnedNow()) show(true); });
-  bar.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; over = false; if (!pinnedNow()) closeLater(); });
-  tabBtn.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
-  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
-  tabBtn.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') show(!bar.classList.contains('open')); });
-  tabBtn.addEventListener('click', () => { if (lastPointer === 'mouse') show(true); });
-  tabBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
-  bar.addEventListener('focusout', () => { if (!pinnedNow()) closeLater(); });
-  // außerhalb tippen klappt ein (wie Positionen)
-  const onOutside = (e: PointerEvent) => {
-    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side, .anim-ctrl')) show(false);
-  };
-  document.addEventListener('pointerdown', onOutside);
+  // 0.216 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren oder Klick daneben
+  tabBtn.addEventListener('click', () => show(!bar.classList.contains('open')));
   wideMq.addEventListener('change', layout);
   layout();
   /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
@@ -279,6 +261,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
+    else if (a === 'close') show(false);
     else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
     else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s) : null; if (rep) o.capaPdf(rep); }
@@ -697,7 +680,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointercancel', onPlaneUp);
     o.scene.follow(null);
     o.scene.setLayer(null);
-    document.removeEventListener('pointerdown', onOutside);
     wideMq.removeEventListener('change', layout);
     clearTimeout(hideTimer);
     plant.classList.remove('anim-pin-left', 'anim-pin-right');

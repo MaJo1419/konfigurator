@@ -232,7 +232,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </div>
 
       <section class="plant-pos" data-pos aria-label="Positionen">
-        <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – mit der Maus darüberfahren oder antippen">
+        <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – anklicken zum Ausfahren">
           <span aria-hidden="true">☰</span><span class="pos-tab-txt">Positionen</span><b data-count>0</b></button>
         <div class="pos-panel" data-pos-panel>
           <div class="pos-head">
@@ -241,6 +241,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <span class="spacer"></span>
             <button type="button" class="icon-btn" data-action="pos-side" data-pos-side></button>
             <button type="button" class="icon-btn pos-pin" data-action="pos-pin" data-pos-pin></button>
+            <button type="button" class="icon-btn" data-action="pos-close" data-pos-close title="Einfahren – Fenster klappt zur Seite" aria-label="Einfahren">✕</button>
           </div>
           <div class="pos-list" data-items></div>
         </div>
@@ -262,9 +263,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   window.addEventListener('resize', syncStripSpace);
 
   // ---------- Positionsfenster (0.049): links/rechts, angeheftet oder ausklappbar ----------
-  const posEl = $('[data-pos]'), posTab = $('[data-pos-tab]'), posPanel = $('[data-pos-panel]');
+  const posEl = $('[data-pos]'), posTab = $('[data-pos-tab]');
   const wideMq = window.matchMedia(`(min-width: ${POS_PIN_MIN + 1}px)`);
-  let posOver = false, posTimer = 0, lastPointer = 'mouse';
+  let posTimer = 0;
   const pinnedNow = () => posPinned && wideMq.matches;
   function layoutPos() {
     const pin = pinnedNow();
@@ -279,43 +280,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
     pinBtn.textContent = '📌';
     pinBtn.hidden = !wideMq.matches;
     pinBtn.setAttribute('aria-pressed', String(posPinned));
-    pinBtn.title = posPinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
+    pinBtn.title = posPinned ? 'Lösen – Fenster klappt zur Seite, ausfahren dann mit Klick auf die Lasche' : 'Anheften – Fenster bleibt immer sichtbar';
     pinBtn.setAttribute('aria-label', pinBtn.title);
     posTab.hidden = pin;
+    $('[data-pos-close]').hidden = pin;
   }
-  /** ausklappbar: ein- oder ausfahren */
+  /** 0.216 (Basti): nur per Klick ein- oder ausfahren – kein Auf-/Zuklappen mehr durch Darüberfahren */
   function posShow(open: boolean) {
     clearTimeout(posTimer);
     posEl.classList.toggle('open', open);
     posTab.setAttribute('aria-expanded', String(open));
   }
-  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe, kein Menü, kein Ziehen) */
-  function posCloseLater(ms = 450) {
-    clearTimeout(posTimer);
-    posTimer = window.setTimeout(() => {
-      if (pinnedNow() || !posEl.classList.contains('open')) return;
-      const typing = document.activeElement?.matches('input, textarea, select') && posPanel.contains(document.activeElement);
-      const busy = posOver || grip || typing || !popEl.hidden;
-      if (busy) posCloseLater(400); else posShow(false);
-    }, ms);
-  }
-  posEl.addEventListener('pointerenter', (e) => {
-    posOver = e.pointerType === 'mouse';
-    if (posOver && !pinnedNow()) posShow(true);
-  });
-  posEl.addEventListener('pointerleave', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    posOver = false;
-    if (!pinnedNow()) posCloseLater();
-  });
-  posTab.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
-  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
-  posTab.addEventListener('pointerup', (e) => {
-    if (e.pointerType !== 'mouse') posShow(!posEl.classList.contains('open'));
-  });
-  posTab.addEventListener('click', () => { if (lastPointer === 'mouse') posShow(true); }); // auch Tastatur (Enter)
-  posTab.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
-  posEl.addEventListener('focusout', () => { if (!pinnedNow()) posCloseLater(); });
+  posTab.addEventListener('click', () => posShow(!posEl.classList.contains('open')));
   const onWide = () => layoutPos();
   wideMq.addEventListener('change', onWide);
   layoutPos();
@@ -392,9 +368,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setDisplay(display);
   });
   const onDocDown = (e: PointerEvent) => {
-    // ausklappbares Positionsfenster: Tippen daneben schließt es
-    const t = e.target as HTMLElement;
-    if (posEl.classList.contains('open') && !pinnedNow() && !t.closest('[data-pos]') && !t.closest('[data-area-pop]')) posShow(false);
     if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
     if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
@@ -1727,10 +1700,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       try { localStorage.setItem(POS_SIDE_KEY, posSide); } catch { /* egal */ }
       layoutPos();
     },
+    'pos-close': () => posShow(false),
     'pos-pin': () => {
       posPinned = !posPinned;
       try { localStorage.setItem(POS_PIN_KEY, posPinned ? '1' : '0'); } catch { /* egal */ }
-      // nach dem Lösen bleibt es offen, bis die Maus es verlässt
+      // 0.216: nach dem Lösen bleibt es offen, bis ✕ oder die Lasche angeklickt wird
       posShow(!posPinned);
       layoutPos();
     },
