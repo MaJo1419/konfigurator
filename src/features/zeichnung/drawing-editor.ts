@@ -505,44 +505,80 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     `<div class="drw-seg" role="group">${list.map((x) => `<button type="button" ${attr}="${x.v}" aria-pressed="${x.v === cur}"${x.title ? ` title="${esc(x.title)}"` : ''}${dis()}>${esc(x.label)}</button>`).join('')}</div>`;
   const mmTxt = (v: number) => Math.round(v).toLocaleString('de-DE');
 
+  // ---------- 0.222 Eigenschaften: Kopf, Schnellknöpfe, klappbare Abschnitte ----------
+  /** offene Abschnitte (je Browser gemerkt); Standard: Elemente und Maßstab offen */
+  const accOpen = new Set<string>(['view-elements', 'view-scale', 'bom-cols', 'bom-machines']);
+  try { const raw = localStorage.getItem('drw-acc'); if (raw) { accOpen.clear(); (JSON.parse(raw) as string[]).forEach((k) => accOpen.add(k)); } } catch { /* egal */ }
+  const saveAcc = () => { try { localStorage.setItem('drw-acc', JSON.stringify([...accOpen])); } catch { /* egal */ } };
+  /** Abschnitt: Überschrift mit Icon und Kurzinfo rechts, klappt auf/zu */
+  const acc = (key: string, icon: string, title: string, badge: string, body: string) =>
+    `<details class="drw-acc" data-acc="${key}"${accOpen.has(key) ? ' open' : ''}><summary><span class="drw-acc-ic">${ICONS[icon] ?? ''}</span><span class="drw-acc-t">${esc(title)}</span>${badge ? `<span class="drw-acc-b">${esc(badge)}</span>` : ''}<span class="drw-acc-chev">${ICONS.chevron}</span></summary><div class="drw-acc-body">${body}</div></details>`;
+  /** Kopf eines Eigenschaften-Felds: Icon, Titel, Kurzinfo, Schließen */
+  const propHead = (icon: string, title: string, sub: string, warn = false) =>
+    `<div class="drw-ph"><span class="drw-ph-ic">${ICONS[icon] ?? ''}</span><div class="drw-ph-t"><b>${esc(title)}</b><span class="${warn ? 'drw-warn' : ''}">${esc(sub)}</span></div>
+      <button type="button" class="drw-x" data-drw="panel-close" title="Schließen" aria-label="Schließen">✕</button></div>`;
+  /** Schnellknopf (Icon über Text) */
+  const qb = (attrs: string, icon: string, label: string, title: string, opt: { danger?: boolean; off?: boolean; edit?: boolean } = {}) =>
+    `<button type="button" class="drw-qb${opt.danger ? ' danger' : ''}" ${attrs} title="${esc(title)}"${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}>${ICONS[icon] ?? ''}<span>${esc(label)}</span></button>`;
+  /** Abschnitt auf- und in Sicht bringen (aus der Leiste oben) */
+  function openAcc(key: string) {
+    accOpen.add(key); saveAcc();
+    const d = side.querySelector<HTMLDetailsElement>(`[data-acc="${key}"]`);
+    if (d) { d.open = true; d.scrollIntoView({ block: 'start', behavior: 'smooth' }); d.classList.add('flash'); setTimeout(() => d.classList.remove('flash'), 900); }
+  }
+  side.addEventListener('toggle', (e) => {
+    const d = e.target as HTMLDetailsElement;
+    const k = d.dataset?.acc;
+    if (!k) return;
+    if (d.open) accOpen.add(k); else accOpen.delete(k);
+    saveAcc();
+  }, true);
+
   function viewPanel(v: SheetView): string {
     const g = geometry(v);
     const p = proj.get(viewKey(v));
     const cs = centers();
     const out = g ? !insideFrame(fmt(), rectAt(cs.get(v.id)!, g.size)) : false;
-    return `
-      <div class="drw-sub">
-        <div class="drw-sub-head"><b>${esc(titleOf(v))}</b><span class="spacer"></span>
-          <button type="button" class="link small" data-drw="view-remove"${dis()}>Entfernen</button></div>
-        <p class="small ${out ? 'drw-warn' : 'muted'}">${g ? `${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm${out ? ' – ragt über den Rahmen' : ''}`
-          : p === undefined ? 'wird berechnet …' : 'Keine Kanten gefunden.'}</p>
-        ${v.kind === 'section' ? sectionPanel(v) : `<div class="drw-row"><span>Schnitt anlegen</span><div class="drw-seg">
-          <button type="button" data-drw-cut="v" title="Senkrechte Schnittlinie in dieser Ansicht"${dis()}>│ senkrecht</button>
-          <button type="button" data-drw-cut="h" title="Waagrechte Schnittlinie in dieser Ansicht"${dis()}>─ waagrecht</button></div></div>`}
-        <div class="drw-row"><span>Maßstab dieser Ansicht</span>${seg<string>('data-drw-vscale', [{ v: '', label: `wie Blatt (${scaleText(pg().scale)})` }, ...SCALES.map((x) => ({ v: String(x), label: scaleText(x) }))], v.scale ? String(v.scale) : '')}</div>
-        ${alignPanel(v)}
-        ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
-        <div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
-        <div class="drw-row"><span>Sichtbare Kanten</span>
-          ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
-          <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
-        <div class="drw-row"><span>Verdeckte Kanten</span>
-          <label class="drw-inline"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /> gestrichelt zeigen</label>
-          ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>
-        ${colorPanel(v)}
-        ${cropPanel(v)}
-        ${visPanel(v)}
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="view-auto"${dis()} title="Ansicht wieder automatisch platzieren (europäische Projektion, wenn möglich)">Automatisch platzieren</button></div>
-      </div>`;
-  }
-
-  /** 0.221 Ausschnitt: Griffe am Rahmen ziehen, zurücksetzen */
-  function cropPanel(v: SheetView): string {
     const b = baseOf(v);
-    const on = !!(b && cropBox(b.box, v.crop));
-    return `<div class="drw-row"><span>Ausschnitt</span>
-      <p class="muted small">${o.readOnly ? 'Im Lesemodus nicht änderbar.' : 'An den blauen Griffen am Rahmen der Ansicht ziehen – was außerhalb liegt, wird abgeschnitten.'}</p>
-      ${on ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="crop-reset"${dis()}>⤢ Ganze Ansicht zeigen</button></div>` : ''}</div>`;
+    const cropped = !!(b && cropBox(b.box, v.crop));
+    const sub = g ? `${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm · ${scaleText(scaleOf(v))}${out ? ' · ragt über den Rahmen' : ''}`
+      : p === undefined ? 'wird berechnet …' : 'Keine Kanten gefunden.';
+    const icon = v.kind === 'section' ? 'cut' : `v-${v.kind}`;
+    const quick = `<div class="drw-quick">
+      ${qb('data-drw="view-auto"', 'magic', 'Platzieren', 'Ansicht wieder automatisch platzieren (europäische Projektion, wenn möglich)')}
+      ${v.align ? qb('data-drw="align-off"', 'unlink', 'Lösen', 'Ausrichtung lösen – dann frei verschiebbar') : qb('data-drw="align-on"', 'link', 'Ausrichten', 'Nach europäischer Projektion neben eine passende Ansicht setzen')}
+      ${qb('data-drw="crop-reset"', 'fit', 'Ganz zeigen', 'Ausschnitt aufheben – ganze Ansicht zeigen', { off: !cropped })}
+      ${qb('data-drw="view-remove"', 'trash', 'Entfernen', 'Ansicht vom Blatt nehmen', { danger: true })}
+    </div>`;
+    // Elemente
+    const vis = visBody(v);
+    // Maßstab & Lage
+    const a = v.align ? pg().views.find((x) => x.id === v.align!.to) : undefined;
+    const lage = `<div class="drw-row"><span>Maßstab dieser Ansicht</span>${seg<string>('data-drw-vscale', [{ v: '', label: `wie Blatt (${scaleText(pg().scale)})` }, ...SCALES.map((x) => ({ v: String(x), label: scaleText(x) }))], v.scale ? String(v.scale) : '')}</div>
+      ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
+      <div class="drw-row"><span>Ausrichtung</span><p class="small ${a ? '' : 'muted'}">${a ? `🔗 an <b>${esc(titleOf(a))}</b> – ${v.align!.axis === 'x' ? 'übereinander, nur nach oben/unten verschiebbar' : 'nebeneinander, nur nach links/rechts verschiebbar'}` : 'frei verschiebbar (oben „Ausrichten“)'}</p></div>`;
+    // Darstellung
+    const look = `<div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
+      <div class="drw-row"><span>Sichtbare Kanten</span>
+        ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
+        <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
+      <div class="drw-row"><span>Verdeckte Kanten</span>
+        <label class="drw-switch"><input type="checkbox" data-drw-hidden${v.hidden ? ' checked' : ''}${dis()} /><span>gestrichelt zeigen</span></label>
+        ${v.hidden ? `<label class="drw-inline">Stärke <select data-drw-hiddenw${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.hiddenW ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label>` : ''}</div>`;
+    const crop = `<p class="muted small">${o.readOnly ? 'Im Lesemodus nicht änderbar.' : 'An den blauen Griffen am Rahmen der Ansicht ziehen – was außerhalb liegt, wird abgeschnitten. Der Rest bleibt an seiner Stelle.'}</p>
+      ${cropped ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="crop-reset"${dis()}>⤢ Ganze Ansicht zeigen</button></div>` : ''}`;
+    const cut = v.kind === 'section' ? sectionPanel(v)
+      : `<p class="muted small">Schnittlinie in diese Ansicht legen – der Schnitt kommt als neue Ansicht aufs Blatt.</p>
+        <div class="drw-seg"><button type="button" data-drw-cut="v" title="Senkrechte Schnittlinie in dieser Ansicht"${dis()}>│ senkrecht</button>
+        <button type="button" data-drw-cut="h" title="Waagrechte Schnittlinie in dieser Ansicht"${dis()}>─ waagrecht</button></div>`;
+    const colorMode = COLOR_MODES.find((x) => x.mode === (v.color ?? 'none'))?.label ?? '';
+    return `${propHead(icon, titleOf(v), sub, out)}${quick}
+      ${vis ? acc('view-elements', 'eye', 'Elemente', vis.badge, vis.body) : ''}
+      ${acc('view-scale', 'scale', 'Maßstab & Lage', scaleText(scaleOf(v)), lage)}
+      ${acc('view-look', 'pen', 'Linien & Beschriftung', LABEL_MODES.find((x) => x.mode === v.labels)?.label ?? '', look)}
+      ${acc('view-color', 'palette', 'Einfärben', colorMode, colorPanel(v))}
+      ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
+      ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
   }
 
   /** 0.221 Name eines Linien-Besitzers (Maschine oder Hintergrund) */
@@ -554,33 +590,27 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return { text: [m?.pos, m?.tag].filter(Boolean).join(' ') || uid, sub: name, bg: false };
   }
 
-  /** 0.221 Elemente dieser Ansicht ein-/ausblenden (Maschinen und Hintergründe) */
-  function visPanel(v: SheetView): string {
+  /** 0.221/0.222 Elemente dieser Ansicht ein-/ausblenden (Maschinen und Hintergründe), Auge je Zeile */
+  function visBody(v: SheetView): { badge: string; body: string } | null {
     const b = baseOf(v);
-    if (!b) return '';
+    if (!b) return null;
     const uids = [...new Set(b.p.uids)];
-    if (!uids.length) return '';
+    if (!uids.length) return null;
     const off = new Set(v.off ?? []);
     const list = uids.map((u) => ({ u, ...ownerLabel(u) })).sort((a, c) => Number(a.bg) - Number(c.bg) || a.text.localeCompare(c.text, 'de', { numeric: true }));
     const shown = uids.filter((u) => !off.has(u)).length;
-    return `<details class="drw-excl"${off.size ? ' open' : ''}><summary>Elemente in dieser Ansicht (${shown} von ${uids.length})</summary>
-      <div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${dis()}>Alle zeigen</button>
-        <button type="button" class="btn small" data-drw="vis-bg"${dis()} title="Nur die Hintergründe (DWG/DXF) aus- bzw. einblenden">Hintergründe ein/aus</button></div>
-      ${list.map((x) => `<label class="drw-exrow"><input type="checkbox" data-drw-vis="${esc(x.u)}"${off.has(x.u) ? '' : ' checked'}${dis()} />
-        <span><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span></label>`).join('')}
-    </details>`;
-  }
-
-  /** 0.136 Ausrichtung: an welcher Ansicht, lösen bzw. wieder ausrichten */
-  function alignPanel(v: SheetView): string {
-    const a = v.align ? pg().views.find((x) => x.id === v.align!.to) : undefined;
-    if (a) {
-      const how = v.align!.axis === 'x' ? 'übereinander – nur nach oben/unten verschiebbar' : 'nebeneinander – nur nach links/rechts verschiebbar';
-      return `<div class="drw-row"><span>Ausgerichtet an</span><div class="drw-align"><span>🔗 <b>${esc(titleOf(a))}</b><br /><span class="muted small">${how}</span></span>
-        <button type="button" class="btn small" data-drw="align-off"${dis()} title="Ausrichtung lösen – dann frei verschiebbar">Lösen</button></div></div>`;
-    }
-    return `<div class="drw-row"><span>Ausrichtung</span><div class="drw-align"><span class="muted small">frei verschiebbar</span>
-      <button type="button" class="btn small" data-drw="align-on"${dis()} title="Nach europäischer Projektion neben eine passende Ansicht setzen und ausrichten">🔗 Ausrichten</button></div></div>`;
+    const hasBg = list.some((x) => x.bg);
+    const row = (x: typeof list[number]) => `<label class="drw-vis${off.has(x.u) ? ' off' : ''}"><input type="checkbox" data-drw-vis="${esc(x.u)}"${off.has(x.u) ? '' : ' checked'}${dis()} />
+        <span class="drw-vis-eye">${ICONS[off.has(x.u) ? 'eye-off' : 'eye']}</span><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span></label>`;
+    const machines = list.filter((x) => !x.bg), bgs = list.filter((x) => x.bg);
+    return {
+      badge: `${shown} / ${uids.length}`,
+      body: `<div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${dis()}>Alle zeigen</button>
+        ${hasBg ? `<button type="button" class="btn small" data-drw="vis-bg"${dis()} title="Alle Hintergründe (DWG/DXF) aus- bzw. einblenden">Hintergründe ein/aus</button>` : ''}</div>
+        ${machines.length ? `<div class="drw-vis-h">Maschinen</div>${machines.map(row).join('')}` : ''}
+        ${bgs.length ? `<div class="drw-vis-h">Hintergründe (DWG/DXF)</div>${bgs.map(row).join('')}` : ''}
+        <p class="muted small">Auge antippen = in dieser Ansicht zeigen bzw. ausblenden.</p>`,
+    };
   }
 
   /** 0.134: Lage, Blickrichtung und Buchstabe eines Schnitts */
@@ -621,11 +651,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       ${body}`;
   }
 
-  /** 0.135 Stückliste: an/aus, Spalten, zusammenfassen, Schrift, freie Spalte ausfüllen */
+  /** 0.135/0.222 Stückliste: Kopf, Schnellknöpfe, Abschnitte Spalten / Maschinen / freie Spalte / Darstellung */
   function bomPanel(): string {
     const c = pg().bom;
-    if (!o.bom.rows.length) return '<p class="muted small">Die Anlage hat noch keine Positionen.</p>';
-    if (!c) return `<p class="muted small">Tabelle mit allen Positionen der Anlage – Spalten frei wählbar, dazu eine Spalte zum selbst Ausfüllen.</p>
+    if (!o.bom.rows.length) return `${propHead('bom', 'Stückliste', '')}<p class="muted small">Die Anlage hat noch keine Positionen.</p>`;
+    if (!c) return `${propHead('bom', 'Stückliste', 'noch nicht auf dem Blatt')}<p class="muted small">Tabelle mit allen Positionen der Anlage – Spalten frei wählbar, dazu eine Spalte zum selbst Ausfüllen.</p>
       <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-add"${dis()}>＋ Stückliste aufs Blatt</button></div>`;
     const b = bomInfo();
     const tb = titleRect(fmt());
@@ -633,36 +663,39 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const out = b ? !insideFrame(fmt(), b.outer) || onTitle : false;
     const cols = bomColumns(o.bom.fields);
     const lines = bomLines(o.bom.rows, c);
-    const notes = c.on && c.cols.includes('note');
-    return `
-      <label class="drw-inline"><input type="checkbox" data-drw-bom-on${c.on ? ' checked' : ''}${dis()} /> auf dem Blatt zeigen</label>
-      ${c.on ? `
-      ${b ? `<p class="small ${out ? 'drw-warn' : 'muted'}">${lines.length} Zeilen · ${mmTxt(b.table.w)} × ${mmTxt(b.table.h)} mm${onTitle ? ' – liegt auf dem Schriftkopf.' : out ? ' – ragt über den Rahmen. Größeres Blatt, kleinere Schrift oder „gleiche zusammenfassen“ hilft.' : ''}</p>`
-        : '<p class="small drw-warn">Mindestens eine Spalte wählen.</p>'}
-      <div class="drw-row"><span>Spalten</span><div class="drw-checks">${cols.map((x) => `<label class="drw-inline"${x.hint ? ` title="${esc(x.hint)}"` : ''}><input type="checkbox" data-drw-bom-col="${esc(x.key)}"${c.cols.includes(x.key) ? ' checked' : ''}${dis()} /> ${esc(x.key === 'note' ? `${c.noteTitle || 'Info'} (frei)` : x.label)}</label>`).join('')}</div></div>
-      <label class="drw-inline" title="Gleiche Maschinen (gleiche Maße und gleiches Zubehör) in eine Zeile mit Menge"><input type="checkbox" data-drw-bom-merge${c.merge ? ' checked' : ''}${dis()} /> gleiche Maschinen zusammenfassen</label>
-      <div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-bom-size', BOM_SIZES.map((x) => ({ v: x, label: `${x.toLocaleString('de-DE')} mm` })), c.size)}</div>
-      <div class="drw-actions"><button type="button" class="btn small" data-drw="bom-auto"${dis()} title="Wieder rechts über den Schriftkopf setzen">Automatisch platzieren</button>
-        ${Object.keys(c.widths).length ? `<button type="button" class="btn small" data-drw="bom-widths"${dis()} title="Alle Spalten wieder automatisch breit">Spaltenbreiten zurücksetzen</button>` : ''}</div>
-      <p class="muted small">Spaltenbreite: auf dem Blatt die Trennlinie rechts neben der Spalte anfassen und ziehen (Doppelklick = wieder automatisch).</p>
-      <details class="drw-excl"${c.exclude.length ? ' open' : ''}><summary>Maschinen in der Stückliste (${o.bom.rows.length - c.exclude.filter((u) => o.bom.rows.some((r) => r.uid === u)).length} von ${o.bom.rows.length})</summary>
-        <div class="drw-notes">${o.bom.rows.map((r) => `<label class="drw-inline drw-exrow"><input type="checkbox" data-drw-bom-incl="${esc(r.uid)}"${c.exclude.includes(r.uid) ? '' : ' checked'}${dis()} /> <b>${esc(r.pos)}</b> ${esc(r.tag)} <span class="muted">${esc(r.name)}</span></label>`).join('')}</div>
-      </details>
-      ${notes ? `<label class="drw-field"><span>Überschrift der freien Spalte</span><input type="text" data-drw-bom-notetitle value="${esc(c.noteTitle)}" placeholder="Info"${dis()} /></label>
-        <p class="muted small">Freie Spalte ausfüllen:</p>
-        <div class="drw-notes">${lines.map((l) => `<label class="drw-note"><span><b>${esc(l.cells.pos)}</b> ${esc(l.cells.tag || l.cells.name)}</span>
-          <input type="text" data-drw-bom-note="${esc(l.key)}" value="${esc(c.notes[l.key] ?? '')}"${dis()} /></label>`).join('')}</div>` : ''}
-      <p class="muted small">Verschieben: Stückliste auf dem Blatt anfassen und ziehen.</p>` : ''}`;
+    const notes = c.cols.includes('note');
+    const sub = !c.on ? 'ausgeblendet' : b ? `${lines.length} Zeilen · ${mmTxt(b.table.w)} × ${mmTxt(b.table.h)} mm${onTitle ? ' · liegt auf dem Schriftkopf' : out ? ' · ragt über den Rahmen' : ''}` : 'keine Spalte gewählt';
+    const quick = `<div class="drw-quick">
+      ${qb('data-drw="bom-auto"', 'magic', 'Platzieren', 'Wieder rechts über den Schriftkopf setzen')}
+      ${qb('data-drw="bom-widths"', 'columns', 'Breiten auto', 'Alle Spalten wieder automatisch breit', { off: !Object.keys(c.widths).length })}
+      ${qb('data-drw="bom-toggle"', c.on ? 'eye-off' : 'eye', c.on ? 'Ausblenden' : 'Zeigen', c.on ? 'Stückliste vom Blatt ausblenden (Einstellungen bleiben)' : 'Stückliste wieder aufs Blatt')}
+    </div>`;
+    const inCount = o.bom.rows.length - c.exclude.filter((u) => o.bom.rows.some((r) => r.uid === u)).length;
+    const colsBody = `<div class="drw-checks">${cols.map((x) => `<label class="drw-chip"${x.hint ? ` title="${esc(x.hint)}"` : ''}><input type="checkbox" data-drw-bom-col="${esc(x.key)}"${c.cols.includes(x.key) ? ' checked' : ''}${dis()} /><span>${esc(x.key === 'note' ? `${c.noteTitle || 'Info'} (frei)` : x.label)}</span></label>`).join('')}</div>
+      <p class="muted small">Spaltenbreite: auf dem Blatt die Trennlinie rechts neben der Spalte ziehen (Doppelklick = wieder automatisch).</p>`;
+    const machBody = `<label class="drw-switch" title="Gleiche Maschinen (gleiche Maße und gleiches Zubehör) in eine Zeile mit Menge"><input type="checkbox" data-drw-bom-merge${c.merge ? ' checked' : ''}${dis()} /><span>gleiche Maschinen zusammenfassen</span></label>
+      ${o.bom.rows.map((r) => { const off = c.exclude.includes(r.uid); return `<label class="drw-vis${off ? ' off' : ''}"><input type="checkbox" data-drw-bom-incl="${esc(r.uid)}"${off ? '' : ' checked'}${dis()} />
+        <span class="drw-vis-eye">${ICONS[off ? 'eye-off' : 'eye']}</span><span class="drw-vis-t"><b>${esc(r.pos)}</b> ${esc(r.tag)} <span class="muted">${esc(r.name)}</span></span></label>`; }).join('')}`;
+    const noteBody = notes ? `<label class="drw-field"><span>Überschrift</span><input type="text" data-drw-bom-notetitle value="${esc(c.noteTitle)}" placeholder="Info"${dis()} /></label>
+      <div class="drw-notes">${lines.map((l) => `<label class="drw-note"><span><b>${esc(l.cells.pos)}</b> ${esc(l.cells.tag || l.cells.name)}</span>
+        <input type="text" data-drw-bom-note="${esc(l.key)}" value="${esc(c.notes[l.key] ?? '')}"${dis()} /></label>`).join('')}</div>`
+      : '<p class="muted small">Die freie Spalte ist aus. Unter „Spalten“ einschalten.</p>';
+    const lookBody = `<div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-bom-size', BOM_SIZES.map((x) => ({ v: x, label: `${x.toLocaleString('de-DE')} mm` })), c.size)}</div>
+      <p class="muted small">Verschieben: Stückliste auf dem Blatt anfassen und ziehen.</p>`;
+    return `${propHead('bom', 'Stückliste', sub, out)}${quick}
+      ${acc('bom-cols', 'columns', 'Spalten', `${c.cols.length} gewählt`, colsBody)}
+      ${acc('bom-machines', 'eye', 'Maschinen', `${inCount} / ${o.bom.rows.length}`, machBody)}
+      ${acc('bom-notes', 'pen', `Freie Spalte „${c.noteTitle || 'Info'}“`, notes ? 'an' : 'aus', noteBody)}
+      ${acc('bom-look', 'text', 'Schrift', `${c.size.toLocaleString('de-DE')} mm`, lookBody)}`;
   }
 
   function textPanel(t: FreeText): string {
-    return `
-      <div class="drw-sub">
-        <div class="drw-sub-head"><b>Text</b><span class="spacer"></span>
-          <button type="button" class="link small" data-drw="text-remove"${dis()}>Entfernen</button></div>
+    return `${propHead('text', 'Text', `${t.size.toLocaleString('de-DE')} mm${t.bold ? ' · fett' : ''}`)}
+      <div class="drw-quick">${qb('data-drw="text-remove"', 'trash', 'Entfernen', 'Text vom Blatt nehmen', { danger: true })}</div>
+      <div class="drw-pad">
         <textarea rows="3" data-drw-text-value${dis()}>${esc(t.text)}</textarea>
-        <div class="drw-row"><span>Schrifthöhe</span>${seg<number>('data-drw-text-size', TEXT_SIZES.map((s) => ({ v: s, label: `${s.toLocaleString('de-DE')}` })), t.size)}</div>
-        <label class="drw-inline"><input type="checkbox" data-drw-text-bold${t.bold ? ' checked' : ''}${dis()} /> fett</label>
+        <div class="drw-row"><span>Schrifthöhe (mm)</span>${seg<number>('data-drw-text-size', TEXT_SIZES.map((s) => ({ v: s, label: `${s.toLocaleString('de-DE')}` })), t.size)}</div>
+        <label class="drw-switch"><input type="checkbox" data-drw-text-bold${t.bold ? ' checked' : ''}${dis()} /><span>fett</span></label>
         <p class="muted small">Verschieben: Text auf dem Blatt anfassen und ziehen.</p>
       </div>`;
   }
@@ -699,9 +732,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
         + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
-      group('Bearbeiten', (sv ? (sv.align ? btn('data-drw="align-off"', 'unlink', 'Lösen', 'Ausrichtung lösen – dann frei verschiebbar') : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Nach europäischer Projektion ausrichten'))
-        : btn('data-drw="align-on"', 'link', 'Ausrichten', 'Erst eine Ansicht markieren', { off: true }))
-        + btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
+      // 0.222 Kontext-Gruppe: nur wenn eine Ansicht bzw. die Stückliste markiert ist
+      ...(sv ? [group(`Ansicht: ${titleOf(sv)}`, btn('data-drw-acc="view-elements"', 'eye', 'Elemente', 'Maschinen und Hintergründe in dieser Ansicht ein-/ausblenden', { edit: false })
+        + btn('data-drw-acc="view-crop"', 'crop', 'Ausschnitt', 'Ansicht zuschneiden (blaue Griffe am Rahmen)', { edit: false })
+        + btn('data-drw-acc="view-look"', 'pen', 'Linien', 'Linienart, Stärke, verdeckte Kanten, Beschriftung', { edit: false })
+        + btn('data-drw-acc="view-color"', 'palette', 'Farben', 'Einfärben nach Bereich oder je Position', { edit: false })
+        + (sv.kind !== 'section' ? btn('data-drw-cut="v"', 'cut', 'Schnitt', 'Senkrechte Schnittlinie in diese Ansicht legen') : ''))
+        .replace('class="drw-grp"', 'class="drw-grp drw-ctx"')] : []),
+      ...(one?.type === 'bom' && pg().bom ? [group('Stückliste', btn('data-drw-acc="bom-cols"', 'columns', 'Spalten', 'Spalten wählen', { edit: false })
+        + btn('data-drw-acc="bom-machines"', 'eye', 'Maschinen', 'Maschinen in der Stückliste ein-/ausblenden', { edit: false })
+        + btn('data-drw-acc="bom-notes"', 'pen', 'Freie Spalte', 'Freie Spalte ausfüllen', { edit: false }))
+        .replace('class="drw-grp"', 'class="drw-grp drw-ctx"')] : []),
+      group('Bearbeiten', btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
         + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length, cls: 'drw-rb-del' })),
     ].join('');
   }
@@ -712,24 +754,21 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const one = picked.length === 1 ? picked[0] : null;
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
     const st = one?.type === 'text' ? pg().texts.find((t) => t.id === one.id) : undefined;
-    const head = (title: string) => `<div class="drw-props-head"><h3>${esc(title)}</h3><button type="button" class="drw-x" data-drw="panel-close" title="Schließen" aria-label="Schließen">✕</button></div>`;
     let html = '';
     if (picked.length > 1) {
-      html = `<section class="drw-multi">${head(`${picked.length} Elemente markiert`)}
-        <p class="muted small">${[['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · ')}<br />
-          Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="pick-none">Markierung aufheben</button>
-          <button type="button" class="btn small drw-danger-btn" data-drw="pick-remove"${dis()}>🗑 Löschen (Entf)</button></div>
-      </section>`;
-    } else if (sv) html = `<section>${head('Eigenschaften')}${viewPanel(sv)}</section>`;
-    else if (st) html = `<section>${head('Eigenschaften')}${textPanel(st)}</section>`;
-    else if (one?.type === 'bom' && pg().bom) html = `<section>${head('Stückliste')}${bomPanel()}</section>`;
+      html = `${propHead('all', `${picked.length} Elemente markiert`, [['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · '))}
+        <div class="drw-quick">${qb('data-drw="pick-none"', 'close', 'Aufheben', 'Markierung aufheben (Esc)', { edit: false })}
+          ${qb('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { danger: true })}</div>
+        <p class="muted small drw-pad">Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>`;
+    } else if (sv) html = viewPanel(sv);
+    else if (st) html = textPanel(st);
+    else if (one?.type === 'bom' && pg().bom) html = bomPanel();
     else if (panel === 'title') {
-      html = `<section>${head('Schriftkopf')}
-        <p class="muted small">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt). Gilt für alle Blätter.</p>
-        ${TITLE_FIELDS.map((x) => `<label class="drw-field"><span>${esc(x.label)}</span>
-          <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`).join('')}
-      </section>`;
+      const field = (x: (typeof TITLE_FIELDS)[number]) => `<label class="drw-field"><span>${esc(x.label)}</span>
+          <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`;
+      html = `${propHead('title', 'Schriftkopf', 'gilt für alle Blätter')}
+        <p class="muted small drw-pad">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt).</p>
+        <div class="drw-pad">${TITLE_FIELDS.map(field).join('')}</div>`;
     }
     const wasHidden = side.hidden;
     side.hidden = !html;
@@ -849,6 +888,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (d.drwPage !== undefined) { void gotoPage(Number(d.drwPage)); return; }
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
     if (d.drwCut && v) { void addSection(v, d.drwCut === 'v'); return; }
+    if (d.drwAcc) { openAcc(d.drwAcc); return; }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
     if (d.drwPcol) {
       if (d.c) doc.colors[d.drwPcol] = d.c; else delete doc.colors[d.drwPcol];
@@ -909,6 +949,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         doc.pages.splice(pageIdx, 1);
         void gotoPage(Math.max(0, pageIdx - 1), true);
       } break;
+      case 'bom-toggle': if (pg().bom) { pg().bom!.on = !pg().bom!.on; keepScroll(() => changed()); } break;
       case 'bom-widths': if (pg().bom) { pg().bom!.widths = {}; keepScroll(() => changed()); } break;
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
