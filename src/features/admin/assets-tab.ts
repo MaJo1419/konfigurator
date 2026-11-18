@@ -4,10 +4,10 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { readPorts } from './ports-section';
-import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset } from '@/data/catalog-repo';
+import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isActive, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -91,6 +91,18 @@ function cellInput(a: Asset, field: string): string {
 
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
+/** 0.236: Assets aktiv/inaktiv schalten und Bescheid geben */
+async function setActive(ids: string[], on: boolean): Promise<void> {
+  if (!ids.length) { toast(on ? 'Alle angezeigten sind schon aktiv.' : 'Alle angezeigten sind schon inaktiv.'); return; }
+  try {
+    await setAssetsActive(ids, on);
+    toast(ids.length === 1 ? (on ? 'Aktiv – wird im Konfigurator angeboten' : 'Inaktiv – wird im Konfigurator nicht mehr angezeigt')
+      : `${ids.length} ${on ? 'aktiviert' : 'inaktiv geschaltet'}`);
+  } catch (e) {
+    toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err');
+  }
+}
+
 /** Spalten der Tabelle: Assets bzw. Maschinengruppen (groups = true) */
 function assetColumns(c: Catalog, groups: boolean): ACol[] {
   const byId = new Map(c.assets.map((a) => [a.id, a]));
@@ -99,6 +111,11 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
   const steps = (a: Asset) => a.process?.steps?.length ?? 0;
   const cols: (ACol | false)[] = [
     { id: 'nr', label: 'Nr.', get: (a) => a.id, cls: 'first' },
+    // 0.236 (Basti): Haken = im Konfigurator angeboten; ohne Haken = inaktiv (nirgends mehr angezeigt)
+    { id: 'active', label: 'Aktiv', get: (a) => (isActive(a) ? 'aktiv' : 'inaktiv'), cls: 'active-col',
+      html: (a) => `<button type="button" class="active-box" role="checkbox" aria-checked="${isActive(a)}" data-action="toggle-active" data-id="${esc(a.id)}"
+        title="${isActive(a) ? 'Aktiv – wird im Konfigurator angeboten. Antippen = inaktiv schalten' : 'Inaktiv – wird im Konfigurator nicht angezeigt. Antippen = wieder aktiv'}"
+        aria-label="${esc(kennung(a))} aktiv">${isActive(a) ? '✓' : ''}</button>` },
     { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || a.type, edit: groups ? undefined : () => 'kurz' },
     { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
     !groups && { id: 'ww', label: 'WW-Seite', get: (a) => a.wwSeite ?? '', edit: () => 'wwSeite' },
@@ -138,6 +155,8 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <input type="search" class="grow" placeholder="🔍 In allen Spalten suchen (Nr., Name, Kurzzeichen, Info …)" aria-label="Suchen" data-search autocomplete="off" />
       <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
       <span class="muted small" data-count></span>
+      <button type="button" class="btn" data-action="all-active" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), aktiv schalten. Danach einzelne Haken in der Spalte „Aktiv“ abwählen.">☑ Alle aktivieren</button>
+      <button type="button" class="btn" data-action="all-inactive" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), inaktiv schalten">☐ Alle inaktiv</button>
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
@@ -145,6 +164,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     </div>
     ${st.edit ? '<p class="small edit-note">🔓 Bearbeiten ist offen: Änderungen werden beim Verlassen eines Felds sofort gespeichert. Zum Sperren oben auf 🔓 tippen.</p>' : ''}
     <div class="sheet-wrap cat-sheet" data-wrap><table class="sheet"><thead></thead><tbody data-list></tbody></table></div>
+    <p class="muted small"><b>Aktiv</b>: Haken weg = Asset ist inaktiv und wird im Konfigurator nicht mehr angeboten (schon verbaute bleiben in ihren Anlagen). „Alle aktivieren“ / „Alle inaktiv“ wirkt auf alle Zeilen, die gerade zu sehen sind.</p>
     <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Maschine öffnen, <b>↗</b> = in eigenem Fenster.</p>
     ${groups ? '' : '<p class="small muted" data-storage>Speicher für 3D-Modelle wird ermittelt …</p>'}`;
   if (!groups) void drawStorage(panel.querySelector<HTMLElement>('[data-storage]')!, c);
@@ -167,12 +187,16 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(k.id)}">${esc(k.label)}${k.unit ? ` <span class="unit">${esc(k.unit)}</span>` : ''}${arrow(k)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(k.id)}" aria-label="${esc(k.label)} filtern" title="${st.filters[k.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${st.filters[k.id] ? '⏷' : '▾'}</button></div></th>`).join('')}<th class="act"></th></tr>`;
   };
 
+  let shown: Asset[] = [];
   const draw = () => {
     const rows = items.filter((a) => passes(a) && matchesQuery(a));
+    shown = rows;
     const sc = cols.find((k) => k.id === st.sort.id) ?? cols[0];
     rows.sort((x, y) => compareCells(sc.get(x), sc.get(y), st.sort.dir) || x.id.localeCompare(y.id));
     clearAll.hidden = !st.q.trim() && !Object.keys(st.filters).length;
-    count.textContent = rows.length === items.length ? `${items.length} ${groups ? 'Gruppe(n)' : 'Maschine(n)'}` : `${rows.length} von ${items.length}`;
+    const off = items.filter((a) => !isActive(a)).length;
+    count.textContent = (rows.length === items.length ? `${items.length} ${groups ? 'Gruppe(n)' : 'Maschine(n)'}` : `${rows.length} von ${items.length}`)
+      + (off ? ` · ${off} inaktiv` : '');
     const cell = (k: ACol, a: Asset) => {
       const field = st.edit ? k.edit?.(a) : null;
       const t = colText(k, a);
@@ -180,7 +204,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       return `<td class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${field ? ' editing' : ''}"${k.id === 'info' && t && !field ? ` title="${esc(t)}"` : ''}>${inner}</td>`;
     };
     list.innerHTML = rows.map((a) => `
-      <tr ${st.edit ? 'class="edit-mode"' : `data-action="edit" tabindex="0"`} data-id="${esc(a.id)}">
+      <tr ${st.edit ? 'class="edit-mode' : `data-action="edit" tabindex="0" class="`}${isActive(a) ? '' : ' row-inactive'}" data-id="${esc(a.id)}">
         ${cols.map((k) => cell(k, a)).join('')}
         <td class="act">${st.edit
           ? `<button type="button" class="icon-btn" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button>`
@@ -261,6 +285,15 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       setSort(st.sort.id === id ? { id, dir: (st.sort.dir * -1) as 1 | -1 } : { id, dir: 1 });
     },
     filter: (el) => openFilter(el),
+    'toggle-active': (el) => {
+      const on = el.getAttribute('aria-checked') !== 'true';
+      el.setAttribute('aria-checked', String(on));
+      el.textContent = on ? '✓' : '';
+      el.closest('tr')?.classList.toggle('row-inactive', !on);
+      void setActive([el.dataset.id!], on);
+    },
+    'all-active': () => void setActive(shown.filter((a) => !isActive(a)).map((a) => a.id), true),
+    'all-inactive': () => void setActive(shown.filter(isActive).map((a) => a.id), false),
     'clear-all': () => {
       for (const k of Object.keys(st.filters)) delete st.filters[k];
       st.q = ''; search.value = '';
