@@ -1538,6 +1538,9 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-sw.on { border-color: var(--surface); box-shadow: 0 0 0 2px var(--fg); }
 .drw-sw.none { background: #000; }
 .drw-svg [data-cut] { cursor: move; }
+/* 0.244 Kurzzeichen ziehbar */
+.drw-svg [data-mark] { cursor: move; }
+.drw-svg [data-mark]:hover > [data-mark-hit] { stroke: var(--accent); stroke-width: 0.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 3 2; }
 .drw-canvas { user-select: none; -webkit-user-select: none; }
 
 /* 0.135 Stückliste */
