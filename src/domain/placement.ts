@@ -28,28 +28,38 @@ export function normalizeKurz(raw: string): string {
  * 0.228 (Basti): die folgenden automatischen Kurzzeichen derselben Vorsilbe zählen ab der Nummer von Hand weiter
  * (RT1, [RT5 von Hand], RT6, RT7 …) – wie bei den Positionsnummern. Kleinere Nummer von Hand (z. B. RT4 → RT2):
  * die anderen rücken aus, es gibt kein Kurzzeichen doppelt.
+ * 0.230 (Basti): Zusatzbuchstabe nach der Zahl bleibt in der Zahlenlogik: Ar1, Ar2a, Ar2b, Ar3. Ar2a und Ar2b dürfen
+ * nebeneinander stehen (nur genau gleiche Kurzzeichen sind doppelt); die Automatik vergibt die Zahl 2 dann nicht noch einmal.
  */
 export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<string, string> {
-  const used = new Set(items.map((it) => it.tag?.trim()).filter((t): t is string => !!t).map((t) => t.toLowerCase()));
+  /** belegte Zahlen je Vorsilbe, z. B. „ar|2“ – auch durch Ar2a */
+  const used = new Set<string>();
+  for (const it of items) { const t = tagParts(it.tag?.trim() ?? ''); if (t) used.add(`${t.prefix.toLowerCase()}|${t.num}`); }
   const count = new Map<string, number>();
   const out = new Map<string, string>();
   for (const it of items) {
     const own = it.tag?.trim();
     if (own) {
       out.set(it.uid, own);
-      const m = /^(.*?)(\d+)$/.exec(own);
-      if (m) { const k = m[1].toLowerCase(); count.set(k, Math.max(count.get(k) ?? 0, Number(m[2]))); }
+      const t = tagParts(own);
+      if (t) { const k = t.prefix.toLowerCase(); count.set(k, Math.max(count.get(k) ?? 0, t.num)); }
       continue;
     }
     const p = kurzPrefix(byId.get(it.assetId));
     const k = p.toLowerCase();
     let n = (count.get(k) ?? 0) + 1;
-    while (used.has(`${k}${n}`)) n++;
+    while (used.has(`${k}|${n}`)) n++;
     count.set(k, n);
-    used.add(`${k}${n}`);
+    used.add(`${k}|${n}`);
     out.set(it.uid, `${p}${n}`);
   }
   return out;
+}
+
+/** 0.230: Kurzzeichen zerlegen: Vorsilbe, Zahl, Zusatz – „Ar2a“ → Ar / 2 / a. Ohne Zahl: null */
+export function tagParts(tag: string): { prefix: string; num: number; suffix: string } | null {
+  const m = /^(.*?)(\d+)([A-Za-zÄÖÜäöüß]*)$/.exec(tag);
+  return m ? { prefix: m[1], num: Number(m[2]), suffix: m[3] } : null;
 }
 
 /** 0.120: Kurzzeichen von Hand bereinigen: Buchstaben, Ziffern, „-“ „_“ „.“, höchstens 12 Zeichen. Leer = automatisch */

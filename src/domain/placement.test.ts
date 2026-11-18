@@ -41,6 +41,16 @@ describe('Kurzzeichen', () => {
     const l3 = itemLabels([rt('a'), rt('b'), rt('c', 'rt1'), rt('d')], byId);
     expect([...l3.values()]).toEqual(['RT2', 'RT3', 'rt1', 'RT4']);
   });
+  it('0.230: Zusatzbuchstabe nach der Zahl bleibt in der Zahlenlogik', () => {
+    const ar = asset('AR', 'AR', 'Ar');
+    const m = new Map([...byId, ['AR', ar]]);
+    const a = (uid: string, tag?: string) => ({ ...item(uid, 'AR'), ...(tag ? { tag } : {}) });
+    expect([...itemLabels([a('1'), a('2', 'Ar2a'), a('3', 'Ar2b'), a('4')], m).values()]).toEqual(['Ar1', 'Ar2a', 'Ar2b', 'Ar3']);
+    // Zahl 2 steckt schon in Ar2a weiter hinten → die Automatik nimmt sie nicht
+    expect([...itemLabels([a('1'), a('2'), a('3', 'Ar2a')], m).values()]).toEqual(['Ar1', 'Ar3', 'Ar2a']);
+    // folgende ziehen nach der Zahl nach
+    expect([...itemLabels([a('1'), a('2', 'Ar5b'), a('3')], m).values()]).toEqual(['Ar1', 'Ar5b', 'Ar6']);
+  });
   it('0.120: Kurzzeichen von Hand bereinigen', () => {
     expect(normalizeTag(' Ar 7 ')).toBe('Ar7');
     expect(normalizeTag('Ar#7!')).toBe('Ar7');
