@@ -562,7 +562,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const marks = v.labels === 'none' ? [] : g.anchors.flatMap((a) => {
         const m = o.marks.get(a.uid);
         const text = m ? (v.labels === 'tag' ? m.tag : m.pos) : '';
-        return text ? [{ x: a.x, y: a.y, text, kind: v.labels as 'tag' | 'pos' }] : [];
+        if (!text) return [];
+        // 0.244 von Hand verschoben: Versatz je Ansicht, at = automatische Lage für die Hinweislinie
+        const off = v.markAt?.[a.uid];
+        return [{ x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}) }];
       });
       views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
@@ -742,7 +745,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       ${v.kind === 'top' ? `<div class="drw-row"><span>Förderrichtung</span>${seg<number>('data-drw-rot', [{ v: 90, label: '→ rechts' }, { v: 0, label: '↑ oben' }], rotOf(v))}</div>` : ''}
       <div class="drw-row"><span>Ausrichtung</span><p class="small ${a ? '' : 'muted'}">${a ? `🔗 an <b>${esc(titleOf(a))}</b> – ${v.align!.axis === 'x' ? 'übereinander, nur nach oben/unten verschiebbar' : 'nebeneinander, nur nach links/rechts verschiebbar'}` : 'frei verschiebbar (oben „Ausrichten“)'}</p></div>`;
     // Darstellung
-    const look = `<div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}</div>
+    const moved = Object.keys(v.markAt ?? {}).length;
+    const look = `<div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}
+        ${v.labels !== 'none' ? `<p class="muted small">${o.readOnly ? '' : 'Auf dem Blatt anfassen und ziehen zum Verschieben, Doppelklick = wieder automatisch.'}${moved ? ` ${moved} von Hand verschoben.` : ''}</p>` : ''}
+        ${moved ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="marks-reset"${dis()}>↺ Alle wieder automatisch</button></div>` : ''}</div>
       <div class="drw-row"><span>Sichtbare Kanten</span>
         ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
         <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
@@ -1216,6 +1222,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
       case 'crop-reset': if (v) { setCrop(v, undefined); changed(); } break;
+      case 'marks-reset': if (v) { delete v.markAt; keepScroll(() => changed()); } break;
       case 'vis-all': if (v) { delete v.off; keepScroll(() => changed()); } break;
       case 'vis-bg': if (v) {
         const bgs = [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => u.startsWith('bg:'));
@@ -1596,8 +1603,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     /** 0.221 Ausschnitt an einem Griff ziehen; from = Ausschnitt beim Anfassen (Welt-mm), full = ganze Ansicht */
     | { kind: 'crop'; id: string; h: string; start: { x: number; y: number }; from: ModelBox; full: ModelBox; moved: boolean }
     /** 0.227 Maßlinie eines Maßes verschieben */
-    | { kind: 'dimoff'; id: string; moved: boolean };
+    | { kind: 'dimoff'; id: string; moved: boolean }
+    /** 0.244 Kurzzeichen/Pos.-Nr. einer Maschine in einer Ansicht verschieben; from = Versatz beim Anfassen */
+    | { kind: 'mark'; view: string; uid: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean };
   let drag: Drag | null = null;
+  /** 0.244 zuletzt angetipptes Kurzzeichen (für Doppelklick) */
+  let lastMark: { key: string; t: number } | null = null;
   let cropFrame = 0;
   let pinch: { dist: number; w: number } | null = null;
   /** 0.137 Leertaste gedrückt = Blatt schieben (wie Hand) */
@@ -1642,6 +1653,33 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const g = v && geometry(v);
       if (v && b && g) {
         drag = { kind: 'crop', id: v.id, h: hEl.getAttribute('data-crop')!, start: toSheet(e.clientX, e.clientY), from: { ...g.box }, full: { ...b.box }, moved: false };
+        canvas.classList.add('moving');
+        return;
+      }
+    }
+    // 0.244 Kurzzeichen anfassen = verschieben (nur dieses, Ansicht wird markiert)
+    const mEl = target.closest('[data-mark]');
+    const mView = mEl?.closest('[data-view]')?.getAttribute('data-view');
+    if (mEl && mView && !o.readOnly && !(e.shiftKey || e.ctrlKey || e.metaKey)) {
+      const v = pg().views.find((x) => x.id === mView);
+      if (v) {
+        if (!(picked.length === 1 && picked[0].type === 'view' && picked[0].id === v.id)) pick([{ type: 'view', id: v.id }]);
+        const uid = mEl.getAttribute('data-mark')!;
+        // Doppelklick (zweimal schnell auf dasselbe Kurzzeichen): wieder automatisch platzieren
+        const now = Date.now();
+        if (lastMark && lastMark.key === `${v.id}|${uid}` && now - lastMark.t < 450) {
+          lastMark = null;
+          if (v.markAt?.[uid]) {
+            const all = { ...v.markAt };
+            delete all[uid];
+            if (Object.keys(all).length) v.markAt = all; else delete v.markAt;
+            keepScroll(() => changed());
+          }
+          drag = null;
+          return;
+        }
+        lastMark = { key: `${v.id}|${uid}`, t: now };
+        drag = { kind: 'mark', view: v.id, uid, start: toSheet(e.clientX, e.clientY), from: { ...(v.markAt?.[uid] ?? { x: 0, y: 0 }) }, moved: false };
         canvas.classList.add('moving');
         return;
       }
@@ -1752,6 +1790,22 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       status.textContent = `Maßlinie: ${Math.abs(off).toLocaleString('de-DE')} mm vom 1. Punkt`;
       return;
     }
+    if (drag.kind === 'mark') {
+      const d = drag;
+      const v = pg().views.find((x) => x.id === d.view);
+      if (!v) return;
+      const p = toSheet(e.clientX, e.clientY);
+      if (!d.moved && Math.abs(p.x - d.start.x) + Math.abs(p.y - d.start.y) < 0.5) return;
+      d.moved = true;
+      const nx = Math.round((d.from.x + p.x - d.start.x) * 2) / 2, ny = Math.round((d.from.y + p.y - d.start.y) * 2) / 2;
+      const all = { ...(v.markAt ?? {}) };
+      // dicht an der automatischen Lage = wieder automatisch
+      if (Math.hypot(nx, ny) < 1) delete all[d.uid]; else all[d.uid] = { x: nx, y: ny };
+      if (Object.keys(all).length) v.markAt = all; else delete v.markAt;
+      cropFrame ||= raf(() => { cropFrame = 0; drawSheet(); });
+      status.textContent = `${o.marks.get(d.uid)?.[v.labels === 'pos' ? 'pos' : 'tag'] ?? 'Beschriftung'} verschoben – Doppelklick setzt zurück`;
+      return;
+    }
     if (drag.kind === 'crop') {
       const d = drag;
       const v = pg().views.find((x) => x.id === d.id);
@@ -1841,6 +1895,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     canvas.classList.remove('panning');
     if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
     if (drag?.kind === 'dimoff' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
+    if (drag?.kind === 'mark' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'crop' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && picked.length) pick([]);

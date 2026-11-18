@@ -222,6 +222,8 @@ export interface SheetView {
   noSym?: boolean;
   /** 0.235 Prozesssymbole in dieser Ansicht zeigen; fehlt = Standard (Draufsicht, Seitenansichten, waagrechte Schnitte ja – Vorder-/Rückansicht nein) */
   sym?: boolean;
+  /** 0.244 (Basti): Kurzzeichen/Pos.-Nr. von Hand verschoben – Versatz je Maschine (uid) in Blatt-mm ab der automatischen Lage */
+  markAt?: Record<string, { x: number; y: number }>;
 }
 /** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
 export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
@@ -628,6 +630,27 @@ export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: 
   return { lines: L.join(''), texts };
 }
 
+/** Beschriftung einer Maschine (relativ zur Mitte der Ansicht). 0.244: uid = verschiebbar, at = automatische Lage (Hinweislinie, wenn verschoben) */
+export interface SheetMark { x: number; y: number; text: string; kind: 'tag' | 'pos'; uid?: string; at?: { x: number; y: number } }
+
+/** 0.244 Größe der Beschriftung auf dem Blatt (für Trefferfläche und Hinweislinie) */
+export function markBox(m: Pick<SheetMark, 'text' | 'kind'>): { w: number; h: number; r?: number } {
+  if (m.kind === 'pos') { const r = Math.max(2.6, m.text.length * 1.05 + 0.9); return { w: 2 * r, h: 2 * r, r }; }
+  return { w: Math.max(4, m.text.length * 3 * 0.62) + 1.2, h: 4 };
+}
+
+/** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig */
+export function markLeader(m: SheetMark): { x1: number; y1: number; x2: number; y2: number } | null {
+  if (!m.at) return null;
+  const dx = m.at.x - m.x, dy = m.at.y - m.y;
+  const len = Math.hypot(dx, dy);
+  const b = markBox(m);
+  // Rand der Beschriftung in Richtung Maschine
+  const edge = b.r !== undefined ? b.r : Math.min(dx ? b.w / 2 / Math.abs(dx) : Infinity, dy ? b.h / 2 / Math.abs(dy) : Infinity) * len;
+  if (len < edge + 1.5) return null;
+  return { x1: m.at.x, y1: m.at.y, x2: m.x + (dx / len) * edge, y2: m.y + (dy / len) * edge };
+}
+
 /** Eine Ansicht fürs Blatt, fertig umgerechnet */
 export interface SheetViewDraw {
   id: string;
@@ -649,7 +672,7 @@ export interface SheetViewDraw {
   /** 0.134 Schnittverläufe, die in dieser Ansicht eingezeichnet werden (relativ zur Mitte) */
   cuts?: CutMark[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
-  marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
+  marks: SheetMark[];
   /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
   dims?: DimDraw[];
   /** 0.233 Prozesssymbole: Lage relativ zur Mitte (Blatt-mm) und fertige SVG-Linien (Mitte bei 0/0) */
@@ -764,12 +787,21 @@ export function buildSheet(o: {
       // Bildschirm: Schnittmarke als Gruppe mit breiter unsichtbarer Trefferlinie (zum Verschieben)
       cutHits.push(`<g data-cut="${escXml(c.id)}">${m.lines}<line x1="${n2(c.a.x)}" y1="${n2(c.a.y)}" x2="${n2(c.b.x)}" y2="${n2(c.b.y)}" stroke="#000000" stroke-opacity="0" stroke-width="4"/></g>`);
     }
+    // 0.244 Beschriftung je Maschine: auf dem Bildschirm eigene Gruppe (ziehbar), verschoben mit dünner Hinweislinie
+    const markScreen: string[] = [], markPdf: string[] = [], markT: SheetText[] = [];
     for (const m of v.marks) {
-      if (m.kind === 'pos') {
-        const r = Math.max(2.6, m.text.length * 1.05 + 0.9);
-        g.push(`<circle cx="${n2(m.x)}" cy="${n2(m.y)}" r="${n2(r)}" fill="#ffffff" stroke-width="0.25"/>`);
-        own.push({ x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 });
-      } else own.push({ x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true });
+      const parts: string[] = [];
+      const ld = markLeader(m);
+      if (ld) parts.push(`<line x1="${n2(ld.x1)}" y1="${n2(ld.y1)}" x2="${n2(ld.x2)}" y2="${n2(ld.y2)}" stroke-width="0.18"/><circle cx="${n2(ld.x1)}" cy="${n2(ld.y1)}" r="0.5" fill="#000000" stroke="none"/>`);
+      const b = markBox(m);
+      const t: SheetText = m.kind === 'pos'
+        ? { x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 }
+        : { x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true };
+      if (b.r !== undefined) parts.push(`<circle cx="${n2(m.x)}" cy="${n2(m.y)}" r="${n2(b.r)}" fill="#ffffff" stroke-width="0.25"/>`);
+      markPdf.push(parts.join(''));
+      markT.push(t);
+      const hit = m.uid ? `<rect data-mark-hit="1" x="${n2(m.x - b.w / 2)}" y="${n2(m.y - b.h / 2)}" width="${n2(b.w)}" height="${n2(b.h)}" fill="transparent" stroke="none"/>` : '';
+      markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${textEl(t, cx, cy)}</g></g>`);
     }
     // 0.233 Prozesssymbole (eigene Farbe, auch im PDF)
     for (const sy of v.symbols ?? []) g.push(`<g data-psym="${escXml(sy.uid)}" transform="translate(${n2(sy.x)} ${n2(sy.y)})">${sy.svg}</g>`);
@@ -805,11 +837,11 @@ export function buildSheet(o: {
       dimPdf.push(q.pdf);
       dimT.push(q.text);
     }
-    T.push(...own, ...dimT);
+    T.push(...own, ...markT, ...dimT);
     const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
     const open = `<g data-view="${escXml(v.id)}" transform="translate(${n2(cx)} ${n2(cy)})">`;
-    groupsPdf.push(`${open}${g.join('')}${cutLines.join('')}${dimPdf.join('')}</g>`);
-    groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g>${dimScreen.join('')}</g>`);
+    groupsPdf.push(`${open}${g.join('')}${markPdf.join('')}${cutLines.join('')}${dimPdf.join('')}</g>`);
+    groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g>${markScreen.join('')}${dimScreen.join('')}</g>`);
   }
 
   // 0.135 Stückliste: Überschrift, Kopfzeile fett, Zeilen; Gruppe verschiebbar (relativ zur oberen linken Ecke)

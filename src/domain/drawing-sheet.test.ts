@@ -81,6 +81,19 @@ describe('SVG', () => {
     expect(s.texts.some((t) => t.text === 'TSM')).toBe(true);
     expect(s.texts.filter((t) => t.text === 'Hallo' || t.text === 'Welt').map((t) => t.y)).toEqual([30, 37]);
   });
+  it('0.244 verschobenes Kurzzeichen: Schrift an neuer Lage, Hinweislinie zur Maschine, im PDF und ziehbar am Bildschirm', () => {
+    const s = buildSheet({ format: sheetFormat('A3'), scale: 100,
+      views: [{ id: 'v1', title: 'Draufsicht', center: { x: 200, y: 120 }, size: { w: 10, h: 5 }, paths: [], hiddenPaths: [],
+        line: { w: 0.35, dash: 'solid' }, hiddenW: 0.18,
+        marks: [{ x: 0, y: -20, text: 'RT1', kind: 'tag', uid: 'a', at: { x: 0, y: 0 } }, { x: 5, y: 0, text: 'SE1', kind: 'tag', uid: 'b' }] }],
+      texts: [], title: {} as never, appVersion: 'x' });
+    expect(s.texts.find((t) => t.text === 'RT1')!.y).toBeCloseTo(120 - 20 + 1.05);
+    expect(s.lines).toContain('<line x1="0" y1="0" x2="0" y2="-18"');
+    expect(s.svg).toContain('data-mark="a"');
+    expect(s.svg).toContain('data-mark="b"');
+    // nicht verschoben: keine Hinweislinie
+    expect(s.lines.match(/stroke-width="0.18"\/><circle/g)?.length).toBe(1);
+  });
 });
 
 describe('Ausrichtung', () => {
