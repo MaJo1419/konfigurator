@@ -3,7 +3,7 @@
  * Alles in Blatt-Millimetern, Ursprung oben links (wie SVG), Blätter im Querformat.
  * Rahmen nach ISO 5457: links 20 mm Heftrand, sonst 10 mm. Schriftkopf unten rechts, 180 mm breit.
  */
-import { dimShape, type DimDraw, type SheetDim } from './drawing-dims';
+import { cleanDimFmt, dimShape, type DimDraw, type DimFmt, type SheetDim } from './drawing-dims';
 import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
@@ -299,6 +299,8 @@ export interface DrawingDoc {
   symbols?: Record<string, ProcSymCfg>;
   /** 0.234 zentrale Einstellung für alle Prozesssymbole (Abstand, Größe, Farbe); neue Symbole bekommen diese Werte */
   symAll?: ProcSymCfg;
+  /** 0.245 Standard für alle Maße: Einheit, Nachkommastellen, Einheit im Maßtext (fehlt = mm, automatisch, ohne) */
+  dimFmt?: DimFmt;
   updatedAt: number;
 }
 
@@ -325,7 +327,7 @@ function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
     scale: SCALES.includes(raw.scale as never) ? (raw.scale as number) : 100,
     views: [],
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
-    ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)) } : {}),
+    ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)).map((d) => { const { fmt, ...rest } = d; const f = cleanDimFmt(fmt); return f ? { ...rest, fmt: f } : rest; }) } : {}),
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
   };
   if (Array.isArray(raw.views)) {
@@ -356,6 +358,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     title: (raw.title as Record<string, string>) ?? {},
     ...(cleanProcSyms(raw.symbols) ? { symbols: cleanProcSyms(raw.symbols) } : {}),
     ...(raw.symAll && typeof raw.symAll === 'object' ? { symAll: cleanProcSym(raw.symAll as Partial<ProcSymCfg>) } : {}),
+    ...(cleanDimFmt(raw.dimFmt) ? { dimFmt: cleanDimFmt(raw.dimFmt) } : {}),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 }
@@ -680,15 +683,15 @@ export interface SheetViewDraw {
 }
 
 /** 0.227 Maß als SVG (Bildschirm mit Trefferfläche) und Linien/Schrift fürs PDF; dx/dy = Lage des Bezugs auf dem Blatt */
-function dimParts(d: DimDraw, dx: number, dy: number, sel = true): { screen: string; pdf: string; text: SheetText } {
+function dimParts(d: DimDraw, dx: number, dy: number, sel = true): { screen: string; pdf: string; texts: SheetText[] } {
   const s = dimShape(d);
-  const t = s.text;
-  const text: SheetText = t.align === 'center' ? { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, center: t.w, halo: true }
+  // 0.245 mehrere Stücke, wenn ein Quadrat-Zeichen gezeichnet wird
+  const texts: SheetText[] = s.parts.map((t) => (t.align === 'center' ? { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, center: t.w, halo: true }
     : t.align === 'right' ? { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, right: t.w, halo: true }
-    : { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, halo: true };
+    : { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, halo: true }));
   const hit = sel ? `<rect data-dim-hit="1" x="${n2(s.box.x - 1)}" y="${n2(s.box.y - 1)}" width="${n2(s.box.w + 2)}" height="${n2(s.box.h + 2)}" fill="transparent" stroke="none"/>` : '';
   const pdf = `<g stroke-width="0.18">${s.svg}</g>`;
-  return { pdf, text, screen: `<g data-dim="${escXml(d.id)}" stroke-width="0.18">${hit}${s.svg}</g>` };
+  return { pdf, texts, screen: `<g data-dim="${escXml(d.id)}" stroke-width="0.18">${hit}${s.svg}</g>` };
 }
 
 export function buildSheet(o: {
@@ -833,9 +836,9 @@ export function buildSheet(o: {
     const dimScreen: string[] = [], dimPdf: string[] = [], dimT: SheetText[] = [];
     for (const d of v.dims ?? []) {
       const q = dimParts(d, cx, cy);
-      dimScreen.push(q.screen.replace('</g>', `<g fill="#000000" stroke="none">${textEl(q.text, cx, cy)}</g></g>`));
+      dimScreen.push(q.screen.replace(/<\/g>$/, `<g fill="#000000" stroke="none">${q.texts.map((x) => textEl(x, cx, cy)).join('')}</g></g>`));
       dimPdf.push(q.pdf);
-      dimT.push(q.text);
+      dimT.push(...q.texts);
     }
     T.push(...own, ...markT, ...dimT);
     const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
@@ -895,9 +898,9 @@ export function buildSheet(o: {
   const freeDims: string[] = [], freeDimsPdf: string[] = [];
   for (const d of o.dims ?? []) {
     const q = dimParts(d, 0, 0);
-    freeDims.push(q.screen.replace('</g>', `<g fill="#000000" stroke="none">${textEl(q.text)}</g></g>`));
+    freeDims.push(q.screen.replace(/<\/g>$/, `<g fill="#000000" stroke="none">${q.texts.map((x) => textEl(x)).join('')}</g></g>`));
     freeDimsPdf.push(q.pdf);
-    T.push(q.text);
+    T.push(...q.texts);
   }
 
   const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;

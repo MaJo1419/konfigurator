@@ -2283,3 +2283,10 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
   .pill-btn .ui-ic { width: 22px; height: 22px; }
   .pill-btn:not(.round) { padding: 0 14px 0 12px; }
 }
+
+/* 0.245 Vor-/Nachzeichen der Maße */
+.drw-syms { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.drw-sym { min-width: 40px; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: 600 .95rem/1 system-ui, sans-serif; cursor: pointer; }
+.drw-sym:hover:not(:disabled) { border-color: var(--accent); }
+.drw-sym.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.drw-sym:disabled { opacity: .5; cursor: default; }

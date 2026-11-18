@@ -43,6 +43,8 @@ export const ICONS: Record<string, string> = {
   // 0.227 Bemaßung
   dim: svg('<path d="M4 8v8M20 8v8"/><path d="M4 12h16"/><path d="M4 12l3-2v4zM20 12l-3-2v4z" fill="currentColor"/><path d="M10 7h4" stroke-width="1.3"/>'),
   'dim-a': svg('<path d="M3 16l4 4M17 2l4 4"/><path d="M5 18L19 4"/><path d="M5 18l1-3.5 2.5 2.5zM19 4l-1 3.5-2.5-2.5z" fill="currentColor"/>'),
+  // 0.245 Einheit der Maße (Maßband mit „mm“)
+  'dim-unit': svg('<path d="M3 15h18v5H3z"/><path d="M6 15v2.5M9 15v1.5M12 15v2.5M15 15v1.5M18 15v2.5"/><path d="M5 11V5.5M5 7.5c0-1 .8-2 2-2s2 1 2 2V11M9 7.5c0-1 .8-2 2-2s2 1 2 2V11M15 11V5.5M15 7.5c0-1 .8-2 2-2s2 1 2 2V11M19 7.5c0-1 .8-2 2-2" stroke-width="1.4"/>'),
   'dim-all': svg('<rect x="7" y="9" width="10" height="11" rx="1"/><path d="M7 5.5h10M20.5 9v11"/><path d="M7 4v3M17 4v3M19 9h3M19 20h3"/>'),
   trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>'),
 };
