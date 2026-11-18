@@ -209,6 +209,12 @@ export async function setAssetsActive(ids: string[], active: boolean): Promise<v
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
+/** 0.239: ein Asset frisch aus der Datenbank lesen (null = gibt es nicht mehr) */
+export async function getAsset(id: string): Promise<Asset | null> {
+  const snap = await getDoc(ref(COLLECTIONS.assets, id));
+  return snap.exists() ? (snap.data() as Asset) : null;
+}
+
 /** Asset frisch lesen, ändern und speichern (damit nichts aus einem älteren Stand überschrieben wird) */
 export async function patchAsset(id: string, patch: (a: Asset) => Asset): Promise<void> {
   const snap = await getDoc(ref(COLLECTIONS.assets, id));

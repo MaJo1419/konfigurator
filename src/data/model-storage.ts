@@ -239,20 +239,39 @@ export async function deleteFile(id: string, col: string = COLLECTIONS.modelFile
   url?.then((u) => URL.revokeObjectURL(u)).catch(() => {});
 }
 
-/** Eine frühere Version endgültig löschen (Dateien und Eintrag). */
+/** Alle Modell-Dateien, auf die diese Assets zeigen (aktuelles Modell und Versionen) */
+export const modelFilesOf = (assets: Asset[]): Set<string> =>
+  new Set(assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)));
+
+/**
+ * 0.239: Seit „Asset kopieren“ können sich mehrere Assets dieselben Modell-Dateien teilen (die Kopie
+ * zeigt auf die Dateien des Originals, es wird nichts doppelt gespeichert). Darum vor dem Löschen
+ * frisch nachsehen, welche Dateien andere Assets noch brauchen – die bleiben liegen.
+ */
+export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string>> {
+  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.assets));
+  return modelFilesOf(snap.docs.map((d) => d.data() as Asset).filter((a) => !exceptIds.includes(a.id)));
+}
+
+/** Eine frühere Version endgültig löschen (Dateien und Eintrag; von anderen Assets genutzte Dateien bleiben). */
 export async function deleteModelVersion(asset: Asset, version: string): Promise<Asset> {
   const old = asset.modelHistory?.find((m) => m.version === version);
   if (!old) return asset;
   const updated: Asset = { ...asset, modelHistory: (asset.modelHistory ?? []).filter((m) => m.version !== version) };
-  for (const f of filesOf(old)) await deleteFile(f);
+  const keep = new Set([...(await filesUsedByOthers([asset.id])), ...modelFilesOf([updated])]);
+  for (const f of filesOf(old)) if (!keep.has(f)) await deleteFile(f);
   await saveAsset(updated);
   return updated;
 }
 
-/** Alle Modell-Dateien eines Assets löschen (beim Löschen des Assets). */
-export async function deleteAllModelFiles(asset: Asset): Promise<void> {
-  const all = [asset.model, ...(asset.modelHistory ?? [])].filter((m): m is ModelRef => !!m);
-  for (const m of all) for (const f of filesOf(m)) await deleteFile(f);
+/**
+ * Alle Modell-Dateien eines Assets löschen (beim Löschen des Assets).
+ * 0.239: Dateien, die ein anderes Asset noch nutzt (Kopie), bleiben. `keep` beim Löschen mehrerer auf
+ * einmal einmal vorher ermitteln (filesUsedByOthers mit allen zu löschenden), sonst wird hier nachgesehen.
+ */
+export async function deleteAllModelFiles(asset: Asset, keep?: Set<string>): Promise<void> {
+  keep ??= await filesUsedByOthers([asset.id]);
+  for (const f of modelFilesOf([asset])) if (!keep.has(f)) await deleteFile(f);
 }
 
 /**
@@ -274,7 +293,7 @@ function loadHeads(): Promise<Map<string, number>> {
 export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
   const heads = await loadHeads();
   // 0.113: Modelle der Bausteine zählen als benutzt
-  const referenced = new Set([...assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)),
+  const referenced = new Set([...modelFilesOf(assets),
     ...parts.flatMap((p) => [...(p.model ? filesOf(p.model) : []), ...(p.build?.previewPath ? [p.build.previewPath] : [])])]);
   let used = 0;
   let unusedBytes = 0;

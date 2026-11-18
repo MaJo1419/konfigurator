@@ -4,8 +4,8 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { readPorts } from './ports-section';
-import { createAsset, deleteAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
-import { deleteAllModelFiles, deleteFile, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
+import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
+import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
   GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isActive, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
@@ -30,10 +30,14 @@ function processBadge(a: Asset): string {
  * Bearbeiten entsperrt, Suche und das Feld, in dem gerade getippt wird.
  * 0.198: dazu Excel-Filter je Spalte (angehakte Werte) und Sortierung.
  */
-interface ListState { edit: boolean; q: string; focus: string | null; filters: Record<string, Set<string>>; sort: { id: string; dir: 1 | -1 } }
+interface ListState {
+  edit: boolean; q: string; focus: string | null; filters: Record<string, Set<string>>; sort: { id: string; dir: 1 | -1 };
+  /** 0.239: Löschen-Modus – abgehakte Zeilen (null = aus) */
+  pick: Set<string> | null;
+}
 const listState: Record<'assets' | 'groups', ListState> = {
-  assets: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 } },
-  groups: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 } },
+  assets: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, pick: null },
+  groups: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, pick: null },
 };
 const SORT_KEY = (groups: boolean) => `konfigurator.katalog-sortierung${groups ? '-gruppen' : ''}`;
 for (const g of [false, true]) {
@@ -155,13 +159,22 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <input type="search" class="grow" placeholder="🔍 In allen Spalten suchen (Nr., Name, Kurzzeichen, Info …)" aria-label="Suchen" data-search autocomplete="off" />
       <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
       <span class="muted small" data-count></span>
-      <button type="button" class="btn" data-action="all-active" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), aktiv schalten. Danach einzelne Haken in der Spalte „Aktiv“ abwählen.">☑ Alle aktivieren</button>
-      <button type="button" class="btn" data-action="all-inactive" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), inaktiv schalten">☐ Alle inaktiv</button>
+      ${st.pick ? '' : `<button type="button" class="btn" data-action="all-active" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), aktiv schalten. Danach einzelne Haken in der Spalte „Aktiv“ abwählen.">☑ Alle aktivieren</button>
+      <button type="button" class="btn" data-action="all-inactive" title="Alle Zeilen, die gerade in der Tabelle stehen (Suche/Filter beachten), inaktiv schalten">☐ Alle inaktiv</button>`}
+      <button type="button" class="btn${st.pick ? ' on' : ''}" data-action="pick-mode" aria-pressed="${!!st.pick}"
+        title="${st.pick ? 'Löschen-Modus beenden, nichts löschen' : 'Mehrere zum Löschen abhaken: danach Zeilen antippen und „Ausgewählte löschen“'}">${st.pick ? '✕ Abbrechen' : '🗑 Löschen …'}</button>
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
+    ${st.pick ? `<div class="del-bar" role="region" aria-label="Zum Löschen auswählen">
+      <span>🗑 <b data-pick-count>0</b> ausgewählt – Zeilen antippen zum Abhaken.</span>
+      <button type="button" class="btn small" data-action="pick-all" title="Alle Zeilen abhaken, die gerade zu sehen sind (Suche/Filter beachten)">☑ Alle angezeigten</button>
+      <button type="button" class="btn small" data-action="pick-none">☐ Keine</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn danger" data-action="pick-delete" disabled>🗑 Ausgewählte löschen</button>
+    </div>` : ''}
     ${st.edit ? '<p class="small edit-note">🔓 Bearbeiten ist offen: Änderungen werden beim Verlassen eines Felds sofort gespeichert. Zum Sperren oben auf 🔓 tippen.</p>' : ''}
     <div class="sheet-wrap cat-sheet" data-wrap><table class="sheet"><thead></thead><tbody data-list></tbody></table></div>
     <p class="muted small"><b>Aktiv</b>: Haken weg = Asset ist inaktiv und wird im Konfigurator nicht mehr angeboten (schon verbaute bleiben in ihren Anlagen). „Alle aktivieren“ / „Alle inaktiv“ wirkt auf alle Zeilen, die gerade zu sehen sind.</p>
@@ -183,11 +196,19 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
 
   const drawHead = () => {
     const arrow = (k: ACol) => (st.sort.id === k.id ? (st.sort.dir === 1 ? ' ▲' : ' ▼') : '');
-    head.innerHTML = `<tr>${cols.map((k) => `<th class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${st.filters[k.id] ? ' filtered' : ''}" aria-sort="${st.sort.id === k.id ? (st.sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
+    head.innerHTML = `<tr>${st.pick ? '<th class="del-col" aria-label="Auswahl zum Löschen"></th>' : ''}${cols.map((k) => `<th class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${st.filters[k.id] ? ' filtered' : ''}" aria-sort="${st.sort.id === k.id ? (st.sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
       <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(k.id)}">${esc(k.label)}${k.unit ? ` <span class="unit">${esc(k.unit)}</span>` : ''}${arrow(k)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(k.id)}" aria-label="${esc(k.label)} filtern" title="${st.filters[k.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${st.filters[k.id] ? '⏷' : '▾'}</button></div></th>`).join('')}<th class="act"></th></tr>`;
   };
 
   let shown: Asset[] = [];
+  const drawPick = () => {
+    if (!st.pick) return;
+    const n = st.pick.size;
+    panel.querySelector('[data-pick-count]')!.textContent = String(n);
+    const del = panel.querySelector<HTMLButtonElement>('[data-action="pick-delete"]')!;
+    del.disabled = !n;
+    del.textContent = n ? `🗑 ${n} ${n === 1 ? (groups ? 'Gruppe' : 'Asset') : (groups ? 'Gruppen' : 'Assets')} löschen` : '🗑 Ausgewählte löschen';
+  };
   const draw = () => {
     const rows = items.filter((a) => passes(a) && matchesQuery(a));
     shown = rows;
@@ -200,17 +221,28 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     const cell = (k: ACol, a: Asset) => {
       const field = st.edit ? k.edit?.(a) : null;
       const t = colText(k, a);
-      const inner = field ? cellInput(a, field) : k.html ? k.html(a) : esc(t);
+      let inner = field ? cellInput(a, field) : k.html ? k.html(a) : esc(t);
+      // 0.239: im Löschen-Modus schaltet der Aktiv-Haken nicht um (Antippen = Zeile abhaken)
+      if (st.pick && k.id === 'active') inner = inner.replace('data-action="toggle-active"', 'tabindex="-1"');
       return `<td class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${field ? ' editing' : ''}"${k.id === 'info' && t && !field ? ` title="${esc(t)}"` : ''}>${inner}</td>`;
     };
+    if (st.pick) for (const id of [...st.pick]) if (!items.some((a) => a.id === id)) st.pick.delete(id);
+    const rowAttr = (a: Asset) => {
+      const cls = `${isActive(a) ? '' : ' row-inactive'}`;
+      if (st.pick) return `data-action="pick" tabindex="0" class="del-row${st.pick.has(a.id) ? ' del-on' : ''}${cls}" aria-selected="${st.pick.has(a.id)}"`;
+      return st.edit ? `class="edit-mode${cls}"` : `data-action="edit" tabindex="0" class="${cls.trim()}"`;
+    };
+    const copyBtn = (a: Asset) => `<button type="button" class="icon-btn" data-action="copy" data-id="${esc(a.id)}" title="Kopieren – neue Maschine mit allen Einstellungen, das 3D-Modell lässt sich danach tauschen" aria-label="${esc(kennung(a))} kopieren">⧉</button>`;
     list.innerHTML = rows.map((a) => `
-      <tr ${st.edit ? 'class="edit-mode' : `data-action="edit" tabindex="0" class="`}${isActive(a) ? '' : ' row-inactive'}" data-id="${esc(a.id)}">
+      <tr ${rowAttr(a)} data-id="${esc(a.id)}">
+        ${st.pick ? `<td class="del-col"><span class="active-box" role="checkbox" aria-checked="${st.pick.has(a.id)}" aria-label="${esc(kennung(a))} zum Löschen auswählen">${st.pick.has(a.id) ? '✓' : ''}</span></td>` : ''}
         ${cols.map((k) => cell(k, a)).join('')}
-        <td class="act">${st.edit
-          ? `<button type="button" class="icon-btn" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button>`
-          : `<button type="button" class="icon-btn" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>`}</td>
+        <td class="act">${st.pick ? '' : st.edit
+          ? `<button type="button" class="icon-btn" data-action="edit" data-id="${esc(a.id)}" title="Maschine öffnen" aria-label="${esc(kennung(a))} öffnen">✎</button>${copyBtn(a)}`
+          : `${copyBtn(a)}<button type="button" class="icon-btn" data-action="window" data-id="${esc(a.id)}" title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)" aria-label="${esc(kennung(a))} in eigenem Fenster öffnen">↗</button>`}</td>
       </tr>`).join('')
-      || `<tr><td class="empty" colspan="${cols.length + 1}">${items.length ? 'Nichts passt zu Suche/Filter.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</td></tr>`;
+      || `<tr><td class="empty" colspan="${cols.length + 1 + (st.pick ? 1 : 0)}">${items.length ? 'Nichts passt zu Suche/Filter.' : groups ? 'Noch keine Maschinengruppen. Lege zuerst einzelne Assets an.' : 'Noch keine Assets.'}</td></tr>`;
+    drawPick();
     if (st.edit && st.focus) {
       const [fid, ff] = st.focus.split('|');
       list.querySelector<HTMLElement>(`[data-edit-id="${CSS.escape(fid)}"][data-edit-field="${CSS.escape(ff)}"]`)?.focus({ preventScroll: true });
@@ -245,6 +277,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   list.addEventListener('keydown', (e) => {
     const tr = e.target as HTMLElement;
     if (e.key === 'Enter' && tr.matches('tr[data-action="edit"]')) navigate(assetHref(tr.dataset.id!).slice(1));
+    if ((e.key === 'Enter' || e.key === ' ') && tr.matches('tr[data-action="pick"]')) { e.preventDefault(); tr.click(); }
   });
   // 0.127: Bearbeiten in der Liste – speichern beim Verlassen des Felds (bzw. sofort bei der Auswahl), Enter = fertig, Esc = verwerfen
   list.addEventListener('focusin', (e) => {
@@ -270,9 +303,12 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     else if (e.key === 'Escape') { el.value = el.defaultValue; el.blur(); }
   });
 
-  onAction(panel, {
+  // 0.239: beim Neuzeichnen im selben Element (Bearbeiten/Löschen-Modus) die alten Klick-Handler lösen, sonst stapeln sie sich
+  offActions.get(panel)?.();
+  offActions.set(panel, onAction(panel, {
     'edit-lock': () => {
       st.edit = !st.edit;
+      if (st.edit) st.pick = null;
       st.focus = null;
       renderAssetsTab(panel, c, groups);
     },
@@ -285,6 +321,32 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       setSort(st.sort.id === id ? { id, dir: (st.sort.dir * -1) as 1 | -1 } : { id, dir: 1 });
     },
     filter: (el) => openFilter(el),
+    // 0.239 (Basti): Asset kopieren (3D-Modell lässt sich danach tauschen)
+    copy: (el) => { const a = c.assets.find((x) => x.id === el.dataset.id); if (a) copyAssetDialog(a); },
+    // 0.239 (Basti): mehrere abhaken und gemeinsam löschen
+    'pick-mode': () => {
+      st.pick = st.pick ? null : new Set();
+      if (st.pick) st.edit = false;
+      renderAssetsTab(panel, c, groups);
+    },
+    pick: (el) => {
+      const id = el.dataset.id!;
+      if (!st.pick) return;
+      if (st.pick.has(id)) st.pick.delete(id); else st.pick.add(id);
+      const on = st.pick.has(id);
+      el.classList.toggle('del-on', on);
+      el.setAttribute('aria-selected', String(on));
+      const box = el.querySelector('.active-box');
+      if (box) { box.setAttribute('aria-checked', String(on)); box.textContent = on ? '✓' : ''; }
+      drawPick();
+    },
+    'pick-all': () => { if (st.pick) { for (const a of shown) st.pick.add(a.id); draw(); } },
+    'pick-none': () => { if (st.pick) { st.pick.clear(); draw(); } },
+    'pick-delete': () => {
+      if (!st.pick?.size) return;
+      // Modus schon beim Start beenden: während des Löschens zeichnet die Liste mehrmals neu
+      deleteManyDialog(c, [...st.pick], () => { st.pick = null; if (panel.isConnected) renderAssetsTab(panel, c, groups); });
+    },
     'toggle-active': (el) => {
       const on = el.getAttribute('aria-checked') !== 'true';
       el.setAttribute('aria-checked', String(on));
@@ -299,8 +361,9 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       st.q = ''; search.value = '';
       drawHead(); draw();
     },
-  });
+  }));
 }
+const offActions = new WeakMap<HTMLElement, () => void>();
 
 function componentRow(c: Catalog, selfId: string | null, comp?: Component): string {
   const byId = new Map(c.assets.map((a) => [a.id, a]));
@@ -500,6 +563,83 @@ export async function removeAsset(a: Asset, usedIn: string[]): Promise<void> {
   }
   await deleteAllModelFiles(a);
   await deleteAsset(a.id);
+}
+
+/**
+ * 0.239 (Basti): mehrere Assets auf einmal löschen – zeigt vorher alle Namen. Assets, die noch in einer
+ * Maschinengruppe stecken (die nicht mit gelöscht wird), werden übersprungen.
+ */
+function deleteManyDialog(c: Catalog, ids: string[], start: () => void): void {
+  const set = new Set(ids);
+  const list = c.assets.filter((a) => set.has(a.id)).sort((x, y) => x.id.localeCompare(y.id));
+  const usedIn = (a: Asset) => c.assets.filter((x) => !set.has(x.id) && x.components?.some((k) => k.assetId === a.id)).map(kennung);
+  const blocked = list.filter((a) => usedIn(a).length);
+  const ok = list.filter((a) => !usedIn(a).length);
+  const withModel = ok.filter((a) => a.model || a.modelHistory?.length).length;
+  const li = (a: Asset, extra = '') => `<li><span class="mono">${esc(kennung(a))}</span>${extra}</li>`;
+  openDialog({
+    title: `${ok.length} ${ok.length === 1 ? 'Eintrag' : 'Einträge'} löschen`,
+    submitLabel: ok.length ? `🗑 ${ok.length} endgültig löschen` : 'Nichts zu löschen',
+    body: `
+      ${ok.length ? `<p>Diese werden <b>endgültig</b> gelöscht (kann nicht rückgängig gemacht werden):</p>
+        <ul class="del-list">${ok.map((a) => li(a, a.model || a.modelHistory?.length ? ' <span class="muted small">· mit 3D-Modell</span>' : '')).join('')}</ul>` : ''}
+      ${withModel ? `<p class="small">${withModel === 1 ? 'Ein Asset hat' : `${withModel} Assets haben`} 3D-Modelle – die Dateien werden mit allen Versionen gelöscht. Nutzt eine Kopie dasselbe Modell, bleibt es für die Kopie erhalten.</p>` : ''}
+      ${blocked.length ? `<p class="warn-note">Nicht gelöscht, weil noch in einer Maschinengruppe verwendet:</p>
+        <ul class="del-list">${blocked.map((a) => li(a, ` <span class="muted small">· in ${esc(usedIn(a).join(', '))}</span>`)).join('')}</ul>` : ''}
+      <p class="muted small">Tipp: Wer eine Maschine nur nicht mehr anbieten will, kann sie stattdessen in der Spalte „Aktiv“ inaktiv schalten.</p>`,
+    onSubmit: async () => {
+      if (!ok.length) return;
+      const keep = await filesUsedByOthers(ok.map((a) => a.id));
+      start();
+      let n = 0;
+      try {
+        for (const a of ok) { await deleteAllModelFiles(a, keep); await deleteAsset(a.id); n++; }
+      } catch (e) {
+        toast(`${n} von ${ok.length} gelöscht, dann Fehler: ${errorText(e)}`, 'err');
+        return;
+      }
+      toast(`${n} gelöscht${blocked.length ? ` · ${blocked.length} übersprungen (in Gruppe verwendet)` : ''}`);
+    },
+  });
+}
+
+/**
+ * 0.239 (Basti): Asset kopieren. Die Kopie bekommt die nächste freie Nummer und übernimmt alles
+ * (Maße, Nullpunkt, Anschlusspunkte, Regeln, NGO, Bearbeitung, Infos, Preis). Das 3D-Modell wird nicht
+ * doppelt gespeichert – die Kopie zeigt auf dieselbe Datei, bis man im Reiter „3D-Datei“ ein neues hochlädt.
+ */
+export function copyAssetDialog(a: Asset, before?: () => void): void {
+  const group = isGroup(a);
+  const hasModel = !!a.model;
+  openDialog({
+    title: `${group ? 'Maschinengruppe' : 'Asset'} kopieren`,
+    submitLabel: '⧉ Kopie anlegen',
+    body: `
+      <p class="muted small">Kopie von <b class="mono">${esc(kennung(a))}</b>. Alles wird übernommen${group ? ' (auch die Bestandteile)' : ' – Maße, Nullpunkt, Anschlusspunkte, Regeln, NGO, Bearbeitung, Infos und Preis'}. Die Kopie bekommt die nächste freie Nummer.</p>
+      <label>Name der Kopie<input name="name" value="${esc(`${a.name} Kopie`)}" required autocomplete="off" /></label>
+      ${group ? '' : `<label>Kurzzeichen<input name="kurz" value="${esc(a.kurz ?? '')}" maxlength="6" autocomplete="off" placeholder="${esc(a.type)}" /></label>`}
+      ${hasModel ? `<label class="check"><input type="checkbox" name="swap" checked /> Danach gleich das 3D-Modell tauschen (öffnet den Reiter „3D-Datei“)</label>
+        <p class="muted small">Bis ein neues Modell hochgeladen ist, zeigt die Kopie dasselbe 3D-Modell wie das Original (kein doppelter Speicher).</p>` : ''}`,
+    onSubmit: async (form) => {
+      const d = new FormData(form);
+      const name = String(d.get('name') ?? '').trim();
+      if (!name) fail('Bitte einen Namen eingeben.');
+      const rawKurz = String(d.get('kurz') ?? '').trim();
+      const kurz = rawKurz ? normalizeKurz(rawKurz) : '';
+      if (rawKurz && !kurz) fail('Kurzzeichen: nur Buchstaben, z. B. ZD.');
+      before?.();
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      // frisch lesen: Kopiert wird der gespeicherte Stand (auch wenn die Liste/Seite älter ist)
+      const src = await getAsset(a.id) ?? a;
+      const { id, createdAt, updatedAt, modelHistory, ...rest } = structuredClone(src);
+      const data = { ...rest, name } as Omit<Asset, 'id' | 'createdAt' | 'updatedAt'>;
+      if (!group) { if (kurz) data.kurz = kurz; else delete data.kurz; }
+      const created = await createAsset(data);
+      toast(`Kopie ${kennung(created)} angelegt`);
+      if (hasModel && d.get('swap')) try { localStorage.setItem('konfigurator.assetTab', 'datei'); } catch { /* egal */ }
+      navigate(`${assetHref(created.id).slice(1)}${location.hash.includes('fenster=1') ? '&fenster=1' : ''}`);
+    },
+  });
 }
 
 /** Fenster zum Anlegen. Danach öffnet sich die Seite des neuen Assets. */

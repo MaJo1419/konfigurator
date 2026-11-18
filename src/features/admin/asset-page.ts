@@ -6,7 +6,7 @@ import { asWwSeite, isGroup, kennung, type Asset } from '@/domain/catalog';
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAdminLogin } from './admin-page';
-import { assetFormParts, bindAssetForm, openAssetWindow, readAssetForm, removeAsset } from './assets-tab';
+import { assetFormParts, bindAssetForm, copyAssetDialog, openAssetWindow, readAssetForm, removeAsset } from './assets-tab';
 import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
 import { bindFamilyCopy, familyCopyHtml } from './family-copy';
@@ -75,6 +75,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
         <span class="badge warn" data-dirty hidden>Nicht gespeichert</span>
         <span class="spacer"></span>
         ${ownWindow ? '' : `<button type="button" class="btn ghost hide-sm" data-new-window title="In eigenem Fenster öffnen (z. B. für den zweiten Bildschirm)">↗ Neues Fenster</button>`}
+        <button type="button" class="btn" data-copy title="Kopie anlegen – mit allen Einstellungen, das 3D-Modell lässt sich danach tauschen">⧉ Kopieren</button>
         <button type="button" class="btn danger" data-delete>Löschen</button>
         <button type="button" class="btn" data-close>Schließen</button>
         <button type="submit" class="btn primary-inline" data-save>Speichern</button>
@@ -238,6 +239,12 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     openAssetWindow(asset.id);
     navigate('/admin');
   });
+  // 0.239 (Basti): Asset kopieren – kopiert den gespeicherten Stand
+  form.querySelector('[data-copy]')?.addEventListener('click', () => {
+    if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Kopiert wird der zuletzt gespeicherte Stand, die Änderungen hier gehen verloren. Fortfahren?')) return;
+    copyAssetDialog(model?.latest() ?? asset, () => setDirty(false));
+  },
+  );
   form.querySelector<HTMLButtonElement>('[data-delete]')!.addEventListener('click', async (e) => {
     if (!confirm(`${kennung(asset)} wirklich löschen?`)) return;
     const b = e.currentTarget as HTMLButtonElement;
