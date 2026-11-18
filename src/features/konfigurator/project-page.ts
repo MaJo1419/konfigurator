@@ -1933,9 +1933,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }),
     };
     // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
-    const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).map((b) => [`bg:${b.id}`, b.color]));
+    // 0.225: Teile mit eigener Farbe haben eigene Kennung bg:<id>:<Teil>
+    const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).flatMap((b) => [
+      [`bg:${b.id}`, b.color] as [string, string],
+      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
+    ]));
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
-    const ownerNames = new Map((p.backdrops ?? []).map((b) => [`bg:${b.id}`, b.name]));
+    const ownerNames = new Map((p.backdrops ?? []).flatMap((b) => [
+      [`bg:${b.id}`, b.name] as [string, string],
+      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
+    ]));
     openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames });
   }
 

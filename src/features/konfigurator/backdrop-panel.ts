@@ -2,7 +2,7 @@ import { errorText } from '@/core/errors';
 import { deleteBackdropLines, loadBackdropLines, saveBackdropLines } from '@/data/backdrop-storage';
 import {
   backdropMatrix, BACKDROP_COLORS, calibrate, mmPerUnit, MAX_BACKDROPS, nearestEnd, offsetToBasis, UNIT_LABEL, UNIT_MM,
-  type Backdrop, type BackdropUnit,
+  type Backdrop, type BackdropGroup, type BackdropUnit,
 } from '@/domain/backdrop';
 import type { BackdropLayer } from '@/render3d/backdrop-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
@@ -38,6 +38,10 @@ export function createBackdropPanel(o: {
   /** zwei gemessene Punkte (Zeichnung), wartet auf die wahre Länge */
   let measured: { id: string; a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
   const open = new Set<string>();
+  /** 0.225 Hintergründe mit aufgeklappter Liste „Blöcke und Texte“ */
+  const openGroups = new Set<string>();
+  /** Suchtext in der Liste (je Hintergrund) */
+  const groupFilter = new Map<string, string>();
   let lastRo = false;
 
   const pop = document.createElement('div');
@@ -61,6 +65,37 @@ export function createBackdropPanel(o: {
     const m = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: v < 10 ? 2 : 1 });
     return `${m(w)} × ${m(h)} m`;
   };
+
+  const groupIcon = (g: BackdropGroup) => (g.key === 't' ? '🔤' : g.key === 'd' ? '📏' : g.key === 'l' ? '╱' : '▣');
+  const groupCount = (g: BackdropGroup) => (g.key === 'l' ? '' : g.key === 't' ? `${g.n}×` : g.key === 'd' ? `${g.n}×` : `${g.n}×`);
+  /** 0.225 Liste der Teile: Blöcke (je Name), Texte, Bemaßungen, übrige Linien – je ein/aus und eigene Farbe */
+  function groupList(b: Backdrop, dis: string): string {
+    if (!b.groups?.length) {
+      return `<p class="muted small bd-info">Blöcke und Texte einzeln ein-/ausblenden geht bei Dateien ab Version 0.225: Datei dafür bitte neu einfügen.</p>`;
+    }
+    const isOpen = openGroups.has(b.id);
+    const hidden = b.groups.filter((g) => g.hidden).length;
+    const q = (groupFilter.get(b.id) ?? '').toLowerCase();
+    const rows = b.groups.map((g) => {
+      const c = g.color ?? b.color;
+      const match = !q || g.name.toLowerCase().includes(q);
+      return `<div class="bd-grow${g.hidden ? ' off' : ''}" data-bd-g="${esc(g.key)}" ${match ? '' : 'hidden'}>
+        <input type="checkbox" class="bd-check" data-bd-gvis ${g.hidden ? '' : 'checked'} ${dis} title="${g.hidden ? 'Ausgeblendet – anhaken: zeigen' : 'Sichtbar – Haken weg: ausblenden'}" aria-label="${esc(g.name)} zeigen" />
+        <label class="bd-color sm" title="${g.color ? 'Eigene Farbe' : 'Farbe wie der Hintergrund – anklicken für eigene Farbe'}" style="--c:${esc(c)}"><input type="color" data-bd-gcolor value="${esc(c)}" ${dis} aria-label="Farbe ${esc(g.name)}" /></label>
+        <span class="bd-gname" title="${esc(g.name)}">${groupIcon(g)} ${esc(g.name)}</span>
+        <span class="muted small">${groupCount(g)}</span>
+        ${g.color && !dis ? `<button type="button" class="icon-btn sm" data-bd-act="greset" title="Wieder Farbe des Hintergrunds" aria-label="Farbe zurücksetzen">↺</button>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="bd-groups">
+      <button type="button" class="bd-gtoggle" data-bd-act="groups" aria-expanded="${isOpen}">${isOpen ? '▴' : '▾'} Blöcke und Texte (${b.groups.length})${hidden ? ` · <span class="muted">${hidden} ausgeblendet</span>` : ''}</button>
+      <div class="bd-glist" ${isOpen ? '' : 'hidden'}>
+        ${b.groups.length > 8 ? `<input type="search" class="bd-gfilter" data-bd-gfilter placeholder="Block suchen …" value="${esc(groupFilter.get(b.id) ?? '')}" aria-label="Block suchen" />` : ''}
+        ${dis ? '' : `<div class="bd-gall"><button type="button" class="btn small" data-bd-act="gall-on">Alle zeigen</button><button type="button" class="btn small" data-bd-act="gall-off">Alle ausblenden</button></div>`}
+        ${rows}
+      </div>
+    </div>`;
+  }
 
   function draw() {
     const ro = o.readOnly();
@@ -89,6 +124,7 @@ export function createBackdropPanel(o: {
               <input type="number" step="any" min="0" data-bd-num="scale" value="${b.scale ?? 1}" ${dis} /></label>
           </div>
           <label class="bd-todrw" title="Linien in der Zeichnung (📐, Ansicht von oben) in dieser Farbe mitzeichnen"><input type="checkbox" class="bd-check" data-bd-drw ${b.toDrawing ? 'checked' : ''} ${dis} />📐 In die Zeichnung übernehmen (Ansicht von oben)</label>
+          ${groupList(b, dis)}
           ${measured?.id === b.id ? `<div class="bd-measure">
             <span>Gemessen: <b>${fmtScale(Math.hypot(measured.b.x - measured.a.x, measured.b.y - measured.a.y) * mmPerUnit(b))} mm</b> · in echt:</span>
             <input type="number" step="any" min="0" data-bd-real placeholder="Länge" aria-label="Wahre Länge in mm" /><span class="muted">mm</span>
@@ -119,7 +155,7 @@ export function createBackdropPanel(o: {
         <button type="button" class="icon-btn" data-bd-act="close" aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-progress muted small" data-bd-progress hidden></div>
       ${rows || `<p class="muted small bd-empty">Noch kein Hintergrund. Mit <b>＋ DWG/DXF einfügen</b> z. B. Hallen-Grundriss oder Lageplan als Referenz unter die Anlage legen. Mehrere Dateien gleichzeitig möglich.</p>`}
-      <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot; in der Zeichnung nur mit Haken 📐. Ausgeblendete Layer der DWG bleiben weg.</p>
+      <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Linien und Texte, ohne Layer; Blöcke und Texte lassen sich unter ▾ einzeln ausblenden oder einfärben. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot; in der Zeichnung nur mit Haken 📐. Ausgeblendete Layer der DWG bleiben weg.</p>
     </div>`);
     const allBox = pop.querySelector<HTMLInputElement>('[data-bd-all]');
     if (allBox) allBox.indeterminate = list.some((b) => b.visible) && list.some((b) => !b.visible);
@@ -135,6 +171,18 @@ export function createBackdropPanel(o: {
   }
   const patch = (id: string, p: Partial<Backdrop>) => setList(list.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const byId = (id: string) => list.find((b) => b.id === id);
+  /** 0.225 einen Teil (Block, Texte …) ändern; color null = wieder Farbe des Hintergrunds */
+  const patchGroup = (id: string, key: string, p: { hidden?: boolean; color?: string | null }) => {
+    const b = byId(id);
+    if (!b?.groups) return;
+    patch(id, { groups: b.groups.map((g) => {
+      if (g.key !== key) return g;
+      const n: BackdropGroup = { ...g };
+      if (p.hidden !== undefined) { if (p.hidden) n.hidden = true; else delete n.hidden; }
+      if (p.color !== undefined) { if (p.color) n.color = p.color; else delete n.color; }
+      return n;
+    }) });
+  };
 
   function show(on: boolean) {
     pop.hidden = !on;
@@ -161,10 +209,11 @@ export function createBackdropPanel(o: {
           id: `bd${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
           name: f.name, fileId, color: BACKDROP_COLORS.find((c) => !used.has(c)) ?? BACKDROP_COLORS[list.length % BACKDROP_COLORS.length],
           visible: true, toDrawing: true, unit: res.unit, x: 0, y: 0, z: 0, rot: 0, base: res.base, min: res.min, max: res.max, segs, bytes, createdAt: Date.now(),
+          groups: res.groups,
         };
         open.add(b.id);
         setList([...list, b]);
-        const skipped = Object.entries(res.skipped).filter(([t]) => t !== 'ATTRIB').map(([t, n]) => `${n}× ${t}`).join(', ');
+        const skipped = Object.entries(res.skipped).map(([t, n]) => `${n}× ${t}`).join(', ');
         toast(`„${f.name}“ eingefügt: ${segs.toLocaleString('de-DE')} Linien.${skipped ? ` Nicht übernommen: ${skipped}.` : ''}`);
         // Hintergrund mit ins Bild nehmen, sobald geladen
         setTimeout(() => fitTo(b.id), 50);
@@ -293,7 +342,22 @@ export function createBackdropPanel(o: {
     if (!b) return;
     if (act === 'toggle') { if (open.has(id)) open.delete(id); else open.add(id); draw(); return; }
     if (act === 'fit') { fitTo(id); return; }
+    if (act === 'groups') { if (openGroups.has(id)) openGroups.delete(id); else openGroups.add(id); draw(); return; }
     if (o.readOnly()) return;
+    const gkey = t.closest<HTMLElement>('[data-bd-g]')?.dataset.bdG;
+    if (act === 'greset' && gkey) { patchGroup(id, gkey, { color: null }); return; }
+    if ((act === 'gall-on' || act === 'gall-off') && b.groups) {
+      // nur die gerade gefilterten (Suche) – sonst alle
+      const q = (groupFilter.get(id) ?? '').toLowerCase();
+      const off = act === 'gall-off';
+      patch(id, { groups: b.groups.map((g) => {
+        if (q && !g.name.toLowerCase().includes(q)) return g;
+        const n: BackdropGroup = { ...g };
+        if (off) n.hidden = true; else delete n.hidden;
+        return n;
+      }) });
+      return;
+    }
     if (act === 'del') {
       if (!confirm(`Hintergrund „${b.name}“ entfernen?`)) return;
       if (picking?.id === id) stopPick();
@@ -328,6 +392,9 @@ export function createBackdropPanel(o: {
     const id = t.closest<HTMLElement>('[data-bd]')?.dataset.bd;
     const b = id ? byId(id) : undefined;
     if (!b || !id || o.readOnly()) return;
+    const gkey = t.closest<HTMLElement>('[data-bd-g]')?.dataset.bdG;
+    if (gkey && t.matches('[data-bd-gvis]')) { patchGroup(id, gkey, { hidden: !t.checked }); return; }
+    if (gkey && t.matches('[data-bd-gcolor]')) { patchGroup(id, gkey, { color: t.value }); return; }
     if (t.matches('[data-bd-vis]')) patch(id, { visible: t.checked });
     else if (t.matches('[data-bd-drw]')) patch(id, { toDrawing: t.checked });
     else if (t.matches('[data-bd-color]')) patch(id, { color: t.value });
@@ -349,6 +416,22 @@ export function createBackdropPanel(o: {
   // Farbe beim Ziehen im Farbwähler gleich zeigen (gespeichert wird bei „change“)
   pop.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.matches('[data-bd-gfilter]')) {
+      // 0.225 Blöcke suchen: nur Zeilen ein-/ausblenden (Eingabefeld behält den Fokus)
+      const item = t.closest<HTMLElement>('[data-bd]');
+      const id = item?.dataset.bd;
+      if (!id || !item) return;
+      groupFilter.set(id, t.value);
+      const q = t.value.toLowerCase();
+      item.querySelectorAll<HTMLElement>('[data-bd-g]').forEach((r) => { r.hidden = !!q && !(r.querySelector('.bd-gname')?.textContent ?? '').toLowerCase().includes(q); });
+      return;
+    }
+    if (t.matches('[data-bd-gcolor]')) {
+      const id = t.closest<HTMLElement>('[data-bd]')?.dataset.bd, key = t.closest<HTMLElement>('[data-bd-g]')?.dataset.bdG;
+      const b = id ? byId(id) : undefined;
+      if (b?.groups && key) layer?.sync(list.map((x) => (x.id === b.id ? { ...x, groups: b.groups!.map((g) => (g.key === key ? { ...g, color: t.value } : g)) } : x)), loadBackdropLines);
+      return;
+    }
     if (!t.matches('[data-bd-color]')) return;
     const id = t.closest<HTMLElement>('[data-bd]')?.dataset.bd;
     const b = id ? byId(id) : undefined;

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import wasmUrl from '@libredwg/wasm?url';
 import { flattenDwg, type DwgLike, type Flattened } from '@/domain/backdrop';
+import type { StrokeFont } from '@/domain/backdrop-text';
 
 /**
  * 0.219 Hintergrund-Prozess: DWG/DXF mit LibreDWG (WebAssembly) lesen und in Linienstücke zerlegen.
@@ -35,7 +36,9 @@ self.onmessage = async (e: MessageEvent<BdIn>) => {
     const db = lib.convert(d);
     try { lib.dwg_free(d); } catch { /* egal */ }
     post({ type: 'progress', text: 'Linien werden aufbereitet …' });
-    const res = flattenDwg(db as unknown as DwgLike);
+    // 0.225 Schrift für Texte (nur hier geladen)
+    const font = (await import('./backdrop-font.json')).default as unknown as StrokeFont;
+    const res = flattenDwg(db as unknown as DwgLike, font);
     post({ type: 'done', res }, [res.data.buffer]);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);

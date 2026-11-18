@@ -9,6 +9,8 @@
  * Landeskoordinaten genau bleiben – Float32 hat nur ~7 Stellen).
  */
 
+import { cadSpecials, lineSegs, lineWidth, mtextLines, wrapLines, type StrokeFont } from './backdrop-text';
+
 /** Ein Hintergrund in einer Anlage */
 export interface Backdrop {
   id: string;
@@ -43,7 +45,27 @@ export interface Backdrop {
   bytes: number;
   /** 0.220: Linien auch in der Zeichnung (Ansicht von oben) zeigen, in ihrer Farbe */
   toDrawing?: boolean;
+  /**
+   * 0.225 Teile der Zeichnung (je Blockname, Texte, Bemaßungen, übrige Linien) – in der gespeicherten
+   * Linienliste liegen sie hintereinander in dieser Reihenfolge. Fehlt bei älteren Hintergründen.
+   */
+  groups?: BackdropGroup[];
   createdAt: number;
+}
+
+/** 0.225 ein Teil eines Hintergrunds, z. B. alle Blöcke „Baum“ */
+export interface BackdropGroup {
+  /** l = übrige Linien, t = Texte, d = Bemaßungen, a = Blöcke ohne Namen, x = weitere Blöcke, b:<Name> = Block */
+  key: string;
+  name: string;
+  /** Anzahl Linienstücke */
+  segs: number;
+  /** wie oft eingefügt (bei Blöcken) bzw. Anzahl Texte */
+  n: number;
+  /** ausgeblendet */
+  hidden?: boolean;
+  /** eigene Farbe (sonst die des Hintergrunds) */
+  color?: string;
 }
 
 export type BackdropUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
@@ -95,8 +117,10 @@ export interface DwgLike {
 type DwgEnt = { type: string; layer?: string; isInPaperSpace?: boolean; isVisible?: boolean } & Record<string, any>;
 
 export interface Flattened {
-  /** Linienstücke x1,y1,x2,y2 … relativ zu base */
+  /** Linienstücke x1,y1,x2,y2 … relativ zu base (nach `groups` geordnet) */
   data: Float32Array;
+  /** 0.225 Teile (Blöcke, Texte …) in der Reihenfolge der Linien */
+  groups: BackdropGroup[];
   base: [number, number];
   min: [number, number];
   max: [number, number];
@@ -108,21 +132,32 @@ export interface Flattened {
 /** Bögen: Schrittweite höchstens 360/72 = 5° */
 const ARC_STEP = Math.PI / 36;
 const MAX_SEGS = 2_000_000;
+/** höchstens so viele Blocknamen einzeln, der Rest kommt zu „Weitere Blöcke“ */
+const MAX_GROUPS = 300;
 
-export function flattenDwg(db: DwgLike): Flattened {
-  const out: number[] = [];
+export function flattenDwg(db: DwgLike, font?: StrokeFont): Flattened {
+  /** Linien je Teil (Schlüssel siehe BackdropGroup.key) */
+  const parts = new Map<string, { name: string; out: number[]; n: number }>();
+  const part = (key: string, name: string) => {
+    let g = parts.get(key);
+    if (!g) { g = { name, out: [], n: 0 }; parts.set(key, g); }
+    return g;
+  };
+  let out: number[] = part('l', 'Linien').out;
+  let total = 0;
   const skipped: Record<string, number> = {};
   const hiddenLayers = new Set((db.tables.LAYER?.entries ?? []).filter((l) => l.off || l.frozen).map((l) => l.name));
   const blocks = new Map((db.tables.BLOCK_RECORD?.entries ?? []).map((b) => [b.name, b]));
   const skip = (t: string) => { skipped[t] = (skipped[t] ?? 0) + 1; };
 
   const seg = (m: M, a: P, b: P) => {
-    if (out.length >= MAX_SEGS * 4) return;
+    if (total >= MAX_SEGS) return;
     const ax = m[0] * a.x + m[2] * a.y + m[4], ay = m[1] * a.x + m[3] * a.y + m[5];
     const bx = m[0] * b.x + m[2] * b.y + m[4], by = m[1] * b.x + m[3] * b.y + m[5];
     if (!Number.isFinite(ax + ay + bx + by)) return;
     if (ax === bx && ay === by) return;
     out.push(ax, ay, bx, by);
+    total++;
   };
   const poly = (m: M, pts: P[], closed = false) => {
     for (let i = 1; i < pts.length; i++) seg(m, pts[i - 1], pts[i]);
@@ -190,6 +225,62 @@ export function flattenDwg(db: DwgLike): Flattened {
     return pts;
   };
 
+  /** Textzeilen als Linien; `t` = Abbildung Text (Höhe 1, Grundlinie der 1. Zeile bei y = 0) → Zeichnung */
+  const textLines = (t: M, lines: string[], align: 0 | 1 | 2, gap: number) => {
+    if (!font) return;
+    lines.forEach((l, i) => {
+      const w = lineWidth(font, l);
+      const mm = mul(t, tr(align === 0 ? 0 : align === 1 ? -w / 2 : -w, -i * gap));
+      lineSegs(font, l, (x1, y1, x2, y2) => seg(mm, { x: x1, y: y1 }, { x: x2, y: y2 }));
+    });
+  };
+  /** TEXT / ATTRIB (Grundform DwgTextBase) */
+  const text = (tb: DwgEnt, e: DwgEnt, m: M) => {
+    const h = tb.textHeight || 0;
+    const str = cadSpecials(String(tb.text ?? '')).replace(/\s+$/, '');
+    if (!font || !(h > 0) || !str.trim()) return;
+    const w = lineWidth(font, str);
+    const xs = tb.xScale || 1;
+    const ha = tb.halign ?? 0, va = tb.valign ?? 0;
+    const sp = tb.startPoint ?? { x: 0, y: 0 }, ep = tb.endPoint ?? sp;
+    let at: P = sp, ang = tb.rotation ?? 0, hx = h * xs, hy = h, dx = 0;
+    if (ha === 3 || ha === 5) {
+      // ausgerichtet/eingepasst: zwischen Start- und Endpunkt
+      const len = Math.hypot(ep.x - sp.x, ep.y - sp.y);
+      if (len > 0 && w > 0) {
+        ang = Math.atan2(ep.y - sp.y, ep.x - sp.x);
+        hx = len / w;
+        if (ha === 3) hy = hx;
+      }
+    } else if (ha !== 0 || va !== 0) {
+      at = ep;
+      dx = ha === 1 || ha === 4 ? -w / 2 : ha === 2 ? -w : 0;
+    }
+    const dy = ha === 4 || va === 2 ? -0.5 : va === 3 ? -1 : va === 1 ? 0.3 : 0;
+    const gen = tb.generationFlag ?? 0;
+    const obl = Math.tan(tb.obliqueAngle ?? 0);
+    const t = mul(mul(mul(mul(m, ocs(tb.extrusionDirection ? tb : e)), tr(at.x, at.y)), rot(ang)),
+      mul(scl(gen & 2 ? -1 : 1, gen & 4 ? -1 : 1), mul([hx, 0, hy * obl, hy, 0, 0], tr(dx, dy))));
+    textLines(t, [str], 0, 0);
+  };
+  const mtext = (e: DwgEnt, m: M) => {
+    const h = e.textHeight || 0;
+    if (!font || !(h > 0)) return;
+    let lines = mtextLines(String(e.text ?? ''));
+    if (e.rectWidth > 0) lines = wrapLines(font, lines, e.rectWidth / h);
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    if (!lines.length) return;
+    const ap = Math.min(9, Math.max(1, e.attachmentPoint ?? 1)) - 1;
+    const col = (ap % 3) as 0 | 1 | 2, row = Math.floor(ap / 3);
+    const gap = (5 / 3) * (e.lineSpacing || 1);
+    const all = 1 + (lines.length - 1) * gap;
+    const y0 = row === 0 ? -1 : row === 1 ? -1 + all / 2 : -1 + all;
+    const d = e.direction;
+    const ang = d && Math.hypot(d.x, d.y) > 1e-9 ? Math.atan2(d.y, d.x) : (e.rotation ?? 0);
+    const t = mul(mul(mul(mul(m, ocs(e)), tr(e.insertionPoint.x, e.insertionPoint.y)), rot(ang)), mul(scl(h, h), tr(0, y0)));
+    textLines(t, lines, col, gap);
+  };
+
   const ent = (e: DwgEnt, m: M, depth: number) => {
     if (e.isInPaperSpace || e.isVisible === false) return;
     if (e.layer && hiddenLayers.has(e.layer)) return;
@@ -238,8 +329,19 @@ export function flattenDwg(db: DwgLike): Flattened {
         break;
       }
       case 'LEADER': poly(m, e.vertices ?? []); break;
+      case 'TEXT': if (font) text(e, e, m); else skip(e.type); break;
+      case 'MTEXT': if (font) mtext(e, m); else skip(e.type); break;
+      case 'ATTRIB':
+        // freistehend nur, wenn nicht schon über das INSERT gezeichnet
+        if (!(e.handle && attribDone.has(e.handle)) && !((e.flags ?? 0) & 1) && e.text) text(e.text, e, m);
+        break;
       case 'INSERT': {
         if (depth > 12) return;
+        // Attribute (z. B. Nummer am Baum) liegen schon in Zeichnungs-Koordinaten
+        for (const a of e.attribs ?? []) {
+          if (a.handle) attribDone.add(a.handle);
+          if (a.isVisible !== false && !((a.flags ?? 0) & 1) && a.text && !(a.layer && hiddenLayers.has(a.layer))) text(a.text, a, m);
+        }
         const b = blocks.get(e.name);
         if (!b?.entities?.length) return;
         const bp = b.basePoint ?? { x: 0, y: 0 };
@@ -262,7 +364,34 @@ export function flattenDwg(db: DwgLike): Flattened {
       default: skip(e.type);
     }
   };
-  for (const e of db.entities ?? []) ent(e, ID, 0);
+  const attribDone = new Set<string>();
+  // Teile: je Blockname, Texte, Bemaßungen, übrige Linien
+  for (const e of db.entities ?? []) {
+    let g;
+    if (e.type === 'INSERT' && e.name) g = String(e.name).startsWith('*') ? part('a', 'Blöcke ohne Namen') : part(`b:${e.name}`, String(e.name));
+    else if (e.type === 'TEXT' || e.type === 'MTEXT' || e.type === 'ATTRIB') g = part('t', 'Texte');
+    else if (e.type === 'DIMENSION' || e.type === 'LEADER') g = part('d', 'Bemaßungen');
+    else g = part('l', 'Linien');
+    out = g.out;
+    const before = g.out.length;
+    ent(e, ID, 0);
+    if (g.out.length > before) g.n++;
+  }
+
+  // Reihenfolge: Linien, Bemaßungen, Texte, Blöcke nach Name, ohne Namen; leere Teile weg
+  const blockKeys = [...parts.keys()].filter((k) => k.startsWith('b:') && parts.get(k)!.out.length)
+    .sort((a, b) => parts.get(a)!.name.localeCompare(parts.get(b)!.name, 'de'));
+  if (blockKeys.length > MAX_GROUPS) {
+    // die kleinsten zusammenlegen
+    const keep = new Set([...blockKeys].sort((a, b) => parts.get(b)!.out.length - parts.get(a)!.out.length).slice(0, MAX_GROUPS));
+    const rest = part('x', 'Weitere Blöcke');
+    for (const k of blockKeys) if (!keep.has(k)) { const g = parts.get(k)!; for (const v of g.out) rest.out.push(v); rest.n += g.n; parts.delete(k); }
+    blockKeys.splice(0, blockKeys.length, ...blockKeys.filter((k) => keep.has(k)));
+  }
+  const order = ['l', 'd', 't', ...blockKeys, 'a', 'x'].filter((k) => parts.get(k)?.out.length);
+  const groups: BackdropGroup[] = order.map((k) => { const g = parts.get(k)!; return { key: k, name: g.name, segs: g.out.length / 4, n: g.n }; });
+  out = [];
+  for (const k of order) { const a = parts.get(k)!.out; for (let i = 0; i < a.length; i++) out.push(a[i]); }
 
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < out.length; i += 2) {
@@ -277,7 +406,7 @@ export function flattenDwg(db: DwgLike): Flattened {
   const data = new Float32Array(out.length);
   for (let i = 0; i < out.length; i += 2) { data[i] = out[i] - base[0]; data[i + 1] = out[i + 1] - base[1]; }
   return {
-    data, base, unit: unitFromInsunits(db.header?.INSUNITS), skipped,
+    data, groups, base, unit: unitFromInsunits(db.header?.INSUNITS), skipped,
     min: [x0 - base[0], y0 - base[1]], max: [x1 - base[0], y1 - base[1]],
   };
 }
