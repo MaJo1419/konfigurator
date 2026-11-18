@@ -207,6 +207,22 @@ describe('Eigene PA – Schritte 2 bis 5', () => {
   });
 });
 
+describe('0.242 Preisformel nur mit GO', () => {
+  it('Anzahl Anlaufbleche × Preis zählt nur, wenn die GO Anlaufblech an ist', () => {
+    const def: PaDef = {
+      vars: [
+        { id: 'a', name: 'Anzahl Anlaufbleche', default: 3, min: 0, max: 10, step: 1 },
+        { id: 'g', name: 'Anlaufblech', default: 0, min: 0, max: 1, step: 1, toggle: true },
+      ],
+      elements: [],
+      priceF: [{ id: 'p1', label: 'Anlaufbleche', f: 'Anzahl Anlaufbleche * 80', when: 'g' }, { id: 'p2', f: '100' }],
+    };
+    const cfg: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: paPrices(def), pa: def };
+    expect(genExtraPrice(cfg, { a: 3, g: 0 }, {})).toBe(100);
+    expect(genExtraPrice(cfg, { a: 3, g: 1 }, {})).toBe(340);
+  });
+});
+
 describe('Eigene PA – Drehung und Winkel (0.108)', () => {
   // Band 2000 lang, 100 hoch, 600 breit, Nullpunkt an der Einlaufkante unten
   const def: PaDef = {

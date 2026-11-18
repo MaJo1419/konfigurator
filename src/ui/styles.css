@@ -1319,8 +1319,10 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pf { margin: 4px 0 12px; }
 .pf-list { display: grid; gap: 6px; margin-bottom: 6px; }
 .pf-list:empty { display: none; }
-.pf-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(140px, 2fr) auto auto; gap: 6px; align-items: center; }
+.pf-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(140px, 2fr) auto auto auto; gap: 6px; align-items: center; }
 .pf-row input { min-width: 0; }
+.pf-row select { min-width: 0; max-width: 200px; }
+.pf-row select[hidden] { display: none; }
 .pf-val { min-width: 90px; text-align: right; font-variant-numeric: tabular-nums; font-size: 0.9rem; }
 /* 0.164 Variablen als Knöpfe */
 .pf-vars { display: grid; gap: 6px; margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }

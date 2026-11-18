@@ -10,6 +10,7 @@ import { esc } from '@/ui/dom';
  * Gespeichert in AssetGen.pa.priceF (readGen liest die Zeilen hier aus dem Formular).
  * Nur sichtbar, wenn im Reiter „Bauart“ „Eigene PA“ gewählt ist.
  * 0.164: Variablen der PA als Knöpfe (Name, Standardwert, Einheit); Klick setzt den Namen in die Formel.
+ * 0.242: je Zeile „zählt immer“ oder „nur mit GO …“ (Preis zählt nur, wenn die GO eingeschaltet ist).
  */
 export function priceFormulasHtml(a: Asset): string {
   const list = a.gen?.family === PA_FAMILY_ID ? a.gen.pa?.priceF ?? [] : [];
@@ -29,6 +30,7 @@ function rowHtml(p: PaPriceF): string {
   return `<div class="pf-row" data-pf-row data-id="${esc(p.id)}">
     <input data-pf-label value="${esc(p.label ?? '')}" placeholder="Bezeichnung (optional)" aria-label="Bezeichnung der Preisformel" />
     <input data-pf-f value="${esc(p.f)}" placeholder="Formel, z. B. Länge / 1000 * 500" aria-label="Preisformel" spellcheck="false" autocomplete="off" />
+    <select data-pf-when data-when="${esc(p.when ?? '')}" aria-label="Wann zählt die Preisformel?" title="Wann zählt dieser Preis?"><option value="">zählt immer</option></select>
     <span class="pf-val" data-pf-val></span>
     <button type="button" class="btn ghost small" data-pf-del title="Preisformel löschen" aria-label="Preisformel löschen">✕</button>
   </div>`;
@@ -41,7 +43,9 @@ export function readPriceFormulas(form: HTMLFormElement): PaPriceF[] | null {
   return [...box.querySelectorAll<HTMLElement>('[data-pf-row]')].map((r) => {
     const label = r.querySelector<HTMLInputElement>('[data-pf-label]')!.value.trim();
     const f = r.querySelector<HTMLInputElement>('[data-pf-f]')!.value.trim();
-    return { id: r.dataset.id!, ...(label ? { label } : {}), f };
+    const sel = r.querySelector<HTMLSelectElement>('[data-pf-when]');
+    const when = (sel?.value || sel?.dataset.when || '').trim();
+    return { id: r.dataset.id!, ...(label ? { label } : {}), f, ...(when ? { when } : {}) };
   }).filter((p) => p.f);
 }
 
@@ -76,11 +80,21 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
     root.querySelector('[data-pf-vars]')!.textContent = vars.length
       ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern; runden(…) rundet ab ,5 auf, abrunden(…) / aufrunden(…) auf ganze Zahlen.'
       : 'Die PA hat noch keine Variablen (Reiter „Bauart“). Eine Formel kann auch nur Zahlen enthalten.';
+    // 0.242: Auswahl „nur mit GO …“ je Zeile, Liste der GO aus dem Editor (Reiter „Bauart“)
+    const gos = pa.vars.filter((v) => v.toggle && v.name.trim());
     let sum = 0;
     for (const r of list.querySelectorAll<HTMLElement>('[data-pf-row]')) {
+      const sel = r.querySelector<HTMLSelectElement>('[data-pf-when]')!;
+      const want = sel.value || sel.dataset.when || '';
+      const opts = `<option value="">zählt immer</option>${gos.map((g) => `<option value="${esc(g.id)}">nur mit GO ${esc(g.name.trim())}</option>`).join('')}`
+        + (want && !gos.some((g) => g.id === want) ? `<option value="${esc(want)}">nur mit (GO fehlt)</option>` : '');
+      if (sel.innerHTML !== opts) sel.innerHTML = opts;
+      sel.value = want;
+      sel.dataset.when = want;
+      sel.hidden = !gos.length && !want;
       const f = r.querySelector<HTMLInputElement>('[data-pf-f]')!.value.trim();
       const out = r.querySelector<HTMLElement>('[data-pf-val]')!;
-      const v = f ? paPriceFValue({ id: '', f }, pa, values) : NaN;
+      const v = f ? paPriceFValue({ id: '', f, ...(want ? { when: want } : {}) }, pa, values) : NaN;
       out.textContent = !f ? '–' : Number.isFinite(v) ? formatEuro(v) : 'ungültig';
       out.classList.toggle('warn-text', !!f && !Number.isFinite(v));
       if (Number.isFinite(v)) sum += v;
@@ -126,6 +140,13 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
     list.dispatchEvent(new Event('input', { bubbles: true }));
   });
   form.addEventListener('input', refresh);
+  list.addEventListener('change', (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.matches('[data-pf-when]')) return;
+    (t as HTMLSelectElement).dataset.when = (t as HTMLSelectElement).value;
+    refresh();
+    list.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   fam?.addEventListener('change', refresh);
   refresh();
 }

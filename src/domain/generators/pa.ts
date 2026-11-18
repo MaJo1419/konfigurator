@@ -132,7 +132,11 @@ export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn; pr
  * 0.116 Preisformel (Admin, Reiter „Allgemein“): Betrag in € aus den Variablen der PA,
  * z. B. „(Länge - 2000) / 1000 * 700“. Gesamtpreis = Grundpreis + Elemente + alle Preisformeln.
  */
-export interface PaPriceF { id: string; label?: string; f: string }
+export interface PaPriceF {
+  id: string; label?: string; f: string;
+  /** 0.242: zählt nur, wenn diese GO (Schalter-Variable) eingeschaltet ist, z. B. „Anzahl Anlaufbleche * 80“ nur mit GO Anlaufblech */
+  when?: string;
+}
 
 /** 3×3-Matrix, Zeilen zuerst */
 export type Mat3 = number[][];
@@ -560,6 +564,7 @@ const priceFs = (def: PaDef | undefined): PaPriceF[] => (def?.priceF ?? []).filt
 
 /** 0.116 Ergebnis einer Preisformel in € (auf Cent); ungültig = NaN */
 export function paPriceFValue(p: PaPriceF, def: PaDef, values: GenValues): number {
+  if (p.when && def.vars.some((v) => v.id === p.when && v.toggle) && (Number(values[p.when]) || 0) < 0.5) return 0;
   const v = evalFormula(p.f, paNames(def, values));
   return Number.isFinite(v) ? Math.round(v * 100) / 100 + 0 : NaN;
 }
