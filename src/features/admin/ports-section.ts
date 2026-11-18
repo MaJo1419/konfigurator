@@ -8,7 +8,7 @@ import type { Viewer } from '@/render3d/viewer';
  * Reiter „Anschlusspunkte“ auf der Asset-Seite.
  * Zeigt automatische Punkte (Mitte jeder Seite), Punkte aus Solid Edge (DOCK…) und von Hand gesetzte.
  */
-export function portsTabHtml(a: Asset, insertExtra = ''): string {
+export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string {
   const pa = a.gen?.family === 'pa';
   return `<fieldset class="ports" data-ports ${pa ? 'data-pa-ports' : ''}>
     <legend>Anschlusspunkte</legend>
@@ -43,6 +43,7 @@ export function portsTabHtml(a: Asset, insertExtra = ''): string {
     <div class="row wrap">
       <button type="button" class="btn" data-add-port>＋ Punkt</button>
     </div>
+    ${handExtra}
     <p class="muted small">Tipp: In der 3D-Ansicht „Messen“ wählen, einen Punkt anklicken (rastet auf Ecken, Kantenmitten und Kreismitten ein) und „als Anschlusspunkt“ übernehmen. Änderungen mit „Speichern“ übernehmen.</p>
   </fieldset>`;
 }
@@ -57,6 +58,7 @@ function handRowHtml(p: PortDef, i: number, pa = false): string {
     ${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}
     <label class="port-dir">Richtung<select name="port-dir">${PORT_DIRS.map((d) => `<option value="${d.id}" ${d.id === p.dir ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select></label>
     <label class="port-info">Info (Freitext)<input name="port-info" value="${esc(p.info ?? '')}" maxlength="80" placeholder="frei, z. B. baut nach links" /></label>
+    <button type="button" class="icon-btn" data-port-copy aria-label="Diesen Punkt auf andere Maschinen übertragen" title="Diesen Punkt auf andere Maschinen übertragen">⧉</button>
     <button type="button" class="icon-btn" data-remove-port aria-label="Punkt entfernen" title="Entfernen">✕</button>
     <div class="port-where" role="group" aria-label="Info: Richtung">
       <span class="muted small">Info Richtung:</span>

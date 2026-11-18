@@ -148,3 +148,23 @@ export function portAxis(p: Pick<Port, 'dir'>): PortAxis {
 }
 /** CSS-Klassen eines Punkts, z. B. „auto ax-x“ (automatische Punkte je Richtung eigene Farbe) */
 export const portClass = (p: Pick<Port, 'dir' | 'source'>) => (p.source === 'auto' ? `auto ax-${portAxis(p)}` : p.source);
+
+/**
+ * 0.238 Grüne Punkte (von Hand) auf eine andere Maschine übertragen:
+ * gleichnamige werden ersetzt (bei mehreren gleichnamigen der Reihe nach: 1. VZO → 1. VZO, 2. → 2.),
+ * alle anderen Punkte der Zielmaschine bleiben, neue kommen hinten dazu.
+ * `keepFormulas` = false (Ziel ist keine eigene PA): nur die ausgerechneten Zahlen, keine Formeln.
+ */
+export function mergeHandPorts(target: PortDef[] | undefined, add: PortDef[], keepFormulas = true): PortDef[] {
+  const key = (n: string) => n.trim().toLowerCase();
+  const out = (target ?? []).map((p) => ({ ...p }));
+  const used = new Set<number>();
+  for (const p of add) {
+    const copy: PortDef = { ...p, pos: [...p.pos] as V3, ...(p.where ? { where: [...p.where] } : {}) };
+    if (!keepFormulas || !copy.f?.some(Boolean)) delete copy.f;
+    else copy.f = [...copy.f] as [string, string, string];
+    const i = out.findIndex((o, k) => !used.has(k) && key(o.name) === key(p.name));
+    if (i >= 0) { out[i] = copy; used.add(i); } else { out.push(copy); used.add(out.length - 1); }
+  }
+  return out;
+}

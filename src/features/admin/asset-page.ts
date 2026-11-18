@@ -55,7 +55,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
-      { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset, familyCopyHtml('insert', asset, c)) },
+      { id: 'ports' as TabId, label: 'Anschlusspunkte', html: portsTabHtml(asset, familyCopyHtml('insert', asset, c), familyCopyHtml('ports', asset, c)) },
       { id: 'regeln' as TabId, label: 'Regeln', html: rulesTabHtml(asset, c) },
       // 0.144 Animation: Bearbeitung des Stamms (Hauptmaschinen)
       ...(showProcessTab(asset) ? [{ id: 'bearbeitung' as TabId, label: 'Bearbeitung', html: processTabHtml(asset) }] : []),
