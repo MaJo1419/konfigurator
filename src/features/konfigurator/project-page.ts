@@ -5,7 +5,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
@@ -651,7 +651,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene?.portOf(t);
     if (!p || !catalog) return { list: [], total: 0, fitting: false };
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = catalog.assets.filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    const all = catalog.assets.filter((a) => isActive(a) && hasPorts(a)).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
     // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
     const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
     const pool = byName.length ? byName : byRule.length ? byRule : all;
@@ -990,7 +990,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
-    let list = catalog.assets.slice();
+    let list = catalog.assets.filter(isActive); // 0.236: inaktive gar nicht anbieten
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
     drawCats(list);
@@ -1097,6 +1097,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
+      : !catalog.assets.some(isActive) ? 'Alle Assets sind im Admin-Katalog inaktiv geschaltet.'
       : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : sugg.length ? '' : 'Nichts gefunden.'}</p>`;
     drawWws();
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {
@@ -2018,24 +2019,38 @@ export function renderProjectPage(root: HTMLElement): () => void {
     };
     return { marks, bom, procSyms: await procSymData(p) };
   }
-  /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Mitte oben je Maschine (0.234) */
+  /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Lage mittig über der Maschine */
   async function procSymData(p: Project) {
-    if (!scene) return undefined;
+    const sc = scene;
+    if (!sc) return undefined;
     const [{ mainLine, buildPath, cleanSim }, { itemProcess }, { processSymbols }] = await Promise.all([
       import('@/domain/simulation/flow'), import('@/domain/simulation/process'), import('@/domain/simulation/process-symbol')]);
-    const items = scene.flowItems();
-    const path = buildPath(mainLine(items));
-    if (!path.stations.length) return undefined;
+    // 0.235: erst rechnen, wenn alle Modelle stehen – sonst bricht die Linie an der ersten noch ladenden Maschine ab
+    await sc.whenBuilt();
+    const items = sc.flowItems();
+    const line = mainLine(items);
+    const path = buildPath(line);
     const byId = maps().byId;
-    const proc = new Map(path.stations.map((st) => {
-      const it = p.items.find((x) => x.uid === st.uid);
-      return [st.uid, itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined)];
-    }));
+    const procOf = (uid: string) => { const it = p.items.find((x) => x.uid === uid); return itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined); };
+    const proc = new Map(path.stations.map((st) => [st.uid, procOf(st.uid)]));
     const s = cleanSim(p.sim, p.line);
     const syms = processSymbols(path.stations, proc, (s.diaButt + s.diaTop) / 2);
-    // 0.234: Bezug = Mitte oben auf der Maschine
-    const tops = new Map([...scene.itemBoxes()].map(([uid, b]) => [uid, { x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2, z: b.max[2] }]));
-    return { syms, tops };
+    // 0.235 (Basti „mittig“): Mitte des Stammwegs durch die Maschine (dort läuft der Stamm), Höhe = Oberkante der Maschine
+    const boxes = sc.itemBoxes();
+    const tops = new Map<string, { x: number; y: number; z: number }>();
+    for (const [uid, b] of boxes) tops.set(uid, { x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2, z: b.max[2] });
+    for (const st of line) {
+      const b = boxes.get(st.uid);
+      if (!b) continue;
+      // Stammweg auf die Maschine begrenzen (der Punkt zum Nachfolger kann außerhalb liegen)
+      const cl = (v: number, i: number) => Math.min(b.max[i], Math.max(b.min[i], v));
+      const a: [number, number] = [cl(st.from[0], 0), cl(st.from[1], 1)], e: [number, number] = [cl(st.to[0], 0), cl(st.to[1], 1)];
+      tops.set(st.uid, { x: (a[0] + e[0]) / 2, y: (a[1] + e[1]) / 2, z: b.max[2] });
+    }
+    // 0.235: Maschinen mit Bearbeitung, die nicht in der Hauptlinie liegen (Abzweig, nicht angedockt) – werden im Menü genannt
+    const inLine = new Set(path.stations.map((st) => st.uid));
+    const outside = p.items.filter((it) => !inLine.has(it.uid) && (procOf(it.uid)?.steps.length ?? 0) > 0).map((it) => it.uid);
+    return { syms, tops, outside };
   }
   /** 0.228: offene Zeichnung (auch im eigenen Fenster) zieht geänderte Kurzzeichen/Positionen sofort nach */
   function refreshDrawing() {

@@ -201,6 +201,11 @@ export async function migrateNgosOnce(c: Catalog): Promise<boolean> {
   await commitOps(ops);
   return true;
 }
+/** 0.236: viele Assets auf einmal aktiv/inaktiv schalten (ändert nur dieses Feld) */
+export async function setAssetsActive(ids: string[], active: boolean): Promise<void> {
+  const now = Date.now();
+  await commitOps(ids.map((id) => (b) => b.update(ref(COLLECTIONS.assets, id), { inactive: !active, updatedAt: now })));
+}
 export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
