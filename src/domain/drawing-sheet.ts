@@ -218,16 +218,25 @@ export interface SheetView {
   off?: string[];
   /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
   crop?: ModelBox;
-  /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (fehlt = zeigen) */
+  /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (alt, wird zu sym = false) */
   noSym?: boolean;
+  /** 0.235 Prozesssymbole in dieser Ansicht zeigen; fehlt = Standard (Draufsicht, Seitenansichten, waagrechte Schnitte ja – Vorder-/Rückansicht nein) */
+  sym?: boolean;
+}
+/** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
+export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
+  if (v.sym !== undefined) return v.sym;
+  if (v.noSym) return false;
+  if (v.kind === 'front' || v.kind === 'back') return false;
+  return v.kind !== 'section' || v.section?.axis !== 'y';
 }
 
 /**
- * 0.233/0.234 Prozesssymbol einer Maschine in der Zeichnung. 0.234 (Basti): Bezug = Mitte oben auf der Maschine
- * (Mitte in X/Y, Oberkante in Z), Abstand x/y/z in mm (Welt-Achsen: Y = Förderrichtung, Z = oben). size = Größe auf dem Blatt (mm).
+ * 0.233/0.234 Prozesssymbol einer Maschine in der Zeichnung. 0.234/0.235 (Basti): Bezug = mittig über der Maschine
+ * (Mitte der Maschine auf der Förderlinie in X/Y, Oberkante in Z), Abstand x/y/z in mm (Welt-Achsen: Y = Förderrichtung, Z = oben). size = Größe auf dem Blatt (mm).
  * `at: 'top'` kennzeichnet den Bezug ab 0.234 (ältere Einträge aus 0.233 hatten den Nullpunkt und werden zurückgesetzt).
  */
-export interface ProcSymCfg { x: number; y: number; z: number; size: number; color?: string; at?: 'top' }
+export interface ProcSymCfg { x: number; y: number; z: number; size: number; color?: string; at?: 'top'; /** 0.235 eigene Lage/Größe/Farbe statt „Für alle“ */ own?: boolean }
 /** Standard: mittig über der Maschine, 500 mm über der Oberkante (in der Draufsicht genau auf der Mitte) */
 export const PROC_SYM_DEFAULT: ProcSymCfg = { x: 0, y: 0, z: 500, size: 12, at: 'top' };
 export const PROC_SYM_COLOR = '#ea580c';
@@ -237,6 +246,7 @@ export function cleanProcSym(raw: Partial<ProcSymCfg> | undefined, base: ProcSym
   const r = raw && raw.at === 'top' ? raw : { ...base, ...(raw?.size ? { size: raw.size } : {}), ...(raw?.color ? { color: raw.color } : {}) };
   const c: ProcSymCfg = { x: symNum(r.x, base.x), y: symNum(r.y, base.y), z: symNum(r.z, base.z), size: Math.min(100, Math.max(3, symNum(r.size, base.size))), at: 'top' };
   if (typeof r.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.color)) c.color = r.color;
+  if (raw?.own === true) c.own = true;
   return c;
 }
 function cleanProcSyms(v: unknown): Record<string, ProcSymCfg> | undefined {

@@ -2145,17 +2145,33 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-hint-x { min-height: 28px; padding: 0 12px; border-radius: 999px; border: 0; background: var(--accent); color: var(--accent-fg); font-weight: 600; cursor: pointer; }
 
 
-/* 0.233 Prozesssymbole in der Zeichnung */
-.drw-psyms { display: flex; flex-direction: column; gap: 6px; }
+/* 0.233–0.235 Prozesssymbole in der Zeichnung */
+.drw-psym-master { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 8px; border-radius: 10px; background: var(--surface-2, rgba(234, 88, 12, .08)); cursor: pointer; }
+.drw-psym-master input { width: 18px; height: 18px; }
+.drw-psym-master span { display: flex; flex-direction: column; }
+.drw-psym-master small, .drw-psym-n small { color: var(--muted, #6b7280); font-size: .72rem; }
+.drw-psyms { display: flex; flex-direction: column; gap: 4px; }
 .drw-psym { border: 1px solid var(--border, #d1d5db); border-radius: 10px; padding: 4px 8px; }
 .drw-psym.on { border-color: #ea580c; }
+.drw-psym.plain:not(.on) { opacity: .7; }
 .drw-psym-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: .85rem; min-width: 0; }
+.drw-psym-head .drw-vis-t { display: flex; flex-direction: column; flex: 1; }
+.drw-psym-head .drw-vis-t .muted { font-size: .75rem; overflow: hidden; text-overflow: ellipsis; }
 .drw-psym-pv { flex: none; background: #fff; border-radius: 6px; }
-.drw-psym-set { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 4px; }
+.drw-psym-tag { flex: none; font-size: .7rem; padding: 1px 6px; border-radius: 999px; background: var(--surface-2, #f3f4f6); color: var(--muted, #6b7280); }
+.drw-psym-tag.own { background: #ea580c; color: #fff; }
+.drw-psym-own > summary { cursor: pointer; font-size: .75rem; color: var(--muted, #6b7280); padding: 2px 0 4px; }
+.drw-psym-set { display: flex; flex-direction: column; gap: 8px; padding: 6px 0 4px; }
 .drw-psym-xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.drw-psym-n { display: flex; align-items: center; gap: 4px; font-size: .8rem; }
-.drw-psym-n span { font-weight: 600; }
-.drw-psym-n input { width: 100%; min-width: 0; }
-.drw-psym-row2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* 0.234 Prozesssymbole: eigener Abstand je Maschine aufklappbar */
-.drw-psym-own > summary { cursor: pointer; font-size: .78rem; color: var(--muted, #6b7280); padding: 2px 0 4px; }
+.drw-psym-n { display: flex; flex-direction: column; gap: 2px; font-size: .8rem; min-width: 0; }
+.drw-psym-n > span:first-child, .drw-psym-col > span { font-weight: 600; font-size: .8rem; }
+.drw-psym-in { display: flex; align-items: center; gap: 3px; }
+.drw-psym-in input { width: 100%; min-width: 0; }
+.drw-psym-in i { font-style: normal; font-size: .72rem; color: var(--muted, #6b7280); }
+.drw-psym-size { max-width: 90px; }
+.drw-psym-row2 { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.drw-psym-col { display: flex; flex-direction: column; gap: 4px; }
+.drw-psym-note { margin-top: 8px; }
+.drw-psym-in input { padding: 4px 6px; height: 30px; font-size: .85rem; -moz-appearance: textfield; }
+.drw-psym-in input::-webkit-inner-spin-button, .drw-psym-in input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.drw-psym-size { max-width: 80px; }
