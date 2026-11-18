@@ -26,12 +26,12 @@ export function onAction(root: HTMLElement, handlers: Record<string, (el: HTMLEl
   return () => root.removeEventListener('click', onClick);
 }
 
-export function toast(text: string, kind: 'ok' | 'err' = 'ok'): void {
-  const t = document.createElement('div');
+export function toast(text: string, kind: 'ok' | 'err' = 'ok', doc: Document = document): void {
+  const t = doc.createElement('div');
   t.className = `toast ${kind}`;
   t.setAttribute('role', 'status');
   t.textContent = text;
-  document.body.append(t);
+  doc.body.append(t);
   setTimeout(() => t.remove(), 3500);
 }
 
