@@ -119,6 +119,10 @@ export interface PlantSceneOptions {
   onLock?(uid: string, locked: boolean): void;
   /** man hat versucht, ein fixiertes Element zu bewegen */
   onLockedTry?(uid: string): void;
+  /** 0.228: Kurzzeichen am Schild im 3D geändert (leer = wieder automatisch) */
+  onTagEdit?(uid: string, value: string): void;
+  /** 0.228: im Lesemodus etwas ändern wollen (Hinweis zeigen) */
+  onReadOnlyTry?(): void;
   /** 0.102: Nachfolger sind nachgerückt, weil ein parametrisches Bauteil länger/kürzer wurde (siehe resizing) */
   onResize?(moves: SceneMove[]): void;
   panels?: ScenePanels;
@@ -807,6 +811,48 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
+  // ---------- 0.228 Kurzzeichen am Schild bearbeiten ----------
+  let tagEdit: { n: Node; input: HTMLInputElement } | null = null;
+  function startTagEdit(n: Node) {
+    if (tagEdit?.n === n) return;
+    if (tagEdit) tagEdit.input.blur();
+    if (drag?.active) return;
+    if (selected !== n.uid) setSelected(n.uid);
+    if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return; }
+    const input = document.createElement('input');
+    input.className = 'ps-tag-in';
+    input.value = n.label;
+    input.maxLength = 12;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('aria-label', 'Kurzzeichen');
+    const fit = () => { input.style.width = `${Math.max(3, input.value.length + 1)}ch`; };
+    fit();
+    n.tag.textContent = '';
+    n.tag.append(input);
+    n.tag.classList.add('editing');
+    tagEdit = { n, input };
+    let cancel = false;
+    const finish = () => {
+      if (tagEdit?.input !== input) return;
+      tagEdit = null;
+      n.tag.classList.remove('editing');
+      input.remove();
+      n.tag.textContent = n.label;
+      if (!cancel) opts.onTagEdit?.(n.uid, input.value);
+    };
+    input.addEventListener('input', fit);
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); cancel = true; input.blur(); }
+    });
+    input.addEventListener('blur', finish);
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    input.focus();
+    input.select();
+  }
+
   // ---------- Elemente ----------
   function applyPlace(n: Node, instant = false) {
     const p = n.place ?? { x: 0, y: 0, z: 0, rot: 0 };
@@ -822,6 +868,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     tag.className = 'ps-tag';
     overlay.append(tag);
     const n: Node = { uid, assetId, key: '', label, asset, group: new THREE.Group(), obj: null, local: null, ports: [], parent: null, locked: false, tag, building: 0 };
+    // 0.228 (Basti): Kurzzeichen direkt am Schild anklicken und umbenennen
+    if (uid !== '__new' && opts.onTagEdit) {
+      tag.classList.add('edit-able');
+      tag.title = 'Kurzzeichen ändern – anklicken (leer = wieder automatisch)';
+      tag.addEventListener('pointerdown', (e) => e.stopPropagation());
+      tag.addEventListener('click', (e) => { e.stopPropagation(); startTagEdit(n); });
+      // Mausrad über dem Schild zoomt trotzdem die Ansicht
+      tag.addEventListener('wheel', (e) => { if (tagEdit?.n !== n) { e.preventDefault(); dom.dispatchEvent(new WheelEvent('wheel', e)); } }, { passive: false });
+    }
     n.group.userData.uid = uid;
     world.add(n.group);
     return n;
@@ -1003,7 +1058,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.off = !!it.off;
       n.params = !!it.params;
       if (n.off && selected === it.uid) setSelected(null, true);
-      n.tag.textContent = it.label;
+      if (tagEdit?.n !== n) n.tag.textContent = it.label;
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
       n.tag.classList.toggle('root', !it.parent);
       n.tag.classList.toggle('locked', n.locked);
@@ -1016,6 +1071,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     drawAxes();
   }
   function removeNode(n: Node) {
+    if (tagEdit?.n === n) tagEdit = null;
     world.remove(n.group);
     if (n.obj) disposeTree(n.obj);
     n.tag.remove();

@@ -602,6 +602,13 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tag.on, .ps-tag.new { background: var(--tag-on); border-color: var(--tag-on);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-bg) 35%, transparent), 0 3px 12px rgba(0,0,0,.28); }
 .ps-tag.on::before, .ps-tag.new::before { background: var(--tag-on); }
+/* 0.228 (Basti): Kurzzeichen am Schild anklicken und umbenennen */
+.ps-tag.edit-able { pointer-events: auto; cursor: pointer; }
+.ps-tag.edit-able:hover { filter: brightness(1.12); }
+.ps-tag.editing { background: var(--surface); color: var(--fg); border-color: var(--tag-on); cursor: text; filter: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-bg) 40%, transparent), 0 3px 12px rgba(0,0,0,.28); }
+.ps-tag.editing::after { content: none !important; }
+.ps-tag-in { all: unset; box-sizing: content-box; min-width: 3ch; font: inherit; letter-spacing: inherit; color: inherit; text-align: center; caret-color: var(--tag-on); }
 .ps-plus { pointer-events: auto; position: absolute; left: 0; top: 0; z-index: 3; width: 50px; height: 50px; min-height: 0; margin: -25px 0 0 -25px; padding: 0;
   border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-fg); font-size: 2rem; line-height: 1; font-weight: 400; cursor: pointer;
   box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent), 0 6px 18px rgba(0,0,0,.25); transition: box-shadow .15s; }

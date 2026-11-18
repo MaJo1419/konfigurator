@@ -24,19 +24,29 @@ export function normalizeKurz(raw: string): string {
  * Kurzzeichen aller Positionen, z. B. RT1, RT2, MA1.
  * Gezählt wird je Vorsilbe in der Reihenfolge der Positionen; wird eine gelöscht, rücken die folgenden nach.
  * 0.120: Kurzzeichen von Hand (`ProjectItem.tag`, z. B. „Ar7“) bleibt stehen; die Automatik überspringt
- * Nummern, die von Hand schon vergeben sind (Ar1, [Ar2 von Hand], Ar3 …).
+ * Nummern, die schon vergeben sind.
+ * 0.228 (Basti): die folgenden automatischen Kurzzeichen derselben Vorsilbe zählen ab der Nummer von Hand weiter
+ * (RT1, [RT5 von Hand], RT6, RT7 …) – wie bei den Positionsnummern. Kleinere Nummer von Hand (z. B. RT4 → RT2):
+ * die anderen rücken aus, es gibt kein Kurzzeichen doppelt.
  */
 export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<string, string> {
-  const taken = new Set(items.map((it) => it.tag?.trim()).filter((t): t is string => !!t).map((t) => t.toLowerCase()));
+  const used = new Set(items.map((it) => it.tag?.trim()).filter((t): t is string => !!t).map((t) => t.toLowerCase()));
   const count = new Map<string, number>();
   const out = new Map<string, string>();
   for (const it of items) {
     const own = it.tag?.trim();
-    if (own) { out.set(it.uid, own); continue; }
+    if (own) {
+      out.set(it.uid, own);
+      const m = /^(.*?)(\d+)$/.exec(own);
+      if (m) { const k = m[1].toLowerCase(); count.set(k, Math.max(count.get(k) ?? 0, Number(m[2]))); }
+      continue;
+    }
     const p = kurzPrefix(byId.get(it.assetId));
-    let n = (count.get(p) ?? 0) + 1;
-    while (taken.has(`${p}${n}`.toLowerCase())) n++;
-    count.set(p, n);
+    const k = p.toLowerCase();
+    let n = (count.get(k) ?? 0) + 1;
+    while (used.has(`${k}${n}`)) n++;
+    count.set(k, n);
+    used.add(`${k}${n}`);
     out.set(it.uid, `${p}${n}`);
   }
   return out;

@@ -68,7 +68,14 @@ function colorPaths(segs: Float32Array, owners: Uint16Array, colorOf: (i: number
  * (sichtbare + verdeckte Kanten), Beschriftung je Ansicht, Linienart/-stärke, Freitexte, Schriftkopf, PDF.
  * Vollbild über der Anlage. Der Stand wird je Anlage gespeichert; die Linien kommen bei jedem Öffnen frisch aus dem 3D-Modell.
  */
-export function openDrawingEditor(o: DrawingEditorOptions): (() => void) & { focus: () => void; isOpen: () => boolean } {
+export type DrawingEditorApi = (() => void) & {
+  focus: () => void;
+  isOpen: () => boolean;
+  /** 0.228: Kurzzeichen/Positionen/Stückliste haben sich in der Anlage geändert (Zeichnung bleibt offen, z. B. im eigenen Fenster) */
+  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom'>) => void;
+};
+
+export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   const el = document.createElement('div');
   el.className = 'drw';
   el.innerHTML = `
@@ -1845,6 +1852,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): (() => void) & { foc
     o.onClose?.();
   }
   /** 0.226 schon offen? → nach vorne holen (im eigenen Fenster: dieses Fenster) */
-  const api = Object.assign(close, { focus: () => { if (popup && !popup.closed) popup.focus(); else window.focus(); }, isOpen: () => !closed });
+  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom'>) => {
+    if (closed) return;
+    o.marks = d.marks;
+    o.bom = d.bom;
+    drawSheet();
+    drawSide();
+  };
+  const api: DrawingEditorApi = Object.assign(close, { focus: () => { if (popup && !popup.closed) popup.focus(); else window.focus(); }, isOpen: () => !closed, update });
   return api;
 }
