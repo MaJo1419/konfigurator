@@ -1949,6 +1949,13 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .cat-sheet select.cell-in { min-width: 90px; }
 .cat-sheet textarea.cell-in { resize: vertical; line-height: 1.3; }
 .cat-sheet .cell-in.saving { border-color: var(--accent); }
+/* 0.236 Aktiv-Haken je Asset; inaktive Zeilen ausgegraut */
+.cat-sheet .sheet td.active-col { text-align: center; }
+.active-box { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 6px; border: 2px solid var(--border-strong, var(--muted)); background: var(--surface); color: #fff; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.active-box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.active-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cat-sheet .sheet tr.row-inactive td:not(.active-col) { opacity: .45; }
+.cat-sheet .sheet tr.row-inactive td.name { text-decoration: line-through; }
 .toolbar .btn[hidden] { display: none; }
 
 /* 0.202 (Basti): 🗑 und Schloss ganz vorne in der Anlagen-Übersicht, Name bleibt beim Scrollen daneben stehen */
