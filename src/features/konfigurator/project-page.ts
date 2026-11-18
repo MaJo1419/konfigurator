@@ -12,6 +12,7 @@ import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
+import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
 import { esc, onAction, toast } from '@/ui/dom';
 import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
@@ -108,6 +109,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   let catalog: Catalog | null = null;
   let project: Project | null = null;
+  /** alle gespeicherten Anlagen (Verkaufs-Infos, 0.232 Nutzung je Anschlusspunkt) */
+  let others: Project[] = [];
   let selected: string | null = null;
   let scene: PlantScene | null = null;
   let strip: Strip | null = null;
@@ -635,7 +638,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * (gleiche Logik wie die Kartenleiste: Punkt-Name im Maschinennamen, sonst Regelwerk; passt nichts, alle).
    * Die markierte steht als grüner Ghost am Punkt, antippen/Enter setzt sie dort an.
    */
-  const QUICK_MAX = 3;
+  const QUICK_MAX = 5;
   const quickEl = $('[data-quick]'), quickInput = $<HTMLInputElement>('[data-quick-input]'), quickList = $('[data-quick-list]');
   let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number; pinned: Set<string> } | null = null;
   function closeQuick() {
@@ -663,7 +666,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const catOrder = new Map(catalog.categories.map((c, i) => [c.code, i]));
     const fine = (x: { r: ReturnType<typeof relate> }) => x.r?.byName?.replace(/\s+/g, '').length ?? 0;
     const starts = (a: Asset) => (words[0] && displayName(a).toLowerCase().startsWith(words[0]) ? 0 : 1);
+    // 0.232: innerhalb gleich guter Treffer die meistgenutzten (alle Anlagen) zuerst
+    const use = new Map(hits.map((x) => [x.a.id, useOf(t.uid, p, x.a.id)]));
     hits.sort((x, y) => Number(!inPool.has(x.a.id)) - Number(!inPool.has(y.a.id)) || Number(!x.r?.preferred) - Number(!y.r?.preferred) || fine(y) - fine(x) || starts(x.a) - starts(y.a)
+      || byUse(use.get(x.a.id)!, use.get(y.a.id)!)
       || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
@@ -693,7 +699,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const { byId } = maps();
     quickList.innerHTML = list.map((a, i) => {
       const r = p ? relate(quick!.target.uid, p, a.id) : null;
-      const sub = r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kennung(a))}</span>`;
+      const n = p ? useOf(quick!.target.uid, p, a.id).port : 0;
+      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kennung(a))}</span>`)
+        + (n ? ` · <span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
       // 0.121: ℹ bei Maschinen mit Info – Maus drüber zeigt sie, Antippen/Klick lässt sie offen (bis erneut antippen)
       const info = a.description?.trim();
       const pinned = info && quick!.pinned.has(a.id);
@@ -838,6 +846,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const a = assetOfItem(uid), b = maps().byId.get(assetId);
     return a && b ? relationAt(a, port, b) : null;
   };
+  /**
+   * 0.232: Nutzung über alle Anlagen (welche Maschine hing wie oft an welchem Punkt) – aus der ohnehin geladenen
+   * Anlagen-Liste, die offene Anlage zählt mit ihrem aktuellen Stand. Neu gezählt nur, wenn sich etwas geändert hat.
+   */
+  let useMemo: { others: Project[]; project: Project | null; u: PortUsage } | null = null;
+  const portUsage = (): PortUsage => {
+    if (useMemo && useMemo.others === others && useMemo.project === project) return useMemo.u;
+    const list = project ? [project, ...others.filter((o) => o.id !== project!.id)] : others;
+    useMemo = { others, project, u: countPortUsage(list) };
+    return useMemo.u;
+  };
+  const useOf = (uid: string, port: Port, assetId: string) => useScore(portUsage(), assetOfItem(uid)?.id, port.name, assetId);
 
   /** 0.057: Knöpfe je Maschinenart (nur Arten, die in der aktuellen Auswahl vorkommen) */
   function drawTypes(list: Asset[]) {
@@ -949,7 +969,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const byName = rows.filter((x) => x.r.byName);
       const pool = byName.length ? byName : rows;
       if (!pool.length) return;
-      pool.sort((x, y) => Number(!x.r.preferred) - Number(!y.r.preferred) || fine(y.r) - fine(x.r)
+      const use = new Map(pool.map((x) => [x.a.id, useOf(t.uid, p, x.a.id)]));
+      pool.sort((x, y) => Number(!x.r.preferred) - Number(!y.r.preferred) || fine(y.r) - fine(x.r) || byUse(use.get(x.a.id)!, use.get(y.a.id)!)
         || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
       out.push({ target: t, title: scene!.portTitle(t), byName: byName.length > 0, list: pool, k });
     });
@@ -2191,7 +2212,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
 
   // ---------- Verkaufs-Infos (0.072) ----------
-  let others: Project[] = [];
   const stopOthers = watchProjects((ps) => { others = ps; });
   function lineInfo(first = false) {
     if (!project) return;
