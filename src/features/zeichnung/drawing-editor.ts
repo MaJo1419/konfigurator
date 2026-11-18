@@ -565,7 +565,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         if (!text) return [];
         // 0.244 von Hand verschoben: Versatz je Ansicht, at = automatische Lage für die Hinweislinie
         const off = v.markAt?.[a.uid];
-        return [{ x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}) }];
+        // 0.246 Bezugslinie zentral (doc.noLeaders) oder je Maschine (v.noLeader) ausblendbar
+        const noLine = !!doc.noLeaders || !!v.noLeader?.includes(a.uid);
+        return [{ x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}), ...(noLine ? { noLine } : {}) }];
       });
       views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
@@ -748,7 +750,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const moved = Object.keys(v.markAt ?? {}).length;
     const look = `<div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}
         ${v.labels !== 'none' ? `<p class="muted small">${o.readOnly ? '' : 'Auf dem Blatt anfassen und ziehen zum Verschieben, Doppelklick = wieder automatisch.'}${moved ? ` ${moved} von Hand verschoben.` : ''}</p>` : ''}
-        ${moved ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="marks-reset"${dis()}>↺ Alle wieder automatisch</button></div>` : ''}</div>
+        ${moved ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="marks-reset"${dis()}>↺ Alle wieder automatisch</button></div>` : ''}
+        ${v.labels !== 'none' ? `<label class="drw-switch"><input type="checkbox" data-drw-leaders${doc.noLeaders ? '' : ' checked'}${dis()} /><span>Bezugslinien zeigen</span></label>
+        <p class="muted small">Gilt für alle Ansichten und Blätter, auch im PDF.</p>
+        ${moved && !doc.noLeaders ? `<div class="drw-leaders">${Object.keys(v.markAt ?? {}).map((uid) => { const m = o.marks.get(uid); const t = (v.labels === 'tag' ? m?.tag : m?.pos) || m?.tag || uid;
+          return `<label class="drw-switch"><input type="checkbox" data-drw-leader="${esc(uid)}"${v.noLeader?.includes(uid) ? '' : ' checked'}${dis()} /><span>Linie bei <b>${esc(t)}</b></span></label>`; }).join('')}</div>` : ''}` : ''}</div>
       <div class="drw-row"><span>Sichtbare Kanten</span>
         ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
         <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
@@ -1127,6 +1133,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
+    else if (t.matches('[data-drw-leaders]')) { if (t.checked) delete doc.noLeaders; else doc.noLeaders = true; keepScroll(() => changed()); }
+    else if (v && t.matches('[data-drw-leader]')) {
+      const uid = t.dataset.drwLeader!, set = new Set(v.noLeader ?? []);
+      if (t.checked) set.delete(uid); else set.add(uid);
+      if (set.size) v.noLeader = [...set]; else delete v.noLeader;
+      keepScroll(() => changed());
+    }
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
     else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
     else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
@@ -1309,7 +1322,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
       case 'crop-reset': if (v) { setCrop(v, undefined); changed(); } break;
-      case 'marks-reset': if (v) { delete v.markAt; keepScroll(() => changed()); } break;
+      case 'marks-reset': if (v) { delete v.markAt; delete v.noLeader; keepScroll(() => changed()); } break;
       case 'vis-all': if (v) { delete v.off; keepScroll(() => changed()); } break;
       case 'vis-bg': if (v) {
         const bgs = [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => u.startsWith('bg:'));

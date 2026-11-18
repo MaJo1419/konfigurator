@@ -2290,3 +2290,5 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-sym:hover:not(:disabled) { border-color: var(--accent); }
 .drw-sym.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .drw-sym:disabled { opacity: .5; cursor: default; }
+.drw-leaders { margin: 2px 0 4px 8px; padding-left: 8px; border-left: 2px solid var(--border); }
+.drw-leaders .drw-switch { margin: 4px 0; font-size: .84rem; }

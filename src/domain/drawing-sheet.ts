@@ -224,6 +224,8 @@ export interface SheetView {
   sym?: boolean;
   /** 0.244 (Basti): Kurzzeichen/Pos.-Nr. von Hand verschoben – Versatz je Maschine (uid) in Blatt-mm ab der automatischen Lage */
   markAt?: Record<string, { x: number; y: number }>;
+  /** 0.246 (Basti): bei diesen Maschinen (uid) keine Bezugslinie zum verschobenen Kurzzeichen */
+  noLeader?: string[];
 }
 /** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
 export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
@@ -301,6 +303,8 @@ export interface DrawingDoc {
   symAll?: ProcSymCfg;
   /** 0.245 Standard für alle Maße: Einheit, Nachkommastellen, Einheit im Maßtext (fehlt = mm, automatisch, ohne) */
   dimFmt?: DimFmt;
+  /** 0.246 (Basti): Bezugslinien verschobener Kurzzeichen überall ausblenden (fehlt = zeigen) */
+  noLeaders?: boolean;
   updatedAt: number;
 }
 
@@ -359,6 +363,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     ...(cleanProcSyms(raw.symbols) ? { symbols: cleanProcSyms(raw.symbols) } : {}),
     ...(raw.symAll && typeof raw.symAll === 'object' ? { symAll: cleanProcSym(raw.symAll as Partial<ProcSymCfg>) } : {}),
     ...(cleanDimFmt(raw.dimFmt) ? { dimFmt: cleanDimFmt(raw.dimFmt) } : {}),
+    ...(raw.noLeaders === true ? { noLeaders: true } : {}),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 }
@@ -634,7 +639,7 @@ export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: 
 }
 
 /** Beschriftung einer Maschine (relativ zur Mitte der Ansicht). 0.244: uid = verschiebbar, at = automatische Lage (Hinweislinie, wenn verschoben) */
-export interface SheetMark { x: number; y: number; text: string; kind: 'tag' | 'pos'; uid?: string; at?: { x: number; y: number } }
+export interface SheetMark { x: number; y: number; text: string; kind: 'tag' | 'pos'; uid?: string; at?: { x: number; y: number }; noLine?: boolean }
 
 /** 0.244 Größe der Beschriftung auf dem Blatt (für Trefferfläche und Hinweislinie) */
 export function markBox(m: Pick<SheetMark, 'text' | 'kind'>): { w: number; h: number; r?: number } {
@@ -642,9 +647,9 @@ export function markBox(m: Pick<SheetMark, 'text' | 'kind'>): { w: number; h: nu
   return { w: Math.max(4, m.text.length * 3 * 0.62) + 1.2, h: 4 };
 }
 
-/** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig */
+/** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig oder ausgeblendet (0.246 noLine) */
 export function markLeader(m: SheetMark): { x1: number; y1: number; x2: number; y2: number } | null {
-  if (!m.at) return null;
+  if (!m.at || m.noLine) return null;
   const dx = m.at.x - m.x, dy = m.at.y - m.y;
   const len = Math.hypot(dx, dy);
   const b = markBox(m);
