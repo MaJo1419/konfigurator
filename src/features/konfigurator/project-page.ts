@@ -49,7 +49,7 @@ const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 const GO_AUTO_KEY = 'konfigurator.go-auto';
 /** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
 const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
-const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
@@ -179,6 +179,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="axes" ${display.axes ? 'checked' : ''} />Achsen X/Y/Z am Nullpunkt der Anlage</label>
             <label><input type="checkbox" data-show="coords" ${display.coords ? 'checked' : ''} />Werte: Lage des ersten Elements ab Nullpunkt</label>
             <h4>Raster</h4>
+            <label><input type="checkbox" data-show="gridArea" ${display.gridArea !== false ? 'checked' : ''} />Rasterfläche (Boden und Rasterlinien)</label>
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
@@ -395,7 +396,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     const k = el.dataset.show;
     if (!k) return;
-    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' || k === 'gridArea' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
     saveJson(DISPLAY_KEY, display);
     scene?.setDisplay(display);
   });

@@ -80,8 +80,10 @@ export interface SceneDisplay {
   coords: boolean;
   /** Maßzahlen außen am Raster (0.068) */
   gridLabels: boolean;
+  /** 0.223 Rasterfläche: helle Bodenfläche und Rasterlinien (unabhängig von den Maßzahlen) */
+  gridArea: boolean;
 }
-export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true };
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true };
 
 /** Ein zusammenhängendes Stück eines Bereichs (0.046): farbige Fläche unter diesen Maschinen + Schild */
 export interface SceneArea { key: string; color: string; title: string; uids: string[] }
@@ -591,6 +593,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // feine Linien je 1 m, kräftigere je 5 m
   // 0.066: Bemaßung außen am Raster an jeder 5-m-Linie (ab Nullpunkt 0,0,0; + in Förderrichtung Y und nach rechts X)
   let gridLabels = new THREE.Group();
+  /** 0.223 Bodenfläche + Rasterlinien (eigene Gruppe, damit sie ohne die Maßzahlen ausblendbar sind) */
+  let gridArea = new THREE.Group();
   /**
    * Schrift am Raster (Höhe h in mm), als Schild, das sich zur Kamera dreht (0.069).
    * `at` = wo die Schrift entlang Y sitzt: Mitte, beginnt bei y (start) oder endet bei y (end)
@@ -690,7 +694,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     floor.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1);
     floor.renderOrder = -1;
     floor.raycast = () => {};
-    grid.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
+    gridArea = new THREE.Group();
+    gridArea.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
+    gridArea.visible = display.gridArea;
+    grid.add(gridArea);
     gridLabels = new THREE.Group();
     labelAxes = '';
     gridLabels.visible = display.gridLabels;
@@ -2023,7 +2030,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     sync,
     select(uid) { setSelected(uid, true); },
     setGrid(step) { gridStep = step; },
-    setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); gridLabels.visible = display.gridLabels; updateSelection(); drawGhostPorts(); drawAxes(); },
+    setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); gridLabels.visible = display.gridLabels; gridArea.visible = display.gridArea; updateSelection(); drawGhostPorts(); drawAxes(); },
     setPanels(p) { Object.assign(panels, p); updateSelection(); },
     setView(v) { setView(v); },
     setAreas,
