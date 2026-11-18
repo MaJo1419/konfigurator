@@ -466,6 +466,35 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     }
     return out;
   }
+  /**
+   * 0.247 (Basti: „Maßeingabe Höhe hakt“): beim Tippen/Pfeiltasten nur die Symbole auf dem Blatt verschieben,
+   * statt das ganze Blatt (alle Linien aller Ansichten) neu aufzubauen. Passt etwas nicht (Symbol kommt/geht), doch alles neu.
+   */
+  function moveSymbols(): boolean {
+    if (!svg) return false;
+    for (const v of pg().views) {
+      const g = geometry(v);
+      const box = svg.querySelector(`g[data-view="${CSS.escape(v.id)}"]`);
+      if (!g || !box) return false;
+      const want = symbolsIn(v, g);
+      const have = box.querySelectorAll<SVGGElement>(':scope > g[data-psym]');
+      if (want.length !== have.length) return false;
+      want.forEach((sy, i) => {
+        const el = have[i];
+        if (el.dataset.psym !== sy.uid) return;
+        el.setAttribute('transform', `translate(${Math.round(sy.x * 100) / 100} ${Math.round(sy.y * 100) / 100})`);
+        if (el.innerHTML !== sy.svg) el.innerHTML = sy.svg;
+      });
+      if ([...have].some((el, i) => el.dataset.psym !== want[i].uid)) return false;
+    }
+    return true;
+  }
+  let symTimer = 0;
+  /** Symbol-Werte geändert: sofort verschieben, Speichern (und sauberes Neuzeichnen) erst nach kurzer Pause */
+  function symChanged() {
+    clearTimeout(symTimer);
+    if (moveSymbols()) saveLater(); else symTimer = window.setTimeout(() => changed(false), 0);
+  }
   /** Vorschau fürs Eigenschaften-Feld */
   function symPreview(sym: ProcSymbol, color: string, px = 44): string {
     const b = procSymbolBox(20);
@@ -1088,6 +1117,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   function changed(redrawSide = true) {
     drawSheet();
     if (redrawSide) drawSide();
+    saveLater();
+  }
+  /** 0.247 nur speichern (Blatt ist schon aktuell) */
+  function saveLater() {
     if (o.readOnly) return;
     dirty = true;
     status.textContent = 'Änderungen …'; status.dataset.s = 'busy';
@@ -1190,11 +1223,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     }
     else if (t.matches('[data-drw-psym-num]')) {
       const n = Number(t.value.replace(',', '.'));
-      if (Number.isFinite(n)) { const k = t.dataset.drwPsymNum as 'x' | 'y' | 'z'; for (const c of symTargets(t.dataset.uid!)) c[k] = n; changed(false); }
+      if (Number.isFinite(n)) { const k = t.dataset.drwPsymNum as 'x' | 'y' | 'z'; for (const c of symTargets(t.dataset.uid!)) c[k] = n; symChanged(); }
     }
     else if (t.matches('[data-drw-psym-size]')) {
       const n = Number(t.value.replace(',', '.'));
-      if (Number.isFinite(n)) { for (const c of symTargets(t.dataset.uid!)) c.size = Math.min(100, Math.max(3, n)); changed(false); }
+      if (Number.isFinite(n)) { for (const c of symTargets(t.dataset.uid!)) c.size = Math.min(100, Math.max(3, n)); symChanged(); }
     }
     else if (t.matches('[data-drw-bom-merge]') && pg().bom) { pg().bom!.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
@@ -1215,6 +1248,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       for (const c of symTargets(t.dataset.uid!)) {
         if (t.dataset.drwPsymNum) c[t.dataset.drwPsymNum as 'x' | 'y' | 'z'] = n; else c.size = Math.min(100, Math.max(3, n));
       }
+      symChanged();
+      return;
     } else if (t.matches('[data-drw-bom-notetitle]') && pg().bom) {
       pg().bom!.noteTitle = t.value;
     } else if (t.matches('[data-drw-dim-pretext], [data-drw-dim-suftext]')) {
