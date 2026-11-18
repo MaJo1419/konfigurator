@@ -51,6 +51,14 @@ describe('Kurzzeichen', () => {
     // folgende ziehen nach der Zahl nach
     expect([...itemLabels([a('1'), a('2', 'Ar5b'), a('3')], m).values()]).toEqual(['Ar1', 'Ar5b', 'Ar6']);
   });
+  it('0.231: eigene Vorsilbe ohne Zahl zählt automatisch in ihrer Reihe', () => {
+    const rt = (uid: string, tag?: string) => ({ ...item(uid, 'FT-RG-0001'), ...(tag ? { tag } : {}) });
+    expect([...itemLabels([rt('a'), rt('b'), rt('c', 'Av'), rt('d'), rt('e', 'Av')], byId).values()]).toEqual(['RT1', 'RT2', 'Av1', 'RT3', 'Av2']);
+    // erstes Av weg → das andere rückt nach
+    expect([...itemLabels([rt('a'), rt('b'), rt('d'), rt('e', 'Av')], byId).values()]).toEqual(['RT1', 'RT2', 'RT3', 'Av1']);
+    // feste Av1 von Hand + Vorsilbe → Av2
+    expect([...itemLabels([rt('a', 'Av1'), rt('b', 'Av')], byId).values()]).toEqual(['Av1', 'Av2']);
+  });
   it('0.120: Kurzzeichen von Hand bereinigen', () => {
     expect(normalizeTag(' Ar 7 ')).toBe('Ar7');
     expect(normalizeTag('Ar#7!')).toBe('Ar7');

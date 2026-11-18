@@ -30,6 +30,8 @@ export function normalizeKurz(raw: string): string {
  * die anderen rücken aus, es gibt kein Kurzzeichen doppelt.
  * 0.230 (Basti): Zusatzbuchstabe nach der Zahl bleibt in der Zahlenlogik: Ar1, Ar2a, Ar2b, Ar3. Ar2a und Ar2b dürfen
  * nebeneinander stehen (nur genau gleiche Kurzzeichen sind doppelt); die Automatik vergibt die Zahl 2 dann nicht noch einmal.
+ * 0.231 (Basti): eigene Vorsilbe ohne Zahl (`tag` = „Av“) – die Position zählt automatisch in der Reihe Av1, Av2 … mit
+ * und rückt beim Löschen/Umbenennen nach wie jede automatische.
  */
 export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<string, string> {
   /** belegte Zahlen je Vorsilbe, z. B. „ar|2“ – auch durch Ar2a */
@@ -39,13 +41,13 @@ export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<
   const out = new Map<string, string>();
   for (const it of items) {
     const own = it.tag?.trim();
-    if (own) {
+    if (own && !isPrefixOnly(own)) {
       out.set(it.uid, own);
       const t = tagParts(own);
       if (t) { const k = t.prefix.toLowerCase(); count.set(k, Math.max(count.get(k) ?? 0, t.num)); }
       continue;
     }
-    const p = kurzPrefix(byId.get(it.assetId));
+    const p = own || kurzPrefix(byId.get(it.assetId));
     const k = p.toLowerCase();
     let n = (count.get(k) ?? 0) + 1;
     while (used.has(`${k}|${n}`)) n++;
@@ -55,6 +57,9 @@ export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<
   }
   return out;
 }
+
+/** 0.231: Kurzzeichen nur aus Buchstaben (z. B. „Av“) = eigene Vorsilbe, Nummer kommt automatisch */
+export const isPrefixOnly = (tag: string) => /^[A-Za-zÄÖÜäöüß]+$/.test(tag);
 
 /** 0.230: Kurzzeichen zerlegen: Vorsilbe, Zahl, Zusatz – „Ar2a“ → Ar / 2 / a. Ohne Zahl: null */
 export function tagParts(tag: string): { prefix: string; num: number; suffix: string } | null {

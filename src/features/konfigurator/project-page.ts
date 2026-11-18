@@ -6,7 +6,7 @@ import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
-import { GRID_STEPS, itemLabels, normalizeTag, normRot } from '@/domain/placement';
+import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
@@ -471,17 +471,30 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!it) return;
     if (readOnly) { readOnlyHint(); drawProject(); return; }
     const { byId } = maps();
-    const auto = itemLabels(project.items.map((x) => (x.uid === uid ? { ...x, tag: undefined } : x)), byId).get(uid);
+    const labelWith = (tag: string | undefined) => itemLabels(project!.items.map((x) => (x.uid === uid ? { ...x, tag } : x)), byId).get(uid);
+    const auto = labelWith(undefined);
     let v = normalizeTag(raw);
     if (v === auto) v = ''; // das automatische Kurzzeichen eingetippt = bleibt automatisch
-    if (v === (it.tag ?? '')) { drawProject(); return; }
+    // 0.231: neue Vorsilbe mit der Nummer, die sie automatisch bekäme (Ar3 → Av1) → nur die Vorsilbe merken,
+    // dann zählt die Position in der Av-Reihe mit (nächstes „Av…“ wird Av2, Löschen rückt nach)
+    const parts = v ? tagParts(v) : null;
+    let note = '';
+    if (parts && !parts.suffix && isPrefixOnly(parts.prefix)) {
+      const inRow = labelWith(parts.prefix);
+      const taken = project.items.some((x) => x.uid !== uid && (itemLabels(project!.items, byId).get(x.uid) ?? '').toLowerCase() === v.toLowerCase());
+      if (inRow === v) v = parts.prefix;
+      // die Nummer gibt es schon → nächste freie in dieser Reihe
+      else if (taken) { note = `${v} gibt es schon – `; v = parts.prefix; }
+    }
+    if (v === (it.tag ?? '')) { if (note) toast(`${note}bleibt ${labelWith(v)}`); drawProject(); return; }
     const before = itemLabels(project.items, byId);
-    const clash = v && project.items.some((x) => x.uid !== uid && x.tag?.trim().toLowerCase() === v.toLowerCase());
     updateItem(uid, { tag: v || undefined });
     const after = itemLabels(project!.items, byId);
+    const mine = after.get(uid) ?? '';
+    const clash = !!v && [...after].some(([u, l]) => u !== uid && l.toLowerCase() === mine.toLowerCase());
     const moved = [...after].filter(([u, l]) => u !== uid && before.get(u) !== l).length;
     const more = moved ? ` · ${moved} weitere${moved === 1 ? 's' : ''} nachgezogen` : '';
-    toast(!v ? `Kurzzeichen wieder automatisch (${after.get(uid)})${more}` : clash ? `${v} ist schon von Hand vergeben – jetzt doppelt` : `Kurzzeichen jetzt ${v}${more}`, clash ? 'err' : undefined);
+    toast(!v ? `Kurzzeichen wieder automatisch (${mine})${more}` : clash ? `${mine} gibt es schon – jetzt doppelt` : `${note}Kurzzeichen jetzt ${mine}${more}`, clash ? 'err' : undefined);
   }
   const noCatalog = { types: [], ngos: [] };
   /** 0.087: NGO einer Maschine laut Katalog bzw. einer Position (eigene Kopie) */
