@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPorts, cleanPortDef, handPorts, insertPort, isDockFrame, nearestDir, portLabel } from './ports';
+import { autoPorts, cleanPortDef, handPorts, insertPort, isDockFrame, mergeHandPorts, nearestDir, portLabel, type PortDef } from './ports';
 
 describe('Anschlusspunkte', () => {
   it('automatisch: Mitte jeder Seite, seitlich auf dem Boden', () => {
@@ -51,5 +51,25 @@ describe('Eigene PA: YE am Nullpunkt (0.112)', () => {
     expect(p.find((x) => x.name === 'Unten')!.pos[2]).toBe(-50);
     // ohne Angabe wie bisher
     expect(insertPort([-320, -50, -50], [320, 3050, 50]).pos).toEqual([0, -50, -50]);
+  });
+});
+
+describe('mergeHandPorts (0.238)', () => {
+  const p = (name: string, x: number, extra: Partial<PortDef> = {}): PortDef => ({ name, pos: [x, 0, 0], dir: 'vorne', ...extra });
+  it('ersetzt gleichnamige, behält andere, hängt neue an', () => {
+    const r = mergeHandPorts([p('VZO', 1), p('Abzweig', 2)], [p('vzo', 10), p('Neu', 20)]);
+    expect(r.map((x) => [x.name, x.pos[0]])).toEqual([['vzo', 10], ['Abzweig', 2], ['Neu', 20]]);
+  });
+  it('mehrere gleichnamige der Reihe nach', () => {
+    const r = mergeHandPorts([p('VZO', 1), p('VZO', 2)], [p('VZO', 10), p('VZO', 20), p('VZO', 30)]);
+    expect(r.map((x) => x.pos[0])).toEqual([10, 20, 30]);
+  });
+  it('Formeln nur, wenn das Ziel eine eigene PA ist', () => {
+    const f: [string, string, string] = ['Länge', '', ''];
+    expect(mergeHandPorts([], [p('A', 5, { f })], false)[0].f).toBeUndefined();
+    expect(mergeHandPorts([], [p('A', 5, { f })], true)[0].f).toEqual(f);
+  });
+  it('ohne Punkte am Ziel', () => {
+    expect(mergeHandPorts(undefined, [p('A', 1, { info: 'unten', where: ['links'] })])).toEqual([p('A', 1, { info: 'unten', where: ['links'] })]);
   });
 });
