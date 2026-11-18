@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignedCoord, clipSeg, filterSegs, cropBox, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { cleanProcSym, PROC_SYM_DEFAULT, alignedCoord, clipSeg, filterSegs, cropBox, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
   it('A4 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
@@ -205,5 +205,14 @@ describe('0.221 Ausblenden und Ausschnitt', () => {
     expect(cropBox(box, { minX: -10, minY: 20, maxX: 50, maxY: 200 })).toEqual({ minX: 0, minY: 20, maxX: 50, maxY: 100 });
     expect(cropBox(box, { minX: -10, minY: -10, maxX: 200, maxY: 200 })).toBeUndefined();
     expect(cropBox(box, undefined)).toBeUndefined();
+  });
+});
+
+describe('Prozesssymbol-Einstellung (0.234)', () => {
+  it('alte Einträge (0.233, ab Nullpunkt) werden auf „mittig über der Maschine“ gesetzt, Größe/Farbe bleiben', () => {
+    expect(cleanProcSym({ x: -1500, y: 0, z: 0, size: 20, color: '#000000' })).toEqual({ ...PROC_SYM_DEFAULT, size: 20, color: '#000000' });
+  });
+  it('neue Einträge bleiben', () => {
+    expect(cleanProcSym({ x: 10, y: 20, z: 300, size: 8, at: 'top' })).toEqual({ x: 10, y: 20, z: 300, size: 8, at: 'top' });
   });
 });

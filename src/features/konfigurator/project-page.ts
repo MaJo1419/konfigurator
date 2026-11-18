@@ -2018,7 +2018,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     };
     return { marks, bom, procSyms: await procSymData(p) };
   }
-  /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Nullpunkt je Maschine */
+  /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Mitte oben je Maschine (0.234) */
   async function procSymData(p: Project) {
     if (!scene) return undefined;
     const [{ mainLine, buildPath, cleanSim }, { itemProcess }, { processSymbols }] = await Promise.all([
@@ -2033,8 +2033,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }));
     const s = cleanSim(p.sim, p.line);
     const syms = processSymbols(path.stations, proc, (s.diaButt + s.diaTop) / 2);
-    const origins = new Map(items.map((i) => [i.uid, { x: i.place.x, y: i.place.y, z: i.place.z, rot: i.place.rot }]));
-    return { syms, origins };
+    // 0.234: Bezug = Mitte oben auf der Maschine
+    const tops = new Map([...scene.itemBoxes()].map(([uid, b]) => [uid, { x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2, z: b.max[2] }]));
+    return { syms, tops };
   }
   /** 0.228: offene Zeichnung (auch im eigenen Fenster) zieht geänderte Kurzzeichen/Positionen sofort nach */
   function refreshDrawing() {
