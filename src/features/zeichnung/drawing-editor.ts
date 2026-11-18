@@ -870,8 +870,30 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       </div>`;
   }
 
+  /**
+   * 0.236 (Basti): Auswahllisten (Format, Maßstab, Größe, Stärke …) klappten sofort wieder zu, weil Leiste/Eigenschaften
+   * neu gebaut wurden, während die Liste offen war. Solange eine Liste den Fokus hat, wird nur vorgemerkt und beim Verlassen nachgeholt.
+   */
+  const uiLater = { ribbon: false, side: false };
+  function openSelectIn(box: HTMLElement): boolean {
+    const a = host.document.activeElement;
+    return !!a && a.tagName === 'SELECT' && box.contains(a);
+  }
+  // halb verdeckte Liste in der waagrecht scrollbaren Leiste erst ganz zeigen – Scrollen bei offener Liste schließt sie
+  el.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.tagName === 'SELECT') t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, true);
+  el.addEventListener('focusout', (e) => {
+    if ((e.target as HTMLElement).tagName !== 'SELECT' || (!uiLater.ribbon && !uiLater.side)) return;
+    raf(() => { if (closed) return; if (uiLater.side) drawSide(); else if (uiLater.ribbon) drawRibbon(); });
+  });
+
   /** 0.138 Menüleiste oben wie im CAD: Gruppen mit Icons (Datei, Blatt, Ansichten, Einfügen, Bearbeiten) */
   function drawRibbon() {
+    // 0.236: offene Auswahlliste nicht unter der Maus wegbauen (sonst klappt sie sofort wieder zu)
+    if (openSelectIn(ribbon)) { uiLater.ribbon = true; return; }
+    uiLater.ribbon = false;
     const f = fmt();
     const box = topBox();
     const used = new Map(pg().views.filter((v) => v.kind !== 'section').map((v) => [v.kind, v]));
@@ -926,6 +948,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** Eigenschaften rechts: was markiert ist (Ansicht, Text, Stückliste, mehrere) oder der Schriftkopf; sonst ausgeblendet */
   function drawSide() {
     drawRibbon();
+    if (openSelectIn(side)) { uiLater.side = true; return; }
+    uiLater.side = false;
     const one = picked.length === 1 ? picked[0] : null;
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
     const st = one?.type === 'text' ? pg().texts.find((t) => t.id === one.id) : undefined;
@@ -997,6 +1021,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   // ---------- Bedienung ----------
   el.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    // 0.236: gewählt → Liste loslassen, damit Leiste/Eigenschaften gleich den neuen Stand zeigen
+    if (t.tagName === 'SELECT') t.blur();
     const v = curView();
     if (t.matches('[data-drw-format]')) { pg().format = t.value; changed(); fitCam(); }
     else if (t.matches('[data-drw-scalesel]')) { pg().scale = Number(t.value); geoCache.clear(); changed(); }
