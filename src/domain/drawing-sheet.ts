@@ -236,7 +236,9 @@ export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'
  * (Mitte der Maschine auf der Förderlinie in X/Y, Oberkante in Z), Abstand x/y/z in mm (Welt-Achsen: Y = Förderrichtung, Z = oben). size = Größe auf dem Blatt (mm).
  * `at: 'top'` kennzeichnet den Bezug ab 0.234 (ältere Einträge aus 0.233 hatten den Nullpunkt und werden zurückgesetzt).
  */
-export interface ProcSymCfg { x: number; y: number; z: number; size: number; color?: string; at?: 'top'; /** 0.235 eigene Lage/Größe/Farbe statt „Für alle“ */ own?: boolean }
+export interface ProcSymCfg { x: number; y: number; z: number; size: number; color?: string; at?: 'top'; /** 0.235 eigene Lage/Größe/Farbe statt „Für alle“ */ own?: boolean;
+  /** 0.243 (Basti): Z ist eine feste Höhe über Boden (Z 0) statt Abstand über der Oberkante – alle Symbole auf einer Höhe */
+  zAbs?: boolean }
 /** Standard: mittig über der Maschine, 500 mm über der Oberkante (in der Draufsicht genau auf der Mitte) */
 export const PROC_SYM_DEFAULT: ProcSymCfg = { x: 0, y: 0, z: 500, size: 12, at: 'top' };
 export const PROC_SYM_COLOR = '#ea580c';
@@ -247,6 +249,7 @@ export function cleanProcSym(raw: Partial<ProcSymCfg> | undefined, base: ProcSym
   const c: ProcSymCfg = { x: symNum(r.x, base.x), y: symNum(r.y, base.y), z: symNum(r.z, base.z), size: Math.min(100, Math.max(3, symNum(r.size, base.size))), at: 'top' };
   if (typeof r.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.color)) c.color = r.color;
   if (raw?.own === true) c.own = true;
+  if (r.zAbs === true) c.zAbs = true;
   return c;
 }
 function cleanProcSyms(v: unknown): Record<string, ProcSymCfg> | undefined {
