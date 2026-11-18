@@ -4,6 +4,7 @@ import { applySpaceMouse, spaceMouse } from './space-mouse';
 import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
+import { snapIndex, snapPlace, type SnapIndex } from '@/domain/backdrop-snap';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
 import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
@@ -463,11 +464,22 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
     for (let i = 0; i < 120 && (backdrop?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
     // 0.220: Hintergründe mit Haken „in Zeichnung“ (Linien mit userData.toDrawing)
-    const flat: { uid: string; pos: ArrayLike<number>; matrix: THREE.Matrix4 }[] = [];
+    // 0.225: Teile mit gleichem Besitzer (Hintergrund ohne eigene Farbe) zusammenfassen
+    const byUid = new Map<string, { uid: string; parts: ArrayLike<number>[]; matrix: THREE.Matrix4 }>();
     backdrop?.traverse((o) => {
       const l = o as THREE.LineSegments;
       if (!l.isLineSegments || !l.userData.toDrawing) return;
-      flat.push({ uid: l.userData.uid as string, pos: l.geometry.getAttribute('position').array, matrix: l.matrix });
+      const uid = l.userData.uid as string;
+      const f = byUid.get(uid);
+      if (f) f.parts.push(l.geometry.getAttribute('position').array);
+      else byUid.set(uid, { uid, parts: [l.geometry.getAttribute('position').array], matrix: l.matrix });
+    });
+    const flat = [...byUid.values()].map((f) => {
+      if (f.parts.length === 1) return { uid: f.uid, pos: f.parts[0], matrix: f.matrix };
+      const pos = new Float32Array(f.parts.reduce((s, p) => s + p.length, 0));
+      let at = 0;
+      for (const p of f.parts) { pos.set(p, at); at += p.length; }
+      return { uid: f.uid, pos, matrix: f.matrix };
     });
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
     return appendFlatLines(items0, spec, flat);
@@ -1481,6 +1493,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     follow: { n: Node; start: Placement }[];
     /** 0.117: neue Maschine als Ghost (Farbe zeigt, ob sie einrastet) */
     ghost?: THREE.MeshBasicMaterial;
+    /** 0.225 Punkte der sichtbaren Hintergründe (DWG/DXF) zum Fangen, und der gerade gefangene */
+    bg?: SnapIndex | null;
+    bgHit?: THREE.Vector3 | null;
   } | null = null;
   let downEmpty: { x: number; y: number } | null = null;
   /** gedrückt auf fixiertem Element: beim Ziehen einmal Hinweis geben */
@@ -1503,11 +1518,45 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     drag.cands = targets(drag.isNew ? undefined : new Set([drag.node.uid, ...drag.follow.map((f) => f.n.uid)]));
     const id = drag.node.assetId;
     drag.rels = drag.cands.map((t) => relOf(t, id));
+    drag.bg = backdropSnapIndex();
     controls.enabled = false;
     dom.style.cursor = 'grabbing';
     container.classList.add('dragging');
     updateSelection();
     drawGhostPorts();
+  }
+
+  /** 0.225 Fang-Weite in Pixeln für Punkte im Hintergrund */
+  const BG_SNAP_PX = 14;
+  /** Endpunkte aller sichtbaren Hintergrund-Linien (Welt, mm) */
+  function backdropSnapIndex(): SnapIndex | null {
+    if (!backdrop?.visible) return null;
+    const pts: number[] = [];
+    const v = new THREE.Vector3();
+    backdrop.traverse((o) => {
+      const l = o as THREE.LineSegments;
+      // Texte nicht (zu viele Punkte in den Buchstaben)
+      if (!l.isLineSegments || !l.visible || l.userData.key === 't') return;
+      const a = l.geometry.getAttribute('position').array;
+      const e = l.matrix.elements;
+      for (let i = 0; i < a.length; i += 3) {
+        v.set(a[i], a[i + 1], a[i + 2]);
+        pts.push(e[0] * v.x + e[4] * v.y + e[12], e[1] * v.x + e[5] * v.y + e[13]);
+      }
+    });
+    if (!pts.length) return null;
+    // Rastergröße etwa die Fang-Weite in der Bildmitte
+    const r = dom.getBoundingClientRect();
+    const a = floorAt(r.left + r.width / 2, r.top + r.height / 2), b = floorAt(r.left + r.width / 2 + BG_SNAP_PX, r.top + r.height / 2);
+    return snapIndex(pts, a && b ? Math.max(1, a.distanceTo(b)) : 100);
+  }
+  /** eigene Punkte einer Maschine zum Fangen: Nullpunkt, Ecken der Grundfläche, Anschlusspunkte (gedreht, relativ zur Lage) */
+  function ownSnapPoints(n: Node, rotDeg: number): { x: number; y: number }[] {
+    const r = (rotDeg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    const loc: [number, number][] = [[0, 0]];
+    if (n.local) for (const x of [n.local.min.x, n.local.max.x]) for (const y of [n.local.min.y, n.local.max.y]) loc.push([x, y]);
+    for (const p of n.ports) loc.push([p.pos[0], p.pos[1]]);
+    return loc.map(([x, y]) => ({ x: x * c - y * s, y: x * s + y * c }));
   }
 
   function dragTo(cx: number, cy: number) {
@@ -1543,7 +1592,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const f = floorAt(cx, cy, d.z);
       if (!f) return;
       place = { x: snapTo(f.x - d.off.x, gridStep), y: snapTo(f.y - d.off.y, gridStep), z: d.z, rot: d.rot };
-    }
+      // 0.225 an Punkten der DWG/DXF fangen (Linienenden, Ecken) – geht vor dem Raster
+      d.bgHit = null;
+      if (d.bg) {
+        const f2 = floorAt(cx + BG_SNAP_PX, cy, d.z);
+        const tol = f2 ? f.distanceTo(f2) : 0;
+        const hit = tol > 0 ? snapPlace(d.bg, { x: f.x - d.off.x, y: f.y - d.off.y }, ownSnapPoints(n, d.rot), tol) : null;
+        if (hit) {
+          place = { ...place, x: Math.round(hit.x * 10) / 10, y: Math.round(hit.y * 10) / 10 };
+          d.bgHit = new THREE.Vector3(hit.hit.x, hit.hit.y, d.z);
+        }
+      }
+    } else d.bgHit = null;
     n.place = place;
     applyPlace(n);
     d.ghost?.color.setHex(d.snap ? GHOST_FIT : GHOST_FREE);
@@ -1580,6 +1640,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const rel = d.snap.rel;
       const rule = rel ? `<small class="ok">✓ ${rel.byName ? `passt (${esc(rel.byName)})` : 'erlaubt'}${rel.gap && own.name === rel.own ? ` · Abstand ${rel.gap.toLocaleString('de-DE')} mm` : ''}</small>` : '';
       snapTag.innerHTML = `🧲 ${d.isNew ? 'loslassen = hier einrasten' : 'rastet ein'}: ${esc(d.snap.t.title)}${more}${rule}`;
+      snapTag.hidden = false;
+    } else if (d.bgHit) {
+      snapTag.innerHTML = '📍 Punkt im Hintergrund (DWG)';
       snapTag.hidden = false;
     } else snapTag.hidden = true;
   }
@@ -2013,6 +2076,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       });
       if (drag.snap && !snapTag.hidden) {
         const q = toScreen(drag.snap.t.show);
+        place(snapTag, q.x, q.y);
+      } else if (drag.bgHit && !snapTag.hidden) {
+        const q = toScreen(drag.bgHit);
         place(snapTag, q.x, q.y);
       }
     }

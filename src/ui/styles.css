@@ -1993,6 +1993,19 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .bd-measure input { width: 110px; min-height: 0; height: 32px; padding: 0 6px; }
 .bd-measure .btn.small { min-height: 32px; padding: 0 10px; }
 .bd-measure .icon-btn { width: 32px; min-height: 32px; }
+.bd-groups { display: grid; gap: 4px; min-width: 0; }
+.bd-gtoggle { all: unset; cursor: pointer; font-size: .9rem; font-weight: 600; padding: 4px 0; }
+.bd-gtoggle:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+.bd-glist { display: grid; gap: 2px; max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px; min-width: 0; }
+.bd-glist[hidden], .bd-grow[hidden] { display: none; }
+.bd-gall { display: flex; gap: 6px; margin-bottom: 4px; }
+.bd-gall .btn.small { min-height: 28px; padding: 0 8px; width: auto; }
+.bd-gfilter { min-height: 0; height: 30px; padding: 0 8px; margin-bottom: 4px; }
+.bd-grow { display: flex; align-items: center; gap: 6px; min-height: 30px; min-width: 0; }
+.bd-grow.off .bd-gname, .bd-grow.off .bd-color { opacity: .45; }
+.bd-gname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+.bd-color.sm { width: 18px; height: 18px; }
+.icon-btn.sm { min-height: 26px; width: 26px; font-size: .9rem; }
 .bd-todrw { display: flex; align-items: center; gap: 8px; font-size: .9rem; cursor: pointer; }
 /* 0.221 Griffe zum Zuschneiden einer Ansicht */
 .drw-svg .drw-crop { fill: var(--surface, #fff); stroke: var(--accent); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }

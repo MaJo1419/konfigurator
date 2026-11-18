@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyM, backdropMatrix, flattenDwg, offsetToBasis, type DwgLike } from './backdrop';
+import { mtextLines } from './backdrop-text';
+import { snapIndex, snapPlace } from './backdrop-snap';
 
 const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(1e-3);
 
@@ -56,5 +58,39 @@ describe('Maßstab', () => {
     const after = am(bm({ ...b, ...c }), 10, 10);
     // Lage wird auf 0,1 mm gerundet gespeichert
     expect(Math.abs(after[0] - before[0])).toBeLessThan(0.1); expect(Math.abs(after[1] - before[1])).toBeLessThan(0.1);
+  });
+});
+
+describe('0.225 Texte, Teile, Fangen', () => {
+  const font = { cap: 1000, glyphs: { A: [800, 'm 0 0 l 400 1000 l 800 0'] as [number, string], ' ': [300, ''] as [number, string] } };
+  it('zeichnet TEXT als Linien und teilt nach Blöcken', () => {
+    const db = {
+      entities: [
+        { type: 'LINE', startPoint: { x: 0, y: 0 }, endPoint: { x: 10, y: 0 } },
+        { type: 'TEXT', text: 'AA', startPoint: { x: 100, y: 0 }, endPoint: { x: 0, y: 0 }, textHeight: 10, rotation: 0, xScale: 1, halign: 0, valign: 0 },
+        { type: 'MTEXT', text: 'A\\PA', insertionPoint: { x: 0, y: 100 }, textHeight: 10, attachmentPoint: 1 },
+        { type: 'INSERT', name: 'Baum', insertionPoint: { x: 50, y: 50 }, attribs: [] },
+        { type: 'INSERT', name: 'Baum', insertionPoint: { x: 80, y: 50 }, attribs: [] },
+      ],
+      tables: { BLOCK_RECORD: { entries: [{ name: 'Baum', entities: [{ type: 'LINE', startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 1 } }] }] } },
+    };
+    const r = flattenDwg(db as never, font);
+    expect(r.groups.map((g) => [g.key, g.segs, g.n])).toEqual([['l', 1, 1], ['t', 8, 2], ['b:Baum', 2, 2]]);
+    // erstes A des TEXT: Spitze bei x = 100 + 4, y = 10 (Großbuchstaben-Höhe)
+    const d = r.data;
+    expect(d[4]).toBeCloseTo(100); expect(d[6]).toBeCloseTo(104); expect(d[7]).toBeCloseTo(10);
+    // MTEXT oben links: erste Zeile hängt unter dem Einfügepunkt
+    let maxY = -Infinity;
+    for (let i = 4 * 5; i < 4 * 9; i += 2) maxY = Math.max(maxY, d[i + 1]);
+    expect(maxY).toBeCloseTo(100);
+  });
+  it('MTEXT-Formatierung', () => {
+    expect(mtextLines('Zeile {\\fArial|b1;zwei}\\P%%c50 \\S1^2;')).toEqual(['Zeile zwei', 'Ø50 1/2']);
+  });
+  it('fängt den nächsten Linienpunkt', () => {
+    const idx = snapIndex([0, 0, 1000, 0, 1000, 500], 100);
+    const s = snapPlace(idx, { x: 990, y: 30 }, [{ x: 0, y: 0 }, { x: 200, y: 0 }], 50);
+    expect(s).toEqual({ x: 1000, y: 0, hit: { x: 1000, y: 0 } });
+    expect(snapPlace(idx, { x: 500, y: 300 }, [{ x: 0, y: 0 }], 50)).toBeNull();
   });
 });
