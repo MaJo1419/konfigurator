@@ -439,7 +439,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.234 Lage eines Prozesssymbols in der Welt (mm): Mitte oben auf der Maschine + Abstand */
   function symWorld(uid: string, c: ProcSymCfg): V3 | null {
     const t = o.procSyms?.tops.get(uid);
-    return t ? [t.x + c.x, t.y + c.y, t.z + c.z] : null;
+    return t ? [t.x + c.x, t.y + c.y, c.zAbs ? c.z : t.z + c.z] : null;
   }
   /** Abschnitte beim ersten Öffnen je Sitzung aufgeklappt */
   let psymSeen = false;
@@ -471,13 +471,29 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const b = procSymbolBox(20);
     return `<svg class="drw-psym-pv" viewBox="${-b.w / 2} ${-b.h / 2} ${b.w} ${b.h}" width="${px}" height="${Math.round(px * b.h / b.w)}" aria-hidden="true">${procSymbolSvg(sym, 20, color, 0.7)}</svg>`;
   }
+  /** 0.243 höchste Oberkante der Maschinen mit Symbol (für „Alle auf gleicher Höhe“) */
+  function symTopMax(): number {
+    const tops = o.procSyms?.tops;
+    const uids = Object.keys(doc.symbols ?? {}).filter((u) => tops?.has(u));
+    const zs = (uids.length ? uids : [...(tops?.keys() ?? [])]).map((u) => tops!.get(u)!.z);
+    return zs.length ? Math.max(...zs) : 0;
+  }
+  /** 0.243 (Basti: „Wert lässt sich nicht ändern“): Z bewegt in Draufsichten nichts, Y nichts in Seitenansichten – sagen, statt still nichts zu tun */
+  function symHint(): string {
+    const kinds = new Set(doc.pages.flatMap((p) => p.views).filter((v) => symShown(v)).map((v) => (v.kind === 'section' ? `cut-${v.section?.axis}` : v.kind)));
+    if (!kinds.size) return '';
+    const topOnly = [...kinds].every((k) => k === 'top' || k === 'cut-z');
+    return topOnly ? '<p class="muted small drw-psym-hint">ℹ Symbole sind nur in Draufsichten an – dort sieht man die Höhe Z nicht. Für Z eine Seitenansicht (z. B. Rechts/Links) unter 3 · Ansichten einschalten.</p>' : '';
+  }
   /** Lage/Größe/Farbe – für alle (uid „*“) oder eine Maschine; nur Zahlenfelder und Knöpfe (keine Auswahllisten) */
   function symFields(uid: string, c: ProcSymCfg): string {
     const color = c.color ?? PROC_SYM_COLOR;
     const num = (k: 'x' | 'y' | 'z', label: string, hint: string) =>
       `<label class="drw-psym-n" title="${esc(hint)}"><span>${label}</span><span class="drw-psym-in"><input type="number" step="100" data-drw-psym-num="${k}" data-uid="${esc(uid)}" value="${Math.round(c[k])}"${dis()} /><i>mm</i></span></label>`;
     return `<div class="drw-psym-set">
-        <div class="drw-psym-xyz">${num('x', 'Seitlich X', 'quer zur Förderrichtung, + = nach rechts (Blick in Förderrichtung), 0 = Mitte')}${num('y', 'Längs Y', 'in Förderrichtung, + = nach vorne, 0 = Mitte der Maschine')}${num('z', 'Höhe Z', 'über der Oberkante der Maschine')}</div>
+        <div class="drw-psym-xyz">${num('x', 'Seitlich X', 'quer zur Förderrichtung, + = nach rechts (Blick in Förderrichtung), 0 = Mitte')}${num('y', 'Längs Y', 'in Förderrichtung, + = nach vorne, 0 = Mitte der Maschine')}${num('z', 'Höhe Z', c.zAbs ? 'feste Höhe über Boden (Z 0) – alle Symbole auf dieser Höhe' : 'über der Oberkante der Maschine')}</div>
+        <label class="drw-switch" title="Alle Symbole auf eine gemeinsame Höhe – Z zählt dann ab Boden statt ab Oberkante der jeweiligen Maschine"><input type="checkbox" data-drw-psym-zabs="${esc(uid)}"${c.zAbs ? ' checked' : ''}${dis()} /><span>Alle auf gleicher Höhe (Z ab Boden)</span></label>
+        ${symHint()}
         <div class="drw-psym-row2">
           <label class="drw-psym-n drw-psym-size" title="Größe auf dem Blatt"><span>Größe</span><span class="drw-psym-in"><input type="number" min="3" max="100" step="1" data-drw-psym-size data-uid="${esc(uid)}" value="${c.size}"${dis()} /><i>mm</i></span></label>
           <div class="drw-psym-col"><span>Farbe</span><div class="drw-swatches">${[[PROC_SYM_COLOR, 'Orange'], ['#000000', 'Schwarz'], ...DRAW_COLORS.filter(([x]) => x !== PROC_SYM_COLOR).slice(0, 5)].map(([x, nm]) =>
@@ -521,7 +537,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       <p class="muted small drw-pad">Zeigt, wie der Stamm aus der Maschine kommt – aus dem Schnittbild der Animation 🪵. Das Symbol sitzt mittig über der Maschine auf der Förderlinie.</p>
       ${acc('psym-machines', 'bom', '1 · Maschinen', `${n} / ${syms.size}`, `${allBox}<div class="drw-psyms">${rows}</div>
         ${outside.length ? `<p class="muted small drw-psym-note">ℹ Ohne Symbol, weil nicht in der Förderlinie: <b>${esc(outside.join(', '))}</b>. Ein Symbol gibt es für jede Maschine, durch die der Stamm in der Animation läuft.</p>` : ''}`)}
-      ${acc('psym-all', 'psym', '2 · Lage & Größe für alle', `${all.size} mm`, `<p class="muted small">Abstand ab der Mitte oben auf der Maschine. 0 / 0 / 500 = mittig, 500 mm darüber.</p>${symFields('*', all)}`)}
+      ${acc('psym-all', 'psym', '2 · Lage & Größe für alle', `${all.size} mm`, `<p class="muted small">${all.zAbs ? 'X/Y ab der Mitte der Maschine, Z = Höhe über Boden (gleich für alle).' : 'Abstand ab der Mitte oben auf der Maschine. 0 / 0 / 500 = mittig, 500 mm darüber.'}</p>${symFields('*', all)}`)}
       ${acc('psym-views', 'eye', '3 · In diesen Ansichten', `${shownViews} / ${allViewsList.length}`, views || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>')}`;
   }
   /** Einstellung, die eine Änderung trifft: „*“ = Für alle, sonst die eigene einer Maschine */
@@ -1076,11 +1092,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     }
     else if (t.matches('[data-drw-psym-ownon]')) {
       const c = doc.symbols?.[t.dataset.drwPsymOwnon!];
-      if (c) { if (t.checked) Object.assign(c, symAll(), { own: true, at: 'top' }); else delete c.own; keepScroll(() => changed()); }
+      if (c) { if (t.checked) { delete c.zAbs; Object.assign(c, symAll(), { own: true, at: 'top' }); } else delete c.own; keepScroll(() => changed()); }
     }
     else if (t.matches('[data-drw-symview]')) {
       const sv = allViews().find((x) => x.id === t.dataset.drwSymview);
       if (sv) { sv.sym = t.checked; delete sv.noSym; keepScroll(() => changed()); }
+    }
+    else if (t.matches('[data-drw-psym-zabs]')) {
+      // Umschalten ohne Sprung: Lage über der höchsten Maschine bleibt gleich
+      const top = Math.round(symTopMax());
+      for (const c of symTargets(t.dataset.drwPsymZabs!)) {
+        if (t.checked && !c.zAbs) { c.z = Math.ceil((top + c.z) / 100) * 100; c.zAbs = true; }
+        else if (!t.checked && c.zAbs) { c.z = Math.max(0, c.z - top); delete c.zAbs; }
+      }
+      keepScroll(() => changed());
     }
     else if (t.matches('[data-drw-psym-num]')) {
       const n = Number(t.value.replace(',', '.'));
