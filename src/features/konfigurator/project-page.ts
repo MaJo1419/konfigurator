@@ -1955,7 +1955,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let drawingApi: import('@/features/zeichnung/drawing-editor').DrawingEditorApi | null = null;
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? []]);
+  // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -1965,7 +1966,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const at = autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout));
     // 0.136: Gezeichnet = TSE aus den Verkaufs-Infos; fehlt sie, der eigene Name
     const auto = { ...at, drawnBy: at.drawnBy || storedName() };
-    const { marks, bom } = await drawingData(p, cat);
+    const { marks, bom, procSyms } = await drawingData(p, cat);
     // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
     // 0.225: Teile mit eigener Farbe haben eigene Kennung bg:<id>:<Teil>
     const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).flatMap((b) => [
@@ -1978,7 +1979,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ]));
     drawingKey = drawingKeyOf(p);
-    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames,
+    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
       onClose: () => { drawingApi = null; } });
   }
   /** Kurzzeichen, Positionsnummer, Bereich und Stückliste je Maschine für die Zeichnung */
@@ -2015,7 +2016,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
       }),
     };
-    return { marks, bom };
+    return { marks, bom, procSyms: await procSymData(p) };
+  }
+  /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Nullpunkt je Maschine */
+  async function procSymData(p: Project) {
+    if (!scene) return undefined;
+    const [{ mainLine, buildPath, cleanSim }, { itemProcess }, { processSymbols }] = await Promise.all([
+      import('@/domain/simulation/flow'), import('@/domain/simulation/process'), import('@/domain/simulation/process-symbol')]);
+    const items = scene.flowItems();
+    const path = buildPath(mainLine(items));
+    if (!path.stations.length) return undefined;
+    const byId = maps().byId;
+    const proc = new Map(path.stations.map((st) => {
+      const it = p.items.find((x) => x.uid === st.uid);
+      return [st.uid, itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined)];
+    }));
+    const s = cleanSim(p.sim, p.line);
+    const syms = processSymbols(path.stations, proc, (s.diaButt + s.diaTop) / 2);
+    const origins = new Map(items.map((i) => [i.uid, { x: i.place.x, y: i.place.y, z: i.place.z, rot: i.place.rot }]));
+    return { syms, origins };
   }
   /** 0.228: offene Zeichnung (auch im eigenen Fenster) zieht geänderte Kurzzeichen/Positionen sofort nach */
   function refreshDrawing() {

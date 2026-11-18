@@ -20,6 +20,8 @@ export const ICONS: Record<string, string> = {
   recalc: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
   text: svg('<path d="M5 6V4h14v2"/><path d="M12 4v16M9 20h6"/>'),
   bom: svg('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 9h18M3 13h18M8 5v14"/>'),
+  // 0.233 Prozesssymbol: Stamm mit Seitenbrettern im Querschnitt
+  psym: svg('<path d="M9 5h6l3 3v8l-3 3H9l-3-3V8z"/><path d="M3.5 7v10M20.5 7v10"/>'),
   title: svg('<rect x="3" y="4" width="18" height="16" rx="1"/><rect x="10" y="12" width="11" height="8" fill="currentColor" stroke="none" opacity=".2"/><path d="M10 12h11M10 12v8M10 16h11M15 16v4"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   unlink: svg('<path d="M15.7 14l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M8.3 10l-3 3a4 4 0 0 0 5.7 5.7l1-1"/><path d="M4 4l16 16"/>'),
