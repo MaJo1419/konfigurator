@@ -5,7 +5,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
@@ -651,7 +651,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene?.portOf(t);
     if (!p || !catalog) return { list: [], total: 0, fitting: false };
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = catalog.assets.filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    const all = catalog.assets.filter((a) => isActive(a) && hasPorts(a)).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
     // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
     const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
     const pool = byName.length ? byName : byRule.length ? byRule : all;
@@ -990,7 +990,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
-    let list = catalog.assets.slice();
+    let list = catalog.assets.filter(isActive); // 0.236: inaktive gar nicht anbieten
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
     drawCats(list);
@@ -1097,6 +1097,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="small price">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span>
       </button>`;
     }).join('') || `<p class="muted strip-empty">${!catalog.assets.length ? 'Der Katalog ist noch leer. Assets legst du im Admin-Bereich an.'
+      : !catalog.assets.some(isActive) ? 'Alle Assets sind im Admin-Katalog inaktiv geschaltet.'
       : only && !query ? 'Hier passt nichts. Schalter „nur passende“ ausschalten, um alle zu sehen.' : sugg.length ? '' : 'Nichts gefunden.'}</p>`;
     drawWws();
     cardsEl.querySelectorAll<HTMLElement>('[data-card]').forEach((el) => {

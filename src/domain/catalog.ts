@@ -255,6 +255,8 @@ export interface Asset {
   gen?: AssetGen;
   /** 0.144 Animation: Bearbeitung des Stamms in dieser Maschine (Hauptmaschinen), siehe domain/simulation/process.ts */
   process?: ProcessDef;
+  /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
+  inactive?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -280,6 +282,8 @@ export function kennung(a: Pick<Asset, 'id' | 'kurz' | 'type' | 'name' | 'wwSeit
   return [a.id, (a.kurz ?? '').trim() || a.type, a.name.trim(), a.wwSeite].filter(Boolean).join('-');
 }
 
+/** 0.236: aktiv = wird im Konfigurator angeboten (fehlt = aktiv) */
+export const isActive = (a: Pick<Asset, 'inactive'>) => !a.inactive;
 export const isGroup = (a: Pick<Asset, 'category'>) => a.category === GROUP_CATEGORY;
 
 /** Kürzel: 1–6 Buchstaben oder Ziffern, Groß-/Kleinschreibung frei (z. B. „Ar“, „ZV“). Ab 0.104. */
