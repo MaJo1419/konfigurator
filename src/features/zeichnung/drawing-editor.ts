@@ -871,7 +871,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
 
   /**
-   * 0.236 (Basti): Auswahllisten (Format, Maßstab, Größe, Stärke …) klappten sofort wieder zu, weil Leiste/Eigenschaften
+   * 0.238 (Basti): Auswahllisten (Format, Maßstab, Größe, Stärke …) klappten sofort wieder zu, weil Leiste/Eigenschaften
    * neu gebaut wurden, während die Liste offen war. Solange eine Liste den Fokus hat, wird nur vorgemerkt und beim Verlassen nachgeholt.
    */
   const uiLater = { ribbon: false, side: false };
@@ -891,7 +891,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
 
   /** 0.138 Menüleiste oben wie im CAD: Gruppen mit Icons (Datei, Blatt, Ansichten, Einfügen, Bearbeiten) */
   function drawRibbon() {
-    // 0.236: offene Auswahlliste nicht unter der Maus wegbauen (sonst klappt sie sofort wieder zu)
+    // 0.238: offene Auswahlliste nicht unter der Maus wegbauen (sonst klappt sie sofort wieder zu)
     if (openSelectIn(ribbon)) { uiLater.ribbon = true; return; }
     uiLater.ribbon = false;
     const f = fmt();
@@ -1021,7 +1021,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   // ---------- Bedienung ----------
   el.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
-    // 0.236: gewählt → Liste loslassen, damit Leiste/Eigenschaften gleich den neuen Stand zeigen
+    // 0.238: gewählt → Liste loslassen, damit Leiste/Eigenschaften gleich den neuen Stand zeigen
     if (t.tagName === 'SELECT') t.blur();
     const v = curView();
     if (t.matches('[data-drw-format]')) { pg().format = t.value; changed(); fitCam(); }
