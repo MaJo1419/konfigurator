@@ -2192,3 +2192,88 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .sheet .sel-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .sheet thead .sel-col { z-index: 3; background: var(--surface-2); }
 .cat-sheet .sheet .first { left: 40px; }
+
+/* ==========================================================================
+   0.240 (Basti): Zeichnungsmenü moderner, Icons größer; Knöpfe im 3D einheitlich
+   (gleiche Linien-Icons, gleiche Icon-Größe 24–26 px wie in der Zeichnung)
+   ========================================================================== */
+/* --- Zeichnung: Kopfzeile --- */
+.drw-top { height: 56px; gap: 12px; padding: 0 12px 0 10px; }
+.drw-back { width: 42px; height: 42px; border-radius: 12px; }
+.drw-back svg { width: 24px; height: 24px; }
+.drw-title { font-size: 1rem; }
+.drw-title-ic { width: 34px; height: 34px; border-radius: 10px; }
+.drw-title-ic svg { width: 22px; height: 22px; }
+.drw-undock { height: 40px; padding: 0 14px; border-radius: 999px; font-size: .88rem; gap: 8px; }
+.drw-undock svg { width: 22px; height: 22px; }
+.drw-collapse { width: 40px; height: 40px; border-radius: 12px; }
+.drw-collapse svg { width: 22px; height: 22px; }
+/* --- Zeichnung: Menüleiste – flach, Gruppen durch feine Trennlinien statt Kästen --- */
+.drw-ribbon { gap: 0; padding: 8px 10px 6px; background: var(--surface); box-shadow: 0 6px 16px -10px rgba(0, 0, 0, .25); }
+.drw-grp { padding: 0 6px; border: 0; border-radius: 0; background: none; position: relative; }
+.drw-grp + .drw-grp::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 22px; width: 1px; background: var(--border); }
+.drw-grp-body { gap: 2px; align-items: stretch; }
+.drw-grp-label { font-size: .64rem; font-weight: 600; letter-spacing: .09em; color: var(--muted); opacity: .85; padding: 4px 0 0; }
+/* Kontext-Gruppe (markierte Ansicht/Stückliste) als farbig hinterlegte Insel */
+.drw-grp.drw-ctx { margin: 0 6px; padding: 0 6px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.drw-grp.drw-ctx::before, .drw-grp.drw-ctx + .drw-grp::before { display: none; }
+/* Knöpfe: großes Icon (44 px Fläche, 26 px Zeichen), ganze Fläche reagiert */
+.drw-rb { width: auto; min-width: 56px; max-width: 80px; gap: 4px; padding: 4px 3px; border-radius: 14px; font-size: .74rem; line-height: 1.15; transition: background .15s, color .15s, transform .08s; }
+.drw-ic { width: 44px; height: 44px; border-radius: 12px; }
+.drw-ic svg { width: 26px; height: 26px; }
+.drw-rb:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.drw-rb:hover:not(:disabled) .drw-ic { background: none; }
+.drw-rb.on, .drw-rb.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.drw-rb.on .drw-ic, .drw-rb.on:hover:not(:disabled) .drw-ic, .drw-rb.drw-primary .drw-ic, .drw-rb.drw-primary:hover:not(:disabled) .drw-ic {
+  background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+.drw-rb.drw-primary:hover:not(:disabled) .drw-ic { background: color-mix(in srgb, var(--accent) 85%, #000); }
+.drw-rb.drw-rb-del:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 10%, transparent); }
+.drw-rb.drw-rb-del:hover:not(:disabled) .drw-ic { background: none; }
+.drw-rb:disabled { opacity: .32; }
+.drw-rb:focus-visible { box-shadow: var(--focus); }
+.drw-rb.drw-new .drw-ic { outline-offset: -3px; border-radius: 12px; }
+.drw-rb.drw-new .drw-ic::after { top: -2px; right: -2px; width: 16px; height: 16px; line-height: 16px; font-size: 12px; box-shadow: 0 0 0 2px var(--surface); }
+/* Blatt: Seiten + Format/Maßstab passend zur größeren Leiste */
+.drw-grp-col { min-height: 70px; gap: 8px; padding: 2px 8px 0 4px; }
+.drw-pages { border-radius: 999px; padding: 3px; background: var(--surface-2); }
+.drw-pages button { height: 26px; min-width: 30px; border-radius: 999px; font-size: .8rem; }
+.drw-rb-row select { height: 34px; border-radius: 10px; font-size: .85rem; padding: 0 6px 0 10px; }
+.drw-sel span { background: var(--surface); }
+/* klein: nur Icons, trotzdem gut treffbar */
+.drw.compact .drw-ribbon { padding: 5px 10px; }
+.drw.compact .drw-grp { padding: 0 6px; }
+.drw.compact .drw-grp + .drw-grp::before { top: 6px; bottom: 6px; }
+.drw.compact .drw-grp.drw-ctx { padding: 2px 4px; }
+.drw.compact .drw-rb { min-width: 0; width: 46px; padding: 3px; }
+.drw.compact .drw-ic { width: 40px; height: 40px; }
+.drw.compact .drw-ic svg { width: 24px; height: 24px; }
+.drw.compact .drw-grp-col { min-height: 0; }
+/* Eigenschaften rechts: Schnellknöpfe mit gleichem Icon-Maß */
+.drw-qb { padding: 8px 2px 6px; gap: 4px; border-radius: 12px; font-size: .72rem; }
+.drw-qb svg { width: 24px; height: 24px; }
+@media (pointer: coarse) {
+  .drw-rb { min-width: 60px; }
+  .drw-ic { width: 46px; height: 46px; }
+}
+
+/* --- 3D: Knopfleiste oben – Linien-Icons statt Emojis, alle Knöpfe gleich hoch (48 px) --- */
+.pill-btn .ui-ic, .anim-fold .ui-ic { width: 24px; height: 24px; flex: none; }
+.pill-btn { gap: 8px; transition: color .15s, border-color .15s, background .15s; }
+.pill-btn:not(.round) { padding: 0 18px 0 14px; font-size: .95rem; font-weight: 500; }
+.pill-btn:hover:not(:disabled) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.pill-btn.theme:hover { color: var(--fg); }
+.pill-btn.theme .icon-btn svg { width: 24px; height: 24px; }
+.pill-btn[aria-pressed="true"], .view-menu > .pill-btn[aria-expanded="true"], .pill-btn[data-backdrops][aria-expanded="true"] {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+/* Animation eingeklappt: eine Zeile, gleich hoch wie die anderen Knöpfe */
+.plant-top .anim-bar.folded, .anim-bar.folded .anim-main { flex-wrap: nowrap; }
+.anim-bar.folded { padding: 3px; }
+.anim-bar.folded .anim-fold { height: 40px; padding: 0 10px 0 12px; gap: 6px; background: transparent; border-color: transparent; }
+.anim-bar.folded .anim-fold:hover { color: var(--accent); }
+.anim-fold { gap: 6px; }
+/* Werkzeuge am gewählten Element (⋯ / ⚙) etwas größer */
+.ps-mini { width: 42px; height: 42px; font-size: 1.3rem; }
+@media (max-width: 600px) {
+  .pill-btn .ui-ic { width: 22px; height: 22px; }
+  .pill-btn:not(.round) { padding: 0 14px 0 12px; }
+}

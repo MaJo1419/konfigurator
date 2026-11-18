@@ -3,6 +3,7 @@
  * Stämme laufen im Takt (Stammlänge + Lücke bei Vorschub) über den Weg, den die Kette vorgibt.
  * An Hauptmaschinen mit Bearbeitung (Admin → Assets → Maschine → Reiter „Bearbeitung“) ändert sich der Querschnitt.
  */
+import { UI_ICONS } from '@/ui/icons';
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { buildPath, cleanSim, logPeriod, logsAt, mainLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
@@ -127,7 +128,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   ctrl.setAttribute('aria-label', 'Animation steuern');
   ctrl.innerHTML = `
         <div class="anim-row anim-main">
-          <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">🎬<b aria-hidden="true">▾</b></button>
+          <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">${UI_ICONS.film}<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
             <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>

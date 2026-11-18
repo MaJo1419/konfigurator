@@ -1,3 +1,4 @@
+import { UI_ICONS } from '@/ui/icons';
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
 import { newId, patchAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
@@ -151,15 +152,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     <div class="plant">
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
-        <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">←</a>
-        <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">ℹ</button>
-        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">📄<span class="hide-sm"> Angebot (PDF)</span></button>
-        <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">📐<span class="hide-sm"> Zeichnung</span></button>
+        <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
+        <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
+        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}<span class="hide-sm">Angebot (PDF)</span></button>
+        <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}<span class="hide-sm">Zeichnung</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
-          <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button>
-          <button type="button" class="pill-btn round" data-action="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>↷</button>
+          <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>${UI_ICONS.undo}</button>
+          <button type="button" class="pill-btn round" data-action="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>${UI_ICONS.redo}</button>
         </div>
         <div class="pill seg2" role="group" aria-label="Ansicht">
           <button type="button" data-view="3d" aria-pressed="true">3D</button>
@@ -169,7 +170,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <select data-grid aria-label="Raster beim Ziehen">${GRID_STEPS.map((s) => `<option value="${s}" ${s === grid ? 'selected' : ''}>${s.toLocaleString('de-DE')} mm</option>`).join('')}</select>
         </label>
         <div class="view-menu" data-view-menu>
-          <button type="button" class="pill-btn round" data-action="view-menu" aria-expanded="false" aria-haspopup="true" title="Anzeige: Punkte und Kurzzeichen ein-/ausblenden" aria-label="Anzeige-Einstellungen">👁</button>
+          <button type="button" class="pill-btn round" data-action="view-menu" aria-expanded="false" aria-haspopup="true" title="Anzeige: Punkte und Kurzzeichen ein-/ausblenden" aria-label="Anzeige-Einstellungen">${UI_ICONS.eye}</button>
           <div class="view-pop" data-view-pop hidden role="dialog" aria-label="Anzeige">
             <h4>Anschluss- und Einfügepunkte</h4>
             ${PORT_KINDS.map((p) => `<label><input type="checkbox" data-show="${p.k}" ${display.ports[p.k] ? 'checked' : ''} /><span class="dot" style="background:${p.color}"></span>${p.text}</label>`).join('')}
@@ -198,10 +199,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
-        <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">📏</button>
-        <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">🗺</button>
-        <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
-        <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
+        <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
+        <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
+        <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
+        <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
         ${versionHtml()}
       </header>
