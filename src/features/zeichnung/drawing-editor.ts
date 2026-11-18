@@ -7,7 +7,7 @@ import {
   type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
 } from '@/domain/drawing-sheet';
 import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulation/process-symbol';
-import { autoKind, DIM_KINDS, DIM_SIZES, dimOffAt, dimShape, dimSheetLen, dimValueText, type DimDraw, type DimKind, type P2, type SheetDim } from '@/domain/drawing-dims';
+import { autoKind, DIM_DECS, DIM_KINDS, DIM_PREFIXES, DIM_SIZES, DIM_SUFFIXES, DIM_UNITS, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText, mergeDimFmt, type DimDraw, type DimFmt, type DimKind, type DimUnit, type P2, type SheetDim } from '@/domain/drawing-dims';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
@@ -147,7 +147,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.137 Mehrfachauswahl (Rahmen, Shift/Strg + Klick); bei mehr als einem Element ist sel = null */
   let picked: NonNullable<Sel>[] = [];
   /** 0.138 Eigenschaften-Feld rechts: Schriftkopf (über die Leiste geöffnet) */
-  let panel: 'title' | 'psym' | null = null;
+  let panel: 'title' | 'psym' | 'dimfmt' | null = null;
   const keyOf = (x: NonNullable<Sel>) => `${x.type}:${x.id}`;
   let svg: SVGSVGElement | null = null;
   /** sichtbarer Ausschnitt des Blatts (mm): Mitte und Breite */
@@ -425,7 +425,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
   /** Maß auf dem Blatt (absolut) mit Maßzahl; null = Ansicht fehlt (noch nicht berechnet) */
   function dimAbs(d: SheetDim, cs = centers()): (DimDraw & { scale: number }) | null {
-    const base = { id: d.id, kind: d.kind, off: d.off, ...(d.text ? { text: d.text } : {}), ...(d.size ? { size: d.size } : {}) };
+    const base = { id: d.id, kind: d.kind, off: d.off, ...(d.text ? { text: d.text } : {}), ...(d.size ? { size: d.size } : {}), fmt: mergeDimFmt(doc.dimFmt, d.fmt) };
     if (!d.view) return { ...base, a: d.a, b: d.b, value: dimSheetLen(d.kind, d.a, d.b) * pg().scale, scale: pg().scale };
     const v = pg().views.find((x) => x.id === d.view);
     const t = v && viewXf(v, cs);
@@ -892,12 +892,67 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       </div>`;
   }
 
+  // ---------- 0.245 Einheit und Vor-/Nachzeichen der Maße ----------
+  /** Maße, für die die Einstellungen gelten: das markierte bzw. alle markierten Maße */
+  const dimTargets = (): SheetDim[] => picked.filter((x) => x.type === 'dim').flatMap((x) => dimList().filter((d) => d.id === x.id));
+  const unitLabel = (u?: DimUnit) => u ?? 'mm';
+  const decLabel = (n: number) => (n < 0 ? 'auto' : n === 0 ? '0' : `0,${'0'.repeat(n)}`);
+  /** gemeinsamer Wert aller Maße (undefined = verschieden) */
+  function common<K extends keyof DimFmt>(ds: SheetDim[], k: K): DimFmt[K] | '~' {
+    const vals = new Set(ds.map((d) => JSON.stringify(d.fmt?.[k] ?? null)));
+    if (vals.size !== 1) return '~';
+    return (ds[0]?.fmt?.[k] ?? undefined) as DimFmt[K];
+  }
+  function setFmt(ds: SheetDim[], k: keyof DimFmt, val: unknown) {
+    for (const d of ds) {
+      const f: DimFmt = { ...(d.fmt ?? {}) };
+      if (val === undefined || val === '' || val === null) delete f[k]; else (f as Record<string, unknown>)[k] = val;
+      if (Object.keys(f).length) d.fmt = f; else delete d.fmt;
+    }
+  }
+  /** Abschnitte Vorzeichen und Einheit (für ein oder mehrere Maße) */
+  function dimFmtBody(ds: SheetDim[]): string {
+    const std = doc.dimFmt ?? {};
+    const pre = common(ds, 'pre'), suf = common(ds, 'suf'), paren = common(ds, 'paren');
+    const unit = common(ds, 'unit'), dec = common(ds, 'dec'), su = common(ds, 'showUnit');
+    const chip = (attr: string, v: string, label: string, title: string, on: boolean) =>
+      `<button type="button" class="drw-sym${on ? ' on' : ''}" ${attr}="${esc(v)}" title="${esc(title)}" aria-pressed="${on}"${dis()}>${esc(label)}</button>`;
+    const preBody = `<div class="drw-syms">${chip('data-drw-dim-pre', '', 'ohne', 'kein Vorzeichen', !pre)}${DIM_PREFIXES.map((x) => chip('data-drw-dim-pre', x.v, x.v, x.title, pre === x.v)).join('')}</div>
+      <label class="drw-field"><span>Vorzeichen (frei)</span><input type="text" data-drw-dim-pretext value="${esc(pre === '~' ? '' : pre ?? '')}" placeholder="${pre === '~' ? 'verschieden' : 'z. B. Ø'}" maxlength="20"${dis()} /></label>
+      <div class="drw-syms">${chip('data-drw-dim-suf', '', 'ohne', 'kein Nachzeichen', !suf)}${DIM_SUFFIXES.map((x) => chip('data-drw-dim-suf', x.v, x.v.trim(), x.title, suf === x.v)).join('')}</div>
+      <label class="drw-field"><span>Nachzeichen (frei, z. B. ±0,5 oder H7)</span><input type="text" data-drw-dim-suftext value="${esc(suf === '~' ? '' : suf ?? '')}" placeholder="${suf === '~' ? 'verschieden' : 'z. B. ±0,5'}" maxlength="30"${dis()} /></label>
+      <label class="drw-switch" title="Hilfsmaß nach DIN EN ISO 129-1: Maßzahl in Klammern"><input type="checkbox" data-drw-dim-paren${paren === true ? ' checked' : ''}${dis()} /><span>Hilfsmaß (in Klammern)</span></label>`;
+    const stdU = `Std. (${unitLabel(std.unit)})`;
+    const unitBody = `<div class="drw-row"><span>Einheit</span>${seg<string>('data-drw-dim-unit', [{ v: '', label: stdU, title: 'wie in „Einheit“ oben für alle Maße eingestellt' }, ...DIM_UNITS.map((x) => ({ v: x.unit, label: x.unit }))], unit === '~' ? '~' : unit ?? '')}</div>
+      <div class="drw-row"><span>Nachkommastellen</span>${seg<string>('data-drw-dim-dec', [{ v: '', label: 'Std.', title: `wie für alle Maße (${decLabel(std.dec ?? -1)})` }, ...DIM_DECS.map((n) => ({ v: String(n), label: decLabel(n), title: n < 0 ? 'so viele wie nötig' : `${n} Stellen` }))], dec === '~' ? '~' : dec === undefined ? '' : String(dec))}</div>
+      <div class="drw-row"><span>Einheit im Maßtext</span>${seg<string>('data-drw-dim-su', [{ v: '', label: `Std. (${std.showUnit ? 'mit' : 'ohne'})` }, { v: '1', label: 'mit' }, { v: '0', label: 'ohne' }], su === '~' ? '~' : su === undefined ? '' : su ? '1' : '0')}</div>`;
+    const ownU = [unit, dec, su].filter((x) => x !== undefined).length;
+    return acc('dim-sym', 'dim', 'Vor- und Nachzeichen', [pre !== '~' ? pre : '', suf !== '~' ? suf?.trim() : '', paren === true ? '( )' : ''].filter(Boolean).join(' ') || 'ohne', preBody)
+      + acc('dim-unit', 'scale', 'Einheit', ownU ? 'eigene' : `Std. ${unitLabel(std.unit)}`, unitBody);
+  }
+  /** zentral: Standard für alle Maße der Zeichnung */
+  function dimFmtPanel(): string {
+    const f = doc.dimFmt ?? {};
+    const all = doc.pages.flatMap((p) => p.dims ?? []);
+    const own = all.filter((d) => d.fmt && (d.fmt.unit !== undefined || d.fmt.dec !== undefined || d.fmt.showUnit !== undefined)).length;
+    const ex = [800, 1250, 12500.5].map((v) => dimLabel({ value: v, fmt: f })).join(' · ');
+    return `${propHead('scale', 'Einheit der Maße', 'Standard für alle Maße · alle Blätter')}
+      <div class="drw-pad">
+        <div class="drw-row"><span>Einheit</span>${seg<string>('data-drw-dfmt-unit', DIM_UNITS.map((x) => ({ v: x.unit, label: x.unit })), f.unit ?? 'mm')}</div>
+        <div class="drw-row"><span>Nachkommastellen</span>${seg<string>('data-drw-dfmt-dec', DIM_DECS.map((n) => ({ v: String(n), label: decLabel(n), title: n < 0 ? 'so viele wie nötig (mm: ganze Zahl, cm: bis 2, m: bis 3 Stellen)' : `immer ${n} Stellen` })), String(f.dec ?? -1))}</div>
+        <label class="drw-switch"><input type="checkbox" data-drw-dfmt-su${f.showUnit ? ' checked' : ''}${dis()} /><span>Einheit hinter die Maßzahl schreiben</span></label>
+        <p class="muted small">Beispiel: ${esc(ex)}</p>
+        ${own ? `<p class="muted small">${own} Maß${own === 1 ? ' hat' : 'e haben'} eine eigene Einheit.</p><div class="drw-actions"><button type="button" class="btn small" data-drw="dfmt-reset"${dis()}>Alle Maße auf diesen Standard</button></div>` : ''}
+        <p class="muted small">Vorzeichen wie Ø, R oder □: Maß antippen (oder mehrere markieren) → „Vor- und Nachzeichen“.</p>
+      </div>`;
+  }
+
   /** 0.227 Eigenschaften eines Maßes */
   function dimPanel(d: SheetDim): string {
     const abs = dimAbs(d);
-    const val = abs ? dimValueText(abs.value) : '–';
+    const val = abs ? dimValueText(abs.value, abs.fmt) : '–';
     const v = d.view ? pg().views.find((x) => x.id === d.view) : undefined;
-    return `${propHead('dim', 'Maß', `${val} mm · ${v ? `${titleOf(v)} ${scaleText(scaleOf(v))}` : `frei auf dem Blatt ${scaleText(pg().scale)}`}`)}
+    return `${propHead('dim', 'Maß', `${abs ? dimLabel(abs) : '–'} · ${v ? `${titleOf(v)} ${scaleText(scaleOf(v))}` : `frei auf dem Blatt ${scaleText(pg().scale)}`}`)}
       <div class="drw-quick">${qb('data-drw="dim-remove"', 'trash', 'Entfernen', 'Maß löschen (Entf)', { danger: true })}
         ${qb('data-drw="dim-auto"', 'dim', 'Neues Maß', 'Weiteres Maß setzen')}</div>
       <div class="drw-pad">
@@ -905,8 +960,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <label class="drw-field"><span>Text (leer = Maßzahl; &lt;&gt; steht für die Maßzahl, z. B. „ca. &lt;&gt;“)</span>
           <input type="text" data-drw-dim-text value="${esc(d.text ?? '')}" placeholder="${esc(val)}"${dis()} /></label>
         <div class="drw-row"><span>Schrifthöhe (mm)</span>${seg<number>('data-drw-dim-size', DIM_SIZES.map((x) => ({ v: x, label: x.toLocaleString('de-DE') })), d.size ?? 3.5)}</div>
-        <p class="muted small">Maßlinie verschieben: Maß auf dem Blatt anfassen und ziehen. Die Maßzahl kommt aus dem Modell (Maßstab der Ansicht) und stimmt auch nach dem Ändern des Maßstabs.</p>
-      </div>`;
+      </div>
+      ${dimFmtBody([d])}
+      <p class="muted small drw-pad">Maßlinie verschieben: Maß auf dem Blatt anfassen und ziehen. Die Maßzahl kommt aus dem Modell (Maßstab der Ansicht) und stimmt auch nach dem Ändern des Maßstabs.</p>`;
   }
 
   /**
@@ -967,7 +1023,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       // 0.227 Bemaßung
       group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto' })
         + btn('data-drw="dim-a"', 'dim-a', 'Schräg', 'Schräges Maß: direkter Abstand zweier Punkte', { on: dimTool?.mode === 'a' })
-        + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv })),
+        + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv })
+        + btn('data-drw="dimfmt-panel"', 'dim-unit', `Einheit ${doc.dimFmt?.unit ?? 'mm'}`, 'Einheit und Nachkommastellen für alle Maße einstellen', { on: panel === 'dimfmt', edit: false })),
       // 0.222 Kontext-Gruppe: nur wenn eine Ansicht bzw. die Stückliste markiert ist
       ...(sv ? [group(`Ansicht: ${titleOf(sv)}`, btn('data-drw-acc="view-elements"', 'eye', 'Elemente', 'Maschinen und Hintergründe in dieser Ansicht ein-/ausblenden', { edit: false })
         + btn('data-drw-acc="view-crop"', 'crop', 'Ausschnitt', 'Ansicht zuschneiden (blaue Griffe am Rahmen)', { edit: false })
@@ -998,12 +1055,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       html = `${propHead('all', `${picked.length} Elemente markiert`, [['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['dim', 'Maß(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · '))}
         <div class="drw-quick">${qb('data-drw="pick-none"', 'close', 'Aufheben', 'Markierung aufheben (Esc)', { edit: false })}
           ${qb('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { danger: true })}</div>
-        <p class="muted small drw-pad">Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>`;
+        <p class="muted small drw-pad">Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>
+        ${dimTargets().length > 1 ? `<p class="muted small drw-pad">Gilt für alle ${dimTargets().length} markierten Maße:</p>${dimFmtBody(dimTargets())}` : ''}`;
     } else if (sv) html = viewPanel(sv);
     else if (st) html = textPanel(st);
     else if (sd) html = dimPanel(sd);
     else if (one?.type === 'bom' && pg().bom) html = bomPanel();
     else if (panel === 'psym') html = psymPanel();
+    else if (panel === 'dimfmt') html = dimFmtPanel();
     else if (panel === 'title') {
       const field = (x: (typeof TITLE_FIELDS)[number]) => `<label class="drw-field"><span>${esc(x.label)}</span>
           <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`;
@@ -1071,6 +1130,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
     else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
     else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
+    else if (t.matches('[data-drw-dim-paren]')) { setFmt(dimTargets(), 'paren', t.checked || undefined); keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-dfmt-su]')) { const f: DimFmt = { ...(doc.dimFmt ?? {}) }; if (t.checked) f.showUnit = true; else delete f.showUnit; if (Object.keys(f).length) doc.dimFmt = f; else delete doc.dimFmt; keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-dim-pretext], [data-drw-dim-suftext]')) keepScroll(() => changed());
     else if (t.matches('[data-drw-bom-on]') && pg().bom) { pg().bom!.on = t.checked; if (!t.checked && sel?.type === 'bom') sel = null; changed(); }
     else if (t.matches('[data-drw-bom-col]') && pg().bom) {
       const k = t.dataset.drwBomCol!;
@@ -1142,6 +1204,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       }
     } else if (t.matches('[data-drw-bom-notetitle]') && pg().bom) {
       pg().bom!.noteTitle = t.value;
+    } else if (t.matches('[data-drw-dim-pretext], [data-drw-dim-suftext]')) {
+      // 0.245 Maß wandert beim Tippen mit; Eigenschaften erst beim Verlassen neu (Fokus bleibt)
+      setFmt(dimTargets(), t.matches('[data-drw-dim-pretext]') ? 'pre' : 'suf', t.value);
     } else if (t.matches('[data-drw-dim-text]')) {
       const d = sel?.type === 'dim' ? dimList().find((x) => x.id === sel!.id) : undefined;
       if (!d) return;
@@ -1193,6 +1258,28 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (d.drwPsymCol) { for (const c of symTargets(d.drwPsymCol)) { if (d.c === PROC_SYM_COLOR) delete c.color; else c.color = d.c; } keepScroll(() => changed()); return; }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
+    // 0.245 Einheit, Vor-/Nachzeichen
+    if (d.drwDimPre !== undefined || d.drwDimSuf !== undefined || d.drwDimUnit !== undefined || d.drwDimDec !== undefined || d.drwDimSu !== undefined) {
+      const ds = dimTargets();
+      if (!ds.length) return;
+      if (d.drwDimPre !== undefined) setFmt(ds, 'pre', d.drwDimPre);
+      else if (d.drwDimSuf !== undefined) setFmt(ds, 'suf', d.drwDimSuf);
+      else if (d.drwDimUnit !== undefined) setFmt(ds, 'unit', d.drwDimUnit as DimUnit | '');
+      else if (d.drwDimDec !== undefined) setFmt(ds, 'dec', d.drwDimDec === '' ? undefined : Number(d.drwDimDec));
+      else setFmt(ds, 'showUnit', d.drwDimSu === '' ? undefined : d.drwDimSu === '1');
+      keepScroll(() => changed());
+      // ± braucht noch den Wert: gleich ins Feld springen
+      if (d.drwDimSuf === ' ±') raf(() => { const i = side.querySelector<HTMLInputElement>('[data-drw-dim-suftext]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } });
+      return;
+    }
+    if (d.drwDfmtUnit !== undefined || d.drwDfmtDec !== undefined) {
+      const f: DimFmt = { ...(doc.dimFmt ?? {}) };
+      if (d.drwDfmtUnit !== undefined) { if (d.drwDfmtUnit === 'mm') delete f.unit; else f.unit = d.drwDfmtUnit as DimUnit; }
+      else { const n = Number(d.drwDfmtDec); if (n < 0) delete f.dec; else f.dec = n; }
+      if (Object.keys(f).length) doc.dimFmt = f; else delete doc.dimFmt;
+      keepScroll(() => changed());
+      return;
+    }
     if (d.drwDimKind || d.drwDimSize) {
       const dm = sel?.type === 'dim' ? dimList().find((x) => x.id === sel!.id) : undefined;
       if (!dm) return;
@@ -1275,6 +1362,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'psym-reset': doc.symAll = { ...PROC_SYM_DEFAULT }; keepScroll(() => changed()); break;
       case 'psym-panel': if (!psymSeen) { psymSeen = true; ['psym-all', 'psym-views', 'psym-machines'].forEach((k) => accOpen.add(k)); } panel = panel === 'psym' ? null : 'psym'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'panel-close': panel = null; pick([]); break;
+      case 'dimfmt-panel': panel = panel === 'dimfmt' ? null : 'dimfmt'; sel = null; picked = []; markSel(); drawSide(); break;
+      case 'dfmt-reset': for (const p of doc.pages) for (const dm of p.dims ?? []) { setFmt([dm], 'unit', undefined); setFmt([dm], 'dec', undefined); setFmt([dm], 'showUnit', undefined); } keepScroll(() => changed()); break;
       case 'pick-all': pick(items().map((x) => x.it)); break;
       case 'pick-none': pick([]); break;
       case 'pick-remove': removePicked(); break;
@@ -1464,7 +1553,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const t = dimTool;
     if (!t?.a || !t.b || !dimCur) return null;
     const kind: DimKind = t.mode === 'a' ? 'a' : autoKind(t.a.sheet, t.b.sheet, dimCur);
-    return { id: 'neu', kind, a: t.a.sheet, b: t.b.sheet, off: dimOffAt(kind, t.a.sheet, t.b.sheet, dimCur), value: dimSheetLen(kind, t.a.sheet, t.b.sheet) * dimScale(t.a, t.b) };
+    return { id: 'neu', kind, a: t.a.sheet, b: t.b.sheet, off: dimOffAt(kind, t.a.sheet, t.b.sheet, dimCur), value: dimSheetLen(kind, t.a.sheet, t.b.sheet) * dimScale(t.a, t.b), fmt: doc.dimFmt };
   }
   function dimHint() {
     const t = dimTool;
@@ -1502,14 +1591,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const dr = dimDraft();
     if (dr) {
       const sh = dimShape(dr);
-      const tx = sh.text;
-      const anchor = tx.align === 'center' ? ' text-anchor="middle"' : tx.align === 'right' ? ' text-anchor="end"' : '';
-      const x = tx.align === 'center' ? tx.x + tx.w / 2 : tx.align === 'right' ? tx.x + tx.w : tx.x;
-      parts.push(`<g class="drw-dimprev-dim" stroke-width="0.18">${sh.svg}<text x="${x}" y="${tx.y}" font-size="${tx.size}"${anchor} stroke="none">${esc(tx.text)}</text></g>`);
+      const txt = sh.parts.map((tx) => {
+        const anchor = tx.align === 'center' ? ' text-anchor="middle"' : tx.align === 'right' ? ' text-anchor="end"' : '';
+        const x = tx.align === 'center' ? tx.x + tx.w / 2 : tx.align === 'right' ? tx.x + tx.w : tx.x;
+        return `<text x="${x}" y="${tx.y}" font-size="${tx.size}"${anchor} stroke="none">${esc(tx.text)}</text>`;
+      }).join('');
+      parts.push(`<g class="drw-dimprev-dim" stroke-width="0.18">${sh.svg}${txt}</g>`);
     } else if (t.a && dimHover) {
       parts.push(`<line class="rubber" x1="${t.a.sheet.x}" y1="${t.a.sheet.y}" x2="${dimHover.sheet.x}" y2="${dimHover.sheet.y}"/>`);
       const len = dimSheetLen('a', t.a.sheet, dimHover.sheet) * dimScale(t.a, dimHover);
-      parts.push(`<text class="len" x="${dimHover.sheet.x + 8 * px}" y="${dimHover.sheet.y - 8 * px}" font-size="${12 * px}">${dimValueText(len)} mm</text>`);
+      parts.push(`<text class="len" x="${dimHover.sheet.x + 8 * px}" y="${dimHover.sheet.y - 8 * px}" font-size="${12 * px}">${dimValueText(len, doc.dimFmt)} ${doc.dimFmt?.unit ?? 'mm'}</text>`);
     }
     if (dimHover && !(t.a && t.b)) markAt(dimHover);
     svg.insertAdjacentHTML('beforeend', `<g class="drw-dimprev" style="--px:${px}">${parts.join('')}</g>`);
@@ -1549,7 +1640,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         : { id: newId('d', dimsOf()), kind: dr.kind, a: r1(t.a.sheet), b: r1(t.b.sheet), off };
       dimsOf().push(d);
       dimTool = { mode: t.mode };
-      status.textContent = `Maß ${dimValueText(dr.value)} mm gesetzt`;
+      status.textContent = `Maß ${dimLabel(dr)} gesetzt`;
       changed();
     }
     dimHint();

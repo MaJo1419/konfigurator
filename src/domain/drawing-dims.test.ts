@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoKind, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText } from './drawing-dims';
+import { autoKind, cleanDimFmt, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText, mergeDimFmt } from './drawing-dims';
 
 describe('Bemaßung (0.227)', () => {
   it('misst waagrecht, senkrecht und schräg', () => {
@@ -28,5 +28,30 @@ describe('Bemaßung (0.227)', () => {
     expect(dimValueText(12500)).toBe('12500');
     expect(dimValueText(12.34)).toBe('12,3');
     expect(dimLabel({ value: 800, text: 'ca. <>' })).toBe('ca. 800');
+  });
+});
+
+describe('Einheit und Vorzeichen (0.245)', () => {
+  it('rechnet in cm und m um', () => {
+    expect(dimValueText(12500, { unit: 'm' })).toBe('12,5');
+    expect(dimValueText(12000, { unit: 'm' })).toBe('12');
+    expect(dimValueText(1234, { unit: 'cm' })).toBe('123,4');
+    expect(dimValueText(800, { unit: 'm', dec: 2 })).toBe('0,80');
+    expect(dimValueText(800, { dec: 1 })).toBe('800,0');
+  });
+  it('setzt Vor-/Nachzeichen, Einheit und Klammern', () => {
+    expect(dimLabel({ value: 50, fmt: { pre: 'Ø' } })).toBe('Ø50');
+    expect(dimLabel({ value: 1200, fmt: { showUnit: true, suf: ' ±5' } })).toBe('1200 mm ±5');
+    expect(dimLabel({ value: 1200, fmt: { paren: true, unit: 'm' } })).toBe('(1,2)');
+    expect(dimLabel({ value: 30, text: 'ca. <>', fmt: { pre: 'R' } })).toBe('ca. R30');
+  });
+  it('Standard + eigene Werte', () => {
+    expect(mergeDimFmt({ unit: 'm', showUnit: true }, { unit: 'cm', pre: 'Ø' })).toEqual({ unit: 'cm', showUnit: true, pre: 'Ø' });
+    expect(cleanDimFmt({ unit: 'km', dec: 7, pre: '' })).toBeUndefined();
+  });
+  it('zeichnet das Quadrat-Zeichen als Linien', () => {
+    const s = dimShape({ id: 'd1', kind: 'h', a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, off: 10, value: 40, fmt: { pre: '□' } });
+    expect(s.svg).toContain('<rect');
+    expect(s.parts.map((p) => p.text)).toEqual(['40']);
   });
 });
