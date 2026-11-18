@@ -218,6 +218,30 @@ export interface SheetView {
   off?: string[];
   /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
   crop?: ModelBox;
+  /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (fehlt = zeigen) */
+  noSym?: boolean;
+}
+
+/**
+ * 0.233 Prozesssymbol einer Maschine in der Zeichnung: Lage = Nullpunkt der Maschine + Abstand x/y/z (in den Achsen der Maschine,
+ * dreht also mit) bzw. bei ref = 'world' fest ab XYZ 0,0,0 der Anlage. size = Größe auf dem Blatt (mm).
+ */
+export interface ProcSymCfg { x: number; y: number; z: number; ref?: 'world'; size: number; color?: string }
+export const PROC_SYM_DEFAULT: ProcSymCfg = { x: -1500, y: 0, z: 0, size: 12 };
+export const PROC_SYM_COLOR = '#ea580c';
+export const PROC_SYM_SIZES = [6, 8, 10, 12, 15, 20, 25, 30];
+function cleanProcSyms(v: unknown): Record<string, ProcSymCfg> | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const out: Record<string, ProcSymCfg> = {};
+  const num = (x: unknown, d: number) => (Number.isFinite(Number(x)) && x !== null && x !== '' ? Number(x) : d);
+  for (const [uid, raw] of Object.entries(v as Record<string, Partial<ProcSymCfg>>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const c: ProcSymCfg = { x: num(raw.x, PROC_SYM_DEFAULT.x), y: num(raw.y, 0), z: num(raw.z, 0), size: Math.min(100, Math.max(3, num(raw.size, PROC_SYM_DEFAULT.size))) };
+    if (raw.ref === 'world') c.ref = 'world';
+    if (typeof raw.color === 'string' && /^#[0-9a-f]{6}$/i.test(raw.color)) c.color = raw.color;
+    out[uid] = c;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export interface FreeText {
@@ -254,6 +278,8 @@ export interface DrawingDoc {
   colors: Record<string, string>;
   /** Schriftkopf: von Hand geänderte Werte (leer/fehlt = automatisch aus den Anlageninfos), gilt für alle Blätter */
   title: Record<string, string>;
+  /** 0.233 Prozesssymbole je Maschine (uid); fehlt = keine */
+  symbols?: Record<string, ProcSymCfg>;
   updatedAt: number;
 }
 
@@ -309,6 +335,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     pages,
     colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
     title: (raw.title as Record<string, string>) ?? {},
+    ...(cleanProcSyms(raw.symbols) ? { symbols: cleanProcSyms(raw.symbols) } : {}),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 }
@@ -607,6 +634,8 @@ export interface SheetViewDraw {
   marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
   /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
   dims?: DimDraw[];
+  /** 0.233 Prozesssymbole: Lage relativ zur Mitte (Blatt-mm) und fertige SVG-Linien (Mitte bei 0/0) */
+  symbols?: { uid: string; x: number; y: number; svg: string }[];
 }
 
 /** 0.227 Maß als SVG (Bildschirm mit Trefferfläche) und Linien/Schrift fürs PDF; dx/dy = Lage des Bezugs auf dem Blatt */
@@ -724,6 +753,8 @@ export function buildSheet(o: {
         own.push({ x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 });
       } else own.push({ x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true });
     }
+    // 0.233 Prozesssymbole (eigene Farbe, auch im PDF)
+    for (const sy of v.symbols ?? []) g.push(`<g data-psym="${escXml(sy.uid)}" transform="translate(${n2(sy.x)} ${n2(sy.y)})">${sy.svg}</g>`);
     // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
     const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
     own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });

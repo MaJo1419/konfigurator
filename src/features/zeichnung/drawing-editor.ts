@@ -4,8 +4,10 @@ import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
-  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs,
+  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs, PROC_SYM_COLOR, PROC_SYM_DEFAULT, PROC_SYM_SIZES, type ProcSymCfg, type V3,
 } from '@/domain/drawing-sheet';
+import { rotZ } from '@/domain/docking';
+import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulation/process-symbol';
 import { autoKind, DIM_KINDS, DIM_SIZES, dimOffAt, dimShape, dimSheetLen, dimValueText, type DimDraw, type DimKind, type P2, type SheetDim } from '@/domain/drawing-dims';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
@@ -27,10 +29,14 @@ export interface DrawingEditorOptions {
   fixedColors?: Map<string, string>;
   /** 0.221 Anzeigename je Linien-Besitzer, der keine Maschine ist (z. B. „bg:…“ → Hintergrund) */
   ownerNames?: Map<string, string>;
+  /** 0.233 Prozesssymbole: Querschnitt je Maschine der Hauptlinie (Reihenfolge = Durchlauf) und Nullpunkt/Drehung jeder Maschine */
+  procSyms?: ProcSymData;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
   readOnly: boolean;
   onClose?: () => void;
 }
+
+export interface ProcSymData { syms: Map<string, ProcSymbol>; origins: Map<string, { x: number; y: number; z: number; rot: number }> }
 
 type Sel = { type: 'view' | 'text' | 'bom' | 'dim'; id: string } | null;
 /** 0.227 Punkt beim Bemaßen: Lage auf dem Blatt, Ansicht darunter, Art des Fangs */
@@ -72,7 +78,7 @@ export type DrawingEditorApi = (() => void) & {
   focus: () => void;
   isOpen: () => boolean;
   /** 0.228: Kurzzeichen/Positionen/Stückliste haben sich in der Anlage geändert (Zeichnung bleibt offen, z. B. im eigenen Fenster) */
-  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom'>) => void;
+  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms'>) => void;
 };
 
 export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
@@ -137,7 +143,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.137 Mehrfachauswahl (Rahmen, Shift/Strg + Klick); bei mehr als einem Element ist sel = null */
   let picked: NonNullable<Sel>[] = [];
   /** 0.138 Eigenschaften-Feld rechts: Schriftkopf (über die Leiste geöffnet) */
-  let panel: 'title' | null = null;
+  let panel: 'title' | 'psym' | null = null;
   const keyOf = (x: NonNullable<Sel>) => `${x.type}:${x.id}`;
   let svg: SVGSVGElement | null = null;
   /** sichtbarer Ausschnitt des Blatts (mm): Mitte und Breite */
@@ -425,6 +431,72 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
   const r1 = (p: P2): P2 => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 
+  // ---------- 0.233 Prozesssymbole ----------
+  /** Lage eines Prozesssymbols in der Welt (mm): Nullpunkt der Maschine + Abstand in ihren Achsen, oder fest ab 0,0,0 */
+  function symWorld(uid: string, c: ProcSymCfg): V3 {
+    const org = o.procSyms?.origins.get(uid);
+    if (c.ref === 'world' || !org) return [c.x, c.y, c.z];
+    const d = rotZ([c.x, c.y, c.z], org.rot);
+    return [org.x + d[0], org.y + d[1], org.z + d[2]];
+  }
+  /** Symbole einer Ansicht: Lage relativ zur Mitte der Ansicht (Blatt-mm) */
+  function symbolsIn(v: SheetView, g: ViewGeo): NonNullable<SheetViewDraw['symbols']> {
+    if (v.noSym || !doc.symbols || !o.procSyms) return [];
+    const ax = sheetAxes(viewBase(v.kind, v.section), 0);
+    const rot = rotOf(v), k = scaleOf(v);
+    const cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
+    const off = new Set(v.off ?? []);
+    const out: NonNullable<SheetViewDraw['symbols']> = [];
+    for (const [uid, c] of Object.entries(doc.symbols)) {
+      const sym = o.procSyms.syms.get(uid);
+      if (!sym || off.has(uid)) continue;
+      const p = symWorld(uid, c);
+      const [u, w] = rotPoint(dot3(p, ax.r), dot3(p, ax.u), rot);
+      // zugeschnittene Ansicht: was außerhalb liegt, fällt weg
+      if (v.crop && (u < g.box.minX || u > g.box.maxX || w < g.box.minY || w > g.box.maxY)) continue;
+      out.push({ uid, x: (u - cx) / k, y: -(w - cy) / k, svg: procSymbolSvg(sym, c.size, c.color ?? PROC_SYM_COLOR) });
+    }
+    return out;
+  }
+  /** kleine Vorschau fürs Eigenschaften-Feld */
+  function symPreview(sym: ProcSymbol, color: string): string {
+    const b = procSymbolBox(20);
+    return `<svg class="drw-psym-pv" viewBox="${-b.w / 2} ${-b.h / 2} ${b.w} ${b.h}" width="44" height="50" aria-hidden="true">${procSymbolSvg(sym, 20, color, 0.7)}</svg>`;
+  }
+  /** Feld „Prozesssymbole“: je Maschine der Linie ein/aus, Abstand, Bezug, Größe, Farbe */
+  function psymPanel(): string {
+    const syms = o.procSyms?.syms;
+    if (!syms?.size) {
+      return `${propHead('psym', 'Prozesssymbole', 'gilt für alle Blätter')}
+        <p class="small drw-warn drw-pad">Keine Linie gefunden. Prozesssymbole gibt es für die Maschinen der Hauptlinie – der Stamm läuft wie in der Animation 🪵 durch.</p>`;
+    }
+    const cur = doc.symbols ?? {};
+    const n = Object.keys(cur).filter((u) => syms.has(u)).length;
+    const rows = [...syms.entries()].map(([uid, sym]) => {
+      const c = cur[uid];
+      const lb = ownerLabel(uid);
+      const color = c?.color ?? PROC_SYM_COLOR;
+      const num = (k: 'x' | 'y' | 'z', label: string, tip: string) =>
+        `<label class="drw-psym-n" title="${esc(tip)}"><span>${label}</span><input type="number" step="50" data-drw-psym-num="${k}" data-uid="${esc(uid)}" value="${Math.round(c![k])}"${dis()} /></label>`;
+      const body = c ? `<div class="drw-psym-set">
+          <div class="drw-psym-xyz">${num('x', 'X', 'quer zur Förderrichtung (mm)')}${num('y', 'Y', 'in Förderrichtung (mm)')}${num('z', 'Z', 'nach oben (mm)')}</div>
+          <label class="drw-inline">Abstand ab <select data-drw-psym-ref data-uid="${esc(uid)}"${dis()}>
+            <option value=""${c.ref ? '' : ' selected'}>Nullpunkt der Maschine</option>
+            <option value="world"${c.ref === 'world' ? ' selected' : ''}>XYZ 0,0,0 der Anlage</option></select></label>
+          <div class="drw-psym-row2">
+            <label class="drw-inline">Größe <select data-drw-psym-size data-uid="${esc(uid)}"${dis()}>${PROC_SYM_SIZES.map((x) => `<option value="${x}"${x === c.size ? ' selected' : ''}>${x} mm</option>`).join('')}</select></label>
+            <div class="drw-swatches">${[[PROC_SYM_COLOR, 'Orange'], ['#000000', 'Schwarz'], ...DRAW_COLORS.filter(([x]) => x !== PROC_SYM_COLOR).slice(0, 5)].map(([x, nm]) =>
+              `<button type="button" class="drw-sw${color === x ? ' on' : ''}" style="--c:${x}" data-drw-psym-col="${esc(uid)}" data-c="${x}" title="${esc(nm)}" aria-label="${esc(nm)}"${dis()}></button>`).join('')}</div>
+          </div></div>` : '';
+      return `<div class="drw-psym${c ? ' on' : ''}">
+        <label class="drw-psym-head"><input type="checkbox" data-drw-psym-on="${esc(uid)}"${c ? ' checked' : ''}${dis()} />
+          ${symPreview(sym, color)}<span class="drw-vis-t"><b>${esc(lb.text)}</b> <span class="muted">${esc(lb.sub)}</span></span></label>${body}</div>`;
+    }).join('');
+    return `${propHead('psym', 'Prozesssymbole', `${n} von ${syms.size} Maschinen · gilt für alle Blätter`)}
+      <p class="muted small drw-pad">So kommt der Stamm aus der Maschine – berechnet aus dem Schnittbild der Animation (gezeigtes Schnittbild). Haken = Symbol in die Zeichnung. Abstand in mm, X/Y/Z in den Achsen der Maschine (Y = Förderrichtung, Z = oben).</p>
+      <div class="drw-pad drw-psyms">${rows}</div>`;
+  }
+
   function sheet() {
     const f = fmt();
     const cs = centers();
@@ -439,7 +511,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       });
       views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
-        line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g),
+        line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g), symbols: symbolsIn(v, g),
         dims: dimList().filter((d) => d.view === v.id).flatMap((d) => {
           const a = dimAbs(d, cs);
           if (!a) return [];
@@ -634,6 +706,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       ${acc('view-scale', 'scale', 'Maßstab & Lage', scaleText(scaleOf(v)), lage)}
       ${acc('view-look', 'pen', 'Linien & Beschriftung', LABEL_MODES.find((x) => x.mode === v.labels)?.label ?? '', look)}
       ${acc('view-color', 'palette', 'Einfärben', colorMode, colorPanel(v))}
+      ${acc('view-psym', 'psym', 'Prozesssymbole', v.noSym ? 'aus' : `${Object.keys(doc.symbols ?? {}).length}`, `<label class="drw-switch"><input type="checkbox" data-drw-nosym${v.noSym ? '' : ' checked'}${dis()} /><span>in dieser Ansicht zeigen</span></label>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button></div>`)}
       ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
       ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
   }
@@ -805,6 +879,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       }).join('') + btn('data-drw="recalc"', 'recalc', 'Neu berechnen', 'Linien neu aus dem 3D-Modell berechnen', { edit: false })),
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
+        + btn('data-drw="psym-panel"', 'psym', 'Prozesssymbol', 'Prozesssymbole: so kommt der Stamm aus der Maschine (aus dem Schnittbild der Animation)', { on: panel === 'psym', edit: false })
         + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
       // 0.227 Bemaßung
       group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto' })
@@ -843,6 +918,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (st) html = textPanel(st);
     else if (sd) html = dimPanel(sd);
     else if (one?.type === 'bom' && pg().bom) html = bomPanel();
+    else if (panel === 'psym') html = psymPanel();
     else if (panel === 'title') {
       const field = (x: (typeof TITLE_FIELDS)[number]) => `<label class="drw-field"><span>${esc(x.label)}</span>
           <input type="text" data-drw-title="${x.key}" value="${esc(doc.title[x.key] ?? '')}" placeholder="${esc(o.autoTitle[x.key] ?? '')}"${dis()} /></label>`;
@@ -928,6 +1004,33 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         keepScroll(() => changed());
       }
     }
+    else if (v && t.matches('[data-drw-nosym]')) { if (t.checked) delete v.noSym; else v.noSym = true; keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-psym-on]')) {
+      const u = t.dataset.drwPsymOn!;
+      const all = { ...(doc.symbols ?? {}) };
+      if (t.checked) all[u] = { ...PROC_SYM_DEFAULT };
+      else delete all[u];
+      if (Object.keys(all).length) doc.symbols = all; else delete doc.symbols;
+      keepScroll(() => changed());
+    }
+    else if (t.matches('[data-drw-psym-num]')) {
+      const c = doc.symbols?.[t.dataset.uid!], n = Number(t.value.replace(',', '.'));
+      if (c && Number.isFinite(n)) { c[t.dataset.drwPsymNum as 'x' | 'y' | 'z'] = n; changed(false); }
+    }
+    else if (t.matches('[data-drw-psym-ref]')) {
+      const uid = t.dataset.uid!, c = doc.symbols?.[uid];
+      if (c) {
+        // gleiche Stelle behalten: Abstand auf den neuen Bezug umrechnen
+        const p = symWorld(uid, c), org = o.procSyms?.origins.get(uid);
+        if (t.value === 'world') { c.ref = 'world'; [c.x, c.y, c.z] = p.map(Math.round) as V3; }
+        else {
+          delete c.ref;
+          if (org) { const d = rotZ([p[0] - org.x, p[1] - org.y, p[2] - org.z], -org.rot); [c.x, c.y, c.z] = d.map(Math.round) as V3; }
+        }
+        keepScroll(() => changed());
+      }
+    }
+    else if (t.matches('[data-drw-psym-size]')) { const c = doc.symbols?.[t.dataset.uid!]; if (c) { c.size = Number(t.value); keepScroll(() => changed()); } }
     else if (t.matches('[data-drw-bom-merge]') && pg().bom) { pg().bom!.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
@@ -990,6 +1093,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const pc = side.querySelector('.drw-pcols'); if (pc) pc.scrollTop = keep;
       return;
     }
+    if (d.drwPsymCol) { const c = doc.symbols?.[d.drwPsymCol]; if (c) { if (d.c === PROC_SYM_COLOR) delete c.color; else c.color = d.c; keepScroll(() => changed()); } return; }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
     if (d.drwDimKind || d.drwDimSize) {
@@ -1070,6 +1174,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'dim-remove': if (sel?.type === 'dim' && pg().dims) { const id = sel.id; pg().dims = pg().dims!.filter((x) => x.id !== id); sel = null; picked = []; changed(); } break;
       case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); } else pick([{ type: 'bom', id: '1' }]); } break;
       case 'title-panel': panel = panel === 'title' ? null : 'title'; sel = null; picked = []; markSel(); drawSide(); break;
+      case 'psym-panel': panel = panel === 'psym' ? null : 'psym'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'panel-close': panel = null; pick([]); break;
       case 'pick-all': pick(items().map((x) => x.it)); break;
       case 'pick-none': pick([]); break;
@@ -1852,10 +1957,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     o.onClose?.();
   }
   /** 0.226 schon offen? → nach vorne holen (im eigenen Fenster: dieses Fenster) */
-  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom'>) => {
+  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms'>) => {
     if (closed) return;
     o.marks = d.marks;
     o.bom = d.bom;
+    o.procSyms = d.procSyms;
     drawSheet();
     drawSide();
   };

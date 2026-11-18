@@ -2137,3 +2137,16 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-hint[hidden] { display: none; }
 .drw-hint-x { min-height: 28px; padding: 0 12px; border-radius: 999px; border: 0; background: var(--accent); color: var(--accent-fg); font-weight: 600; cursor: pointer; }
 
+
+/* 0.233 Prozesssymbole in der Zeichnung */
+.drw-psyms { display: flex; flex-direction: column; gap: 6px; }
+.drw-psym { border: 1px solid var(--border, #d1d5db); border-radius: 10px; padding: 4px 8px; }
+.drw-psym.on { border-color: #ea580c; }
+.drw-psym-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: .85rem; min-width: 0; }
+.drw-psym-pv { flex: none; background: #fff; border-radius: 6px; }
+.drw-psym-set { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 4px; }
+.drw-psym-xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.drw-psym-n { display: flex; align-items: center; gap: 4px; font-size: .8rem; }
+.drw-psym-n span { font-weight: 600; }
+.drw-psym-n input { width: 100%; min-width: 0; }
+.drw-psym-row2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
