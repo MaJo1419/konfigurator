@@ -1,0 +1,21 @@
+/**
+ * 0.240 (Basti): einheitliche Linien-Icons für die Knopfleiste oben im 3D (statt Emojis),
+ * gleicher Stil und gleiche Größe wie die Icons im Zeichnungsmodul. Farbe = Schriftfarbe.
+ */
+const svg = (inner: string) =>
+  `<svg class="ui-ic" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+export const UI_ICONS = {
+  back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6" fill="currentColor"/>'),
+  offer: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 16h6M9 10h3"/>'),
+  drawing: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6M7 9h4M7 12h3"/>'),
+  undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
+  redo: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
+  eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  measure: svg('<path d="M3 16l13-13 5 5-13 13z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>'),
+  backdrop: svg('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5" opacity=".55"/>'),
+  fit: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>'),
+  window: svg('<rect x="3" y="6" width="13" height="13" rx="1.5"/><path d="M13 3h8v8M21 3l-9 9"/>'),
+  film: svg('<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M3 9l1.6-4.6 16 1.6L21 9"/><path d="M8 4.9L7 9M13 5.4L12 9M18 5.9L17 9"/>'),
+} as const;
