@@ -1896,7 +1896,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
+  /** 0.226 offene Zeichnung (evtl. in eigenem Fenster) – nicht doppelt öffnen */
+  let drawingApi: { (): void; focus: () => void; isOpen: () => boolean } | null = null;
   async function openDrawing() {
+    if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
     const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }, { infoLists }] = await Promise.all([
       import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet'), import('@/domain/offer-lists')]);
@@ -1946,7 +1949,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ]));
-    openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames });
+    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames,
+      onClose: () => { drawingApi = null; } });
   }
 
   function loadOfferChoice(): OfferChoice {
@@ -2220,6 +2224,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   nameIn.addEventListener('change', onNameChange);
   return () => {
     disposed = true;
+    drawingApi?.();
     backdrops.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();

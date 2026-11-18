@@ -1467,6 +1467,16 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-collapse { width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); transition: transform .2s; }
 .drw-collapse:hover { background: var(--surface-2); color: var(--fg); }
 .drw.compact .drw-collapse { transform: rotate(180deg); }
+/* 0.226 eigenes Fenster / andocken */
+.drw-undock { display: inline-flex; align-items: center; gap: 6px; height: 32px; min-height: 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--fg); font-size: .85rem; white-space: nowrap; }
+.drw-undock svg { width: 18px; height: 18px; }
+.drw-undock:hover { background: var(--surface-2); color: var(--accent); border-color: var(--accent); }
+.drw-dock, .drw.undocked .drw-undock:not(.drw-dock) { display: none; }
+.drw.undocked .drw-dock { display: inline-flex; }
+@media (max-width: 900px) { .drw-undock span { display: none; } .drw-undock { padding: 0 6px; } }
+.drw-away { position: fixed; z-index: 61; left: 50%; top: 118px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; border-radius: 12px; background: var(--surface); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 28px rgb(0 0 0 / .18); font-size: .9rem; white-space: nowrap; }
+.drw-away-ic { display: grid; place-items: center; color: var(--accent); }
+.drw-away svg { width: 18px; height: 18px; vertical-align: -4px; }
 .drw-main { flex: 1; display: flex; min-height: 0; }
 .drw-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; touch-action: none; cursor: grab;
   background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }

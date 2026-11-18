@@ -26,6 +26,9 @@ export const ICONS: Record<string, string> = {
   all: svg('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><rect x="7" y="7" width="5" height="4"/><rect x="13" y="12" width="4" height="5"/>'),
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
   sheet: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6M7 9h4M7 12h3"/>'),
+  /** 0.226 in eigenes Fenster lösen / wieder andocken */
+  undock: svg('<rect x="3" y="6" width="13" height="13" rx="1.5"/><path d="M13 3h8v8M21 3l-9 9"/>'),
+  dock: svg('<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 15h18"/><path d="M12 6v6M9 9l3 3 3-3"/>'),
   chevron: svg('<path d="M6 15l6-6 6 6"/>'),
   eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   'eye-off': svg('<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
