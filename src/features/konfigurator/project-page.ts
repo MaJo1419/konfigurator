@@ -195,6 +195,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
+        <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">📏</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">🗺</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">⤢</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">⧉</button>
@@ -1577,6 +1578,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       display,
       panels,
       onPanels: (p) => Object.assign(panels, p),
+      onMeasure: (on) => { $<HTMLButtonElement>('[data-action=measure]').setAttribute('aria-pressed', String(on)); },
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
       isReadOnly: () => readOnly,
@@ -1748,6 +1750,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     undo: () => undo(),
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
+    measure: () => { if (scene) scene.setMeasure(!scene.measuring()); },
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },

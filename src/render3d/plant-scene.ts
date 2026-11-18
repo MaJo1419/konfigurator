@@ -5,6 +5,7 @@ import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
 import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import { snapIndex, snapPlace, type SnapIndex } from '@/domain/backdrop-snap';
+import { createPlantMeasure } from './plant-measure';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
 import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
@@ -122,6 +123,8 @@ export interface PlantSceneOptions {
   onResize?(moves: SceneMove[]): void;
   panels?: ScenePanels;
   display?: SceneDisplay;
+  /** 0.227 Messen wurde ein- oder ausgeschaltet (auch per Esc / ✕ im Messfenster) */
+  onMeasure?(on: boolean): void;
 }
 
 export interface PlantScene {
@@ -204,6 +207,9 @@ export interface PlantScene {
   rayAt(clientX: number, clientY: number): THREE.Ray;
   /** 0.144 Animation: Kamera folgt diesem Punkt (null = nicht mehr folgen) */
   follow(p: THREE.Vector3 | null): void;
+  /** 0.227 Messen in der Anlage ein/aus (Punkte an Maschinen und Hintergründen) */
+  setMeasure(on: boolean): void;
+  measuring(): boolean;
   dispose(): void;
 }
 
@@ -1714,6 +1720,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return;
     }
     if (e.button !== 0) return;
+    // 0.227 beim Messen: nichts wählen oder verschieben, Ziehen dreht die Ansicht
+    if (meter.active) return;
     if (layerInput?.down(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
@@ -1741,6 +1749,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       opts.onLockedTry?.(lockedDown.uid);
     }
     if (!drag && e.pointerType === 'mouse') {
+      if (meter.active) { dom.style.cursor = 'crosshair'; return; }
       dom.style.cursor = layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '';
     }
   };
@@ -1757,7 +1766,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const onContext = (e: MouseEvent) => {
     const r = rightDown;
     rightDown = null;
-    if (drag?.active || opts.isReadOnly?.()) return;
+    if (drag?.active || opts.isReadOnly?.() || meter.active) return;
     if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) > 5) { e.preventDefault(); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid || !nodes.get(uid)?.place) return;
@@ -1993,6 +2002,29 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let lastT = performance.now();
   // 0.081: Taste an der 3D-Maus = alles zeigen
   const offSpaceBtn = spaceMouse.onButton(() => { if (container.isConnected) fitAll(); });
+  // ---------- 0.227 Messen ----------
+  const meter = createPlantMeasure({
+    container, dom, scene, camera,
+    sources: () => [...nodes.values()].filter((n) => n.uid !== '__new' && n.obj && n.place && n.group.visible && !n.off).map((n) => ({ obj: n.obj!, holder: n.group })),
+    backdropPoints: () => {
+      if (!backdrop?.visible) return null;
+      const pts: number[] = [];
+      backdrop.updateMatrixWorld(true);
+      const v = new THREE.Vector3();
+      backdrop.traverse((o) => {
+        const l = o as THREE.LineSegments;
+        if (!l.isLineSegments || !l.visible || l.userData.key === 't') return;
+        let vis = true;
+        for (let q: THREE.Object3D | null = l; q; q = q.parent) if (!q.visible) { vis = false; break; }
+        if (!vis) return;
+        const a = l.geometry.getAttribute('position').array;
+        for (let i = 0; i < a.length; i += 3) { v.set(a[i], a[i + 1], a[i + 2]).applyMatrix4(l.matrixWorld); pts.push(v.x, v.y, v.z); }
+      });
+      return pts.length ? new Float32Array(pts) : null;
+    },
+    onActive: (on) => { if (on) setSelected(null); opts.onMeasure?.(on); },
+  });
+
   const loop = () => {
     const now = performance.now();
     // 0.081: 3D-Maus bewegt die Kamera (im Grundriss nur Schieben/Zoomen)
@@ -2085,6 +2117,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const t of axisTags) { const q = toScreen(t.at); place(t.el, q.x, q.y, kTag); }
     drawAreas(w, h);
     syncGridLabelAxes();
+    meter.frame();
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
   };
@@ -2160,10 +2193,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     },
     onFrame(cb) { frameCb = cb; },
     setLayerInput(h) { layerInput = h; },
+    setMeasure(on) { meter.setActive(on); },
+    measuring: () => meter.active,
     rayAt(x, y) { return rayAt(x, y).ray.clone(); },
     // 0.195: beim Folgen zoomt das Mausrad zur Bildmitte (sonst zieht die Kamera den Blickpunkt ständig zurück = Springen)
     follow(p) { followAt = p ? p.clone() : null; controls.zoomToCursor = !followAt; },
     dispose() {
+      meter.dispose();
       frameCb = null;
       if (layer) scene.remove(layer);
       document.removeEventListener('pointerdown', onInfoDown, true);
