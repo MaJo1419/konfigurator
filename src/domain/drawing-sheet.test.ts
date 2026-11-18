@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanProcSym, PROC_SYM_DEFAULT, alignedCoord, clipSeg, filterSegs, cropBox, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
+import { cleanProcSym, PROC_SYM_DEFAULT, symShown, alignedCoord, clipSeg, filterSegs, cropBox, gridFields, europeanSide, sheetAxes, VIEW_DIRS, dashArray, freeSpot, normalizeDrawing, rectAt, autoRot, rotateTop, autoTitle, autoViewCenter, bestScale, buildSheet, sheetFormat, SHEET_FORMATS, suggestSheet, titleRect, titleValues, viewFits, viewPath } from './drawing-sheet';
 
 describe('Blattformate', () => {
   it('A4 bis A0 und A0 mit Überlänge bis +2000 in 250er Schritten', () => {
@@ -214,5 +214,15 @@ describe('Prozesssymbol-Einstellung (0.234)', () => {
   });
   it('neue Einträge bleiben', () => {
     expect(cleanProcSym({ x: 10, y: 20, z: 300, size: 8, at: 'top' })).toEqual({ x: 10, y: 20, z: 300, size: 8, at: 'top' });
+  });
+});
+
+describe('Prozesssymbole je Ansicht (0.235)', () => {
+  it('Standard: Draufsicht/Seiten ja, Vorder-/Rückansicht nein, eigene Wahl gewinnt, altes noSym = aus', () => {
+    expect(symShown({ kind: 'top' })).toBe(true);
+    expect(symShown({ kind: 'right' })).toBe(true);
+    expect(symShown({ kind: 'front' })).toBe(false);
+    expect(symShown({ kind: 'front', sym: true })).toBe(true);
+    expect(symShown({ kind: 'top', noSym: true })).toBe(false);
   });
 });
