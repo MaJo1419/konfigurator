@@ -223,24 +223,26 @@ export interface SheetView {
 }
 
 /**
- * 0.233 Prozesssymbol einer Maschine in der Zeichnung: Lage = Nullpunkt der Maschine + Abstand x/y/z (in den Achsen der Maschine,
- * dreht also mit) bzw. bei ref = 'world' fest ab XYZ 0,0,0 der Anlage. size = Größe auf dem Blatt (mm).
+ * 0.233/0.234 Prozesssymbol einer Maschine in der Zeichnung. 0.234 (Basti): Bezug = Mitte oben auf der Maschine
+ * (Mitte in X/Y, Oberkante in Z), Abstand x/y/z in mm (Welt-Achsen: Y = Förderrichtung, Z = oben). size = Größe auf dem Blatt (mm).
+ * `at: 'top'` kennzeichnet den Bezug ab 0.234 (ältere Einträge aus 0.233 hatten den Nullpunkt und werden zurückgesetzt).
  */
-export interface ProcSymCfg { x: number; y: number; z: number; ref?: 'world'; size: number; color?: string }
-export const PROC_SYM_DEFAULT: ProcSymCfg = { x: -1500, y: 0, z: 0, size: 12 };
+export interface ProcSymCfg { x: number; y: number; z: number; size: number; color?: string; at?: 'top' }
+/** Standard: mittig über der Maschine, 500 mm über der Oberkante (in der Draufsicht genau auf der Mitte) */
+export const PROC_SYM_DEFAULT: ProcSymCfg = { x: 0, y: 0, z: 500, size: 12, at: 'top' };
 export const PROC_SYM_COLOR = '#ea580c';
 export const PROC_SYM_SIZES = [6, 8, 10, 12, 15, 20, 25, 30];
+const symNum = (x: unknown, d: number) => (Number.isFinite(Number(x)) && x !== null && x !== '' ? Number(x) : d);
+export function cleanProcSym(raw: Partial<ProcSymCfg> | undefined, base: ProcSymCfg = PROC_SYM_DEFAULT): ProcSymCfg {
+  const r = raw && raw.at === 'top' ? raw : { ...base, ...(raw?.size ? { size: raw.size } : {}), ...(raw?.color ? { color: raw.color } : {}) };
+  const c: ProcSymCfg = { x: symNum(r.x, base.x), y: symNum(r.y, base.y), z: symNum(r.z, base.z), size: Math.min(100, Math.max(3, symNum(r.size, base.size))), at: 'top' };
+  if (typeof r.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.color)) c.color = r.color;
+  return c;
+}
 function cleanProcSyms(v: unknown): Record<string, ProcSymCfg> | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const out: Record<string, ProcSymCfg> = {};
-  const num = (x: unknown, d: number) => (Number.isFinite(Number(x)) && x !== null && x !== '' ? Number(x) : d);
-  for (const [uid, raw] of Object.entries(v as Record<string, Partial<ProcSymCfg>>)) {
-    if (!raw || typeof raw !== 'object') continue;
-    const c: ProcSymCfg = { x: num(raw.x, PROC_SYM_DEFAULT.x), y: num(raw.y, 0), z: num(raw.z, 0), size: Math.min(100, Math.max(3, num(raw.size, PROC_SYM_DEFAULT.size))) };
-    if (raw.ref === 'world') c.ref = 'world';
-    if (typeof raw.color === 'string' && /^#[0-9a-f]{6}$/i.test(raw.color)) c.color = raw.color;
-    out[uid] = c;
-  }
+  for (const [uid, raw] of Object.entries(v as Record<string, Partial<ProcSymCfg>>)) if (raw && typeof raw === 'object') out[uid] = cleanProcSym(raw);
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -280,6 +282,8 @@ export interface DrawingDoc {
   title: Record<string, string>;
   /** 0.233 Prozesssymbole je Maschine (uid); fehlt = keine */
   symbols?: Record<string, ProcSymCfg>;
+  /** 0.234 zentrale Einstellung für alle Prozesssymbole (Abstand, Größe, Farbe); neue Symbole bekommen diese Werte */
+  symAll?: ProcSymCfg;
   updatedAt: number;
 }
 
@@ -336,6 +340,7 @@ export function normalizeDrawing(raw: Record<string, unknown> | null, id: string
     colors: raw.colors && typeof raw.colors === 'object' ? (raw.colors as Record<string, string>) : {},
     title: (raw.title as Record<string, string>) ?? {},
     ...(cleanProcSyms(raw.symbols) ? { symbols: cleanProcSyms(raw.symbols) } : {}),
+    ...(raw.symAll && typeof raw.symAll === 'object' ? { symAll: cleanProcSym(raw.symAll as Partial<ProcSymCfg>) } : {}),
     updatedAt: Number(raw.updatedAt) || 0,
   };
 }

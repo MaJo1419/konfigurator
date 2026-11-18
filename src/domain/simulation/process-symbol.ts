@@ -18,6 +18,8 @@ export interface ProcSymbol {
   round: boolean;
   /** Durchmesser, mit dem gerechnet wurde (mm) */
   dia: number;
+  /** 0.234 Maschine hat eine eigene Bearbeitung (Funktionen) – für „alle mit Bearbeitung an/aus“ */
+  active: boolean;
 }
 
 /** Prozesssymbol je Maschine der Hauptlinie (stations = Reihenfolge mit Lage auf dem Weg) */
@@ -40,7 +42,7 @@ export function processSymbols(stations: { uid: string; s0: number }[], proc: Ma
       if (step.kind === 'abtransport') for (const j of ejected(states[k], step)) drops.push(states[k].pieces[j].pts);
       if (step.kind === 'eindrehen') turn += step.angle ?? 0;
     }
-    out.set(st.uid, { pieces: s.pieces.map((p) => ({ pts: p.pts, side: p.kind === 'side' })), drops, turn: ((turn % 360) + 360) % 360 > 0.5 ? turn : 0, round: s.round, dia });
+    out.set(st.uid, { pieces: s.pieces.map((p) => ({ pts: p.pts, side: p.kind === 'side' })), drops, turn: ((turn % 360) + 360) % 360 > 0.5 ? turn : 0, round: s.round, dia, active: own.length > 0 });
   }
   return out;
 }

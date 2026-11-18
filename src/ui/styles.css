@@ -2150,3 +2150,5 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-psym-n span { font-weight: 600; }
 .drw-psym-n input { width: 100%; min-width: 0; }
 .drw-psym-row2 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* 0.234 Prozesssymbole: eigener Abstand je Maschine aufklappbar */
+.drw-psym-own > summary { cursor: pointer; font-size: .78rem; color: var(--muted, #6b7280); padding: 2px 0 4px; }
