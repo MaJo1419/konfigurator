@@ -4,7 +4,7 @@ import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
-  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs, PROC_SYM_COLOR, PROC_SYM_DEFAULT, PROC_SYM_SIZES, type ProcSymCfg, type V3,
+  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
 } from '@/domain/drawing-sheet';
 import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulation/process-symbol';
 import { autoKind, DIM_KINDS, DIM_SIZES, dimOffAt, dimShape, dimSheetLen, dimValueText, type DimDraw, type DimKind, type P2, type SheetDim } from '@/domain/drawing-dims';
@@ -35,7 +35,12 @@ export interface DrawingEditorOptions {
   onClose?: () => void;
 }
 
-export interface ProcSymData { syms: Map<string, ProcSymbol>; tops: Map<string, { x: number; y: number; z: number }> }
+export interface ProcSymData {
+  syms: Map<string, ProcSymbol>;
+  tops: Map<string, { x: number; y: number; z: number }>;
+  /** 0.235 Maschinen mit Bearbeitung außerhalb der Hauptlinie (bekommen kein Symbol) */
+  outside?: string[];
+}
 
 type Sel = { type: 'view' | 'text' | 'bom' | 'dim'; id: string } | null;
 /** 0.227 Punkt beim Bemaßen: Lage auf dem Blatt, Ansicht darunter, Art des Fangs */
@@ -439,15 +444,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** Abschnitte beim ersten Öffnen je Sitzung aufgeklappt */
   let psymSeen = false;
   const symAll = (): ProcSymCfg => doc.symAll ?? { ...PROC_SYM_DEFAULT };
+  /** 0.235 wirksame Einstellung einer Maschine: eigene oder „Für alle“ */
+  const symEff = (c: ProcSymCfg): ProcSymCfg => (c.own ? c : symAll());
   /** Symbole einer Ansicht: Lage relativ zur Mitte der Ansicht (Blatt-mm) */
   function symbolsIn(v: SheetView, g: ViewGeo): NonNullable<SheetViewDraw['symbols']> {
-    if (v.noSym || !doc.symbols || !o.procSyms) return [];
+    if (!symShown(v) || !doc.symbols || !o.procSyms) return [];
     const ax = sheetAxes(viewBase(v.kind, v.section), 0);
     const rot = rotOf(v), k = scaleOf(v);
     const cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
     const off = new Set(v.off ?? []);
     const out: NonNullable<SheetViewDraw['symbols']> = [];
-    for (const [uid, c] of Object.entries(doc.symbols)) {
+    for (const [uid, raw] of Object.entries(doc.symbols)) {
+      const c = symEff(raw);
       const sym = o.procSyms.syms.get(uid);
       const p = symWorld(uid, c);
       if (!sym || !p || off.has(uid)) continue;
@@ -458,25 +466,26 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     }
     return out;
   }
-  /** kleine Vorschau fürs Eigenschaften-Feld */
-  function symPreview(sym: ProcSymbol, color: string): string {
+  /** Vorschau fürs Eigenschaften-Feld */
+  function symPreview(sym: ProcSymbol, color: string, px = 44): string {
     const b = procSymbolBox(20);
-    return `<svg class="drw-psym-pv" viewBox="${-b.w / 2} ${-b.h / 2} ${b.w} ${b.h}" width="44" height="50" aria-hidden="true">${procSymbolSvg(sym, 20, color, 0.7)}</svg>`;
+    return `<svg class="drw-psym-pv" viewBox="${-b.w / 2} ${-b.h / 2} ${b.w} ${b.h}" width="${px}" height="${Math.round(px * b.h / b.w)}" aria-hidden="true">${procSymbolSvg(sym, 20, color, 0.7)}</svg>`;
   }
-  /** Abstand/Größe/Farbe – für alle (uid „*“) oder eine Maschine */
+  /** Lage/Größe/Farbe – für alle (uid „*“) oder eine Maschine; nur Zahlenfelder und Knöpfe (keine Auswahllisten) */
   function symFields(uid: string, c: ProcSymCfg): string {
     const color = c.color ?? PROC_SYM_COLOR;
-    const num = (k: 'x' | 'y' | 'z', label: string, tip: string) =>
-      `<label class="drw-psym-n" title="${esc(tip)}"><span>${label}</span><input type="number" step="50" data-drw-psym-num="${k}" data-uid="${esc(uid)}" value="${Math.round(c[k])}"${dis()} /></label>`;
+    const num = (k: 'x' | 'y' | 'z', label: string, hint: string) =>
+      `<label class="drw-psym-n" title="${esc(hint)}"><span>${label}</span><span class="drw-psym-in"><input type="number" step="100" data-drw-psym-num="${k}" data-uid="${esc(uid)}" value="${Math.round(c[k])}"${dis()} /><i>mm</i></span></label>`;
     return `<div class="drw-psym-set">
-        <div class="drw-psym-xyz">${num('x', 'X', 'quer zur Förderrichtung (mm), 0 = Mitte der Maschine')}${num('y', 'Y', 'in Förderrichtung (mm), 0 = Mitte der Maschine')}${num('z', 'Z', 'über der Oberkante der Maschine (mm)')}</div>
+        <div class="drw-psym-xyz">${num('x', 'Seitlich X', 'quer zur Förderrichtung, + = nach rechts (Blick in Förderrichtung), 0 = Mitte')}${num('y', 'Längs Y', 'in Förderrichtung, + = nach vorne, 0 = Mitte der Maschine')}${num('z', 'Höhe Z', 'über der Oberkante der Maschine')}</div>
         <div class="drw-psym-row2">
-          <label class="drw-inline">Größe <select data-drw-psym-size data-uid="${esc(uid)}"${dis()}>${PROC_SYM_SIZES.map((x) => `<option value="${x}"${x === c.size ? ' selected' : ''}>${x} mm</option>`).join('')}</select></label>
-          <div class="drw-swatches">${[[PROC_SYM_COLOR, 'Orange'], ['#000000', 'Schwarz'], ...DRAW_COLORS.filter(([x]) => x !== PROC_SYM_COLOR).slice(0, 5)].map(([x, nm]) =>
-            `<button type="button" class="drw-sw${color === x ? ' on' : ''}" style="--c:${x}" data-drw-psym-col="${esc(uid)}" data-c="${x}" title="${esc(nm)}" aria-label="${esc(nm)}"${dis()}></button>`).join('')}</div>
-        </div></div>`;
+          <label class="drw-psym-n drw-psym-size" title="Größe auf dem Blatt"><span>Größe</span><span class="drw-psym-in"><input type="number" min="3" max="100" step="1" data-drw-psym-size data-uid="${esc(uid)}" value="${c.size}"${dis()} /><i>mm</i></span></label>
+          <div class="drw-psym-col"><span>Farbe</span><div class="drw-swatches">${[[PROC_SYM_COLOR, 'Orange'], ['#000000', 'Schwarz'], ...DRAW_COLORS.filter(([x]) => x !== PROC_SYM_COLOR).slice(0, 5)].map(([x, nm]) =>
+            `<button type="button" class="drw-sw${color === x ? ' on' : ''}" style="--c:${x}" data-drw-psym-col="${esc(uid)}" data-c="${x}" title="${esc(nm)}" aria-label="${esc(nm)}"${dis()}></button>`).join('')}</div></div>
+        </div>
+        ${uid === '*' ? `<button type="button" class="btn small" data-drw="psym-reset"${dis()}>↺ Standard: mittig, 500 mm darüber</button>` : ''}</div>`;
   }
-  /** Feld „Prozesssymbole“: zentral (alle an/aus, Abstand für alle, Ansichten) und je Maschine */
+  /** Feld „Prozesssymbole“: 1. welche Maschinen, 2. Lage & Größe für alle, 3. Ansichten – je Maschine Abweichungen */
   function psymPanel(): string {
     const syms = o.procSyms?.syms;
     if (!syms?.size) {
@@ -487,35 +496,43 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const n = Object.keys(cur).filter((u) => syms.has(u)).length;
     const act = [...syms.entries()].filter(([, x]) => x.active).map(([u]) => u);
     const actOn = act.filter((u) => cur[u]).length;
-    // zentral
-    const allBox = `<label class="drw-switch"><input type="checkbox" data-drw-psym-allon${act.length && actOn === act.length ? ' checked' : ''}${act.length ? '' : ' disabled'}${dis()} />
-        <span>Alle Maschinen mit Bearbeitung (${actOn} von ${act.length})</span></label>`;
-    const views = doc.pages.flatMap((p, i) => p.views.map((v) => `<label class="drw-vis${v.noSym ? ' off' : ''}"><input type="checkbox" data-drw-symview="${esc(v.id)}"${v.noSym ? '' : ' checked'}${dis()} />
-        <span class="drw-vis-eye">${ICONS[v.noSym ? 'eye-off' : 'eye']}</span><span class="drw-vis-t">${doc.pages.length > 1 ? `Blatt ${i + 1} · ` : ''}<b>${esc(titleOf(v))}</b></span></label>`)).join('');
+    const all = symAll();
+    const state = !act.length ? '' : actOn === act.length ? ' checked' : '';
+    const allBox = `<label class="drw-psym-master"><input type="checkbox" data-drw-psym-allon${state}${act.length ? '' : ' disabled'}${dis()} />
+        <span><b>Alle Maschinen mit Bearbeitung</b><small>${actOn} von ${act.length} haben ein Symbol</small></span></label>`;
     const rows = [...syms.entries()].map(([uid, sym]) => {
       const c = cur[uid];
       const lb = ownerLabel(uid);
-      const own = c && (['x', 'y', 'z', 'size', 'color'] as const).some((k) => c[k] !== symAll()[k]);
-      return `<div class="drw-psym${c ? ' on' : ''}">
+      const color = (c ? symEff(c) : all).color ?? PROC_SYM_COLOR;
+      return `<div class="drw-psym${c ? ' on' : ''}${sym.active ? '' : ' plain'}">
         <label class="drw-psym-head"><input type="checkbox" data-drw-psym-on="${esc(uid)}"${c ? ' checked' : ''}${dis()} />
-          ${symPreview(sym, c?.color ?? symAll().color ?? PROC_SYM_COLOR)}<span class="drw-vis-t"><b>${esc(lb.text)}</b> <span class="muted">${esc(lb.sub)}${sym.active ? '' : ' · ohne Bearbeitung'}</span></span></label>
-        ${c ? `<details class="drw-psym-own"${own ? ' open' : ''}><summary>${own ? 'eigener Abstand' : 'wie für alle'} – ändern</summary>${symFields(uid, c)}</details>` : ''}</div>`;
+          ${symPreview(sym, c ? color : '#9ca3af', 36)}<span class="drw-vis-t"><b>${esc(lb.text)}</b><span class="muted">${esc(lb.sub)}${sym.active ? '' : ' · ohne Bearbeitung'}</span></span>
+          ${c ? `<span class="drw-psym-tag${c.own ? ' own' : ''}">${c.own ? 'eigene Lage' : 'wie alle'}</span>` : ''}</label>
+        ${c ? `<details class="drw-psym-own"${c.own ? ' open' : ''}><summary>Lage nur für diese Maschine anpassen …</summary>
+          <label class="drw-switch"><input type="checkbox" data-drw-psym-ownon="${esc(uid)}"${c.own ? ' checked' : ''}${dis()} /><span>eigene Werte statt „Für alle“</span></label>
+          ${c.own ? symFields(uid, c) : ''}</details>` : ''}</div>`;
     }).join('');
-    return `${propHead('psym', 'Prozesssymbole', `${n} von ${syms.size} Maschinen · gilt für alle Blätter`)}
-      <p class="muted small drw-pad">So kommt der Stamm aus der Maschine – berechnet aus dem Schnittbild der Animation. Das Symbol sitzt mittig über der Maschine; der Abstand zählt ab der Mitte oben (X quer, Y Förderrichtung, Z über der Oberkante).</p>
-      ${acc('psym-all', 'psym', 'Für alle', `${actOn} / ${act.length}`, `${allBox}${symFields('*', symAll())}<p class="muted small">Ändern gilt sofort für alle Symbole.</p>`)}
-      ${acc('psym-views', 'eye', 'In diesen Ansichten', `${doc.pages.flatMap((p) => p.views).filter((v) => !v.noSym).length}`, views || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>')}
-      ${acc('psym-machines', 'bom', 'Je Maschine', `${n}`, `<div class="drw-psyms">${rows}</div>`)}`;
+    const outside = (o.procSyms?.outside ?? []).map((u) => ownerLabel(u).text).filter(Boolean);
+    const allViewsList = doc.pages.flatMap((p, i) => p.views.map((v) => ({ v, i })));
+    const views = allViewsList.map(({ v, i }) => { const on = symShown(v); return `<label class="drw-vis${on ? '' : ' off'}"><input type="checkbox" data-drw-symview="${esc(v.id)}"${on ? ' checked' : ''}${dis()} />
+        <span class="drw-vis-eye">${ICONS[on ? 'eye' : 'eye-off']}</span><span class="drw-vis-t">${doc.pages.length > 1 ? `Blatt ${i + 1} · ` : ''}<b>${esc(titleOf(v))}</b>${v.kind === 'front' || v.kind === 'back' ? ' <span class="muted">(Symbole lägen übereinander)</span>' : ''}</span></label>`; }).join('');
+    const shownViews = allViewsList.filter(({ v }) => symShown(v)).length;
+    return `${propHead('psym', 'Prozesssymbole', `${n} Symbol${n === 1 ? '' : 'e'} · ${shownViews} Ansicht${shownViews === 1 ? '' : 'en'} · alle Blätter`)}
+      <p class="muted small drw-pad">Zeigt, wie der Stamm aus der Maschine kommt – aus dem Schnittbild der Animation 🪵. Das Symbol sitzt mittig über der Maschine auf der Förderlinie.</p>
+      ${acc('psym-machines', 'bom', '1 · Maschinen', `${n} / ${syms.size}`, `${allBox}<div class="drw-psyms">${rows}</div>
+        ${outside.length ? `<p class="muted small drw-psym-note">ℹ Ohne Symbol, weil nicht in der Förderlinie: <b>${esc(outside.join(', '))}</b>. Ein Symbol gibt es für jede Maschine, durch die der Stamm in der Animation läuft.</p>` : ''}`)}
+      ${acc('psym-all', 'psym', '2 · Lage & Größe für alle', `${all.size} mm`, `<p class="muted small">Abstand ab der Mitte oben auf der Maschine. 0 / 0 / 500 = mittig, 500 mm darüber.</p>${symFields('*', all)}`)}
+      ${acc('psym-views', 'eye', '3 · In diesen Ansichten', `${shownViews} / ${allViewsList.length}`, views || '<p class="muted small">Noch keine Ansicht auf dem Blatt.</p>')}`;
   }
-  /** Einstellungen, die eine Änderung trifft: „*“ = für alle (zentral + jedes Symbol), sonst eine Maschine */
+  /** Einstellung, die eine Änderung trifft: „*“ = Für alle, sonst die eigene einer Maschine */
   function symTargets(uid: string): ProcSymCfg[] {
-    if (uid !== '*') { const c = doc.symbols?.[uid]; return c ? [c] : []; }
+    if (uid !== '*') { const c = doc.symbols?.[uid]; return c?.own ? [c] : []; }
     if (!doc.symAll) doc.symAll = { ...PROC_SYM_DEFAULT };
-    return [doc.symAll, ...Object.values(doc.symbols ?? {})];
+    return [doc.symAll];
   }
   function setSymOn(uids: string[], on: boolean) {
     const all = { ...(doc.symbols ?? {}) };
-    for (const u of uids) { if (on) { if (!all[u]) all[u] = { ...symAll() }; } else delete all[u]; }
+    for (const u of uids) { if (on) { if (!all[u]) all[u] = { ...symAll(), at: 'top' }; } else delete all[u]; }
     if (Object.keys(all).length) doc.symbols = all; else delete doc.symbols;
   }
 
@@ -728,7 +745,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       ${acc('view-scale', 'scale', 'Maßstab & Lage', scaleText(scaleOf(v)), lage)}
       ${acc('view-look', 'pen', 'Linien & Beschriftung', LABEL_MODES.find((x) => x.mode === v.labels)?.label ?? '', look)}
       ${acc('view-color', 'palette', 'Einfärben', colorMode, colorPanel(v))}
-      ${acc('view-psym', 'psym', 'Prozesssymbole', v.noSym ? 'aus' : `${Object.keys(doc.symbols ?? {}).length}`, `<label class="drw-switch"><input type="checkbox" data-drw-symview="${esc(v.id)}"${v.noSym ? '' : ' checked'}${dis()} /><span>in dieser Ansicht zeigen</span></label>
+      ${acc('view-psym', 'psym', 'Prozesssymbole', symShown(v) ? `${Object.keys(doc.symbols ?? {}).length}` : 'aus', `<label class="drw-switch"><input type="checkbox" data-drw-symview="${esc(v.id)}"${symShown(v) ? ' checked' : ''}${dis()} /><span>in dieser Ansicht zeigen</span></label>
         <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button></div>`)}
       ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
       ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
@@ -901,7 +918,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       }).join('') + btn('data-drw="recalc"', 'recalc', 'Neu berechnen', 'Linien neu aus dem 3D-Modell berechnen', { edit: false })),
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
-        + btn('data-drw="psym-panel"', 'psym', 'Prozesssymbol', 'Prozesssymbole: so kommt der Stamm aus der Maschine (aus dem Schnittbild der Animation)', { on: panel === 'psym', edit: false })
+        + btn('data-drw="psym-panel"', 'psym', 'Symbole', 'Prozesssymbole: so kommt der Stamm aus der Maschine (aus dem Schnittbild der Animation)', { on: panel === 'psym', edit: false })
         + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
       // 0.227 Bemaßung
       group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto' })
@@ -1031,21 +1048,22 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       setSymOn([...(o.procSyms?.syms ?? new Map())].filter(([, x]) => x.active).map(([u]) => u), t.checked);
       keepScroll(() => changed());
     }
+    else if (t.matches('[data-drw-psym-ownon]')) {
+      const c = doc.symbols?.[t.dataset.drwPsymOwnon!];
+      if (c) { if (t.checked) Object.assign(c, symAll(), { own: true, at: 'top' }); else delete c.own; keepScroll(() => changed()); }
+    }
     else if (t.matches('[data-drw-symview]')) {
       const sv = allViews().find((x) => x.id === t.dataset.drwSymview);
-      if (sv) { if (t.checked) delete sv.noSym; else sv.noSym = true; keepScroll(() => changed()); }
+      if (sv) { sv.sym = t.checked; delete sv.noSym; keepScroll(() => changed()); }
     }
     else if (t.matches('[data-drw-psym-num]')) {
       const n = Number(t.value.replace(',', '.'));
-      if (Number.isFinite(n)) {
-        const k = t.dataset.drwPsymNum as 'x' | 'y' | 'z';
-        for (const c of symTargets(t.dataset.uid!)) c[k] = n;
-        // Zahl in den Feldern der Maschinen nachziehen, ohne das Feld neu zu bauen (Fokus bleibt)
-        if (t.dataset.uid === '*') side.querySelectorAll<HTMLInputElement>(`[data-drw-psym-num="${k}"]`).forEach((x) => { if (x !== t) x.value = String(Math.round(n)); });
-        changed(false);
-      }
+      if (Number.isFinite(n)) { const k = t.dataset.drwPsymNum as 'x' | 'y' | 'z'; for (const c of symTargets(t.dataset.uid!)) c[k] = n; changed(false); }
     }
-    else if (t.matches('[data-drw-psym-size]')) { for (const c of symTargets(t.dataset.uid!)) c.size = Number(t.value); keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-psym-size]')) {
+      const n = Number(t.value.replace(',', '.'));
+      if (Number.isFinite(n)) { for (const c of symTargets(t.dataset.uid!)) c.size = Math.min(100, Math.max(3, n)); changed(false); }
+    }
     else if (t.matches('[data-drw-bom-merge]') && pg().bom) { pg().bom!.merge = t.checked; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-text-bold]')) { const ft = curText(); if (ft) { ft.bold = t.checked; changed(false); } }
   });
@@ -1058,6 +1076,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     } else if (t.matches('[data-drw-bom-note]') && pg().bom) {
       const k = t.dataset.drwBomNote!;
       if (t.value.trim()) pg().bom!.notes[k] = t.value; else delete pg().bom!.notes[k];
+    } else if (t.matches('[data-drw-psym-num], [data-drw-psym-size]')) {
+      // 0.235: Prozesssymbole wandern schon beim Tippen mit
+      const n = Number(t.value.replace(',', '.'));
+      if (t.value.trim() === '' || !Number.isFinite(n)) return;
+      for (const c of symTargets(t.dataset.uid!)) {
+        if (t.dataset.drwPsymNum) c[t.dataset.drwPsymNum as 'x' | 'y' | 'z'] = n; else c.size = Math.min(100, Math.max(3, n));
+      }
     } else if (t.matches('[data-drw-bom-notetitle]') && pg().bom) {
       pg().bom!.noteTitle = t.value;
     } else if (t.matches('[data-drw-dim-text]')) {
@@ -1189,6 +1214,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'dim-remove': if (sel?.type === 'dim' && pg().dims) { const id = sel.id; pg().dims = pg().dims!.filter((x) => x.id !== id); sel = null; picked = []; changed(); } break;
       case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); } else pick([{ type: 'bom', id: '1' }]); } break;
       case 'title-panel': panel = panel === 'title' ? null : 'title'; sel = null; picked = []; markSel(); drawSide(); break;
+      case 'psym-reset': doc.symAll = { ...PROC_SYM_DEFAULT }; keepScroll(() => changed()); break;
       case 'psym-panel': if (!psymSeen) { psymSeen = true; ['psym-all', 'psym-views', 'psym-machines'].forEach((k) => accOpen.add(k)); } panel = panel === 'psym' ? null : 'psym'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'panel-close': panel = null; pick([]); break;
       case 'pick-all': pick(items().map((x) => x.it)); break;

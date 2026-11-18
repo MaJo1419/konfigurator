@@ -198,6 +198,8 @@ export interface PlantScene {
   flowItems(): FlowItem[];
   /** 0.234 Außenmaße jeder Maschine in der Welt (mm) – z. B. für Prozesssymbole mittig über der Maschine */
   itemBoxes(): Map<string, { min: V3; max: V3 }>;
+  /** 0.235 warten, bis alle Modelle aufgebaut sind (höchstens 30 s) */
+  whenBuilt(): Promise<void>;
   /** 0.144 Animation: eigenes 3D dazulegen (null = wieder weg) */
   setLayer(o: THREE.Object3D | null): void;
   /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
@@ -2245,6 +2247,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     overview,
     drawing,
     projectView: viewOf,
+    async whenBuilt() {
+      for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) await new Promise((r) => setTimeout(r, 250));
+    },
     itemBoxes() {
       const out = new Map<string, { min: V3; max: V3 }>();
       for (const n of nodes.values()) { if (n.off) continue; const b = wbox(n); if (b) out.set(n.uid, b); }
