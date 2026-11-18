@@ -65,7 +65,7 @@ function colorPaths(segs: Float32Array, owners: Uint16Array, colorOf: (i: number
  * (sichtbare + verdeckte Kanten), Beschriftung je Ansicht, Linienart/-stärke, Freitexte, Schriftkopf, PDF.
  * Vollbild über der Anlage. Der Stand wird je Anlage gespeichert; die Linien kommen bei jedem Öffnen frisch aus dem 3D-Modell.
  */
-export function openDrawingEditor(o: DrawingEditorOptions): () => void {
+export function openDrawingEditor(o: DrawingEditorOptions): (() => void) & { focus: () => void; isOpen: () => boolean } {
   const el = document.createElement('div');
   el.className = 'drw';
   el.innerHTML = `
@@ -75,6 +75,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       <span class="spacer"></span>
       <span class="drw-status" data-drw-status></span>
       ${o.readOnly ? '<span class="drw-ro">Lesemodus</span>' : ''}
+      <button type="button" class="drw-undock" data-drw="undock" title="Zeichnung in eigenem Fenster öffnen (z. B. auf den zweiten Bildschirm ziehen)" aria-label="In eigenem Fenster öffnen">${ICONS.undock}<span>Eigenes Fenster</span></button>
+      <button type="button" class="drw-undock drw-dock" data-drw="dock" title="Zeichnung wieder ins Hauptfenster holen" aria-label="Andocken">${ICONS.dock}<span>Andocken</span></button>
       <button type="button" class="drw-collapse" data-drw="ribbon-toggle" title="Menüleiste kleiner / größer" aria-label="Menüleiste kleiner oder größer">${ICONS.chevron}</button>
     </header>
     <nav class="drw-ribbon" data-drw-ribbon aria-label="Werkzeuge"></nav>
@@ -85,6 +87,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       <aside class="drw-side" data-drw-side></aside>
     </div>`;
   document.body.append(el);
+  /** 0.226 Fenster, in dem die Zeichnung gerade liegt (Hauptfenster oder eigenes Fenster) */
+  let host: Window = window;
+  let popup: Window | null = null;
+  const raf = (f: FrameRequestCallback) => host.requestAnimationFrame(f);
+  const note = (t: string, k?: 'ok' | 'err') => toast(t, k, host.document);
   const $ = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector<T>(s)!;
   const canvas = $('[data-drw-canvas]');
   const side = $('[data-drw-side]');
@@ -95,7 +102,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const setCompact = (on: boolean) => {
     el.classList.toggle('compact', on);
     try { localStorage.setItem('drw-compact', on ? '1' : ''); } catch { /* egal */ }
-    requestAnimationFrame(applyCam);
+    raf(applyCam);
   };
   try { if (localStorage.getItem('drw-compact')) el.classList.add('compact'); } catch { /* egal */ }
 
@@ -773,7 +780,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const wasHidden = side.hidden;
     side.hidden = !html;
     side.innerHTML = html;
-    if (wasHidden !== side.hidden) requestAnimationFrame(applyCam);
+    if (wasHidden !== side.hidden) raf(applyCam);
   }
 
   // ---------- Speichern ----------
@@ -792,7 +799,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (!dirty || o.readOnly) return;
     dirty = false;
     try { await saveDrawing(doc); if (!closed) { status.textContent = 'Gespeichert'; status.dataset.s = 'ok'; } }
-    catch (e) { status.textContent = 'Nicht gespeichert'; status.dataset.s = 'err'; toast(`Zeichnung nicht gespeichert: ${errorText(e)}`, 'err'); }
+    catch (e) { status.textContent = 'Nicht gespeichert'; status.dataset.s = 'err'; note(`Zeichnung nicht gespeichert: ${errorText(e)}`, 'err'); }
   }
 
   const curView = () => (sel?.type === 'view' ? pg().views.find((v) => v.id === sel!.id) : undefined);
@@ -908,6 +915,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const box = topBox();
     switch (d.drw) {
       case 'close': close(); break;
+      case 'undock': undock(); break;
+      case 'dock': dock(); break;
       case 'fit': fitCam(); break;
       case 'ribbon-toggle': setCompact(!el.classList.contains('compact')); break;
       case 'pdf': void pdf(b); break;
@@ -932,7 +941,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'align-on': if (v) {
         pinCenters();
         if (placeEuropean(v, v.section?.parent)) changed();
-        else toast('Keine passende Ansicht zum Ausrichten auf diesem Blatt (europäische Projektion).');
+        else note('Keine passende Ansicht zum Ausrichten auf diesem Blatt (europäische Projektion).');
       } break;
       case 'align-off': if (v) { const c = centers().get(v.id)!; v.x = c.x; v.y = c.y; delete v.align; changed(); } break;
       case 'view-remove': if (v) {
@@ -945,7 +954,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         doc.pages.push(newPage(newId('p', doc.pages), cur.format, cur.scale));
         void gotoPage(doc.pages.length - 1, true);
       } break;
-      case 'page-remove': if (doc.pages.length > 1 && confirm(`Blatt ${pageIdx + 1} mit allen Ansichten und Texten entfernen?`)) {
+      case 'page-remove': if (doc.pages.length > 1 && host.confirm(`Blatt ${pageIdx + 1} mit allen Ansichten und Texten entfernen?`)) {
         doc.pages.splice(pageIdx, 1);
         void gotoPage(Math.max(0, pageIdx - 1), true);
       } break;
@@ -1066,7 +1075,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
 
   async function pdf(b: HTMLButtonElement) {
     b.disabled = true;
-    toast('PDF wird erstellt …');
+    note('PDF wird erstellt …');
     try {
       const { downloadDrawingPdf } = await import('./drawing-pdf');
       const t = titleValues(o.autoTitle, doc.title);
@@ -1079,9 +1088,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       const pages = doc.pages.map((_, i) => { pageIdx = i; return { format: fmt(), sheet: sheet() }; });
       pageIdx = keep;
       await downloadDrawingPdf(pages, `${name}.pdf`);
-      toast('Zeichnung heruntergeladen.', 'ok');
+      note('Zeichnung heruntergeladen.', 'ok');
     } catch (e) {
-      toast(`PDF fehlgeschlagen: ${errorText(e)}`, 'err');
+      note(`PDF fehlgeschlagen: ${errorText(e)}`, 'err');
     } finally { b.disabled = false; }
   }
 
@@ -1262,7 +1271,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       // auf 10 mm (Welt) runden
       for (const key of ['minX', 'minY', 'maxX', 'maxY'] as const) if (c[key] !== d.full[key]) c[key] = Math.round(c[key] / 10) * 10;
       setCrop(v, c);
-      cropFrame ||= requestAnimationFrame(() => { cropFrame = 0; drawSheet(); });
+      cropFrame ||= raf(() => { cropFrame = 0; drawSheet(); });
       const g = geometry(v);
       if (g) status.textContent = `Ausschnitt ${mmTxt(g.size.w)} × ${mmTxt(g.size.h)} mm`;
       return;
@@ -1351,7 +1360,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     cam = { x: p.x + (cam.x - p.x) * f, y: p.y + (cam.y - p.y) * f, w };
     applyCam();
   }, { passive: false });
-  const ro = new ResizeObserver(() => applyCam());
+  let ro = new ResizeObserver(() => applyCam());
   ro.observe(canvas);
   const onKey = (e: KeyboardEvent) => {
     const inField = !!(e.target as HTMLElement).closest('input, select, textarea');
@@ -1380,10 +1389,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       if (done.has(k)) continue;
       done.add(k);
       $('[data-drw-busy-text]').textContent = `${titleOf(v)} wird berechnet …`;
-      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
+      await new Promise((r) => raf(() => setTimeout(r, 30)));
       try { proj.set(k, await o.computeView(specOf(v))); } catch (e) {
         proj.set(k, null);
-        toast(`${titleOf(v)} fehlgeschlagen: ${errorText(e)}`, 'err');
+        note(`${titleOf(v)} fehlgeschlagen: ${errorText(e)}`, 'err');
       }
     }
     for (const key of [...geoCache.keys()]) if ([...done].some((k) => key.startsWith(`${k}|`))) geoCache.delete(key);
@@ -1397,7 +1406,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   void (async () => {
     status.textContent = 'Lädt …';
     let stored: DrawingDoc | null = null;
-    try { stored = await loadDrawing(o.projectId); } catch (e) { toast(`Zeichnung nicht geladen: ${errorText(e)}`, 'err'); }
+    try { stored = await loadDrawing(o.projectId); } catch (e) { note(`Zeichnung nicht geladen: ${errorText(e)}`, 'err'); }
     if (closed) return;
     if (stored) doc = stored;
     status.textContent = stored ? 'Gespeicherter Stand' : 'Neue Zeichnung';
@@ -1420,16 +1429,114 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     fitCam();
   })();
 
+  // ---------- 0.226 Eigenes Fenster (zweiter Bildschirm) und Andocken ----------
+  const WIN_KEY = 'drw-window';
+  let dockBadge: HTMLElement | null = null;
+  let closePoll = 0;
+  /** Hell/Dunkel des Hauptfensters ins eigene Fenster übernehmen */
+  const themeObs = new MutationObserver(() => { if (popup && !popup.closed) syncTheme(popup.document); });
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+  function syncTheme(d: Document) {
+    const r = document.documentElement;
+    d.documentElement.lang = r.lang || 'de';
+    if (r.dataset.theme) d.documentElement.dataset.theme = r.dataset.theme; else delete d.documentElement.dataset.theme;
+    d.documentElement.className = r.className;
+    d.documentElement.style.cssText = r.style.cssText;
+  }
+  /** Tastatur und Größenänderung an das Fenster hängen, in dem die Zeichnung liegt */
+  function moveTo(w: Window) {
+    host.document.removeEventListener('keydown', onKey, true);
+    host.document.removeEventListener('keyup', onKeyUp, true);
+    ro.disconnect();
+    host = w;
+    w.document.body.append(w.document.adoptNode(el));
+    w.document.addEventListener('keydown', onKey, true);
+    w.document.addEventListener('keyup', onKeyUp, true);
+    const RO = (w as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver;
+    ro = new RO(() => applyCam());
+    ro.observe(canvas);
+    el.classList.toggle('undocked', w !== window);
+    raf(() => applyCam());
+  }
+  function undock() {
+    if (popup && !popup.closed) { popup.focus(); return; }
+    let pos: { x: number; y: number; w: number; h: number } | null = null;
+    try { pos = JSON.parse(localStorage.getItem(WIN_KEY) ?? 'null'); } catch { /* egal */ }
+    const w0 = pos?.w ?? Math.min(1400, screen.availWidth), h0 = pos?.h ?? Math.min(900, screen.availHeight);
+    const feat = `popup=yes,width=${Math.round(w0)},height=${Math.round(h0)}${pos ? `,left=${Math.round(pos.x)},top=${Math.round(pos.y)}` : ''}`;
+    const w = window.open('', `zeichnung-${o.projectId}`, feat);
+    if (!w) { note('Das Fenster wurde vom Browser blockiert. Bitte oben in der Adressleiste „Pop-ups erlauben“ wählen und nochmal klicken.', 'err'); return; }
+    const d = w.document;
+    d.title = `Zeichnung · ${o.plantName} · ${__APP_VERSION__}`;
+    d.head.innerHTML = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
+    d.body.innerHTML = '';
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (icon) { const l = d.createElement('link'); l.rel = 'icon'; l.href = icon.href; d.head.append(l); }
+    // alle Stile der App mitnehmen (gebaute CSS-Dateien und eingebettete Stile)
+    for (const s of document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>('link[rel="stylesheet"], style')) {
+      if (s.tagName === 'LINK') { const l = d.createElement('link'); l.rel = 'stylesheet'; l.href = (s as HTMLLinkElement).href; d.head.append(l); }
+      else { const st = d.createElement('style'); st.textContent = s.textContent; d.head.append(st); }
+    }
+    syncTheme(d);
+    popup = w;
+    moveTo(w);
+    showBadge();
+    // Fenster zu (✕ oder Andocken) → Zeichnung wieder ins Hauptfenster
+    w.addEventListener('pagehide', () => dock(true));
+    clearInterval(closePoll);
+    closePoll = window.setInterval(() => { if (!popup || popup.closed) dock(true); }, 700);
+    w.focus();
+  }
+  function dock(fromClose = false) {
+    clearInterval(closePoll);
+    const w = popup;
+    popup = null;
+    if (w) {
+      try { localStorage.setItem(WIN_KEY, JSON.stringify({ x: w.screenX, y: w.screenY, w: w.outerWidth, h: w.outerHeight })); } catch { /* egal */ }
+    }
+    dockBadge?.remove(); dockBadge = null;
+    if (closed) return;
+    if (host !== window) moveTo(window);
+    if (w && !fromClose && !w.closed) w.close();
+    window.focus();
+  }
+  /** Hinweis im Hauptfenster, solange die Zeichnung ausgelagert ist */
+  function showBadge() {
+    dockBadge?.remove();
+    const b = document.createElement('div');
+    b.className = 'drw-away';
+    b.innerHTML = `<span class="drw-away-ic">${ICONS.sheet}</span><span>Zeichnung ist in eigenem Fenster</span>
+      <button type="button" class="btn small" data-a="show">Zeigen</button>
+      <button type="button" class="btn small accent" data-a="dock">${ICONS.dock} Andocken</button>`;
+    b.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+      if (a === 'show') popup?.focus();
+      if (a === 'dock') dock();
+    });
+    document.body.append(b);
+    dockBadge = b;
+  }
+  /** Hauptfenster wird verlassen/neu geladen → eigenes Fenster schließen (es hängt am Hauptfenster) */
+  const onMainHide = () => { if (popup && !popup.closed) { try { localStorage.setItem(WIN_KEY, JSON.stringify({ x: popup.screenX, y: popup.screenY, w: popup.outerWidth, h: popup.outerHeight })); } catch { /* egal */ } popup.close(); } };
+  window.addEventListener('pagehide', onMainHide);
+
   function close() {
     if (closed) return;
     clearTimeout(saveTimer);
     void save();
     closed = true;
     ro.disconnect();
-    document.removeEventListener('keydown', onKey, true);
-    document.removeEventListener('keyup', onKeyUp, true);
+    host.document.removeEventListener('keydown', onKey, true);
+    host.document.removeEventListener('keyup', onKeyUp, true);
     el.remove();
+    dockBadge?.remove();
+    themeObs.disconnect();
+    window.removeEventListener('pagehide', onMainHide);
+    if (popup && !popup.closed) popup.close();
+    popup = null;
     o.onClose?.();
   }
-  return close;
+  /** 0.226 schon offen? → nach vorne holen (im eigenen Fenster: dieses Fenster) */
+  const api = Object.assign(close, { focus: () => { if (popup && !popup.closed) popup.focus(); else window.focus(); }, isOpen: () => !closed });
+  return api;
 }
