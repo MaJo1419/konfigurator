@@ -6,6 +6,7 @@ import {
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs,
 } from '@/domain/drawing-sheet';
+import { autoKind, DIM_KINDS, DIM_SIZES, dimOffAt, dimShape, dimSheetLen, dimValueText, type DimDraw, type DimKind, type P2, type SheetDim } from '@/domain/drawing-dims';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
@@ -31,7 +32,9 @@ export interface DrawingEditorOptions {
   onClose?: () => void;
 }
 
-type Sel = { type: 'view' | 'text' | 'bom'; id: string } | null;
+type Sel = { type: 'view' | 'text' | 'bom' | 'dim'; id: string } | null;
+/** 0.227 Punkt beim Bemaßen: Lage auf dem Blatt, Ansicht darunter, Art des Fangs */
+interface DimPt { sheet: P2; view?: string; kind: 'Ende' | 'Mitte' | 'Linie' | 'frei' }
 interface ViewGeo {
   box: ModelBox; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[];
   /** gedrehte Linien (Welt-mm) mit Besitzer je Linie */
@@ -80,6 +83,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     <nav class="drw-ribbon" data-drw-ribbon aria-label="Werkzeuge"></nav>
     <div class="drw-main">
       <div class="drw-canvas" data-drw-canvas>
+        <div class="drw-hint" data-drw-hint hidden></div>
         <div class="drw-busy" data-drw-busy><span data-drw-busy-text>Ansicht wird berechnet …</span></div>
       </div>
       <aside class="drw-side" data-drw-side></aside>
@@ -381,6 +385,32 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     return out;
   }
 
+  // ---------- 0.227 Bemaßung ----------
+  const dimList = () => pg().dims ?? [];
+  const dimsOf = () => (pg().dims ??= []);
+  /** Welt (Lage der Ansicht, y nach oben) ↔ Blatt (y nach unten) */
+  function viewXf(v: SheetView, cs = centers()) {
+    const g = geometry(v), c = cs.get(v.id);
+    if (!g || !c) return null;
+    const k = scaleOf(v), cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
+    return {
+      k, c, g, cx, cy,
+      toSheet: (p: P2): P2 => ({ x: c.x + (p.x - cx) / k, y: c.y - (p.y - cy) / k }),
+      toWorld: (p: P2): P2 => ({ x: cx + (p.x - c.x) * k, y: cy - (p.y - c.y) * k }),
+    };
+  }
+  /** Maß auf dem Blatt (absolut) mit Maßzahl; null = Ansicht fehlt (noch nicht berechnet) */
+  function dimAbs(d: SheetDim, cs = centers()): (DimDraw & { scale: number }) | null {
+    const base = { id: d.id, kind: d.kind, off: d.off, ...(d.text ? { text: d.text } : {}), ...(d.size ? { size: d.size } : {}) };
+    if (!d.view) return { ...base, a: d.a, b: d.b, value: dimSheetLen(d.kind, d.a, d.b) * pg().scale, scale: pg().scale };
+    const v = pg().views.find((x) => x.id === d.view);
+    const t = v && viewXf(v, cs);
+    if (!t) return null;
+    const a = t.toSheet(d.a), b = t.toSheet(d.b);
+    return { ...base, a, b, value: dimSheetLen(d.kind, a, b) * t.k, scale: t.k };
+  }
+  const r1 = (p: P2): P2 => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
+
   function sheet() {
     const f = fmt();
     const cs = centers();
@@ -395,11 +425,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       });
       views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
-        line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g) });
+        line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g),
+        dims: dimList().filter((d) => d.view === v.id).flatMap((d) => {
+          const a = dimAbs(d, cs);
+          if (!a) return [];
+          const c = cs.get(v.id)!;
+          return [{ ...a, a: { x: a.a.x - c.x, y: a.a.y - c.y }, b: { x: a.b.x - c.x, y: a.b.y - c.y } }];
+        }) });
     }
+    const freeDims = dimList().filter((d) => !d.view).flatMap((d) => { const a = dimAbs(d, cs); return a ? [a] : []; });
     const b = bomInfo();
     return buildSheet({ format: f, scale: pg().scale, views, texts: pg().texts, title: titleValues(o.autoTitle, doc.title), appVersion: __APP_VERSION__,
-      sheet: { no: pageIdx + 1, of: doc.pages.length },
+      sheet: { no: pageIdx + 1, of: doc.pages.length }, dims: freeDims,
       ...(b ? { bom: { table: b.table, at: { x: b.rect.x, y: b.rect.y } } } : {}) });
   }
 
@@ -413,6 +450,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     svg.classList.add('drw-svg');
     markSel();
     applyCam();
+    drawDimPreview();
   }
   /** alles, was auf dem Blatt markierbar ist, mit Fläche (Blatt-mm) */
   function items(): { it: NonNullable<Sel>; r: Rect }[] {
@@ -425,6 +463,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     }
     const b = bomInfo();
     if (b) out.push({ it: { type: 'bom', id: '1' }, r: b.outer });
+    for (const d of dimList()) { const a = dimAbs(d, cs); if (a) out.push({ it: { type: 'dim', id: d.id }, r: dimShape(a).box }); }
     return out;
   }
   function markSel() {
@@ -463,11 +502,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (o.readOnly || !picked.length) return;
     const vs = new Set(picked.filter((x) => x.type === 'view').map((x) => x.id));
     const ts = new Set(picked.filter((x) => x.type === 'text').map((x) => x.id));
+    const ds = new Set(picked.filter((x) => x.type === 'dim').map((x) => x.id));
     if (vs.size) {
       const gone = pg().views.filter((x) => vs.has(x.id) || (x.section && vs.has(x.section.parent)));
       for (const x of gone) releaseAligned(x.id);
       pg().views = pg().views.filter((x) => !gone.includes(x));
+      for (const x of gone) for (const d of dimList()) if (d.view === x.id) ds.add(d.id);
     }
+    if (ds.size && pg().dims) pg().dims = pg().dims!.filter((d) => !ds.has(d.id));
     if (ts.size) pg().texts = pg().texts.filter((x) => !ts.has(x.id));
     if (picked.some((x) => x.type === 'bom') && pg().bom) pg().bom!.on = false;
     sel = null; picked = [];
@@ -481,6 +523,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     for (const x of picked) {
       if (x.type === 'view') { const v = pg().views.find((w) => w.id === x.id); const c = cs.get(x.id); if (v && c) { v.x = c.x + dx; v.y = c.y + dy; } }
       else if (x.type === 'text') { const t = pg().texts.find((w) => w.id === x.id); if (t) { t.x += dx; t.y += dy; } }
+      else if (x.type === 'dim') { const d = dimList().find((w) => w.id === x.id); if (d && !d.view) { d.a = { x: d.a.x + dx, y: d.a.y + dy }; d.b = { x: d.b.x + dx, y: d.b.y + dy }; } }
       else if (pg().bom) { const r = bomInfo()?.rect; if (r) { pg().bom!.x = r.x + r.w + dx; pg().bom!.y = r.y + r.h + dy; } }
     }
     changed(false);
@@ -700,6 +743,23 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       </div>`;
   }
 
+  /** 0.227 Eigenschaften eines Maßes */
+  function dimPanel(d: SheetDim): string {
+    const abs = dimAbs(d);
+    const val = abs ? dimValueText(abs.value) : '–';
+    const v = d.view ? pg().views.find((x) => x.id === d.view) : undefined;
+    return `${propHead('dim', 'Maß', `${val} mm · ${v ? `${titleOf(v)} ${scaleText(scaleOf(v))}` : `frei auf dem Blatt ${scaleText(pg().scale)}`}`)}
+      <div class="drw-quick">${qb('data-drw="dim-remove"', 'trash', 'Entfernen', 'Maß löschen (Entf)', { danger: true })}
+        ${qb('data-drw="dim-auto"', 'dim', 'Neues Maß', 'Weiteres Maß setzen')}</div>
+      <div class="drw-pad">
+        <div class="drw-row"><span>Richtung</span>${seg<DimKind>('data-drw-dim-kind', DIM_KINDS.map((x) => ({ v: x.kind, label: x.label, title: x.title })), d.kind)}</div>
+        <label class="drw-field"><span>Text (leer = Maßzahl; &lt;&gt; steht für die Maßzahl, z. B. „ca. &lt;&gt;“)</span>
+          <input type="text" data-drw-dim-text value="${esc(d.text ?? '')}" placeholder="${esc(val)}"${dis()} /></label>
+        <div class="drw-row"><span>Schrifthöhe (mm)</span>${seg<number>('data-drw-dim-size', DIM_SIZES.map((x) => ({ v: x, label: x.toLocaleString('de-DE') })), d.size ?? 3.5)}</div>
+        <p class="muted small">Maßlinie verschieben: Maß auf dem Blatt anfassen und ziehen. Die Maßzahl kommt aus dem Modell (Maßstab der Ansicht) und stimmt auch nach dem Ändern des Maßstabs.</p>
+      </div>`;
+  }
+
   /** 0.138 Menüleiste oben wie im CAD: Gruppen mit Icons (Datei, Blatt, Ansichten, Einfügen, Bearbeiten) */
   function drawRibbon() {
     const f = fmt();
@@ -732,6 +792,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
         + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
+      // 0.227 Bemaßung
+      group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto' })
+        + btn('data-drw="dim-a"', 'dim-a', 'Schräg', 'Schräges Maß: direkter Abstand zweier Punkte', { on: dimTool?.mode === 'a' })
+        + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv })),
       // 0.222 Kontext-Gruppe: nur wenn eine Ansicht bzw. die Stückliste markiert ist
       ...(sv ? [group(`Ansicht: ${titleOf(sv)}`, btn('data-drw-acc="view-elements"', 'eye', 'Elemente', 'Maschinen und Hintergründe in dieser Ansicht ein-/ausblenden', { edit: false })
         + btn('data-drw-acc="view-crop"', 'crop', 'Ausschnitt', 'Ansicht zuschneiden (blaue Griffe am Rahmen)', { edit: false })
@@ -754,14 +818,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const one = picked.length === 1 ? picked[0] : null;
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
     const st = one?.type === 'text' ? pg().texts.find((t) => t.id === one.id) : undefined;
+    const sd = one?.type === 'dim' ? dimList().find((t) => t.id === one.id) : undefined;
     let html = '';
     if (picked.length > 1) {
-      html = `${propHead('all', `${picked.length} Elemente markiert`, [['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · '))}
+      html = `${propHead('all', `${picked.length} Elemente markiert`, [['view', 'Ansicht(en)'], ['text', 'Text(e)'], ['dim', 'Maß(e)'], ['bom', 'Stückliste']].map(([t, l]) => { const n = picked.filter((x) => x.type === t).length; return n ? `${n} ${l}` : ''; }).filter(Boolean).join(' · '))}
         <div class="drw-quick">${qb('data-drw="pick-none"', 'close', 'Aufheben', 'Markierung aufheben (Esc)', { edit: false })}
           ${qb('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { danger: true })}</div>
         <p class="muted small drw-pad">Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>`;
     } else if (sv) html = viewPanel(sv);
     else if (st) html = textPanel(st);
+    else if (sd) html = dimPanel(sd);
     else if (one?.type === 'bom' && pg().bom) html = bomPanel();
     else if (panel === 'title') {
       const field = (x: (typeof TITLE_FIELDS)[number]) => `<label class="drw-field"><span>${esc(x.label)}</span>
@@ -862,6 +928,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       if (t.value.trim()) pg().bom!.notes[k] = t.value; else delete pg().bom!.notes[k];
     } else if (t.matches('[data-drw-bom-notetitle]') && pg().bom) {
       pg().bom!.noteTitle = t.value;
+    } else if (t.matches('[data-drw-dim-text]')) {
+      const d = sel?.type === 'dim' ? dimList().find((x) => x.id === sel!.id) : undefined;
+      if (!d) return;
+      if (t.value.trim()) d.text = t.value; else delete d.text;
     } else if (t.matches('[data-drw-text-value]')) {
       const ft = curText();
       if (!ft) return;
@@ -879,7 +949,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const v = curView();
     if (d.drwScale) { pg().scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
     if (d.drwRot && v) {
+      const was = rotOf(v);
       v.rot = d.drwRot === '90' ? 90 : 0; v.x = v.y = null;
+      // 0.227 Maße der Ansicht mitdrehen (Punkte sind Welt-mm in der Lage der Ansicht)
+      if (was !== v.rot) for (const dm of dimList()) if (dm.view === v.id) {
+        const turn = (q: P2): P2 => (v.rot === 90 ? { x: q.y, y: -q.x } : { x: -q.y, y: q.x });
+        dm.a = turn(dm.a); dm.b = turn(dm.b);
+        if (dm.kind !== 'a') dm.kind = dm.kind === 'h' ? 'v' : 'h';
+      }
       // ausgerichtete Ansichten neu nach europäischer Projektion setzen (Richtungen haben sich gedreht)
       for (const w of pg().views) if (w.align?.to === v.id) { delete w.align; placeEuropean(w); }
       changed(); return;
@@ -901,6 +978,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
+    if (d.drwDimKind || d.drwDimSize) {
+      const dm = sel?.type === 'dim' ? dimList().find((x) => x.id === sel!.id) : undefined;
+      if (!dm) return;
+      if (d.drwDimSize) { if (Number(d.drwDimSize) === 3.5) delete dm.size; else dm.size = Number(d.drwDimSize); }
+      else if (d.drwDimKind !== dm.kind) {
+        // Maßlinie bleibt etwa, wo sie war
+        const abs = dimAbs(dm);
+        const kind = d.drwDimKind as DimKind;
+        if (abs) { const sh = dimShape(abs); dm.off = Math.round(dimOffAt(kind, abs.a, abs.b, { x: (sh.p1.x + sh.p2.x) / 2, y: (sh.p1.y + sh.p2.y) / 2 }) * 2) / 2; }
+        dm.kind = kind;
+      }
+      keepScroll(() => changed());
+      return;
+    }
     if (d.drwTextSize) { const ft = curText(); if (ft) { ft.size = Number(d.drwTextSize); changed(); } return; }
     if (d.drwPickView) { select({ type: 'view', id: d.drwPickView }); return; }
     if (d.drwPickText) { select({ type: 'text', id: d.drwPickText }); return; }
@@ -938,7 +1029,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'view-remove': if (v) {
         const gone = pg().views.filter((x) => x === v || x.section?.parent === v.id);
         for (const x of gone) releaseAligned(x.id);
-        pg().views = pg().views.filter((x) => !gone.includes(x)); sel = null; changed();
+        pg().views = pg().views.filter((x) => !gone.includes(x));
+        if (pg().dims) pg().dims = pg().dims!.filter((x) => !gone.some((g) => g.id === x.view));
+        sel = null; changed();
       } break;
       case 'page-add': {
         const cur = pg();
@@ -954,6 +1047,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'dim-auto': setDimTool(dimTool?.mode === 'auto' ? null : 'auto'); break;
+      case 'dim-a': setDimTool(dimTool?.mode === 'a' ? null : 'a'); break;
+      case 'dim-stop': setDimTool(null); break;
+      case 'dim-overall': if (v) overallDims(v); break;
+      case 'dim-remove': if (sel?.type === 'dim' && pg().dims) { const id = sel.id; pg().dims = pg().dims!.filter((x) => x.id !== id); sel = null; picked = []; changed(); } break;
       case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); } else pick([{ type: 'bom', id: '1' }]); } break;
       case 'title-panel': panel = panel === 'title' ? null : 'title'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'panel-close': panel = null; pick([]); break;
@@ -1045,6 +1143,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   async function gotoPage(i: number, save = false) {
     pageIdx = Math.max(0, Math.min(i, doc.pages.length - 1));
     sel = null; picked = [];
+    if (dimTool) { dimTool = { mode: dimTool.mode }; dimHint(); }
     if (save) changed(); else { drawSheet(); drawSide(); }
     fitCam();
     const missing = pg().views.filter((v) => !proj.has(viewKey(v)));
@@ -1092,6 +1191,184 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     const p = new DOMPoint(cx, cy).matrixTransform(m.inverse());
     return { x: p.x, y: p.y };
   };
+  // ---------- 0.227 Bemaßen: Werkzeug, Fangen, Vorschau ----------
+  /** Werkzeug: auto = waagrecht/senkrecht je nach Maßlinie, a = schräg; a/b = schon gesetzte Punkte */
+  let dimTool: { mode: 'auto' | 'a'; a?: DimPt; b?: DimPt } | null = null;
+  let dimHover: DimPt | null = null;
+  let dimCur: P2 | null = null;
+  const hintEl = $('[data-drw-hint]');
+  hintEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+  /** Punkt unter dem Zeiger: Linienende > Linienmitte > auf der Linie > frei (in einer Ansicht bzw. auf dem Blatt) */
+  function dimSnap(clientX: number, clientY: number): DimPt {
+    const p = toSheet(clientX, clientY);
+    const px = cam.w / Math.max(1, canvas.getBoundingClientRect().width);
+    const tol = 10 * px, tolLine = 6 * px;
+    const cs = centers();
+    let best: { x: number; y: number; view: string; kind: DimPt['kind']; pr: number; d: number } | null = null;
+    let inside: string | undefined;
+    const take = (x: number, y: number, kind: DimPt['kind'], pr: number, view: string, lim: number) => {
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d > lim) return;
+      if (!best || pr < best.pr || (pr === best.pr && d < best.d)) best = { x, y, view, kind, pr, d };
+    };
+    for (const v of pg().views) {
+      const t = viewXf(v, cs);
+      if (!t) continue;
+      const r = rectAt(t.c, t.g.size);
+      if (p.x < r.x - tol || p.x > r.x + r.w + tol || p.y < r.y - tol || p.y > r.y + r.h + tol) continue;
+      if (!inside && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) inside = v.id;
+      const sg = t.g.segs, k = t.k, ox = t.c.x - t.cx / k, oy = t.c.y + t.cy / k;
+      for (let i = 0; i < sg.length; i += 4) {
+        const ax = ox + sg[i] / k, ay = oy - sg[i + 1] / k, bx = ox + sg[i + 2] / k, by = oy - sg[i + 3] / k;
+        if (Math.min(ax, bx) - tol > p.x || Math.max(ax, bx) + tol < p.x || Math.min(ay, by) - tol > p.y || Math.max(ay, by) + tol < p.y) continue;
+        take(ax, ay, 'Ende', 0, v.id, tol);
+        take(bx, by, 'Ende', 0, v.id, tol);
+        take((ax + bx) / 2, (ay + by) / 2, 'Mitte', 1, v.id, tol * 0.8);
+        const lx = bx - ax, ly = by - ay, l2 = lx * lx + ly * ly;
+        if (l2 > 1e-9) {
+          const u = Math.max(0, Math.min(1, ((p.x - ax) * lx + (p.y - ay) * ly) / l2));
+          take(ax + lx * u, ay + ly * u, 'Linie', 2, v.id, tolLine);
+        }
+      }
+    }
+    const b = best as { x: number; y: number; view: string; kind: DimPt['kind'] } | null;
+    return b ? { sheet: { x: b.x, y: b.y }, view: b.view, kind: b.kind } : { sheet: p, ...(inside ? { view: inside } : {}), kind: 'frei' };
+  }
+  /** Maßstab, mit dem ein neues Maß rechnet (Ansicht des ersten Punkts, sonst Blatt) */
+  const dimScale = (a: DimPt, b?: DimPt) => {
+    const id = a.view ?? b?.view;
+    const v = id ? pg().views.find((x) => x.id === id) : undefined;
+    return v ? scaleOf(v) : pg().scale;
+  };
+  function dimDraft(): DimDraw | null {
+    const t = dimTool;
+    if (!t?.a || !t.b || !dimCur) return null;
+    const kind: DimKind = t.mode === 'a' ? 'a' : autoKind(t.a.sheet, t.b.sheet, dimCur);
+    return { id: 'neu', kind, a: t.a.sheet, b: t.b.sheet, off: dimOffAt(kind, t.a.sheet, t.b.sheet, dimCur), value: dimSheetLen(kind, t.a.sheet, t.b.sheet) * dimScale(t.a, t.b) };
+  }
+  function dimHint() {
+    const t = dimTool;
+    hintEl.hidden = !t;
+    if (!t) return;
+    const what = t.mode === 'a' ? 'Schräges Maß' : 'Maß';
+    hintEl.innerHTML = `<span><b>${what}:</b> ${!t.a ? '1. Punkt anklicken' : !t.b ? '2. Punkt anklicken' : 'Maßlinie hinziehen und klicken'}</span>
+      <span class="muted">■ Ende ▲ Mitte · Esc = ${t.a ? 'zurück' : 'beenden'}</span>
+      <button type="button" class="drw-hint-x" data-drw="dim-stop" title="Bemaßen beenden">Fertig</button>`;
+  }
+  function setDimTool(mode: 'auto' | 'a' | null) {
+    dimTool = mode && !o.readOnly ? { mode } : null;
+    dimHover = null;
+    canvas.classList.toggle('dimming', !!dimTool);
+    if (dimTool) pick([]);
+    drawRibbon();
+    dimHint();
+    drawDimPreview();
+  }
+  function drawDimPreview() {
+    svg?.querySelector('.drw-dimprev')?.remove();
+    if (!svg || !dimTool) return;
+    const px = cam.w / Math.max(1, canvas.getBoundingClientRect().width);
+    const parts: string[] = [];
+    const markAt = (q: DimPt, on = false) => {
+      const r = (on ? 3.2 : 4.5) * px;
+      const { x, y } = q.sheet;
+      parts.push(q.kind === 'Ende' ? `<rect x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}"${on ? ' class="on"' : ''}/>`
+        : q.kind === 'Mitte' ? `<path d="M${x} ${y - r * 1.2}L${x + r * 1.1} ${y + r * 0.8}L${x - r * 1.1} ${y + r * 0.8}Z"${on ? ' class="on"' : ''}/>`
+        : `<circle cx="${x}" cy="${y}" r="${r * (q.kind === 'frei' ? 0.6 : 0.9)}"${on ? ' class="on"' : ''}/>`);
+    };
+    const t = dimTool;
+    if (t.a) markAt(t.a, true);
+    if (t.b) markAt(t.b, true);
+    const dr = dimDraft();
+    if (dr) {
+      const sh = dimShape(dr);
+      const tx = sh.text;
+      const anchor = tx.align === 'center' ? ' text-anchor="middle"' : tx.align === 'right' ? ' text-anchor="end"' : '';
+      const x = tx.align === 'center' ? tx.x + tx.w / 2 : tx.align === 'right' ? tx.x + tx.w : tx.x;
+      parts.push(`<g class="drw-dimprev-dim" stroke-width="0.18">${sh.svg}<text x="${x}" y="${tx.y}" font-size="${tx.size}"${anchor} stroke="none">${esc(tx.text)}</text></g>`);
+    } else if (t.a && dimHover) {
+      parts.push(`<line class="rubber" x1="${t.a.sheet.x}" y1="${t.a.sheet.y}" x2="${dimHover.sheet.x}" y2="${dimHover.sheet.y}"/>`);
+      const len = dimSheetLen('a', t.a.sheet, dimHover.sheet) * dimScale(t.a, dimHover);
+      parts.push(`<text class="len" x="${dimHover.sheet.x + 8 * px}" y="${dimHover.sheet.y - 8 * px}" font-size="${12 * px}">${dimValueText(len)} mm</text>`);
+    }
+    if (dimHover && !(t.a && t.b)) markAt(dimHover);
+    svg.insertAdjacentHTML('beforeend', `<g class="drw-dimprev" style="--px:${px}">${parts.join('')}</g>`);
+  }
+  let dimFrame = 0;
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dimTool || pts.size) return;
+    const x = e.clientX, y = e.clientY;
+    if (dimFrame) cancelAnimationFrame(dimFrame);
+    dimFrame = requestAnimationFrame(() => {
+      dimFrame = 0;
+      if (!dimTool) return;
+      dimCur = toSheet(x, y);
+      dimHover = dimTool.a && dimTool.b ? null : dimSnap(x, y);
+      drawDimPreview();
+    });
+  });
+  canvas.addEventListener('pointerleave', () => { dimHover = null; if (dimTool && !(dimTool.a && dimTool.b)) drawDimPreview(); });
+  /** Klick mit dem Werkzeug: 1. Punkt, 2. Punkt, Lage der Maßlinie */
+  function dimClick(clientX: number, clientY: number) {
+    const t = dimTool!;
+    if (!t.a) { t.a = dimSnap(clientX, clientY); }
+    else if (!t.b) {
+      const q = dimSnap(clientX, clientY);
+      if (Math.hypot(q.sheet.x - t.a.sheet.x, q.sheet.y - t.a.sheet.y) < 0.05) return;
+      t.b = q;
+    } else {
+      dimCur = toSheet(clientX, clientY);
+      const dr = dimDraft();
+      if (!dr) return;
+      const id = t.a.view ?? t.b.view;
+      const v = id ? pg().views.find((x) => x.id === id) : undefined;
+      const xf = v ? viewXf(v) : null;
+      const off = Math.round(dr.off * 2) / 2;
+      const d: SheetDim = xf
+        ? { id: newId('d', dimsOf()), view: v!.id, kind: dr.kind, a: r1(xf.toWorld(t.a.sheet)), b: r1(xf.toWorld(t.b.sheet)), off }
+        : { id: newId('d', dimsOf()), kind: dr.kind, a: r1(t.a.sheet), b: r1(t.b.sheet), off };
+      dimsOf().push(d);
+      dimTool = { mode: t.mode };
+      status.textContent = `Maß ${dimValueText(dr.value)} mm gesetzt`;
+      changed();
+    }
+    dimHint();
+    drawDimPreview();
+  }
+  /** 0.227 Gesamtmaße (Länge und Breite) einer Ansicht – nur Maschinen, ohne Hintergründe; ersetzt frühere Gesamtmaße */
+  function overallDims(v: SheetView) {
+    const t = viewXf(v);
+    if (!t) return;
+    const { g } = t;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < g.segOwner.length; i++) {
+      if (g.uids[g.segOwner[i]]?.startsWith('bg:')) continue;
+      const s4 = i * 4;
+      minX = Math.min(minX, g.segs[s4], g.segs[s4 + 2]); maxX = Math.max(maxX, g.segs[s4], g.segs[s4 + 2]);
+      minY = Math.min(minY, g.segs[s4 + 1], g.segs[s4 + 3]); maxY = Math.max(maxY, g.segs[s4 + 1], g.segs[s4 + 3]);
+    }
+    if (!Number.isFinite(minX)) { toast('In dieser Ansicht sind keine Maschinen zu sehen.'); return; }
+    const r = rectAt(t.c, g.size);
+    const ids = [`g-${v.id}-h`, `g-${v.id}-v`];
+    // nicht auf andere Maße dieser Ansicht legen: weiter nach außen, wenn dort schon Maßlinien liegen
+    let top = r.y - 10, right = r.x + r.w + 10;
+    for (const d of dimList()) {
+      if (d.view !== v.id || ids.includes(d.id)) continue;
+      const a = dimAbs(d);
+      if (!a) continue;
+      const sh = dimShape(a);
+      if (a.kind === 'h' && sh.p1.y < t.c.y) top = Math.min(top, sh.p1.y - 8);
+      if (a.kind === 'v' && sh.p1.x > t.c.x) right = Math.max(right, sh.p1.x + 8 + (sh.text.align === 'left' ? sh.text.w : 0));
+    }
+    const h: SheetDim = { id: ids[0], view: v.id, kind: 'h', a: r1({ x: minX, y: maxY }), b: r1({ x: maxX, y: maxY }), off: 0 };
+    h.off = Math.round(dimOffAt('h', t.toSheet(h.a), t.toSheet(h.b), { x: 0, y: top }) * 2) / 2;
+    const w: SheetDim = { id: ids[1], view: v.id, kind: 'v', a: r1({ x: maxX, y: maxY }), b: r1({ x: maxX, y: minY }), off: 0 };
+    w.off = Math.round(dimOffAt('v', t.toSheet(w.a), t.toSheet(w.b), { x: right, y: 0 }) * 2) / 2;
+    pinCenters();
+    pg().dims = [...dimList().filter((d) => !ids.includes(d.id)), h, w];
+    changed();
+  }
+
   const pts = new Map<number, { x: number; y: number }>();
   type Drag =
     /** 0.137 alle markierten Elemente gemeinsam verschieben; from = Ausgangslage je Element */
@@ -1104,7 +1381,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     /** 0.134 Schnittlinie verschieben: k = Weltänderung von pos je Blatt-mm in Richtung (ux, uy) */
     | { kind: 'cut'; id: string; start: { x: number; y: number }; from: number; ux: number; uy: number; k: number; moved: boolean; el: Element }
     /** 0.221 Ausschnitt an einem Griff ziehen; from = Ausschnitt beim Anfassen (Welt-mm), full = ganze Ansicht */
-    | { kind: 'crop'; id: string; h: string; start: { x: number; y: number }; from: ModelBox; full: ModelBox; moved: boolean };
+    | { kind: 'crop'; id: string; h: string; start: { x: number; y: number }; from: ModelBox; full: ModelBox; moved: boolean }
+    /** 0.227 Maßlinie eines Maßes verschieben */
+    | { kind: 'dimoff'; id: string; moved: boolean };
   let drag: Drag | null = null;
   let cropFrame = 0;
   let pinch: { dist: number; w: number } | null = null;
@@ -1128,6 +1407,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       drag = null;
       return;
     }
+    // 0.227 Bemaßen: Klicks setzen Punkte bzw. die Maßlinie
+    if (dimTool) { drag = null; dimClick(e.clientX, e.clientY); return; }
     const target = e.target as Element;
     const colEl = target.closest('[data-bom-col]');
     if (colEl && !o.readOnly) {
@@ -1169,13 +1450,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
         return;
       }
     }
+    const dEl = target.closest('[data-dim]');
     const tEl = target.closest('[data-text]');
     const vEl = target.closest('[data-view]');
     const bEl = target.closest('[data-bom]');
     const touch = e.pointerType === 'touch';
-    if (tEl || vEl || bEl) {
-      const what = tEl ? 'text' : bEl ? 'bom' : 'view';
-      const hitEl = (tEl ?? bEl ?? vEl)!;
+    if (dEl || tEl || vEl || bEl) {
+      const what = dEl ? 'dim' : tEl ? 'text' : bEl ? 'bom' : 'view';
+      const hitEl = (dEl ?? tEl ?? bEl ?? vEl)!;
       const it = { type: what, id: hitEl.getAttribute(`data-${what}`)! } as NonNullable<Sel>;
       const isPicked = picked.some((x) => keyOf(x) === keyOf(it));
       // Shift/Strg + Klick: dazunehmen bzw. wieder wegnehmen
@@ -1186,12 +1468,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       }
       if (!isPicked) pick([it]);
       if (o.readOnly) { drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: true }; return; }
+      // 0.227 einzelnes Maß anfassen = Maßlinie verschieben
+      if (what === 'dim' && picked.length === 1) { drag = { kind: 'dimoff', id: it.id, moved: false }; canvas.classList.add('moving'); return; }
       // alle Markierten mitnehmen (Ausgangslage merken)
       const cs = centers();
       const from = new Map<string, { x: number; y: number }>();
       for (const x of picked) {
         if (x.type === 'view') { const c = cs.get(x.id); if (c) from.set(keyOf(x), { ...c }); }
         else if (x.type === 'text') { const t = pg().texts.find((w) => w.id === x.id); if (t) from.set(keyOf(x), { x: t.x, y: t.y }); }
+        else if (x.type === 'dim') { const d = dimList().find((w) => w.id === x.id); if (d && !d.view) from.set(keyOf(x), { ...d.a }); }
         else { const r = bomInfo()?.rect; if (r) from.set(keyOf(x), { x: r.x + r.w, y: r.y + r.h }); }
       }
       // bei Klick ohne Ziehen in eine Mehrfachauswahl: danach nur noch dieses Element
@@ -1242,6 +1527,16 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       // ganze Schnittmarke (Linie, Pfeile, Buchstaben) im Bild mitziehen: nur die Trefferlinie hat data-cut
       drag.el.setAttribute('transform', `translate(${shown * drag.ux} ${shown * drag.uy})`);
       status.textContent = `Schnitt ${s.letter}: ${s.axis.toUpperCase()} = ${Math.round(s.pos).toLocaleString('de-DE')} mm`;
+      return;
+    }
+    if (drag.kind === 'dimoff') {
+      const id = drag.id;
+      const d = dimList().find((x) => x.id === id);
+      const abs = d && dimAbs(d);
+      if (!d || !abs) return;
+      const off = Math.round(dimOffAt(abs.kind, abs.a, abs.b, toSheet(e.clientX, e.clientY)) * 2) / 2;
+      if (off !== d.off) { d.off = off; drag.moved = true; cropFrame ||= requestAnimationFrame(() => { cropFrame = 0; drawSheet(); }); }
+      status.textContent = `Maßlinie: ${Math.abs(off).toLocaleString('de-DE')} mm vom 1. Punkt`;
       return;
     }
     if (drag.kind === 'crop') {
@@ -1298,6 +1593,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
       else if (x.type === 'text') {
         const t = pg().texts.find((w) => w.id === x.id);
         if (t) { t.x = f.x + dx; t.y = f.y + dy; svg.querySelector(`[data-text="${CSS.escape(x.id)}"]`)?.setAttribute('transform', `translate(${dx} ${dy})`); }
+      } else if (x.type === 'dim') {
+        const dd = dimList().find((w) => w.id === x.id);
+        if (dd && !dd.view) {
+          const sx = f.x + dx - dd.a.x, sy = f.y + dy - dd.a.y;
+          dd.a = { x: dd.a.x + sx, y: dd.a.y + sy }; dd.b = { x: dd.b.x + sx, y: dd.b.y + sy };
+          svg.querySelector(`[data-dim="${CSS.escape(x.id)}"]`)?.setAttribute('transform', `translate(${dx} ${dy})`);
+        }
       } else if (pg().bom) { pg().bom!.x = f.x + dx; pg().bom!.y = f.y + dy; }
     }
     // Ansichten: ausgerichtete bleiben auf ihrer Linie, daran ausgerichtete wandern mit (0.136)
@@ -1325,6 +1627,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
     if (drag?.kind === 'box') { drag.el?.remove(); if (drag.moved) boxPick(drag); else if (!drag.add && picked.length) pick([]); }
     canvas.classList.remove('panning');
     if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
+    if (drag?.kind === 'dimoff' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'crop' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
     if (drag?.kind === 'pan' && !drag.moved && picked.length) pick([]);
@@ -1356,7 +1659,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): () => void {
   const onKey = (e: KeyboardEvent) => {
     const inField = !!(e.target as HTMLElement).closest('input, select, textarea');
     if (inField) return;
-    if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else close(); }
+    if (e.key === 'Escape' && dimTool) {
+      e.stopPropagation();
+      if (dimTool.b) delete dimTool.b; else if (dimTool.a) delete dimTool.a; else setDimTool(null);
+      dimHint(); drawDimPreview();
+    }
+    else if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else close(); }
     // 0.137 Entf löscht alles Markierte
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !o.readOnly && picked.length) { e.preventDefault(); removePicked(); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); pick(items().map((x) => x.it)); }

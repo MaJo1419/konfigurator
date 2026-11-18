@@ -3,6 +3,7 @@
  * Alles in Blatt-Millimetern, Ursprung oben links (wie SVG), Blätter im Querformat.
  * Rahmen nach ISO 5457: links 20 mm Heftrand, sonst 10 mm. Schriftkopf unten rechts, 180 mm breit.
  */
+import { dimShape, type DimDraw, type SheetDim } from './drawing-dims';
 import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
@@ -239,6 +240,8 @@ export interface DrawingPage {
   texts: FreeText[];
   /** 0.135 Stückliste (fehlt = noch nie eingeschaltet) */
   bom?: BomCfg;
+  /** 0.227 Maße (an Ansichten oder frei) */
+  dims?: SheetDim[];
 }
 
 /** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
@@ -277,6 +280,7 @@ function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
     scale: SCALES.includes(raw.scale as never) ? (raw.scale as number) : 100,
     views: [],
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
+    ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)) } : {}),
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
   };
   if (Array.isArray(raw.views)) {
@@ -601,6 +605,20 @@ export interface SheetViewDraw {
   cuts?: CutMark[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
   marks: { x: number; y: number; text: string; kind: 'tag' | 'pos' }[];
+  /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
+  dims?: DimDraw[];
+}
+
+/** 0.227 Maß als SVG (Bildschirm mit Trefferfläche) und Linien/Schrift fürs PDF; dx/dy = Lage des Bezugs auf dem Blatt */
+function dimParts(d: DimDraw, dx: number, dy: number, sel = true): { screen: string; pdf: string; text: SheetText } {
+  const s = dimShape(d);
+  const t = s.text;
+  const text: SheetText = t.align === 'center' ? { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, center: t.w, halo: true }
+    : t.align === 'right' ? { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, right: t.w, halo: true }
+    : { x: t.x + dx, y: t.y + dy, size: t.size, text: t.text, halo: true };
+  const hit = sel ? `<rect data-dim-hit="1" x="${n2(s.box.x - 1)}" y="${n2(s.box.y - 1)}" width="${n2(s.box.w + 2)}" height="${n2(s.box.h + 2)}" fill="transparent" stroke="none"/>` : '';
+  const pdf = `<g stroke-width="0.18">${s.svg}</g>`;
+  return { pdf, text, screen: `<g data-dim="${escXml(d.id)}" stroke-width="0.18">${hit}${s.svg}</g>` };
 }
 
 export function buildSheet(o: {
@@ -613,6 +631,8 @@ export function buildSheet(o: {
   sheet?: { no: number; of: number };
   /** 0.135 Stückliste mit Lage (oben links) */
   bom?: { table: BomTable; at: { x: number; y: number } };
+  /** 0.227 Maße frei auf dem Blatt (Blatt-mm) */
+  dims?: DimDraw[];
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
@@ -728,11 +748,19 @@ export function buildSheet(o: {
         }
       });
     }
-    T.push(...own);
+    // 0.227 Maße der Ansicht (Linien in der Gruppe, Schrift mit weißem Rand)
+    const dimScreen: string[] = [], dimPdf: string[] = [], dimT: SheetText[] = [];
+    for (const d of v.dims ?? []) {
+      const q = dimParts(d, cx, cy);
+      dimScreen.push(q.screen.replace('</g>', `<g fill="#000000" stroke="none">${textEl(q.text, cx, cy)}</g></g>`));
+      dimPdf.push(q.pdf);
+      dimT.push(q.text);
+    }
+    T.push(...own, ...dimT);
     const hit = `<rect data-view-hit="1" x="${n2(-v.size.w / 2)}" y="${n2(-v.size.h / 2)}" width="${n2(v.size.w)}" height="${n2(v.size.h)}" fill="transparent" stroke="none"/>`;
     const open = `<g data-view="${escXml(v.id)}" transform="translate(${n2(cx)} ${n2(cy)})">`;
-    groupsPdf.push(`${open}${g.join('')}${cutLines.join('')}</g>`);
-    groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g></g>`);
+    groupsPdf.push(`${open}${g.join('')}${cutLines.join('')}${dimPdf.join('')}</g>`);
+    groups.push(`${open}${hit}${g.join('')}${cutHits.join('')}<g fill="#000000" stroke="none">${own.map((x) => textEl(x, cx, cy)).join('')}</g>${dimScreen.join('')}</g>`);
   }
 
   // 0.135 Stückliste: Überschrift, Kopfzeile fett, Zeilen; Gruppe verschiebbar (relativ zur oberen linken Ecke)
@@ -782,14 +810,23 @@ export function buildSheet(o: {
     free.push(`<g data-text="${escXml(ft.id)}">${hit}${items.map((x) => textEl(x)).join('')}</g>`);
   }
 
+  // 0.227 freie Maße (Blatt-mm)
+  const freeDims: string[] = [], freeDimsPdf: string[] = [];
+  for (const d of o.dims ?? []) {
+    const q = dimParts(d, 0, 0);
+    freeDims.push(q.screen.replace('</g>', `<g fill="#000000" stroke="none">${textEl(q.text)}</g></g>`));
+    freeDimsPdf.push(q.pdf);
+    T.push(q.text);
+  }
+
   const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
   const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
     svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${[...gridT, ...head].map((x) => textEl(x)).join('')}</g>`
-      + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG)}</g>`
+      + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG + freeDims.join(''))}</g>`
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
-    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf)}</svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join(''))}</svg>`,
     texts: T,
   };
 }
