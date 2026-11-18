@@ -27,8 +27,19 @@ describe('Kurzzeichen', () => {
     expect(l2.get('c')).toBe('RT1');
   });
   it('0.120: Kurzzeichen von Hand bleibt, Automatik überspringt vergebene Nummern', () => {
-    const l = itemLabels([item('a', 'FT-RG-0001'), { ...item('b', 'FT-RG-0001'), tag: 'RT7' }, item('c', 'FT-RG-0001'), { ...item('d', 'FT-RG-0001'), tag: 'RT2' }, item('e', 'FT-RG-0001')], byId);
-    expect([...l.values()]).toEqual(['RT1', 'RT7', 'RT3', 'RT2', 'RT4']);
+    const l = itemLabels([item('a', 'FT-RG-0001'), item('b', 'FT-RG-0001'), item('c', 'FT-RG-0001'), { ...item('d', 'FT-RG-0001'), tag: 'RT2' }, item('e', 'FT-RG-0001')], byId);
+    expect([...l.values()]).toEqual(['RT1', 'RT3', 'RT4', 'RT2', 'RT5']);
+  });
+  it('0.228: nach einer Nummer von Hand zählen die folgenden ab dort weiter', () => {
+    const rt = (uid: string, tag?: string) => ({ ...item(uid, 'FT-RG-0001'), ...(tag ? { tag } : {}) });
+    const l = itemLabels([rt('a'), rt('b', 'RT5'), item('m', 'MA-ZD-0001'), rt('c'), rt('d')], byId);
+    expect([...l.values()]).toEqual(['RT1', 'RT5', 'ZD1', 'RT6', 'RT7']);
+    // andere Vorsilbe von Hand: deren Zählung läuft weiter, RT bleibt unberührt
+    const l2 = itemLabels([rt('a'), rt('b', 'Ar7'), rt('c')], byId);
+    expect([...l2.values()]).toEqual(['RT1', 'Ar7', 'RT2']);
+    // Groß-/Kleinschreibung egal, nie doppelt
+    const l3 = itemLabels([rt('a'), rt('b'), rt('c', 'rt1'), rt('d')], byId);
+    expect([...l3.values()]).toEqual(['RT2', 'RT3', 'rt1', 'RT4']);
   });
   it('0.120: Kurzzeichen von Hand bereinigen', () => {
     expect(normalizeTag(' Ar 7 ')).toBe('Ar7');

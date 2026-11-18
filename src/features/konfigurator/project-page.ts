@@ -446,16 +446,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
     if (el.dataset.cancel) { delete el.dataset.cancel; drawProject(); return; }
-    if (el.dataset.posKurz) {
-      const auto = itemLabels(project.items.map((x) => (x.uid === uid ? { ...x, tag: undefined } : x)), maps().byId).get(uid);
-      let v = normalizeTag(el.value);
-      if (v === auto) v = ''; // das automatische Kurzzeichen eingetippt = bleibt automatisch
-      if (v === (it.tag ?? '')) { drawProject(); return; }
-      const clash = v && [...itemLabels(project.items, maps().byId).entries()].some(([u, l]) => u !== uid && l.toLowerCase() === v.toLowerCase());
-      updateItem(uid, { tag: v || undefined });
-      toast(!v ? 'Kurzzeichen wieder automatisch' : clash ? `${v} gibt es schon – die automatischen rücken weiter` : `Kurzzeichen jetzt ${v}`);
-      return;
-    }
+    if (el.dataset.posKurz) { setTag(uid, el.value); return; }
     const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
     let v = normalizePos(el.value);
     if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
@@ -470,6 +461,28 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const maps = () => ({
     byId: new Map((catalog?.assets ?? []).map((a) => [a.id, a])),
   });
+  /**
+   * Kurzzeichen von Hand setzen (0.120; 0.228 auch direkt im 3D am Schild). Leer oder das automatische = wieder automatisch.
+   * Die übrigen automatischen Kurzzeichen ziehen nach (siehe itemLabels) – in Liste, 3D, Zeichnung und Angebot.
+   */
+  function setTag(uid: string, raw: string) {
+    if (!project) return;
+    const it = project.items.find((x) => x.uid === uid);
+    if (!it) return;
+    if (readOnly) { readOnlyHint(); drawProject(); return; }
+    const { byId } = maps();
+    const auto = itemLabels(project.items.map((x) => (x.uid === uid ? { ...x, tag: undefined } : x)), byId).get(uid);
+    let v = normalizeTag(raw);
+    if (v === auto) v = ''; // das automatische Kurzzeichen eingetippt = bleibt automatisch
+    if (v === (it.tag ?? '')) { drawProject(); return; }
+    const before = itemLabels(project.items, byId);
+    const clash = v && project.items.some((x) => x.uid !== uid && x.tag?.trim().toLowerCase() === v.toLowerCase());
+    updateItem(uid, { tag: v || undefined });
+    const after = itemLabels(project!.items, byId);
+    const moved = [...after].filter(([u, l]) => u !== uid && before.get(u) !== l).length;
+    const more = moved ? ` · ${moved} weitere${moved === 1 ? 's' : ''} nachgezogen` : '';
+    toast(!v ? `Kurzzeichen wieder automatisch (${after.get(uid)})${more}` : clash ? `${v} ist schon von Hand vergeben – jetzt doppelt` : `Kurzzeichen jetzt ${v}${more}`, clash ? 'err' : undefined);
+  }
   const noCatalog = { types: [], ngos: [] };
   /** 0.087: NGO einer Maschine laut Katalog bzw. einer Position (eigene Kopie) */
   const ngoSetOf = (a: Asset) => catalogNgoSet(a, catalog ?? noCatalog);
@@ -1317,7 +1330,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
     const gs = groups();
     const byUid = new Map(project.items.map((x) => [x.uid, x]));
-    if (!project.items.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
+    // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
+    // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz]');
+    if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
+    else if (!project.items.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items);
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
@@ -1347,6 +1365,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0;
     syncScene();
+    refreshDrawing();
   }
 
   // ---------- Bereiche: Menü, Farbe, Umbenennen, Ziehen ----------
@@ -1581,6 +1600,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onMeasure: (on) => { $<HTMLButtonElement>('[data-action=measure]').setAttribute('aria-pressed', String(on)); },
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
+      onTagEdit: (uid, value) => setTag(uid, value),
+      onReadOnlyTry: () => readOnlyHint(),
       isReadOnly: () => readOnly,
     });
     scene.setGrid(grid);
@@ -1897,16 +1918,38 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   /** 0.131 Zeichnung: Blatt, Maßstab, Draufsicht, Schriftkopf, PDF – Stand je Anlage gespeichert */
   /** 0.226 offene Zeichnung (evtl. in eigenem Fenster) – nicht doppelt öffnen */
-  let drawingApi: { (): void; focus: () => void; isOpen: () => boolean } | null = null;
+  let drawingApi: import('@/features/zeichnung/drawing-editor').DrawingEditorApi | null = null;
+  /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
+  let drawingKey = '';
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? []]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
-    const [{ openDrawingEditor }, { lineTexts, buildOffer }, { autoTitle }, { infoLists }] = await Promise.all([
-      import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet'), import('@/domain/offer-lists')]);
+    const [{ openDrawingEditor }, { lineTexts }, { autoTitle }] = await Promise.all([
+      import('@/features/zeichnung/drawing-editor'), import('@/domain/offer'), import('@/domain/drawing-sheet')]);
     const p = project, cat = catalog, sc = scene;
     const at = autoTitle(p.name, lineTexts(p.name, p.line, cat.lineFields, cat.lineLayout));
     // 0.136: Gezeichnet = TSE aus den Verkaufs-Infos; fehlt sie, der eigene Name
     const auto = { ...at, drawnBy: at.drawnBy || storedName() };
+    const { marks, bom } = await drawingData(p, cat);
+    // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
+    // 0.225: Teile mit eigener Farbe haben eigene Kennung bg:<id>:<Teil>
+    const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).flatMap((b) => [
+      [`bg:${b.id}`, b.color] as [string, string],
+      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
+    ]));
+    // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
+    const ownerNames = new Map((p.backdrops ?? []).flatMap((b) => [
+      [`bg:${b.id}`, b.name] as [string, string],
+      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
+    ]));
+    drawingKey = drawingKeyOf(p);
+    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames,
+      onClose: () => { drawingApi = null; } });
+  }
+  /** Kurzzeichen, Positionsnummer, Bereich und Stückliste je Maschine für die Zeichnung */
+  async function drawingData(p: Project, cat: Catalog) {
+    const [{ buildOffer }, { infoLists }] = await Promise.all([import('@/domain/offer'), import('@/domain/offer-lists')]);
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
     const tags = itemLabels(p.items, maps().byId);
     const offer = buildOffer(p.items, cat);
@@ -1938,19 +1981,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
       }),
     };
-    // 0.220: Hintergründe (DWG/DXF) in ihrer Farbe
-    // 0.225: Teile mit eigener Farbe haben eigene Kennung bg:<id>:<Teil>
-    const fixedColors = new Map((p.backdrops ?? []).filter((b) => b.toDrawing).flatMap((b) => [
-      [`bg:${b.id}`, b.color] as [string, string],
-      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
-    ]));
-    // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
-    const ownerNames = new Map((p.backdrops ?? []).flatMap((b) => [
-      [`bg:${b.id}`, b.name] as [string, string],
-      ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
-    ]));
-    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames,
-      onClose: () => { drawingApi = null; } });
+    return { marks, bom };
+  }
+  /** 0.228: offene Zeichnung (auch im eigenen Fenster) zieht geänderte Kurzzeichen/Positionen sofort nach */
+  function refreshDrawing() {
+    if (!drawingApi?.isOpen() || !project || !catalog) return;
+    const key = drawingKeyOf(project);
+    if (key === drawingKey) return;
+    drawingKey = key;
+    const p = project, cat = catalog;
+    void drawingData(p, cat).then((d) => { if (drawingKey === key) drawingApi?.update(d); });
   }
 
   function loadOfferChoice(): OfferChoice {
