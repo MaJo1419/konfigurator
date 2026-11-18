@@ -109,13 +109,20 @@ export function createBackdropPanel(o: {
     }).join('');
     pop.querySelector('.bd-body')?.remove();
     pop.insertAdjacentHTML('beforeend', `<div class="bd-body">
-      <div class="bd-head"><strong>Hintergründe</strong><span class="spacer"></span>
+      <div class="bd-head">${list.length ? (() => {
+        // 0.224 alle Hintergründe auf einmal ein-/ausblenden
+        const on = list.filter((b) => b.visible).length, all = on === list.length;
+        return `<input type="checkbox" class="bd-check" data-bd-all ${on ? 'checked' : ''} ${dis}
+          title="${all ? 'Alle sichtbar – Haken weg: alle ausblenden' : on ? 'Einige ausgeblendet – anklicken: alle zeigen' : 'Alle ausgeblendet – anhaken: alle zeigen'}" aria-label="Alle Hintergründe zeigen" />`;
+      })() : ''}<strong>Hintergründe</strong><span class="spacer"></span>
         ${ro ? '' : `<button type="button" class="btn small primary" data-bd-act="add" ${list.length >= MAX_BACKDROPS ? 'disabled' : ''}>＋ DWG/DXF einfügen</button>`}
         <button type="button" class="icon-btn" data-bd-act="close" aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-progress muted small" data-bd-progress hidden></div>
       ${rows || `<p class="muted small bd-empty">Noch kein Hintergrund. Mit <b>＋ DWG/DXF einfügen</b> z. B. Hallen-Grundriss oder Lageplan als Referenz unter die Anlage legen. Mehrere Dateien gleichzeitig möglich.</p>`}
       <p class="note">Ist die DWG in einem Maßstab gezeichnet (z. B. 1:100), unter ▾ den Maßstab eintragen oder mit 📏 eine bekannte Strecke messen. Nur Linien, ohne Layer und ohne Texte. Hintergründe sind nicht anklickbar und erscheinen nicht im Angebot; in der Zeichnung nur mit Haken 📐. Ausgeblendete Layer der DWG bleiben weg.</p>
     </div>`);
+    const allBox = pop.querySelector<HTMLInputElement>('[data-bd-all]');
+    if (allBox) allBox.indeterminate = list.some((b) => b.visible) && list.some((b) => !b.visible);
     o.button.classList.toggle('on', list.some((b) => b.visible));
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
   }
@@ -311,6 +318,13 @@ export function createBackdropPanel(o: {
   });
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.matches('[data-bd-all]')) {
+      if (o.readOnly()) return;
+      // alle sichtbar → alle aus, sonst (keiner oder nur einige) → alle zeigen
+      const on = !list.every((b) => b.visible);
+      setList(list.map((b) => ({ ...b, visible: on })));
+      return;
+    }
     const id = t.closest<HTMLElement>('[data-bd]')?.dataset.bd;
     const b = id ? byId(id) : undefined;
     if (!b || !id || o.readOnly()) return;
