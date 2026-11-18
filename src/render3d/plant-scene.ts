@@ -1819,20 +1819,38 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
   let rightDown: { x: number; y: number } | null = null;
   const onRightDown = (e: PointerEvent) => { if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY }; };
+  /**
+   * 0.229 (Basti): Rechtsklick ging am aktiven Element oft ins Leere – über der Maschine liegen ihre ⊕-Punkte,
+   * das Kurzzeichen (seit 0.228 anklickbar) und ⋯/⚙. Diese gehören jetzt zur Maschine; sonst zählt, was unter dem Zeiger liegt.
+   */
+  const ownerAt = (t: HTMLElement, x: number, y: number): string | undefined => {
+    if (t === dom) return pick(x, y);
+    const tag = t.closest('.ps-tag');
+    if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
+    const plus = t.closest<HTMLElement>('[data-plus]');
+    if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
+    if (t.closest('.ps-tools')) return selected ?? undefined;
+    return undefined;
+  };
   const onContext = (e: MouseEvent) => {
     const r = rightDown;
     rightDown = null;
+    const t = e.target as HTMLElement;
+    // Eingabefelder (Lage, Kurzzeichen tippen): normales Menü (Einfügen usw.)
+    if (t.closest?.('input, textarea, select')) return;
     if (drag?.active || opts.isReadOnly?.() || meter.active) return;
     if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) > 5) { e.preventDefault(); return; }
-    const uid = pick(e.clientX, e.clientY);
-    if (!uid || !nodes.get(uid)?.place) return;
+    const uid = ownerAt(t, e.clientX, e.clientY);
+    if (!uid || uid === '__new' || !nodes.get(uid)?.place) return;
     e.preventDefault();
     if (selected !== uid) setSelected(uid);
     // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)
     opts.onTool(uid, 'options');
   };
-  dom.addEventListener('pointerdown', onRightDown, { capture: true });
-  dom.addEventListener('contextmenu', onContext);
+  for (const el of [dom, overlay] as HTMLElement[]) {
+    el.addEventListener('pointerdown', onRightDown, { capture: true });
+    el.addEventListener('contextmenu', onContext);
+  }
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onCanvasUp);
   dom.addEventListener('pointermove', onHover);
