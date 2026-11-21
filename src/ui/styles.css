@@ -2163,6 +2163,14 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .drw-psym.plain:not(.on) { opacity: .7; }
 .drw-psym-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: .85rem; min-width: 0; }
 .drw-psym-head .drw-vis-t { display: flex; flex-direction: column; flex: 1; }
+/* 0.248 Kästchen schaltet, Zeile klappt die eigene Lage auf; angetippte Maschine markiert; Symbol auf dem Blatt antippbar */
+.drw-psym-cb { display: grid; place-items: center; flex: none; padding: 6px 2px; cursor: pointer; }
+.drw-psym-cb input { width: 18px; height: 18px; margin: 0; }
+.drw-psym-name { display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex: 1; min-width: 0; min-height: 0; padding: 4px 6px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.drw-psym-name .drw-vis-t { align-items: flex-start; text-align: left; }
+.drw-psym-name:hover:not(:disabled) { background: color-mix(in srgb, #ea580c 8%, transparent); }
+.drw-psym.focus { box-shadow: 0 0 0 2px #ea580c; }
+.drw-svg [data-psym] { cursor: pointer; }
 .drw-psym-head .drw-vis-t .muted { font-size: .75rem; overflow: hidden; text-overflow: ellipsis; }
 .drw-psym-pv { flex: none; background: #fff; border-radius: 6px; }
 .drw-psym-tag { flex: none; font-size: .7rem; padding: 1px 6px; border-radius: 999px; background: var(--surface-2, #f3f4f6); color: var(--muted, #6b7280); }
