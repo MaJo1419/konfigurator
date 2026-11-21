@@ -38,7 +38,8 @@ describe('Angebot', () => {
     ]);
     expect(o.total).toBe(1800);
     expect(o.positions[0].subtitle).toBe('Hauptmaschinen · Profilspaner · Werkzeugwechsel rechts');
-    expect(o.positions[1].accessories).toEqual([{ art: 'Motoren', text: 'Motor 4 kW\nIE3' }]);
+    expect(o.positions[1].accessories).toEqual([{ art: 'Motoren', text: 'Motor 4 kW\nIE3', price: 0 }]);
+    expect(o.positions[0].accessories).toEqual([{ art: 'Motoren', text: 'Motor 5,5 kW', price: 300 }]);
     expect(JSON.stringify(o.positions.map((p) => p.accessories))).not.toMatch(/GEHEIM|intern/);
   });
   it('Positionsnummer von Hand kommt ins Angebot', () => {
@@ -63,5 +64,30 @@ describe('Angebot nach Bereichen', () => {
     const s = offerSections(offer, items, areas);
     expect(s.map((x) => [x.title, x.range, x.positions.length])).toEqual([['Zuführung', '010, 030', 2], ['Bereich 2', '020', 1]]);
     expect(s[0].total + s[1].total).toBe(offer.total);
+  });
+});
+
+describe('0.248 GO als Option mit Preis', () => {
+  it('eingeschaltete GO = eigene Zeile (Aufpreis + Preisformeln „nur mit GO“), Maschinenpreis ohne GO', async () => {
+    const { PA_FAMILY_ID } = await import('./generators');
+    const { paPrices } = await import('./generators/pa');
+    const def = {
+      vars: [
+        { id: 'a', name: 'Anzahl Anlaufbleche', default: 3, min: 0, max: 10, step: 1 },
+        { id: 'g', name: 'Anlaufblech', default: 1, min: 0, max: 1, step: 1, toggle: true, price: 50 },
+        { id: 'h', name: 'Haube', default: 0, min: 0, max: 1, step: 1, toggle: true, price: 70 },
+      ],
+      elements: [],
+      priceF: [{ id: 'p1', label: 'Anlaufbleche', f: 'Anzahl Anlaufbleche * 80', when: 'g' }, { id: 'p2', f: '100' }],
+    };
+    const pa = asset('00003', 1000, { ngoIds: [], gen: { family: PA_FAMILY_ID, params: {}, parts: {}, prices: paPrices(def), pa: def } as Asset['gen'] });
+    const o = buildOffer([{ uid: 'p', assetId: '00003', selections: {} }], { ...cat, assets: [pa] });
+    const p = o.positions[0];
+    expect(p.accessories).toEqual([{ art: 'Anlaufblech', text: 'Anlaufblech', price: 290, go: true }]);
+    expect([p.machinePrice, p.accessoryPrice, p.total]).toEqual([1100, 290, 1390]);
+  });
+  it('Infotext der Maschine kommt mit', () => {
+    const o = buildOffer([{ uid: 'p1', assetId: '00001', selections: {} }], { ...cat, assets: [asset('00001', 1000, { description: ' Zerspaner für Kanthölzer ' })] });
+    expect(o.positions[0].info).toBe('Zerspaner für Kanthölzer');
   });
 });

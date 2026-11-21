@@ -11,7 +11,7 @@
  */
 import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interfaces';
 import { formatEuro, kennung } from '@/domain/catalog';
-import type { Offer, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
+import type { Offer, OfferAccessory, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
 import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
 
@@ -311,46 +311,51 @@ function sumLine(offer: Offer): Content {
 
 /** `withPicture`: Bildspalte zeigen – mit Bild oder, wenn keins da ist, mit Platzhalter */
 function positionBox(p: OfferPosition, image: string | undefined, withPicture: boolean): Content {
-  // 0.094: je Options-Überschrift eine Zeile (ohne Umbruch), darunter die Einträge der Gruppe je Zeile
-  const groups: { art: string; lines: string[] }[] = [];
-  for (const a of p.accessories) {
-    let g = groups.find((x) => x.art === a.art);
-    if (!g) groups.push((g = { art: a.art, lines: [] }));
-    for (const line of a.text.split('\n')) if (line.trim()) g.lines.push(line.trim());
-  }
-  const acc: Content = groups.length
-    ? {
-      stack: groups.map((g, i) => ({
-        margin: [0, i ? 4 : 0, 0, 0],
-        stack: [
-          { text: g.art, bold: true, noWrap: true },
-          ...g.lines.map((l) => ({ text: l, margin: [8, 1, 0, 0] })),
-        ],
-      })),
-      fontSize: 9,
-    } as Content
-    : { text: 'keine Optionen gewählt', style: 'muted', fontSize: 9 };
-
-  const prices: Content = {
-    margin: [0, 8, 0, 0],
+  // 0.248 (Basti): je gewählter Option (GO oder NGO) eine Zeile, dahinter ihr Preis – rechtsbündig wie die Preise darunter
+  const optionRow = (a: OfferAccessory) => {
+    const lines = a.text.split('\n').map((l) => l.trim()).filter(Boolean);
+    const head = a.go || a.text === a.art ? lines[0] ?? a.art : `${a.art}: ${lines[0] ?? ''}`;
+    return [
+      { stack: [{ text: head }, ...lines.slice(1).map((l) => ({ text: l, color: MUTED, margin: [8, 0, 0, 0] }))] },
+      { text: formatEuro(a.price ?? 0), alignment: 'right', noWrap: true },
+    ];
+  };
+  const options = p.accessories.map(optionRow);
+  const rows: unknown[][] = [
+    [{ text: 'Optionen', bold: true, fontSize: 9.5, color: ACCENT, colSpan: 2 }, ''],
+    ...(options.length ? options : [[{ text: 'keine Optionen gewählt', style: 'muted', colSpan: 2 }, '']]),
+    ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right', noWrap: true }],
+    ['Optionen', { text: formatEuro(p.accessoryPrice), alignment: 'right', noWrap: true }],
+    [{ text: `Gesamtpreis Pos. ${p.pos}`, bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
+  ];
+  const firstPrice = 1 + Math.max(options.length, 1);
+  const last = rows.length - 1;
+  const fontOf = (r: number) => (r > 0 && r < firstPrice ? 9 : 10);
+  const table: Content = {
     table: {
       widths: ['*', 'auto'],
-      body: [
-        ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right' }],
-        ['Optionen', { text: formatEuro(p.accessoryPrice), alignment: 'right' }],
-        [{ text: `Gesamtpreis Pos. ${p.pos}`, bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right' }],
-      ],
+      body: rows.map((r, i) => r.map((c) => (typeof c === 'string' ? { text: c, fontSize: fontOf(i) } : { fontSize: fontOf(i), ...(c as object) }))),
     },
-    layout: { hLineWidth: (i: number) => (i === 2 ? 0.8 : 0), vLineWidth: () => 0, paddingLeft: () => 0, paddingTop: () => 2, paddingBottom: () => 2 },
+    layout: {
+      hLineWidth: (i: number) => (i === last ? 0.8 : 0),
+      vLineWidth: () => 0,
+      paddingLeft: () => 0,
+      paddingRight: () => 0,
+      paddingTop: (i: number) => (i === firstPrice ? 10 : i === 0 ? 0 : 2),
+      paddingBottom: (i: number) => (i === 0 ? 3 : 2),
+    },
   } as Content;
 
   const picture: Content = image
-    ? { image, fit: [130, 110] }
+    ? { image, fit: [130, 110], alignment: 'center' }
     : {
       table: { widths: [126], heights: [96], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 36, 0, 0] }]] },
       layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => SOFT, hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
     } as Content;
 
+  // 0.248 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
+  const PIC = 135, GAP = 12, INSET = 2;
+  const badge: Content = { table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
   return {
     unbreakable: true,
     margin: [0, 0, 0, 12],
@@ -360,28 +365,26 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
         [{
           fillColor: HEAD_BG,
           columns: [
-            { width: 'auto', table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' },
-            { width: 'auto', text: p.label, bold: true, margin: [4, 2, 0, 0] },
-            { width: '*', text: kennung(p.asset), margin: [4, 2, 0, 0] },
+            withPicture ? { width: INSET + PIC + GAP, stack: [badge] } : { width: 'auto', stack: [badge], margin: [0, 0, 6, 0] },
+            { width: 'auto', text: p.label, bold: true, margin: [0, 2, 0, 0] },
+            { width: '*', text: kennung(p.asset), margin: [8, 2, 0, 0] },
           ],
-          columnGap: 6,
+          columnGap: 0,
         }],
         [{
           columns: [
-            ...(withPicture ? [{ width: 135, stack: [picture] }] : []),
+            ...(withPicture ? [{ width: PIC, stack: [picture] }] : []),
             {
               width: '*',
               stack: [
-                ...(p.subtitle ? [{ text: p.subtitle, style: 'muted', fontSize: 9, margin: [0, 0, 0, p.specs ? 2 : 5] }] : []),
-                ...(p.specs ? [{ text: p.specs, fontSize: 9, margin: [0, 0, 0, 5] }] : []),
-                { text: 'Optionen', bold: true, fontSize: 9.5, color: ACCENT, margin: [0, 0, 0, 3] },
-                acc,
-                prices,
+                ...(p.info ? [{ text: p.info, fontSize: 9, margin: [0, 0, 0, p.specs ? 2 : 5] }] : []),
+                ...(p.specs ? [{ text: p.specs, fontSize: 9, style: 'muted', margin: [0, 0, 0, 5] }] : []),
+                table,
               ],
             },
           ],
-          columnGap: 12,
-          margin: [2, 4, 2, 4],
+          columnGap: GAP,
+          margin: [INSET, 4, 2, 4],
         }],
       ],
     },

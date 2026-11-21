@@ -192,6 +192,11 @@ export interface PlantScene {
   overview(width: number, height: number, tags: Map<string, string>, withAreas?: boolean): string | null;
   /** 0.129: Anlage als Zeichnung (helle Flächen, dunkle Kanten), ohne Beschriftung und ohne Bereiche – fürs Deckblatt */
   drawing(width: number, height: number): string | null;
+  /**
+   * 0.248 Angebot: nur die Maschine einer Position, freigestellt (durchsichtiger Hintergrund, ohne Raster,
+   * Anschlusspunkte, Koordinatensystem und Schilder), schräg von vorne, als PNG-Daten-URL; null = Modell nicht geladen
+   */
+  itemPicture(uid: string, width: number, height: number): string | null;
   /** 0.131/0.132 Zeichnung: Ansicht als 2D-Linien, sichtbar + verdeckt (wartet, bis alle Modelle geladen sind) */
   projectView(spec: ViewSpec): Promise<ProjectedView | null>;
   /** 0.144 Animation: geladene, sichtbare Positionen mit Punkten, Lage und Länge (für den Weg des Stamms) */
@@ -501,6 +506,75 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function drawing(width: number, height: number): string | null {
     return overview(width, height, new Map(), false, true);
+  }
+
+  function itemPicture(uid: string, width: number, height: number): string | null {
+    const n = nodes.get(uid);
+    if (!n?.obj) return null;
+    // Kopie des Modells (teilt Geometrie und Material) in einer eigenen, leeren Szene – nur Licht, sonst nichts
+    const solo = new THREE.Scene();
+    solo.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
+    const light = new THREE.DirectionalLight(0xffffff, 1.5);
+    light.position.set(1, -2, 3);
+    solo.add(light);
+    const copy = n.obj.clone(true);
+    copy.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments && o.userData.toDrawing) o.visible = false; });
+    solo.add(copy);
+    solo.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(copy, true);
+    if (box.isEmpty()) return null;
+    const center = box.getCenter(new THREE.Vector3());
+    const r = box.getSize(new THREE.Vector3()).length() || 1000;
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, r * 200);
+    cam.up.set(0, 0, 1);
+    cam.position.copy(center).addScaledVector(homeDir(), r * 20);
+    cam.lookAt(center);
+    cam.updateMatrixWorld(true);
+    const inv = cam.matrixWorldInverse;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const q = new THREE.Vector3(x, y, z).applyMatrix4(inv);
+      x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    const aspect = width / height;
+    let w = (x1 - x0) * 1.04, h = (y1 - y0) * 1.04;
+    if (w / h > aspect) h = w / aspect; else w = h * aspect;
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    cam.left = mx - w / 2; cam.right = mx + w / 2; cam.top = my + h / 2; cam.bottom = my - h / 2;
+    cam.updateProjectionMatrix();
+
+    const old = renderer.getSize(new THREE.Vector2());
+    const oldRatio = renderer.getPixelRatio();
+    const clear = renderer.getClearColor(new THREE.Color());
+    const alpha = renderer.getClearAlpha();
+    try {
+      renderer.setPixelRatio(1);
+      renderer.setSize(width, height, false);
+      renderer.setClearColor(0x000000, 0);
+      renderer.render(solo, cam);
+      const out = document.createElement('canvas');
+      out.width = width; out.height = height;
+      const g = out.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(renderer.domElement, 0, 0, width, height);
+      // durchsichtigen Rand abschneiden, damit die Maschine das Bildfeld füllt
+      const d = g.getImageData(0, 0, width, height).data;
+      let cx0 = width, cy0 = height, cx1 = -1, cy1 = -1;
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        if (d[(y * width + x) * 4 + 3] < 8) continue;
+        if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y;
+      }
+      if (cx1 < 0) return null;
+      const cut = document.createElement('canvas');
+      cut.width = cx1 - cx0 + 1; cut.height = cy1 - cy0 + 1;
+      cut.getContext('2d')!.drawImage(out, cx0, cy0, cut.width, cut.height, 0, 0, cut.width, cut.height);
+      return cut.toDataURL('image/png');
+    } finally {
+      solo.remove(copy);
+      renderer.setClearColor(clear, alpha);
+      renderer.setPixelRatio(oldRatio);
+      renderer.setSize(old.x, old.y, false);
+      resize();
+    }
   }
 
   function overview(width: number, height: number, tags: Map<string, string>, withAreas = false, asDrawing = false): string | null {
@@ -2245,6 +2319,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     portOf(t) { return nodes.get(t.uid)?.ports[t.port] ?? null; },
     portTitle,
     overview,
+    itemPicture,
     drawing,
     projectView: viewOf,
     async whenBuilt() {
