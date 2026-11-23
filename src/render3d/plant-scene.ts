@@ -10,7 +10,7 @@ import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '
 import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
-import { pickByBox } from './pick-box';
+import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
@@ -1961,12 +1961,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const r = rightDown;
     rightDown = null;
     const t = e.target as HTMLElement;
-    // Eingabefelder (Lage, Kurzzeichen tippen): normales Menü (Einfügen usw.)
-    if (t.closest?.('input, textarea, select')) return;
-    if (drag?.active || opts.isReadOnly?.() || meter.active) return;
-    if (r && Math.hypot(e.clientX - r.x, e.clientY - r.y) > 5) { e.preventDefault(); return; }
-    const uid = ownerAt(t, e.clientX, e.clientY);
-    if (!uid || uid === '__new' || !nodes.get(uid)?.place) return;
+    const inInput = !!t.closest?.('input, textarea, select');
+    const moved = r ? Math.hypot(e.clientX - r.x, e.clientY - r.y) : 0;
+    const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, e.clientX, e.clientY);
+    const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved, placed: !!uid && uid !== '__new' && !!nodes.get(uid)?.place });
+    if (what === 'block') e.preventDefault();
+    if (what !== 'open' || !uid) return;
     e.preventDefault();
     if (selected !== uid) setSelected(uid);
     // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)

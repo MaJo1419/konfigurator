@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { pickByBox } from './pick-box';
+import { contextAction, pickByBox } from './pick-box';
 
 /** Strahl senkrecht von oben (Grundriss) auf den Punkt x/y */
 const down = (x: number, y: number) => new THREE.Ray(new THREE.Vector3(x, y, 10_000), new THREE.Vector3(0, 0, -1));
@@ -27,4 +27,17 @@ describe('pickByBox (0.254 Rechtsklick in eine Lücke des Modells)', () => {
   it('ohne Außenmaße (Modell lädt noch) wird übersprungen', () => {
     expect(pickByBox(down(0, 1500), [{ uid: 'x', box: null, matrixWorld: at(0, 0) }])).toBeUndefined();
   });
+});
+
+describe('contextAction (0.258 Rechtsklick = Einstellungen)', () => {
+  const base = { inInput: false, dragging: false, measuring: false, moved: 0, placed: true };
+  it('Rechtsklick auf ein Element öffnet die Einstellungen', () => expect(contextAction(base)).toBe('open'));
+  it('leichtes Zittern der Maus (bis 10 px) zählt noch als Klick', () => expect(contextAction({ ...base, moved: 8 })).toBe('open'));
+  it('Ziehen mit rechts verschiebt nur die Ansicht', () => expect(contextAction({ ...base, moved: 30 })).toBe('block'));
+  it('ins Leere, in Eingabefelder und beim Messen: Browser-Menü', () => {
+    expect(contextAction({ ...base, placed: false })).toBe('browser');
+    expect(contextAction({ ...base, inInput: true })).toBe('browser');
+    expect(contextAction({ ...base, measuring: true })).toBe('browser');
+  });
+  it('während ein Element gezogen wird: nichts', () => expect(contextAction({ ...base, dragging: true })).toBe('block'));
 });
