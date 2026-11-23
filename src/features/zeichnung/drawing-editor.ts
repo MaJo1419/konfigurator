@@ -1079,7 +1079,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const len = shapeTool.lengthOf(sh.id);
     const g = shapeSheet(sh);
     const extra = g?.kind === 'circle' || g?.kind === 'arc' ? ` · R ${mmTxt(g.r * (v ? scaleOf(v) : pg().scale))} mm` : '';
-    return `${propHead(`sh-${sh.kind === 'poly' ? (sh.closed && sh.pts.length === 4 ? 'rect' : 'poly') : sh.kind}`, SHAPE_LABELS[sh.kind], `${sh.kind === 'circle' ? 'Umfang' : 'Länge'} ${mmTxt(len)} mm${extra} · ${v ? `in ${titleOf(v)}` : 'frei auf dem Blatt'}`)}
+    const isRect = sh.kind === 'poly' && !!sh.closed && sh.pts.length === 4;
+    return `${propHead(`sh-${isRect ? 'rect' : sh.kind}`, isRect ? 'Rechteck' : SHAPE_LABELS[sh.kind], `${sh.kind === 'circle' ? 'Umfang' : 'Länge'} ${mmTxt(len)} mm${extra} · ${v ? `in ${titleOf(v)}` : 'frei auf dem Blatt'}`)}
       <div class="drw-quick">${(['move', 'copy', 'rotate', 'mirror'] as ShapeToolKind[]).map((t) => qb(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t])).join('')}
         ${qb('data-drw="pick-remove"', 'trash', 'Löschen', 'Form löschen (Entf)', { danger: true })}</div>
       ${shapeStyleBody([sh.id])}
@@ -1230,8 +1231,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv })
         + btn('data-drw="dimfmt-panel"', 'dim-unit', `Einheit ${doc.dimFmt?.unit ?? 'mm'}`, 'Einheit und Nachkommastellen für alle Maße einstellen', { on: panel === 'dimfmt', edit: false })),
       // 0.263 (Basti): eigene Formen zeichnen und ändern
-      group('Zeichnen', DRAW_TOOLS.map((t) => btn(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t], { on: shapeTool.active() === t })).join('')),
-      group('Ändern', (['move', 'copy', 'rotate', 'scale', 'mirror', 'offset', 'trim'] as ShapeToolKind[]).map((t) => btn(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t], { on: shapeTool.active() === t })).join('')),
+      // kleine Knöpfe in drei Zeilen (spart Breite in der Leiste)
+      group('Zeichnen', DRAW_TOOLS.map((t) => btn(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t], { on: shapeTool.active() === t, cls: 'drw-rb-sm' })).join('')).replace('class="drw-grp"', 'class="drw-grp drw-grp-sm"'),
+      group('Ändern', (['move', 'copy', 'rotate', 'scale', 'mirror', 'offset', 'trim'] as ShapeToolKind[]).map((t) => btn(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t], { on: shapeTool.active() === t, cls: 'drw-rb-sm' })).join('')).replace('class="drw-grp"', 'class="drw-grp drw-grp-sm"'),
       // 0.222 Kontext-Gruppe: nur wenn eine Ansicht bzw. die Stückliste markiert ist
       ...(sv ? [group(`Ansicht: ${titleOf(sv)}`, btn('data-drw-acc="view-elements"', 'eye', 'Elemente', 'Maschinen und Hintergründe in dieser Ansicht ein-/ausblenden', { edit: false })
         + btn('data-drw-acc="view-crop"', 'crop', 'Ausschnitt', 'Ansicht zuschneiden (blaue Griffe am Rahmen)', { edit: false })
