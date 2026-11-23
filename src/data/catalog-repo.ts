@@ -342,3 +342,16 @@ export async function deleteLegacyTemplate(id: string): Promise<void> {
   await deleteDoc(ref(COLLECTIONS.legacyTemplates, id));
   legacyIds = legacyIds?.then((l) => l.filter((x) => x !== id)) ?? null;
 }
+
+/** 0.268 CSV-Import: Vorlagen und Assets frisch aus der Datenbank lesen (Prüfung auf Doppelte direkt vor dem Speichern) */
+export async function getNgoTemplatesFresh(): Promise<NgoTemplate[]> {
+  return (await getDocs(collection(getFirebase().db, COLLECTIONS.ngoTemplates))).docs.map((d) => d.data() as NgoTemplate);
+}
+export async function getAssetsFresh(): Promise<Asset[]> {
+  return (await getDocs(collection(getFirebase().db, COLLECTIONS.assets))).docs.map((d) => d.data() as Asset);
+}
+/** 0.268 CSV-Import: bei vorhandenen Assets nur das Kurzzeichen nachtragen */
+export async function setAssetKurz(list: { id: string; kurz: string }[]): Promise<void> {
+  const now = Date.now();
+  await commitOps(list.map((x) => (b) => b.update(ref(COLLECTIONS.assets, x.id), { kurz: x.kurz, updatedAt: now })));
+}
