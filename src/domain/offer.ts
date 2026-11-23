@@ -9,6 +9,7 @@
  */
 import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, selectedChoice, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
+import { optTagId } from './option-tags';
 import { positionNumbers } from './positions';
 import { areaGroups, rangeText, type Area } from './areas';
 import { genDerive, genOf, PA_FAMILY_ID, type AssetGen, type GenValues } from './generators';
@@ -26,6 +27,10 @@ export interface OfferAccessory {
   price?: number;
   /** 0.249: GO (grafische Option einer eigenen PA) statt NGO */
   go?: boolean;
+  /** 0.250: Schlüssel der Option („go:…“ / „ngo:…“, siehe option-tags.ts) */
+  key?: string;
+  /** 0.250: Kurzzeichen der Option in der Anlage, z. B. Me1 (nur wenn im Katalog eins eingetragen ist) */
+  tag?: string;
 }
 
 export interface OfferPosition {
@@ -74,12 +79,12 @@ export function accessories(selections: Record<string, unknown>, set: NgoSet, na
     if (n.kind === 'choice') {
       const c = selectedChoice(n, v, owner);
       const text = c?.label.replace(/\r\n?/g, '\n').trim();
-      if (text) out.push({ art: n.name, text, price });
+      if (text) out.push({ art: n.name, text, price, key: `ngo:${id}` });
     } else if (n.kind === 'bool') {
-      if (v === true) out.push({ art: n.name, text: n.name, price });
+      if (v === true) out.push({ art: n.name, text: n.name, price, key: `ngo:${id}` });
     } else {
       const num = Number(v) || 0;
-      if (num) out.push({ art: n.name, text: `${num.toLocaleString('de-DE')}${n.unit ? ` ${n.unit}` : ''}`, price });
+      if (num) out.push({ art: n.name, text: `${num.toLocaleString('de-DE')}${n.unit ? ` ${n.unit}` : ''}`, price, key: `ngo:${id}` });
     }
   }
   return out;
@@ -103,7 +108,7 @@ export function goOptions(g: { cfg: AssetGen; values: GenValues } | null, wwSeit
     price = Math.round(price * 100) / 100 + 0;
     if (v.editable === false && !price) continue;
     const name = v.name?.trim() || 'GO';
-    out.push({ art: name, text: name, price, go: true });
+    out.push({ art: name, text: name, price, go: true, key: `go:${v.id}` });
   }
   return out;
 }
@@ -112,7 +117,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
   const byId = new Map(c.assets.map((a) => [a.id, a]));
   const catName = new Map(c.categories.map((x) => [x.code, x.name]));
   const typeName = new Map(c.types.map((x) => [x.id, x.name]));
-  const labels = itemLabels(items, byId);
+  const labels = itemLabels(items, byId, c);
   const nums = positionNumbers(items, (it) => byId.has(it.assetId));
   const positions: OfferPosition[] = [];
   let missing = 0;
@@ -133,7 +138,10 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
       asset: a,
       subtitle: [catName.get(a.category), typeName.get(`${a.category}-${a.type}`) ?? a.type, a.wwSeite && WW_TEXT[a.wwSeite]].filter(Boolean).join(' · '),
       info: (a.description ?? '').replace(/\r\n?/g, '\n').trim(),
-      accessories: [...gos, ...accessories(it.selections, set, itemNames(a, it))],
+      accessories: [...gos, ...accessories(it.selections, set, itemNames(a, it))].map((x) => {
+        const tag = x.key ? labels.get(optTagId(it.uid, x.key)) : undefined;
+        return tag ? { ...x, tag } : x;
+      }),
       ...(specs ? { specs } : {}),
       machinePrice,
       accessoryPrice: total - machinePrice,

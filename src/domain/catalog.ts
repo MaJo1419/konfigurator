@@ -82,8 +82,8 @@ export interface FieldDef {
  */
 export type Ngo =
   | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
-  | { id: string; name: string; kind: 'bool'; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
-  | { id: string; name: string; kind: 'number'; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
+  | { id: string; name: string; kind: 'bool'; /** 0.250: Kurzzeichen der Option, z. B. „Me“ → Me1, Me2 … in der Anlage */ kurz?: string; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
+  | { id: string; name: string; kind: 'number'; /** 0.250: Kurzzeichen (zählt, sobald die Zahl > 0 ist) */ kurz?: string; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
 export type NgoValue = string | boolean | number;
 
@@ -103,6 +103,8 @@ export interface NgoChoice {
   surchargeF?: string;
   /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
   info?: string;
+  /** 0.250 (Basti): Kurzzeichen dieses Bausteins, z. B. „Me“ für Höhenüberwachung → Me1, Me2 … in der Anlage */
+  kurz?: string;
   /** 0.129: Infowerte dieses Eintrags (z. B. Motorleistung 5,5 kW), Schlüssel = FieldDef.key; kommen in die technischen Listen des Angebots */
   fields?: InfoValues;
   /** 0.087: Standard-Haken in der NGO-Vorlage der Maschinenart (gilt, wenn die Maschine keinen eigenen Standard hat) */
@@ -542,6 +544,11 @@ export interface ProjectItem {
   pos?: string;
   /** 0.120: Kurzzeichen von Hand, z. B. „Ar7“; fehlt = automatisch (Vorsilbe + laufende Nummer, siehe domain/placement.ts) */
   tag?: string;
+  /**
+   * 0.250: Kurzzeichen von Hand je Option (GO/NGO) dieser Position, Schlüssel siehe domain/option-tags.ts
+   * („go:<Variable>“ bzw. „ngo:<NGO>“); fehlt = automatisch (Kurzzeichen der Option + laufende Nummer)
+   */
+  optTags?: Record<string, string>;
   /** Bereich (0.046): id aus `Project.areas`; fehlt = Bereich der Position davor (siehe domain/areas.ts) */
   area?: string;
   /**

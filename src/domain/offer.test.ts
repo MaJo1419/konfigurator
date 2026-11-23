@@ -38,8 +38,8 @@ describe('Angebot', () => {
     ]);
     expect(o.total).toBe(1800);
     expect(o.positions[0].subtitle).toBe('Hauptmaschinen · Profilspaner · Werkzeugwechsel rechts');
-    expect(o.positions[1].accessories).toEqual([{ art: 'Motoren', text: 'Motor 4 kW\nIE3', price: 0 }]);
-    expect(o.positions[0].accessories).toEqual([{ art: 'Motoren', text: 'Motor 5,5 kW', price: 300 }]);
+    expect(o.positions[1].accessories).toEqual([{ art: 'Motoren', text: 'Motor 4 kW\nIE3', price: 0, key: 'ngo:mot' }]);
+    expect(o.positions[0].accessories).toEqual([{ art: 'Motoren', text: 'Motor 5,5 kW', price: 300, key: 'ngo:mot' }]);
     expect(JSON.stringify(o.positions.map((p) => p.accessories))).not.toMatch(/GEHEIM|intern/);
   });
   it('Positionsnummer von Hand kommt ins Angebot', () => {
@@ -83,7 +83,7 @@ describe('0.249 GO als Option mit Preis', () => {
     const pa = asset('00003', 1000, { ngoIds: [], gen: { family: PA_FAMILY_ID, params: {}, parts: {}, prices: paPrices(def), pa: def } as Asset['gen'] });
     const o = buildOffer([{ uid: 'p', assetId: '00003', selections: {} }], { ...cat, assets: [pa] });
     const p = o.positions[0];
-    expect(p.accessories).toEqual([{ art: 'Anlaufblech', text: 'Anlaufblech', price: 290, go: true }]);
+    expect(p.accessories).toEqual([{ art: 'Anlaufblech', text: 'Anlaufblech', price: 290, go: true, key: 'go:g' }]);
     expect([p.machinePrice, p.accessoryPrice, p.total]).toEqual([1100, 290, 1390]);
   });
   it('Infotext der Maschine kommt mit', () => {

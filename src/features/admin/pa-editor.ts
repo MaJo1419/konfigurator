@@ -1,3 +1,4 @@
+import { normalizeKurz } from '@/domain/placement';
 import {
   allExprs, angleToHeight, defExprs, evalExpr, newAngle, newAusschnitt, paAngleLen, newBaustein, newExtrusion, newKette, newQuader, newToggle, newVar, newZylinder, num, paCount, paId, paNames, paTurnMatrix, sketchDimsOf, evalFormula, MAX_REPEAT,
   type PaAxis, type PaDef, type PaDir, type PaElement, type PaExpr, type PaPlane, type PaRepeat, type PaVar,
@@ -135,9 +136,9 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     const edit = (v: PaVar) => `<td class="c"><input type="checkbox" data-var="${esc(v.id)}" data-f="editable" ${v.editable !== false ? 'checked' : ''} aria-label="${esc(v.name)} im Konfigurator einstellbar" /></td>`;
     const del = (v: PaVar) => `<td class="c"><button type="button" class="icon-btn" data-pa="del-var" data-id="${esc(v.id)}" title="Löschen" aria-label="${esc(v.name)} löschen">🗑</button></td>`;
     varsBox.innerHTML = `<div class="table-scroll"><table class="gen-table pa-vars">
-      <thead><tr><th>Name</th><th>Einheit</th><th>Standard</th><th>Min</th><th>Max</th><th>Raster</th><th>einstellbar</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th title="Bei GO: Kurzzeichen (z. B. Me)">Einheit / Kurzz.</th><th>Standard</th><th>Min</th><th>Max</th><th>Raster</th><th>einstellbar</th><th></th></tr></thead>
       <tbody>${def.vars.map((v) => (v.toggle
-        ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td class="muted small">GO</td>
+        ? `<tr class="pa-toggle${v.editable === false ? ' off' : ''}">${inp(v, 'name', 'Name', 'text')}<td><input type="text" class="pa-go-kurz" data-var="${esc(v.id)}" data-f="kurz" value="${esc(v.kurz ?? '')}" maxlength="6" autocomplete="off" spellcheck="false" placeholder="Kurzz." title="Kurzzeichen der GO, z. B. Me – in der Anlage Me1, Me2 … (leer = keins)" aria-label="Kurzzeichen von ${esc(v.name)}" /></td>
             <td colspan="2"><label class="check"><input type="checkbox" data-var="${esc(v.id)}" data-f="default" ${v.default >= 0.5 ? 'checked' : ''} /> Standard: ja</label></td>
             <td colspan="2"><label class="pa-go-price">Aufpreis € <input type="number" inputmode="decimal" step="any" min="0" data-var="${esc(v.id)}" data-f="price" value="${v.price ?? ''}" aria-label="Aufpreis von ${esc(v.name)} in €" /></label></td>${edit(v)}${del(v)}</tr>`
         : `<tr${v.editable === false ? ' class="off"' : ''}>
@@ -173,6 +174,8 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       }
       v.name = t.value;
     } else if (f === 'unit') v.unit = t.value;
+    // 0.250: Kurzzeichen der GO (nur Buchstaben, wie bei den Maschinen)
+    else if (f === 'kurz') { const k = normalizeKurz(t.value); if (k !== t.value) t.value = k; if (k) v.kurz = k; else delete v.kurz; }
     else if (t.type === 'checkbox') v.default = t.checked ? 1 : 0;
     else if (f === 'price') { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n) && n > 0) v.price = n; else delete v.price; }
     else { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n)) (v[f] as number) = n; }

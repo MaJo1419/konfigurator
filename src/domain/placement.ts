@@ -2,7 +2,8 @@
  * Platzieren in der Anlage: Kurzzeichen, Raster.
  * Reine Rechenregeln, keine Grafik.
  */
-import type { Asset, ProjectItem } from './catalog';
+import type { Asset, NgoSource, ProjectItem } from './catalog';
+import { itemOptions, optTagId } from './option-tags';
 
 /** Raster beim Ziehen (mm) */
 export const GRID_STEPS = [10, 25, 50, 100, 250, 500, 1000] as const;
@@ -33,27 +34,40 @@ export function normalizeKurz(raw: string): string {
  * 0.231 (Basti): eigene Vorsilbe ohne Zahl (`tag` = „Av“) – die Position zählt automatisch in der Reihe Av1, Av2 … mit
  * und rückt beim Löschen/Umbenennen nach wie jede automatische.
  */
-export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>): Map<string, string> {
+export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>, src?: NgoSource): Map<string, string> {
+  // 0.250 (Basti): Optionen (GO/NGO) mit eigenem Kurzzeichen zählen in derselben Logik mit – direkt hinter ihrer Maschine,
+  // Kennung „<uid>#<Option>“ (siehe option-tags.ts)
+  const slots: { id: string; tag?: string; prefix: string }[] = [];
+  for (const it of items) {
+    const a = byId.get(it.assetId);
+    slots.push({ id: it.uid, tag: it.tag, prefix: kurzPrefix(a) });
+    for (const o of itemOptions(it, a, src)) slots.push({ id: optTagId(it.uid, o.key), tag: it.optTags?.[o.key], prefix: o.kurz });
+  }
+  return slotLabels(slots);
+}
+
+/** Zählweise für Maschinen und Optionen gemeinsam (siehe itemLabels) */
+function slotLabels(slots: { id: string; tag?: string; prefix: string }[]): Map<string, string> {
   /** belegte Zahlen je Vorsilbe, z. B. „ar|2“ – auch durch Ar2a */
   const used = new Set<string>();
-  for (const it of items) { const t = tagParts(it.tag?.trim() ?? ''); if (t) used.add(`${t.prefix.toLowerCase()}|${t.num}`); }
+  for (const it of slots) { const t = tagParts(it.tag?.trim() ?? ''); if (t) used.add(`${t.prefix.toLowerCase()}|${t.num}`); }
   const count = new Map<string, number>();
   const out = new Map<string, string>();
-  for (const it of items) {
+  for (const it of slots) {
     const own = it.tag?.trim();
     if (own && !isPrefixOnly(own)) {
-      out.set(it.uid, own);
+      out.set(it.id, own);
       const t = tagParts(own);
       if (t) { const k = t.prefix.toLowerCase(); count.set(k, Math.max(count.get(k) ?? 0, t.num)); }
       continue;
     }
-    const p = own || kurzPrefix(byId.get(it.assetId));
+    const p = own || it.prefix;
     const k = p.toLowerCase();
     let n = (count.get(k) ?? 0) + 1;
     while (used.has(`${k}|${n}`)) n++;
     count.set(k, n);
     used.add(`${k}|${n}`);
-    out.set(it.uid, `${p}${n}`);
+    out.set(it.id, `${p}${n}`);
   }
   return out;
 }

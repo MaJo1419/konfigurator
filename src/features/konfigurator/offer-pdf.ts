@@ -316,7 +316,8 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
     const lines = a.text.split('\n').map((l) => l.trim()).filter(Boolean);
     const head = a.go || a.text === a.art ? lines[0] ?? a.art : `${a.art}: ${lines[0] ?? ''}`;
     return [
-      { stack: [{ text: head }, ...lines.slice(1).map((l) => ({ text: l, color: MUTED, margin: [8, 0, 0, 0] }))] },
+      // 0.250: Kurzzeichen der Option (z. B. Me1) vorne, fett in der Kurzzeichen-Farbe
+      { stack: [{ text: a.tag ? [{ text: `${a.tag}  `, bold: true, color: ACCENT }, head] : head }, ...lines.slice(1).map((l) => ({ text: l, color: MUTED, margin: [8, 0, 0, 0] }))] },
       { text: formatEuro(a.price ?? 0), alignment: 'right', noWrap: true },
     ];
   };

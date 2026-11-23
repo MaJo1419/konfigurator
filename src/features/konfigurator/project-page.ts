@@ -8,6 +8,7 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
+import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
@@ -446,11 +447,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   itemsEl.addEventListener('focusout', (e) => {
     const el = handField(e);
     if (!el || !project) return;
-    const uid = el.dataset.posNr ?? el.dataset.posKurz!;
+    const uid = splitTagId(el.dataset.posNr ?? el.dataset.posKurz!).uid;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
     if (el.dataset.cancel) { delete el.dataset.cancel; drawProject(); return; }
-    if (el.dataset.posKurz) { setTag(uid, el.value); return; }
+    if (el.dataset.posKurz) { setTag(el.dataset.posKurz, el.value); return; }
     const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
     let v = normalizePos(el.value);
     if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
@@ -469,13 +470,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Kurzzeichen von Hand setzen (0.120; 0.228 auch direkt im 3D am Schild). Leer oder das automatische = wieder automatisch.
    * Die übrigen automatischen Kurzzeichen ziehen nach (siehe itemLabels) – in Liste, 3D, Zeichnung und Angebot.
    */
-  function setTag(uid: string, raw: string) {
+  function setTag(id: string, raw: string) {
     if (!project) return;
+    // 0.250: id = Maschine (uid) oder Option einer Maschine („uid#ngo:…“, siehe option-tags.ts) – gleiche Logik
+    const { uid, key } = splitTagId(id);
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
     if (readOnly) { readOnlyHint(); drawProject(); return; }
     const { byId } = maps();
-    const labelWith = (tag: string | undefined) => itemLabels(project!.items.map((x) => (x.uid === uid ? { ...x, tag } : x)), byId).get(uid);
+    const src = catalog ?? undefined;
+    const labelWith = (tag: string | undefined) => itemLabels(project!.items.map((x) => (x.uid === uid ? { ...x, ...withTag(x, key, tag) } : x)), byId, src).get(id);
     const auto = labelWith(undefined);
     let v = normalizeTag(raw);
     if (v === auto) v = ''; // das automatische Kurzzeichen eingetippt = bleibt automatisch
@@ -483,20 +487,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // dann zählt die Position in der Av-Reihe mit (nächstes „Av…“ wird Av2, Löschen rückt nach)
     const parts = v ? tagParts(v) : null;
     let note = '';
+    const now = itemLabels(project.items, byId, src);
     if (parts && !parts.suffix && isPrefixOnly(parts.prefix)) {
       const inRow = labelWith(parts.prefix);
-      const taken = project.items.some((x) => x.uid !== uid && (itemLabels(project!.items, byId).get(x.uid) ?? '').toLowerCase() === v.toLowerCase());
+      const taken = [...now].some(([u, l]) => u !== id && l.toLowerCase() === v.toLowerCase());
       if (inRow === v) v = parts.prefix;
       // die Nummer gibt es schon → nächste freie in dieser Reihe
       else if (taken) { note = `${v} gibt es schon – `; v = parts.prefix; }
     }
-    if (v === (it.tag ?? '')) { if (note) toast(`${note}bleibt ${labelWith(v)}`); drawProject(); return; }
-    const before = itemLabels(project.items, byId);
-    updateItem(uid, { tag: v || undefined });
-    const after = itemLabels(project!.items, byId);
-    const mine = after.get(uid) ?? '';
-    const clash = !!v && [...after].some(([u, l]) => u !== uid && l.toLowerCase() === mine.toLowerCase());
-    const moved = [...after].filter(([u, l]) => u !== uid && before.get(u) !== l).length;
+    if (v === (tagOf(it, key) ?? '')) { if (note) toast(`${note}bleibt ${labelWith(v)}`); drawProject(); return; }
+    const before = now;
+    updateItem(uid, withTag(it, key, v || undefined));
+    const after = itemLabels(project!.items, byId, src);
+    const mine = after.get(id) ?? '';
+    const clash = !!v && [...after].some(([u, l]) => u !== id && l.toLowerCase() === mine.toLowerCase());
+    const moved = [...after].filter(([u, l]) => u !== id && before.get(u) !== l).length;
     const more = moved ? ` · ${moved} weitere${moved === 1 ? 's' : ''} nachgezogen` : '';
     toast(!v ? `Kurzzeichen wieder automatisch (${mine})${more}` : clash ? `${mine} gibt es schon – jetzt doppelt` : `${note}Kurzzeichen jetzt ${mine}${more}`, clash ? 'err' : undefined);
   }
@@ -1320,7 +1325,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
     if (strip?.kind === 'add' && (selected !== cardsSel || sugKey !== lastSugKey)) { lastSugKey = sugKey; drawCards(); }
     const { byId } = maps();
-    const labels = itemLabels(project.items, byId);
+    const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     const parents = chainParents(project.items);
     // 0.101: oben steht die Layoutnummer (Verkaufs-Infos); fehlt sie, der Name der Anlage
@@ -1355,8 +1360,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
           </button>
           ${lock}
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
-        </div>`;
+        </div>${optRows(it, a)}`;
     };
+    // 0.250 (Basti): Optionen (GO/NGO) mit eigenem Kurzzeichen unter ihrer Maschine – Kurzzeichen änderbar wie bei der Maschine
+    const optRows = (it: ProjectItem, a: Asset) => itemOptions(it, a, catalog ?? undefined).map((o) => {
+      const id = optTagId(it.uid, o.key);
+      const own = !!it.optTags?.[o.key];
+      return `<div class="pos-row pos-opt${it.off ? ' off' : ''}" data-opt-row="${esc(id)}">
+          <span class="pos-opt-ind" aria-hidden="true">↳</span>
+          <input class="kurz pos-kurz${own ? ' manual' : ''}" data-pos-kurz="${esc(id)}" value="${esc(labels.get(id))}" maxlength="12" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen ${esc(o.name)}" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : `Kurzzeichen der Option (automatisch, „${esc(o.kurz)}“ aus dem Katalog) – zum Ändern hineinklicken`}" />
+          <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc(`${o.go ? 'GO' : 'NGO'} an ${labels.get(it.uid) ?? ''}: ${o.name}`)}">
+            <span class="grow one-line muted">${esc(o.name)}</span>
+          </button>
+        </div>`;
+    }).join('');
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
@@ -1419,7 +1437,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** Menü an einer Maschine: in welchen Bereich, neuer Bereich, neuer Bereich ab hier */
   function rowMenu(uid: string, anchor: DOMRect) {
     if (!project) return;
-    const labels = itemLabels(project.items, maps().byId);
+    const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
     const cur = areaOf(project.items, project.areas ?? []).get(uid);
     const gs = groups();
     const first = project.items[0]?.uid === uid;
@@ -1564,7 +1582,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function syncScene() {
     if (!scene || !project || !catalog) return;
     const { byId } = maps();
-    const labels = itemLabels(project.items, byId);
+    const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const parents = chainParents(project.items);
     const items: SceneItem[] = [];
     for (const it of project.items) {
@@ -1574,6 +1592,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         uid: it.uid,
         assetId: a.id,
         label: labels.get(it.uid) ?? '',
+        // 0.250: Kurzzeichen der eingeschalteten Optionen (GO/NGO) neben dem Schild
+        opts: itemOptions(it, a, catalog).map((o) => { const id = optTagId(it.uid, o.key); return { id, label: labels.get(id) ?? o.kurz, name: o.name }; }),
         key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}`,
         asset: a,
         place: it.place,
@@ -1734,7 +1754,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!it) return;
     const first = isFirst(it);
     updateItem(uid, first ? { free: fix ? undefined : true } : { fixed: fix ? true : undefined });
-    const what = first ? 'Erstes Element' : itemLabels(project!.items, maps().byId).get(uid) || 'Element';
+    const what = first ? 'Erstes Element' : itemLabels(project!.items, maps().byId, catalog ?? undefined).get(uid) || 'Element';
     toast(fix ? `${what} fixiert 🔒` : `${what} gelöst 🔓 – jetzt ziehen oder Werte eingeben.`, fix ? 'ok' : undefined);
   }
 
@@ -1777,7 +1797,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       scene?.select(selected);
     } else if (action === 'options' || action === 'params') openSettings(uid);
     else if (action === 'swap') {
-      const labels = itemLabels(project.items, maps().byId);
+      const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
       openStrip({ kind: 'swap', uid, label: labels.get(uid) ?? '' });
     }
   }
@@ -1874,7 +1894,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         labelOf: (uid) => {
           const it = project?.items.find((x) => x.uid === uid);
           const a = it ? maps().byId.get(it.assetId) : undefined;
-          const tag = project && catalog ? itemLabels(project.items, maps().byId).get(uid) : '';
+          const tag = project && catalog ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
           return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
         },
         readOnly: () => readOnly,
@@ -1988,13 +2008,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
   async function drawingData(p: Project, cat: Catalog) {
     const [{ buildOffer }, { infoLists }] = await Promise.all([import('@/domain/offer'), import('@/domain/offer-lists')]);
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
-    const tags = itemLabels(p.items, maps().byId);
+    const tags = itemLabels(p.items, maps().byId, catalog ?? undefined);
     const offer = buildOffer(p.items, cat);
     const pos = new Map(offer.positions.map((x) => [x.uid, x.pos]));
     // 0.133: Bereich je Maschine (Name + Farbe) zum Einfärben
     const areaBy = new Map<string, { id: string; title: string; color: string }>();
     for (const g of groups()) for (const uid of g.uids) areaBy.set(uid, { id: g.area.id, title: g.title, color: g.area.color });
-    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid) }]));
+    // 0.250: Kurzzeichen der Optionen (GO/NGO) stehen in der Zeichnung unter dem der Maschine
+    const optsOf = (it: ProjectItem) => itemOptions(it, maps().byId.get(it.assetId), cat).map((o) => { const id = optTagId(it.uid, o.key); return { id, tag: tags.get(id) ?? o.kurz }; });
+    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid), opts: optsOf(it) }]));
     // 0.135 Stückliste: Positionen mit Name, Art, Maße, Zubehör, Preis und den Infofeldern (wie technische Listen)
     const lists = infoLists(offer, p.items, cat);
     const fieldText = new Map<string, Record<string, string>>();
@@ -2012,7 +2034,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const bom = {
       fields: lists.map((l) => ({ key: l.key, label: l.label })),
       rows: offer.positions.map((x) => {
-        const acc = x.accessories.map((a) => firstLine(a.text)).join(', ');
+        const acc = x.accessories.map((a) => (a.tag ? `${a.tag} ${firstLine(a.text)}` : firstLine(a.text))).join(', '); // 0.250: mit Kurzzeichen der Option
         const fields = fieldText.get(x.uid) ?? {};
         return { uid: x.uid, pos: x.pos, tag: x.label, name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
