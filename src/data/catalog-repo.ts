@@ -7,6 +7,7 @@ import {
   type Asset, type AssetType, type Category, type FieldDef, type LineFieldDef, type Ngo, type NgoTemplate, type Part,
 } from '@/domain/catalog';
 import type { LineLayout } from '@/domain/line-layout';
+import type { MachineGroup } from '@/domain/machine-groups';
 import { migrateNgosToTypes } from '@/domain/ngo-migration';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -26,6 +27,8 @@ export interface Catalog {
   assets: Asset[];
   /** 0.113: Baustein-Bibliothek */
   parts: Part[];
+  /** 0.251: Maschinengruppen (Schnell-Einfüger) */
+  machineGroups: MachineGroup[];
 }
 
 type Key = Exclude<keyof Catalog, 'lineLayout'>;
@@ -38,12 +41,13 @@ const SOURCES: [Key, string, string][] = [
   ['ngoTemplates', COLLECTIONS.ngoTemplates, 'id'],
   ['assets', COLLECTIONS.assets, 'id'],
   ['parts', COLLECTIONS.parts, 'id'],
+  ['machineGroups', COLLECTIONS.machineGroups, 'id'],
 ];
 
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
-  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [], parts: [] };
+  const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [], parts: [], machineGroups: [] };
   const loaded = new Set<Key | 'lineLayout'>();
   const ready = () => { if (loaded.size === SOURCES.length + 1) cb(sorted(state)); };
   const unsubs = SOURCES.map(([key, name]) =>
@@ -67,6 +71,7 @@ function sorted(c: Catalog): Catalog {
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     ngoTemplates: [...c.ngoTemplates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
+    machineGroups: [...c.machineGroups].sort((a, b) => a.name.localeCompare(b.name, 'de') || a.id.localeCompare(b.id)),
     parts: [...c.parts].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '', 'de') || a.name.localeCompare(b.name, 'de')),
   };
 }
@@ -83,6 +88,9 @@ const ref = (name: string, id: string) => doc(getFirebase().db, name, id);
 
 /** 0.113 Bausteine */
 export const savePart = (p: Part) => setDoc(ref(COLLECTIONS.parts, p.id), stripUndefined(p));
+/** 0.251 Maschinengruppen */
+export const saveMachineGroup = (g: MachineGroup) => setDoc(ref(COLLECTIONS.machineGroups, g.id), stripUndefined({ ...g, updatedAt: Date.now() }));
+export const deleteMachineGroup = (id: string) => deleteDoc(ref(COLLECTIONS.machineGroups, id));
 export const deletePartDoc = (id: string) => deleteDoc(ref(COLLECTIONS.parts, id));
 /** Einen Baustein einmal lesen (3D-Aufbau im Konfigurator); null = gibt es nicht (mehr) */
 export async function getPart(id: string): Promise<Part | null> {

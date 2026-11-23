@@ -2315,3 +2315,13 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.250: Kurzzeichen je NGO-Baustein und je GO */
 .entry-kurz { width: 100%; min-width: 0; text-align: center; font-weight: 700; color: var(--tag-bg); }
 .pa-go-kurz { width: 100%; min-width: 4ch; font-weight: 700; color: var(--tag-bg); }
+
+/* 0.251 Maschinengruppen: Speichern-Knopf im 3D-Raum einer Gruppe */
+.pill-btn.save-group { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.pill-btn.save-group:hover:not(:disabled) { color: var(--accent-fg); filter: brightness(1.08); }
+/* 0.251 Admin → Maschinengruppen */
+.mg-table .link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; min-height: 0; text-align: left; }
+.mg-table td { vertical-align: top; }
+.mg-table .nowrap { white-space: nowrap; }
+.legacy-mg { margin-top: 24px; }
+.pill-btn[hidden] { display: none; }

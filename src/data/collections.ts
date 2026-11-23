@@ -23,6 +23,8 @@ export const COLLECTIONS = {
   modelFiles: 'modelFiles',
   /** 0.113: Baustein-Bibliothek (3D-Teile für eigene PA) – schreiben nur Admin */
   parts: 'parts',
+  /** 0.251: Maschinengruppen (Schnell-Einfüger aus einem 3D-Raum) – schreiben nur Admin */
+  machineGroups: 'machineGroups',
   /** Anlagen aus dem Konfigurator */
   projects: 'projects',
   /** 0.128: Soft Lock – wer eine Anlage gerade bearbeitet (Dokument-ID = Anlagen-ID) */

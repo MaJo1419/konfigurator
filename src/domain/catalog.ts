@@ -652,6 +652,8 @@ export interface Project {
   sim?: Partial<SimSettings>;
   /** 0.219 Hintergründe (DWG/DXF) als Referenz im 3D/Grundriss, siehe domain/backdrop.ts */
   backdrops?: import('./backdrop').Backdrop[];
+  /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
+  groupDraft?: import('./machine-groups').GroupDraft;
   createdAt: number;
   updatedAt: number;
 }

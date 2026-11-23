@@ -26,6 +26,8 @@ import { myName, setMyName, startSoftLock, storedName, type LockMode } from './s
 import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
+import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from './machine-group-support';
+import { placeGroupItems } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -153,10 +155,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     <div class="plant">
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
-        <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
+        <a class="pill-btn round" href="#/konfigurator" data-back aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}<span class="hide-sm">Angebot (PDF)</span></button>
         <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}<span class="hide-sm">Zeichnung</span></button>
+        <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -463,9 +466,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawCards();
   });
 
-  const maps = () => ({
-    byId: new Map((catalog?.assets ?? []).map((a) => [a.id, a])),
-  });
+  /** 0.251: Maschinengruppen stehen als Pseudo-Assets („grp:…“) mit in byId – nur für Leiste, Suche und Ansetzen */
+  let mapsMemo: { c: Catalog; byId: Map<string, Asset>; groups: Map<string, GroupOffer> } | null = null;
+  const maps = (): { byId: Map<string, Asset>; groups: Map<string, GroupOffer> } => {
+    if (!catalog) return { byId: new Map(), groups: new Map() };
+    if (mapsMemo?.c !== catalog) {
+      const byId = new Map(catalog.assets.map((a) => [a.id, a]));
+      const groups = groupOffers(catalog, byId, (it, a) => itemPrice(a, it.selections, byId, itemSetOf(it, a), it));
+      for (const [k, o] of groups) byId.set(k, o.asset);
+      mapsMemo = { c: catalog, byId, groups };
+    }
+    return mapsMemo;
+  };
+  /** 0.251: was in Leiste und Suche angeboten wird – aktive Assets ohne alte Maschinengruppen, dazu die neuen Gruppen */
+  const offered = (): Asset[] => (catalog ? [...catalog.assets.filter((a) => isActive(a) && !isGroup(a)), ...[...maps().groups.values()].map((o) => o.asset)] : []);
+  /** Kennung für Titel/Hinweise; bei Gruppen nur „Maschinengruppe“ */
+  const kenn = (a: Asset) => (maps().groups.has(a.id) ? `Maschinengruppe ${a.name}` : kennung(a));
+  /** Gruppe → ihre erste Maschine (passt wie diese), sonst das Asset selbst */
+  const leadOf = (a: Asset | undefined): Asset | undefined => (a ? maps().groups.get(a.id)?.lead ?? a : undefined);
   /**
    * Kurzzeichen von Hand setzen (0.120; 0.228 auch direkt im 3D am Schild). Leer oder das automatische = wieder automatisch.
    * Die übrigen automatischen Kurzzeichen ziehen nach (siehe itemLabels) – in Liste, 3D, Zeichnung und Angebot.
@@ -657,7 +675,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene?.portOf(t);
     if (!p || !catalog) return { list: [], total: 0, fitting: false };
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = catalog.assets.filter((a) => isActive(a) && hasPorts(a)).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    const all = offered().filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
     // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
     const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
     const pool = byName.length ? byName : byRule.length ? byRule : all;
@@ -706,7 +724,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quickList.innerHTML = list.map((a, i) => {
       const r = p ? relate(quick!.target.uid, p, a.id) : null;
       const n = p ? useOf(quick!.target.uid, p, a.id).port : 0;
-      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kennung(a))}</span>`)
+      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kenn(a))}</span>`)
         + (n ? ` · <span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
       // 0.121: ℹ bei Maschinen mit Info – Maus drüber zeigt sie, Antippen/Klick lässt sie offen (bis erneut antippen)
       const info = a.description?.trim();
@@ -849,7 +867,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return it ? maps().byId.get(it.assetId) : undefined;
   };
   const relate = (uid: string, port: Port, assetId: string) => {
-    const a = assetOfItem(uid), b = maps().byId.get(assetId);
+    const a = assetOfItem(uid), b = leadOf(maps().byId.get(assetId));
     return a && b ? relationAt(a, port, b) : null;
   };
   /**
@@ -996,7 +1014,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
-    let list = catalog.assets.filter(isActive); // 0.236: inaktive gar nicht anbieten
+    let list = offered(); // 0.236: inaktive gar nicht anbieten; 0.251: mit Maschinengruppen
+    if (strip.kind === 'swap') list = list.filter((a) => !maps().groups.has(a.id)); // tauschen nur gegen Einzelmaschinen
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
     drawCats(list);
@@ -1071,7 +1090,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             title="${esc(`Passt an ${g.title} – antippen ${folded ? 'klappt auf' : 'klappt zu'}`)}">${inner}<b class="sug-fold-ico" aria-hidden="true">${folded ? '▸' : '◂'}</b></button>`
         : `<div class="sug-head" aria-hidden="true" title="${esc(`Passt an ${g.title}`)}">${inner}</div>`;
       return head + (folded ? '' : g.list.map(({ a, r }) => `<button type="button" class="pcard ok sug" data-card="${esc(a.id)}" data-sug="${gi}"
-          title="${esc(`${kennung(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
+          title="${esc(`${kenn(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
           <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
           <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
           <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
@@ -1089,11 +1108,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const sep = dim && i === topCount && i > 0
         ? `<div class="strip-sep" aria-hidden="true"><span>weitere</span></div>` : '';
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
-        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : kennung(a) + (isGroup(a) ? ' · Gruppe' : '');
+        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : maps().groups.has(a.id) ? `Maschinengruppe · ${maps().groups.get(a.id)!.group.items.length} Maschinen` : kennung(a);
       // 0.062: Info aus dem Admin immer zeigen (falls vorhanden), abgeschnitten – ganz beim Darüberfahren
       const desc = a.description?.trim() ?? '';
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a) + (desc ? `\n${desc}` : ''))}">
+      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
         ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
@@ -1113,7 +1132,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
-  const sourceOf = (a: Asset): NewSource => ({
+  const sourceOf = (a: Asset): NewSource => {
+    const g = maps().groups.get(a.id);
+    if (g) {
+      // 0.251: Gruppe – ein Objekt mit allen Maschinen, Punkte der ersten Maschine
+      const parts = groupParts(g, maps().byId);
+      return { id: a.id, key: `${a.id}|${g.group.updatedAt}`, label: a.name, asset: g.lead,
+        build: async () => (await import('@/render3d/asset-object')).buildGroupObject(parts) };
+    }
+    return plainSource(a);
+  };
+  const plainSource = (a: Asset): NewSource => ({
     id: a.id,
     key: `${a.id}|${a.updatedAt}`,
     label: a.kurz?.trim() || a.type || a.id,
@@ -1259,7 +1288,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project || !strip) return;
     const from = wasPlus ? (strip as { target: PortRef }).target : null;
     const first = !project.items.length;
-    const uid = addItem(a, place, link);
+    const uid = maps().groups.has(a.id) ? await addGroup(maps().groups.get(a.id)!, place, link) : addItem(a, place, link);
     // 0.058: nach dem Ansetzen am ⊕ bleibt die Leiste offen und springt zum nächsten freien Punkt der neuen Maschine
     // 0.061: ebenso nach der ersten Maschine (⊕ am Nullpunkt)
     if (wasPlus || first) {
@@ -1299,6 +1328,35 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return item.uid;
   }
 
+  /**
+   * 0.251: Maschinengruppe einfügen – die erste Maschine sitzt mit ihrem Einfügepunkt am Punkt, die übrigen kommen
+   * starr mit. Danach sind es ganz normale Einzelmaschinen. Ergebnis = uid der letzten (dort wird weitergebaut).
+   */
+  async function addGroup(g: GroupOffer, place?: ProjectItem['place'], link?: SceneLink): Promise<string | null> {
+    if (!project) return null;
+    const last = project.items[project.items.length - 1]?.uid ?? null;
+    if (!place && last && scene) {
+      // „hinten anhängen“: am nächsten freien Punkt der letzten Maschine
+      const t = scene.nextPoint(last, null);
+      const p = t ? scene.portOf(t) : null;
+      if (t && p) { place = (await scene.attachPlace(t, sourceOf(g.asset))) ?? undefined; if (place) link = { parent: t.uid, parentPort: p.name }; }
+    }
+    if (!project) return null;
+    if (!place) {
+      if (project.items.length) { toast('Kein freier Anschlusspunkt gefunden – Gruppe an ein ⊕ ziehen.', 'err'); return null; }
+      place = { x: 0, y: 0, z: project.line?.z ?? g.leadItem.place?.z ?? 0, rot: 0 };
+    }
+    const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
+    const items = placeGroupItems(g.group, place, () => newId('pos'), link ?? null, last, area ? { area } : {});
+    if (!items.length) return null;
+    const end = items[items.length - 1].uid;
+    selected = end;
+    persist({ ...project, items: [...project.items, ...items] });
+    scene?.select(end);
+    toast(`Maschinengruppe „${g.group.name}“ eingefügt: ${items.length} Maschinen`);
+    return end;
+  }
+
   /** 0.095: hat die neu platzierte (oder getauschte) Maschine Optionen, geht das Optionen-Fenster gleich auf (abschaltbar im 👁-Menü) */
   function autoOptions(uid: string, a: Asset) {
     // 0.165: auch bei GO (Schalter ja/nein einer PA), eigener Haken im 👁-Menü
@@ -1332,6 +1390,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const layoutNr = project.line?.layout?.trim();
     const nameEl = $('[data-name]');
     nameEl.textContent = layoutNr || project.name;
+    // 0.251: 3D-Raum einer Maschinengruppe – Speichern-Knopf statt Angebot/Zeichnung, zurück zum Admin
+    const draft = !!project.groupDraft;
+    plant.classList.toggle('group-draft', draft);
+    $('[data-action="save-group"]').hidden = !draft;
+    $('[data-action="offer"]').hidden = draft;
+    $('[data-action="drawing"]').hidden = draft;
+    const back = $<HTMLAnchorElement>('[data-back]');
+    back.href = draft ? '#/admin' : '#/konfigurator';
+    back.title = draft ? 'Zurück zum Admin (Maschinengruppen)' : 'Alle Anlagen';
+    emptyEl.querySelector('p')!.innerHTML = draft
+      ? '<strong>Neue Maschinengruppe</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine – sie wird der Einfügepunkt der Gruppe. Danach an den ⊕ weiterbauen, NGO/GO einstellen und oben „Als Maschinengruppe abspeichern“.'
+      : '<strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.';
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     let sum = 0;
     const row = (it: ProjectItem) => {
@@ -1648,7 +1718,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       },
       onTool: (uid, action) => tool(uid, action),
       onOriginPlus: () => { openStrip({ kind: 'add', cat: null }); drawProject(); },
-      onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
+      onDrop: (src, place, link) => { const g = maps().groups.get(src.id); if (g) void addGroup(g, place, link); else { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); } },
       relate,
       display,
       panels,
@@ -1812,6 +1882,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     },
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
+    // 0.251: Aufstellung als Maschinengruppe speichern
+    'save-group': () => {
+      if (!project || !catalog) return;
+      if (readOnly) { readOnlyHint(); return; }
+      void flushSave().then(() => {
+        if (!project || !catalog) return;
+        const p = project;
+        openSaveGroupDialog(p, catalog, (g) => {
+          const cur = project;
+          if (cur && (cur.groupDraft?.groupId !== g.id || cur.name !== g.name)) persist({ ...cur, name: g.name, groupDraft: { groupId: g.id } }, { quiet: true, history: false });
+        });
+      });
+    },
     'pos-side': () => {
       posSide = posSide === 'right' ? 'left' : 'right';
       try { localStorage.setItem(POS_SIDE_KEY, posSide); } catch { /* egal */ }
@@ -2273,7 +2356,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
 
   // ---------- Verkaufs-Infos (0.072) ----------
-  const stopOthers = watchProjects((ps) => { others = ps; });
+  const stopOthers = watchProjects((ps) => { others = ps.filter((p) => !p.groupDraft); });
   function lineInfo(first = false) {
     if (!project) return;
     const dlg = openLineDialog({
@@ -2315,7 +2398,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     // beim ersten Öffnen einer neuen, leeren Anlage ohne Verkaufs-Infos gleich danach fragen
-    if (!askedLine && !readOnly && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
+    if (!askedLine && !readOnly && !p.line && !p.items.length && !p.groupDraft) { askedLine = true; lineInfo(true); }
     askedLine = true;
   });
   // ---------- 0.128 Soft Lock ----------

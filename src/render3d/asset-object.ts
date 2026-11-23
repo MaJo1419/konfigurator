@@ -93,3 +93,24 @@ function box(asset: Asset): THREE.Object3D {
 
 /** Farben wie im Design-System: Maschinen rot, Fördertechnik gelb, sonst grau */
 const GROUP_COLORS: Record<string, number> = { MA: 0xef4444, FT: 0xeab308 };
+
+/**
+ * 0.251 Maschinengruppe als ein Objekt (Ghost beim Ziehen / Vorschau am Punkt): die erste Maschine im Nullpunkt,
+ * die übrigen in ihrer Lage relativ dazu. Anschlusspunkte und Einfügepunkt sind die der ersten Maschine.
+ */
+export async function buildGroupObject(parts: { asset: Asset; item: Pick<ProjectItem, 'gen'>; place: { x: number; y: number; z: number; rot: number } }[]): Promise<THREE.Object3D> {
+  const [lead, ...rest] = await Promise.all(parts.map((p) => buildAssetObject(p.asset, p.item)));
+  const root = new THREE.Group();
+  if (!lead) return root;
+  root.add(lead);
+  lead.updateMatrixWorld(true);
+  for (const k of ['toAsset', 'portTurn', 'handPorts', 'portPivot'] as const) root.userData[k] = lead.userData[k];
+  root.userData.portBox = (lead.userData.portBox as THREE.Box3 | null) ?? new THREE.Box3().setFromObject(lead, true);
+  rest.forEach((o, i) => {
+    const p = parts[i + 1].place;
+    o.position.set(p.x, p.y, p.z);
+    o.rotation.set(0, 0, (p.rot * Math.PI) / 180);
+    root.add(o);
+  });
+  return root;
+}

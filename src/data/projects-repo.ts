@@ -1,7 +1,7 @@
 import {
   collection, doc, orderBy, query,
 } from 'firebase/firestore';
-import { deleteDoc, onSnapshot, setDoc } from './fs';
+import { deleteDoc, getDoc, onSnapshot, setDoc } from './fs';
 import type { LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -16,6 +16,20 @@ export function watchProjects(cb: (p: Project[]) => void): () => void {
 
 export function watchProject(id: string, cb: (p: Project | null) => void): () => void {
   return onSnapshot(doc(getFirebase().db, COLLECTIONS.projects, id), (s) => cb(s.exists() ? (s.data() as Project) : null));
+}
+
+/** 0.251: eine Anlage einmal lesen (null = gibt es nicht) */
+export async function getProject(id: string): Promise<Project | null> {
+  const s = await getDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
+  return s.exists() ? (s.data() as Project) : null;
+}
+
+/** 0.251: 3D-Raum einer Maschinengruppe anlegen (erscheint nicht in der Anlagen-Übersicht) */
+export async function createGroupDraft(name: string, items: Project['items'] = [], groupId?: string): Promise<Project> {
+  const now = Date.now();
+  const p: Project = { id: newId('anl'), name, items, groupDraft: groupId ? { groupId } : {}, createdAt: now, updatedAt: now };
+  await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
+  return p;
 }
 
 export async function createProject(name: string, line?: LineInfo): Promise<Project> {
