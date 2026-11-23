@@ -1,13 +1,14 @@
 import { UI_ICONS } from '@/ui/icons';
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
-import { newId, patchAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { newId, patchAsset, saveDrawSymbol, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import type { DrawSymbol } from '@/domain/draw-symbols';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
-import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagParts } from '@/domain/placement';
+import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
@@ -440,10 +441,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawCards();
   });
   // Positionsnummer und Kurzzeichen (0.120) von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
+  /** 0.262 Zeilen eines Kurzzeichen-Felds */
+  const tagRows = (t: string | undefined) => Math.min(3, (t ?? '').split('\n').length);
   const handField = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr], [data-pos-kurz]');
   itemsEl.addEventListener('keydown', (e) => {
     const el = handField(e);
     if (!el) return;
+    // 0.262 (Basti): Shift+Enter im Kurzzeichen = neue Zeile („Zv4“ / „VS“)
+    if (e.key === 'Enter' && e.shiftKey && el.dataset.posKurz) { requestAnimationFrame(() => { (el as unknown as HTMLTextAreaElement).rows = tagRows(el.value); }); return; }
     if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
     else if (e.key === 'Escape') { e.stopPropagation(); el.dataset.cancel = '1'; el.blur(); }
   });
@@ -1623,8 +1628,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
-          <input class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" value="${esc(labels.get(it.uid))}" maxlength="12" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'}" />
+          <textarea class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" rows="${tagRows(labels.get(it.uid))}" maxlength="24" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · Shift+Enter = neue Zeile">${esc(labels.get(it.uid))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
@@ -1639,8 +1644,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const own = !!it.optTags?.[o.key];
       return `<div class="pos-row pos-opt${it.off ? ' off' : ''}" data-opt-row="${esc(id)}">
           <span class="pos-opt-ind" aria-hidden="true">↳</span>
-          <input class="kurz pos-kurz${own ? ' manual' : ''}" data-pos-kurz="${esc(id)}" value="${esc(labels.get(id))}" maxlength="12" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen ${esc(o.name)}" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : `Kurzzeichen der Option (automatisch, „${esc(o.kurz)}“ aus dem Katalog) – zum Ändern hineinklicken`}" />
+          <textarea class="kurz pos-kurz${own ? ' manual' : ''}" data-pos-kurz="${esc(id)}" rows="${tagRows(labels.get(id))}" maxlength="24" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen ${esc(o.name)}" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : `Kurzzeichen der Option (automatisch, „${esc(o.kurz)}“ aus dem Katalog) – zum Ändern hineinklicken`} · Shift+Enter = neue Zeile">${esc(labels.get(id))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc(`${o.go ? 'GO' : 'NGO'} an ${labels.get(it.uid) ?? ''}: ${o.name}`)}">
             <span class="grow one-line muted">${esc(o.name)}</span>
           </button>
@@ -2313,6 +2318,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ]));
     drawingKey = drawingKeyOf(p);
     drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
+      // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
+      symbols: () => catalog?.drawSymbols ?? [], ...(isAdmin() ? { saveSymbol: (sym: DrawSymbol) => saveDrawSymbol(sym) } : {}),
       onClose: () => { drawingApi = null; } });
   }
   /** Kurzzeichen, Positionsnummer, Bereich und Stückliste je Maschine für die Zeichnung */
@@ -2347,7 +2354,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       rows: offer.positions.map((x) => {
         const acc = x.accessories.map((a) => (a.tag ? `${a.tag} ${firstLine(a.text)}` : firstLine(a.text))).join(', '); // 0.250: mit Kurzzeichen der Option
         const fields = fieldText.get(x.uid) ?? {};
-        return { uid: x.uid, pos: x.pos, tag: x.label, name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
+        return { uid: x.uid, pos: x.pos, tag: tagLine(x.label), name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
       }),
     };

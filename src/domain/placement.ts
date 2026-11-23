@@ -77,14 +77,22 @@ export const isPrefixOnly = (tag: string) => /^[A-Za-zÄÖÜäöüß]+$/.test(ta
 
 /** 0.230: Kurzzeichen zerlegen: Vorsilbe, Zahl, Zusatz – „Ar2a“ → Ar / 2 / a. Ohne Zahl: null */
 export function tagParts(tag: string): { prefix: string; num: number; suffix: string } | null {
-  const m = /^(.*?)(\d+)([A-Za-zÄÖÜäöüß]*)$/.exec(tag);
+  // 0.262: bei „Zv4 VS“ (Leerzeichen/Zeilenumbruch) zählt nur das erste Wort
+  const m = /^(.*?)(\d+)([A-Za-zÄÖÜäöüß]*)$/.exec(tag.trim().split(/\s/)[0] ?? '');
   return m ? { prefix: m[1], num: Number(m[2]), suffix: m[3] } : null;
 }
 
-/** 0.120: Kurzzeichen von Hand bereinigen: Buchstaben, Ziffern, „-“ „_“ „.“, höchstens 12 Zeichen. Leer = automatisch */
+/**
+ * 0.120: Kurzzeichen von Hand bereinigen: Buchstaben, Ziffern, „-“ „_“ „.“. Leer = automatisch.
+ * 0.262 (Basti): auch Leerzeichen und Zeilenumbruch („Zv4“ + neue Zeile „VS“), höchstens 3 Zeilen, 24 Zeichen.
+ */
 export function normalizeTag(raw: string): string {
-  return raw.replace(/\s+/g, '').replace(/[^A-Za-z0-9ÄÖÜäöüß\-_.]/g, '').slice(0, 12);
+  return raw.replace(/\r/g, '').split('\n')
+    .map((l) => l.replace(/[^A-Za-z0-9ÄÖÜäöüß\-_. \t]/g, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean).slice(0, 3).join('\n').slice(0, 24);
 }
+/** 0.262 Kurzzeichen in einer Zeile (Listen, Tabellen) */
+export const tagLine = (tag: string) => tag.replace(/\s*\n\s*/g, ' ');
 
 /** Wert auf das Raster runden (Raster ≤ 0 = auf 1 mm) */
 export function snapTo(v: number, step: number): number {
