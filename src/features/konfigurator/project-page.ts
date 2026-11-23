@@ -1351,6 +1351,31 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return changed;
   }
 
+  /**
+   * 0.256: Vorkonfiguration („automatisch nach ZD/ZD1“) auch für Maschinen aus einer Maschinengruppe.
+   * Nur für die neuen Positionen `uids`, die noch keine gewählt haben (eine in der Gruppe gespeicherte bleibt).
+   */
+  function autoPresets(all: ProjectItem[], uids: string[]): ProjectItem[] {
+    const { byId } = maps();
+    const want = new Set(uids);
+    const labels = itemLabels(all, byId);
+    const byUid = new Map(all.map((x) => [x.uid, x]));
+    const hits: string[] = [];
+    const out = all.map((it) => {
+      if (!want.has(it.uid) || it.gen?.preset) return it;
+      const a = byId.get(it.assetId);
+      const gen = it.gen ?? (a ? snapshotGen(a) : undefined);
+      const par = it.parent ? byUid.get(it.parent) : undefined;
+      const pa = par && byId.get(par.assetId);
+      const pre = gen?.cfg.pa?.presets?.length && pa ? presetAfter(gen.cfg.pa, kurzPrefix(pa), labels.get(par!.uid)) : undefined;
+      if (!gen || !pre) return it;
+      hits.push(`${labels.get(it.uid) ?? ''}: ${pre.name}`);
+      return { ...it, gen: { ...gen, preset: pre.id } };
+    });
+    if (hits.length) toast(`Vorkonfiguration gewählt – ${hits.join(' · ')}`);
+    return out;
+  }
+
   /** Neue Position; Vorgänger = das Element, an dem sie eingerastet ist, sonst die letzte Position */
   function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink): string | null {
     if (!project) return null;
@@ -1397,7 +1422,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!items.length) return null;
     const end = items[items.length - 1].uid;
     selected = end;
-    persist({ ...project, items: [...project.items, ...items] });
+    persist({ ...project, items: autoPresets([...project.items, ...items], items.map((x) => x.uid)) });
     scene?.select(end);
     toast(`Maschinengruppe „${g.group.name}“ eingefügt: ${items.length} Maschinen`);
     return end;
@@ -1492,7 +1517,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       { ...(nb.first.area ? { area: nb.first.area } : {}), groupRun: { run: newId('run'), group: g.group.id, name: g.group.name } });
     const end = fresh[fresh.length - 1].uid;
     selected = end;
-    persist({ ...project, items: replaceRun(project.items, run, fresh) });
+    persist({ ...project, items: autoPresets(replaceRun(project.items, run, fresh), fresh.map((x) => x.uid)) });
     scene.select(end);
     toast(`Getauscht gegen Maschinengruppe „${g.group.name}“`);
     // Maschinen dahinter an die letzte Maschine der neuen Gruppe ansetzen, ihre Nachfolger kommen starr mit
