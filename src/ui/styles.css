@@ -1527,7 +1527,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .drw-sub textarea { width: 100%; margin: 8px 0; font: inherit; }
 .drw-inline { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; margin: 4px 0; }
 .drw-inline select { width: auto; min-height: 36px; }
-.drw-svg .sel > [data-view-hit], .drw-svg .sel > [data-text-hit], .drw-svg .sel > [data-bom-hit], .drw-svg .sel > [data-dim-hit] { stroke: var(--accent); stroke-width: 0.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; }
+.drw-svg .sel > [data-view-hit], .drw-svg .sel > [data-text-hit], .drw-svg .sel > [data-bom-hit], .drw-svg .sel > [data-dim-hit], .drw-svg .sel > [data-stamp-hit] { stroke: var(--accent); stroke-width: 0.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; }
 .drw-svg [data-view], .drw-svg [data-text], .drw-svg [data-bom] { cursor: move; }
 .drw-canvas.moving .sel path { stroke: var(--accent); }
 .drw-sub-head .link { border: 0; background: none; color: var(--err); padding: 4px 2px; min-height: 0; cursor: pointer; font: inherit; font-size: .85rem; }
@@ -2394,3 +2394,26 @@ input.pre-calc { border-color: var(--accent); background: color-mix(in srgb, var
 .drw-rb.drw-rb-sm:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .drw.compact .drw-rb.drw-rb-sm { width: auto; min-width: 0; }
 .drw.compact .drw-rb.drw-rb-sm .drw-lb { display: none; }
+
+/* 0.265 Symbol-Bibliothek in der Zeichnung */
+.drw-lib-q { width: 100%; min-height: 34px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; margin-bottom: 6px; }
+.drw-lib-grp { padding: 0 12px 10px; }
+.drw-lib-gt { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 0 6px; }
+.drw-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.drw-lib-it { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-radius: 10px; border: 1px solid var(--border); background: #fff; color: #18181b; font: inherit; font-size: .7rem; cursor: grab; touch-action: none; text-align: center; }
+.drw-lib-it:hover:not(:disabled) { border-color: var(--accent); box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--accent) 60%, transparent); }
+.drw-lib-it:active { cursor: grabbing; }
+.drw-lib-pv { display: block; }
+.drw-lib-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; padding: 4px; border-radius: 10px; background: #fff; border: 1px solid var(--accent); box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+.drw-lib-ghost[hidden] { display: none; }
+.drw-svg [data-stamp] { cursor: move; }
+.drw-svg .drw-stampprev { pointer-events: none; }
+.drw-symform { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; }
+/* 0.265 Admin → Zeichnungssymbole */
+.ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.ds-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.ds-card.builtin { opacity: .85; }
+.ds-pvbox { display: grid; place-items: center; padding: 6px; border-radius: 8px; background: #fff; border: 1px solid var(--border); }
+.ds-f { display: flex; flex-direction: column; gap: 2px; font-size: .75rem; color: var(--muted); }
+.ds-f input { min-height: 30px; }
+.ds-upload { cursor: pointer; }

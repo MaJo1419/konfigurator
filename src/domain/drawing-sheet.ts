@@ -6,6 +6,7 @@
 import { cleanDimFmt, dimShape, type DimDraw, type DimFmt, type SheetDim } from './drawing-dims';
 import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
 import { cleanShapes, type SheetShape } from './drawing-shapes';
+import { cleanPlacedSymbols, symHeight, symbolInner, symbolTransform, type PlacedSymbol } from './draw-symbols';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
 
@@ -294,6 +295,8 @@ export interface DrawingPage {
   dims?: SheetDim[];
   /** 0.263 (Basti): eigene Formen – Linie, Polylinie/Rechteck, Kreis, Bogen (an Ansicht in Welt-mm oder frei in Blatt-mm) */
   shapes?: SheetShape[];
+  /** 0.265 (Basti): Symbole aus der Bibliothek (Inhalt kopiert) */
+  stamps?: PlacedSymbol[];
 }
 
 /** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
@@ -343,6 +346,7 @@ function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
     ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)).map((d) => { const { fmt, ...rest } = d; const f = cleanDimFmt(fmt); return f ? { ...rest, fmt: f } : rest; }) } : {}),
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
     ...(cleanShapes(raw.shapes) ? { shapes: cleanShapes(raw.shapes) } : {}),
+    ...(cleanPlacedSymbols(raw.stamps) ? { stamps: cleanPlacedSymbols(raw.stamps) } : {}),
   };
   if (Array.isArray(raw.views)) {
     page.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
@@ -732,6 +736,8 @@ export function buildSheet(o: {
   dims?: DimDraw[];
   /** 0.263 eigene Formen, fertig als Pfad in Blatt-mm */
   shapes?: ShapeDraw[];
+  /** 0.265 Symbole aus der Bibliothek, Mitte in Blatt-mm */
+  stamps?: (PlacedSymbol & { cx: number; cy: number })[];
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
@@ -939,6 +945,16 @@ export function buildSheet(o: {
     shp.push(`<g data-shape="${escXml(sh.id)}">${line}<path class="drw-shape-hit" d="${sh.d}" stroke="#000000" stroke-opacity="0" stroke-width="9" vector-effect="non-scaling-stroke"/></g>`);
   }
 
+  // 0.265 Symbole: Bildschirm mit Trefferfläche, PDF nur der Inhalt
+  const stp: string[] = [], stpPdf: string[] = [];
+  for (const st of o.stamps ?? []) {
+    const tr = symbolTransform(st.cx, st.cy, st.rot, st.flip);
+    const inner = symbolInner(st);
+    stpPdf.push(`<g transform="${tr}">${inner}</g>`);
+    const h = symHeight(st);
+    stp.push(`<g data-stamp="${escXml(st.id)}" transform="${tr}"><rect data-stamp-hit="1" x="${n2(-st.w / 2)}" y="${n2(-h / 2)}" width="${n2(st.w)}" height="${n2(h)}" fill="transparent" stroke="none"/>${inner}</g>`);
+  }
+
   const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
   const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
@@ -946,8 +962,9 @@ export function buildSheet(o: {
     svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${[...gridT, ...head].map((x) => textEl(x)).join('')}</g>`
       + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG + freeDims.join(''))}</g>`
       + strokeG(shp.join(''))
+      + `<g>${stp.join('')}</g>`
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
-    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join('') + shpPdf.join(''))}</svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join('') + shpPdf.join(''))}${stpPdf.join('')}</svg>`,
     texts: T,
   };
 }

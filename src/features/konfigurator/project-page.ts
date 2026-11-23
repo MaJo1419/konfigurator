@@ -1,7 +1,8 @@
 import { UI_ICONS } from '@/ui/icons';
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
-import { newId, patchAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { newId, patchAsset, saveDrawSymbol, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import type { DrawSymbol } from '@/domain/draw-symbols';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
@@ -2317,6 +2318,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ]));
     drawingKey = drawingKeyOf(p);
     drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
+      // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
+      symbols: () => catalog?.drawSymbols ?? [], ...(isAdmin() ? { saveSymbol: (sym: DrawSymbol) => saveDrawSymbol(sym) } : {}),
       onClose: () => { drawingApi = null; } });
   }
   /** Kurzzeichen, Positionsnummer, Bereich und Stückliste je Maschine für die Zeichnung */
