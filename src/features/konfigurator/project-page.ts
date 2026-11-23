@@ -1929,6 +1929,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onLockedTry: () => lockedHint(),
       onTagEdit: (uid, value) => setTag(uid, value),
       onReadOnlyTry: () => readOnlyHint(),
+      onRightMiss: (why) => rightMissHint(why),
       isReadOnly: () => readOnly,
       groupOf: (uid) => project?.items.find((x) => x.uid === uid)?.groupRun?.name ?? null,
     });
@@ -1981,6 +1982,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (q) await saveProject(q);
   }
   let roToldAt = 0;
+  /** 0.260: Rechtsklick ging ins Leere – kurz sagen, warum (höchstens alle paar Sekunden) */
+  let missToldAt = 0;
+  function rightMissHint(why: 'nothing' | 'unplaced') {
+    if (!selected || Date.now() - missToldAt < 3000) return;
+    missToldAt = Date.now();
+    toast(why === 'unplaced'
+      ? 'Rechtsklick: Dieses Element steht noch nicht in der Anlage. Einstellungen über ⚙ öffnen.'
+      : 'Rechtsklick: Unter dem Zeiger liegt keine Maschine. Bitte direkt auf die Maschine klicken oder ⚙ am Element nutzen.');
+  }
   function readOnlyHint() {
     if (Date.now() - roToldAt < 3000) return;
     roToldAt = Date.now();
@@ -2533,13 +2543,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Ersetzt die früheren Fenster „Optionen“ (0.087) und „Maße“ (0.102).
    */
   function openSettings(uid: string) {
-    if (!project || !catalog) return;
+    // 0.260: nie still nichts tun – sagen, woran es liegt
+    if (!project || !catalog) { toast('Einstellungen: Katalog wird noch geladen – bitte gleich noch einmal.'); return; }
     const { byId } = maps();
     const raw = project.items.find((x) => x.uid === uid);
     const asset: Asset | undefined = raw && byId.get(raw.assetId);
     // 0.257: ältere Kopie (z. B. Maschine in einer Maschinengruppe) bekommt die Vorkonfigurationen aus dem Katalog
     const it = raw && asset ? withCatalogPresets(raw, asset) : raw;
-    if (!it || !asset) return;
+    if (!it || !asset) { toast('Einstellungen: Diese Maschine steht nicht (mehr) im Katalog.', 'err'); return; }
     const set = itemSetOf(it, asset);
     const g = genOf(asset, it);
     if (!g && !set.owner.ngoIds.length && !asset.ngoIds.length) { toast('Für diese Maschine gibt es nichts einzustellen.'); return; }

@@ -131,6 +131,8 @@ export interface PlantSceneOptions {
   onTagEdit?(uid: string, value: string): void;
   /** 0.228: im Lesemodus etwas ändern wollen (Hinweis zeigen) */
   onReadOnlyTry?(): void;
+  /** 0.260: Rechtsklick hat kein (platziertes) Element getroffen – Hinweis zeigen */
+  onRightMiss?(why: 'nothing' | 'unplaced'): void;
   /** 0.102: Nachfolger sind nachgerückt, weil ein parametrisches Bauteil länger/kürzer wurde (siehe resizing) */
   onResize?(moves: SceneMove[]): void;
   panels?: ScenePanels;
@@ -1955,8 +1957,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
     const plus = t.closest?.<HTMLElement>('[data-plus]');
     if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
-    if (t.closest?.('.ps-tools')) return selected ?? undefined;
-    if (t !== dom && t !== container && t !== overlay) return undefined;
+    // 0.260: auch „Lage und Maße“ (⌖) neben dem Element gehört zum aktiven Element
+    if (t.closest?.('.ps-tools, .ps-dims')) return selected ?? undefined;
+    // 0.260: alles in der Schicht über der Leinwand (Hinweise, Fang-Anzeige …) zählt wie die Leinwand; Würfel & Co. nicht
+    if (t !== dom && t !== container && !overlay.contains(t)) return undefined;
     return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
       [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
   };
@@ -1967,6 +1971,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const moved = r ? Math.hypot(x - r.x, y - r.y) : 0;
     const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, x, y);
     const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved, placed: !!uid && uid !== '__new' && !!nodes.get(uid)?.place });
+    // 0.260 (Basti, Edge): sagen, warum nichts aufgeht, statt still nichts zu tun
+    if (what === 'browser' && !inInput && !meter.active && (t === dom || t === container || overlay.contains(t))) opts.onRightMiss?.(uid ? 'unplaced' : 'nothing');
     if (what !== 'open' || !uid) return what === 'open' ? 'browser' : what;
     if (selected !== uid) setSelected(uid);
     // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)
