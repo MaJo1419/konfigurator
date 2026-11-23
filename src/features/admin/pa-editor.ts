@@ -49,6 +49,12 @@ export function paEditorHtml(def: PaDef, fixed = false): string {
     </div>
   </fieldset>
   <fieldset${fixed ? ' hidden' : ''}>
+    <legend>Vorkonfigurationen (Standort in der Linie)</legend>
+    <p class="muted small">Eine Vorkonfiguration füllt Variablen und GO im Konfigurator automatisch aus, z. B. „Pos. 1 nach ZD1“. Jede Zeile: Variable ← Formel. In Formeln gehen die Variablen dieser PA und <strong>Min Holz</strong>, <strong>Max Holz</strong>, <strong>Geschwindigkeit</strong> aus den Verkaufs-Infos; <strong>max(a; b)</strong> = größerer Wert, <strong>aufrunden(…)</strong> auf ganze Zahl. <strong>Abstand Vorgänger</strong> = Abstand in Förderrichtung vom Nullpunkt (Basis) der Maschine davor bis zum Anfang dieser PA, wird in der Anlage selbst gemessen (Test 600). Beispiel Anzahl Rollen ← aufrunden((Max Holz + 2300 - Abstand Vorgänger) / 800). GO: 1 = ein, 0 = aus. Steht bei „automatisch nach“ ein Kurzzeichen (z. B. ZD), wird sie beim Ansetzen hinter so einer Maschine gleich gewählt. Ändert sich Max Holz in der Anlage, rechnet sie neu. Werte hier mit Testwerten (Min Holz 3000, Max Holz 6000, Geschwindigkeit 100, Abstand Vorgänger 600).</p>
+    <div data-pa-presets></div>
+    <div class="row-btns"><button type="button" class="btn small" data-pa="add-preset">＋ Vorkonfiguration</button></div>
+  </fieldset>
+  <fieldset${fixed ? ' hidden' : ''}>
     <legend>Drehung der ganzen PA</legend>
     <p class="muted small">Dreht alle Elemente und die Anschlusspunkte um den Nullpunkt: erst um X, dann um Y, dann um Z (Grad). Für ein Steigband „um X“ = Winkel-Variable: positiv = steigt in Förderrichtung. Im Konfigurator bleibt der Einfügepunkt am Anschlusspunkt.</p>
     <div data-pa-turn></div>
@@ -95,6 +101,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   const list = body.querySelector<HTMLElement>('[data-pa-list]')!;
   const props = body.querySelector<HTMLElement>('[data-pa-props]')!;
   const turnBox = body.querySelector<HTMLElement>('[data-pa-turn]')!;
+  const presetBox = body.querySelector<HTMLElement>('[data-pa-presets]')!;
 
   const commit = (edit = true) => {
     hidden.value = JSON.stringify(def);
@@ -171,6 +178,8 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         for (const ex of [...def.elements.flatMap(allExprs), ...defExprs(def)]) if (ex.f) ex.f = ex.f.replace(re, (_m, pre: string) => `${pre}${now}`);
         // 0.218: auch Maße in Skizzen
         for (const d of def.elements.flatMap(sketchDimsOf)) if (d.x) d.x = d.x.replace(re, (_m, pre: string) => `${pre}${now}`);
+        // 0.255: und Formeln der Vorkonfigurationen
+        for (const r of (def.presets ?? []).flatMap((p) => p.set)) r.f = r.f.replace(re, (_m, pre: string) => `${pre}${now}`);
       }
       v.name = t.value;
     } else if (f === 'unit') v.unit = t.value;
@@ -180,10 +189,77 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     else if (f === 'price') { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n) && n > 0) v.price = n; else delete v.price; }
     else { const n = Number(t.value.replace(',', '.')); if (Number.isFinite(n)) (v[f] as number) = n; }
     commit();
-    if (f === 'name') { drawList(); drawProps(); drawTurn(); } else { drawList(); refreshValues(); refreshAngles(); }
+    if (f === 'name') { drawList(); drawProps(); drawTurn(); drawPresets(); } else { drawList(); refreshValues(); refreshAngles(); refreshPresets(); }
   };
   varsBox.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT') onVar(e); });
   varsBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onVar(e); });
+
+  // ---------- 0.255 Vorkonfigurationen (Standort) ----------
+  const presetVal = (f: string) => {
+    if (!f.trim()) return '';
+    const { v } = scope();
+    const x = evalFormula(f, { 'abstand vorgänger': 600, ...paNames(def, v) });
+    return Number.isFinite(x) ? `= ${fmt(x)}` : '⚠ Formel prüfen';
+  };
+  const refreshPresets = () => {
+    for (const out of presetBox.querySelectorAll<HTMLElement>('[data-pre-val]')) {
+      const [pid, i] = out.dataset.preVal!.split('|');
+      const r = def.presets?.find((p) => p.id === pid)?.set[Number(i)];
+      out.textContent = r ? presetVal(r.f) : '';
+    }
+  };
+  const drawPresets = () => {
+    const ps = def.presets ?? [];
+    const varOpts = (cur: string) => def.vars.map((v) => `<option value="${esc(v.id)}" ${v.id === cur ? 'selected' : ''}>${v.toggle ? 'GO ' : ''}${esc(v.name || 'Variable')}</option>`).join('')
+      + (cur && !def.vars.some((v) => v.id === cur) ? `<option value="${esc(cur)}" selected>(Variable fehlt)</option>` : '');
+    presetBox.innerHTML = ps.length ? ps.map((p) => `<div class="pa-preset" data-preset="${esc(p.id)}">
+      <div class="row-btns">
+        <label class="grow">Name <input type="text" data-pre="name" value="${esc(p.name)}" placeholder="z. B. Pos. 1 nach ZD1" /></label>
+        <label>automatisch nach <input type="text" data-pre="after" value="${esc(p.after ?? '')}" placeholder="z. B. ZD" size="6" title="Kurzzeichen des Vorgängers (mehrere mit Komma). Leer = nur von Hand wählbar." /></label>
+        <button type="button" class="icon-btn" data-pa="del-preset" title="Vorkonfiguration löschen" aria-label="Vorkonfiguration ${esc(p.name)} löschen">🗑</button>
+      </div>
+      <div class="table-scroll"><table class="gen-table pa-preset-rows"><thead><tr><th>Variable / GO</th><th>Formel</th><th>Test</th><th></th></tr></thead><tbody>
+      ${p.set.map((r, i) => `<tr data-row="${i}">
+        <td><select data-pre="v" aria-label="Variable">${varOpts(r.v)}</select></td>
+        <td><input type="text" data-pre="f" value="${esc(r.f)}" placeholder="z. B. Max Holz + 2300 - Abstand" spellcheck="false" autocomplete="off" aria-label="Formel" /></td>
+        <td class="muted small" data-pre-val="${esc(p.id)}|${i}">${esc(presetVal(r.f))}</td>
+        <td class="c"><button type="button" class="icon-btn" data-pa="del-prerow" title="Zeile löschen" aria-label="Zeile löschen">✕</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <button type="button" class="btn small" data-pa="add-prerow" ${def.vars.length ? '' : 'disabled title="Erst eine Variable oder GO anlegen"'}>＋ Wert</button>
+    </div>`).join('') : '<p class="muted small">Noch keine Vorkonfiguration.</p>';
+  };
+  const presetOf = (t: HTMLElement) => def.presets?.find((p) => p.id === t.closest<HTMLElement>('[data-preset]')?.dataset.preset);
+  const onPreset = (e: Event) => {
+    const t = e.target as HTMLInputElement | HTMLSelectElement;
+    const p = presetOf(t);
+    const k = t.dataset.pre;
+    if (!p || !k) return;
+    if (k === 'name') p.name = t.value;
+    else if (k === 'after') { if (t.value.trim()) p.after = t.value.trim(); else delete p.after; }
+    else {
+      const r = p.set[Number(t.closest<HTMLElement>('[data-row]')?.dataset.row)];
+      if (!r) return;
+      if (k === 'v') r.v = t.value; else r.f = t.value;
+    }
+    commit();
+    refreshPresets();
+  };
+  presetBox.addEventListener('input', (e) => { if ((e.target as HTMLElement).tagName !== 'SELECT') onPreset(e); });
+  presetBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onPreset(e); });
+  body.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pa]');
+    const a = b?.dataset.pa;
+    if (!b || !a || !['add-preset', 'del-preset', 'add-prerow', 'del-prerow'].includes(a)) return;
+    e.preventDefault();
+    const p = presetOf(b);
+    if (a === 'add-preset') (def.presets ??= []).push({ id: paId('pre'), name: `Vorkonfiguration ${(def.presets?.length ?? 0) + 1}`, set: [] });
+    else if (a === 'del-preset' && p) { if (!confirm(`Vorkonfiguration „${p.name}“ löschen?`)) return; def.presets = def.presets!.filter((x) => x !== p); if (!def.presets.length) delete def.presets; }
+    else if (a === 'add-prerow' && p) { const used = new Set(p.set.map((r) => r.v)); p.set.push({ v: def.vars.find((v) => !used.has(v.id))?.id ?? def.vars[0]?.id ?? '', f: '' }); }
+    else if (a === 'del-prerow' && p) p.set.splice(Number(b.closest<HTMLElement>('[data-row]')?.dataset.row), 1);
+    else return;
+    commit();
+    drawPresets();
+  });
 
   // ---------- Elementliste ----------
   const label = (el: PaElement) => {
@@ -496,7 +572,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       case 'del-repeat2': if (!el) return; delete el.repeat2; break;
       default: return;
     }
-    drawVars(); drawList(); drawProps(); drawTurn();
+    drawVars(); drawList(); drawProps(); drawTurn(); drawPresets();
     commit();
   });
 
@@ -656,7 +732,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     if (note) note.textContent = stuck.length ? `${stuck.join(', ')} hängt von einer Formel bzw. „Variable × Zahl“ ab und wurde nicht verschoben – bitte im Feld ändern.` : '';
   });
 
-  drawVars(); drawList(); drawProps(); drawTurn();
+  drawVars(); drawList(); drawProps(); drawTurn(); drawPresets();
 }
 
 /** Text einer „Variable op Zahl“-Angabe als Formel, z. B. „Teilung * 2“ */

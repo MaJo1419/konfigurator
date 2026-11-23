@@ -128,7 +128,48 @@ export interface PaElement {
 export interface PaTurn { x: PaExpr; y: PaExpr; z: PaExpr }
 
 /** turn (0.108): Drehung der ganzen PA um den Nullpunkt – erst um X, dann um Y, dann um Z (feste Achsen) */
-export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn; priceF?: PaPriceF[] }
+export interface PaDef { vars: PaVar[]; elements: PaElement[]; turn?: PaTurn; priceF?: PaPriceF[]; presets?: PaPreset[] }
+
+/**
+ * 0.255 Vorkonfiguration je Standort (Basti 2026-11-23, z. B. „Pos. 1 nach ZD1“): füllt Variablen und GO der PA
+ * aus Formeln (mit Min Holz, Max Holz, Geschwindigkeit und den übrigen Variablen). Gilt, solange sie an der
+ * Position gewählt ist; ändert sich ein Linienwert, rechnet sie neu. Von Hand geänderte Werte (ItemGen.manual) bleiben.
+ */
+export interface PaPreset {
+  id: string;
+  name: string;
+  /** automatisch vorschlagen, wenn der Vorgänger dieses Kurzzeichen hat (z. B. „ZD“, mehrere mit Komma) */
+  after?: string;
+  /** Variable (id) ← Formel; GO: 1 = ein, 0 = aus */
+  set: { v: string; f: string }[];
+}
+
+/** 0.255: „Abstand Vorgänger“ = Abstand in Förderrichtung vom Nullpunkt des Vorgängers bis zum Anfang (Nullpunkt) dieser PA */
+export const PREV_DIST = { name: 'Abstand Vorgänger', test: 600 };
+export const prevDistNames = (mm: number | undefined): PaNames => ({ 'abstand vorgänger': Number.isFinite(mm) ? mm! : 0 });
+
+/** 0.255: Werte mit Vorkonfiguration (Reihenfolge egal: Formeln dürfen auf andere vorkonfigurierte Variablen verweisen) */
+export function presetValues(def: PaDef | undefined, values: GenValues, presetId: string | undefined, manual: string[] = [], extra: PaNames = {}): GenValues {
+  const pre = def?.presets?.find((p) => p.id === presetId);
+  if (!def || !pre) return values;
+  const out: GenValues = { ...values };
+  const rows = pre.set.filter((r) => r.f.trim() && !manual.includes(r.v) && def.vars.some((v) => v.id === r.v));
+  for (let pass = 0; pass < 3; pass++) {
+    const names = { ...extra, ...paNames(def, out) };
+    for (const r of rows) {
+      const x = evalFormula(r.f, names);
+      if (Number.isFinite(x)) out[r.v] = Math.round(x * 1000) / 1000;
+    }
+  }
+  return out;
+}
+
+/** 0.255: passende Vorkonfiguration für einen Vorgänger mit diesem Kurzzeichen (z. B. „ZD“ oder „ZD1“) */
+export function presetAfter(def: PaDef | undefined, prevKurz: string | undefined): PaPreset | undefined {
+  const k = (prevKurz ?? '').trim().toLowerCase().replace(/\d+[a-z]?$/, '');
+  if (!k) return undefined;
+  return def?.presets?.find((p) => (p.after ?? '').split(/[,;]/).map((x) => x.trim().toLowerCase().replace(/\d+[a-z]?$/, '')).filter(Boolean).includes(k));
+}
 
 /**
  * 0.116 Preisformel (Admin, Reiter „Allgemein“): Betrag in € aus den Variablen der PA,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchorPoint, carry, chainDims, chainParents, followers, refPoint, shiftPlace, withParents } from './chain';
+import { anchorPoint, carry, chainDims, chainParents, followers, prevDistance, refPoint, shiftPlace, withParents } from './chain';
 import type { Port } from './ports';
 
 const it3 = (uid: string, parent?: string | null) => ({ uid, ...(parent !== undefined ? { parent } : {}) });
@@ -56,5 +56,12 @@ describe('Maße zum Vorgänger', () => {
   it('ohne Namen: nächstgelegener Punkt', () => {
     const a = anchorPoint(ports, { x: 0, y: 0, z: 0, rot: 0 }, undefined, [700, 1000, 0])!;
     expect(a.port.name).toBe('Rechts');
+  });
+});
+
+describe('0.255 Abstand Vorgänger', () => {
+  it('in Förderrichtung des Vorgängers', () => {
+    expect(prevDistance({ x: 0, y: 0, z: 0, rot: 0 }, { x: 50, y: 750, z: 100, rot: 0 })).toBe(750);
+    expect(prevDistance({ x: 1000, y: 0, z: 0, rot: 90 }, { x: 400, y: 0, z: 0, rot: 90 })).toBe(600);
   });
 });
