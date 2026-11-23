@@ -443,6 +443,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
   /** Abschnitte beim ersten Öffnen je Sitzung aufgeklappt */
   let psymSeen = false;
+  /** 0.248 aufgeklappte „Lage nur für diese Maschine“ (bleibt beim Neuaufbau offen) und zuletzt angetippte Maschine */
+  const psymOpen = new Set<string>();
+  let psymFocus: string | null = null;
   const symAll = (): ProcSymCfg => doc.symAll ?? { ...PROC_SYM_DEFAULT };
   /** 0.235 wirksame Einstellung einer Maschine: eigene oder „Für alle“ */
   const symEff = (c: ProcSymCfg): ProcSymCfg => (c.own ? c : symAll());
@@ -462,7 +465,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const [u, w] = rotPoint(dot3(p, ax.r), dot3(p, ax.u), rot);
       // zugeschnittene Ansicht: was außerhalb liegt, fällt weg
       if (v.crop && (u < g.box.minX || u > g.box.maxX || w < g.box.minY || w > g.box.maxY)) continue;
-      out.push({ uid, x: (u - cx) / k, y: -(w - cy) / k, svg: procSymbolSvg(sym, c.size, c.color ?? PROC_SYM_COLOR) });
+      // 0.248 unsichtbare Klickfläche: Symbol antippen = Einstellungen dieser Maschine (nicht nur die dünnen Linien treffen)
+      const hb = procSymbolBox(c.size);
+      const hit = `<rect class="drw-psym-hit" x="${-hb.w / 2}" y="${-hb.h / 2}" width="${hb.w}" height="${hb.h}" fill="none" stroke="none" pointer-events="all"/>`;
+      out.push({ uid, x: (u - cx) / k, y: -(w - cy) / k, svg: hit + procSymbolSvg(sym, c.size, c.color ?? PROC_SYM_COLOR) });
     }
     return out;
   }
@@ -549,11 +555,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const c = cur[uid];
       const lb = ownerLabel(uid);
       const color = (c ? symEff(c) : all).color ?? PROC_SYM_COLOR;
-      return `<div class="drw-psym${c ? ' on' : ''}${sym.active ? '' : ' plain'}">
-        <label class="drw-psym-head"><input type="checkbox" data-drw-psym-on="${esc(uid)}"${c ? ' checked' : ''}${dis()} />
-          ${symPreview(sym, c ? color : '#9ca3af', 36)}<span class="drw-vis-t"><b>${esc(lb.text)}</b><span class="muted">${esc(lb.sub)}${sym.active ? '' : ' · ohne Bearbeitung'}</span></span>
-          ${c ? `<span class="drw-psym-tag${c.own ? ' own' : ''}">${c.own ? 'eigene Lage' : 'wie alle'}</span>` : ''}</label>
-        ${c ? `<details class="drw-psym-own"${c.own ? ' open' : ''}><summary>Lage nur für diese Maschine anpassen …</summary>
+      // 0.248 (Basti: „Punkt anklicken – Menü geht sofort zu“): nur das Kästchen schaltet das Symbol, Antippen der Zeile klappt die eigene Lage auf
+      return `<div class="drw-psym${c ? ' on' : ''}${sym.active ? '' : ' plain'}${psymFocus === uid ? ' focus' : ''}" data-psym-row="${esc(uid)}">
+        <div class="drw-psym-head"><label class="drw-psym-cb" title="Symbol für diese Maschine ein/aus"><input type="checkbox" data-drw-psym-on="${esc(uid)}"${c ? ' checked' : ''}${dis()} /></label>
+          <button type="button" class="drw-psym-name" data-drw-psym-row="${esc(uid)}" title="${c ? 'Lage dieser Maschine einstellen' : 'Symbol einschalten'}"${c ? '' : dis()}>${symPreview(sym, c ? color : '#9ca3af', 36)}<span class="drw-vis-t"><b>${esc(lb.text)}</b><span class="muted">${esc(lb.sub)}${sym.active ? '' : ' · ohne Bearbeitung'}</span></span>
+          ${c ? `<span class="drw-psym-tag${c.own ? ' own' : ''}">${c.own ? 'eigene Lage' : 'wie alle'}</span>` : ''}</button></div>
+        ${c ? `<details class="drw-psym-own" data-psym-own="${esc(uid)}"${c.own || psymOpen.has(uid) ? ' open' : ''}><summary>Lage nur für diese Maschine anpassen …</summary>
           <label class="drw-switch"><input type="checkbox" data-drw-psym-ownon="${esc(uid)}"${c.own ? ' checked' : ''}${dis()} /><span>eigene Werte statt „Für alle“</span></label>
           ${c.own ? symFields(uid, c) : ''}</details>` : ''}</div>`;
     }).join('');
@@ -563,7 +570,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <span class="drw-vis-eye">${ICONS[on ? 'eye' : 'eye-off']}</span><span class="drw-vis-t">${doc.pages.length > 1 ? `Blatt ${i + 1} · ` : ''}<b>${esc(titleOf(v))}</b>${v.kind === 'front' || v.kind === 'back' ? ' <span class="muted">(Symbole lägen übereinander)</span>' : ''}</span></label>`; }).join('');
     const shownViews = allViewsList.filter(({ v }) => symShown(v)).length;
     return `${propHead('psym', 'Prozesssymbole', `${n} Symbol${n === 1 ? '' : 'e'} · ${shownViews} Ansicht${shownViews === 1 ? '' : 'en'} · alle Blätter`)}
-      <p class="muted small drw-pad">Zeigt, wie der Stamm aus der Maschine kommt – aus dem Schnittbild der Animation 🪵. Das Symbol sitzt mittig über der Maschine auf der Förderlinie.</p>
+      <p class="muted small drw-pad">Zeigt, wie der Stamm aus der Maschine kommt – aus dem Schnittbild der Animation 🪵. Das Symbol sitzt mittig über der Maschine auf der Förderlinie. Symbol auf dem Blatt antippen = diese Maschine einstellen. ✕ oben schließt das Menü.</p>
       ${acc('psym-machines', 'bom', '1 · Maschinen', `${n} / ${syms.size}`, `${allBox}<div class="drw-psyms">${rows}</div>
         ${outside.length ? `<p class="muted small drw-psym-note">ℹ Ohne Symbol, weil nicht in der Förderlinie: <b>${esc(outside.join(', '))}</b>. Ein Symbol gibt es für jede Maschine, durch die der Stamm in der Animation läuft.</p>` : ''}`)}
       ${acc('psym-all', 'psym', '2 · Lage & Größe für alle', `${all.size} mm`, `<p class="muted small">${all.zAbs ? 'X/Y ab der Mitte der Maschine, Z = Höhe über Boden (gleich für alle).' : 'Abstand ab der Mitte oben auf der Maschine. 0 / 0 / 500 = mittig, 500 mm darüber.'}</p>${symFields('*', all)}`)}
@@ -575,9 +582,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (!doc.symAll) doc.symAll = { ...PROC_SYM_DEFAULT };
     return [doc.symAll];
   }
+  /** 0.248 Maschine im Menü Prozesssymbole zeigen: Menü auf, Zeile markiert, eigene Lage aufgeklappt, in Sicht */
+  function focusSym(uid: string) {
+    if (!psymSeen) { psymSeen = true; ['psym-all', 'psym-views', 'psym-machines'].forEach((k) => accOpen.add(k)); }
+    accOpen.add('psym-machines');
+    panel = 'psym'; sel = null; picked = []; psymFocus = uid;
+    if (doc.symbols?.[uid]) psymOpen.add(uid);
+    markSel(); drawSide();
+    raf(() => side.querySelector(`[data-psym-row="${CSS.escape(uid)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
   function setSymOn(uids: string[], on: boolean) {
     const all = { ...(doc.symbols ?? {}) };
-    for (const u of uids) { if (on) { if (!all[u]) all[u] = { ...symAll(), at: 'top' }; } else delete all[u]; }
+    for (const u of uids) { if (on) { if (!all[u]) all[u] = { ...symAll(), at: 'top' }; } else { delete all[u]; psymOpen.delete(u); } }
     if (Object.keys(all).length) doc.symbols = all; else delete doc.symbols;
   }
 
@@ -746,6 +762,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
   side.addEventListener('toggle', (e) => {
     const d = e.target as HTMLDetailsElement;
+    // 0.248 eigene Lage je Maschine: offen/zu merken, damit ein Neuaufbau sie nicht wieder zuklappt
+    const pu = d.dataset?.psymOwn;
+    if (pu) { if (d.open) psymOpen.add(pu); else psymOpen.delete(pu); return; }
     const k = d.dataset?.acc;
     if (!k) return;
     if (d.open) accOpen.add(k); else accOpen.delete(k);
@@ -1293,6 +1312,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
     if (d.drwCut && v) { void addSection(v, d.drwCut === 'v'); return; }
     if (d.drwAcc) { openAcc(d.drwAcc); return; }
+    if (d.drwPsymRow) {
+      const u = d.drwPsymRow;
+      if (!doc.symbols?.[u]) { if (o.readOnly) return; setSymOn([u], true); psymOpen.add(u); psymFocus = u; keepScroll(() => changed()); return; }
+      psymFocus = u;
+      const det = side.querySelector<HTMLDetailsElement>(`[data-psym-own="${CSS.escape(u)}"]`);
+      if (det) det.open = !det.open;
+      side.querySelectorAll('[data-psym-row]').forEach((r) => r.classList.toggle('focus', r.getAttribute('data-psym-row') === u));
+      return;
+    }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
     if (d.drwPcol) {
       if (d.c) doc.colors[d.drwPcol] = d.c; else delete doc.colors[d.drwPcol];
@@ -1796,6 +1824,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         return;
       }
     }
+    // 0.248 (Basti: „Symbol anklicken – Menü schließt sofort“): Prozesssymbol antippen = diese Maschine im Menü einstellen, Ansicht wird nicht markiert
+    const sEl = target.closest('[data-psym]');
+    if (sEl && !(e.shiftKey || e.ctrlKey || e.metaKey)) {
+      focusSym(sEl.getAttribute('data-psym')!);
+      drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+      return;
+    }
+    // 0.248 solange das Menü Prozesssymbole offen ist, holt ein Klick aufs Blatt es nicht weg (Blatt nur schieben); ✕ oder Esc schließt
+    if (panel === 'psym' && !target.closest('[data-crop]')) {
+      drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+      return;
+    }
     // 0.244 Kurzzeichen anfassen = verschieben (nur dieses, Ansicht wird markiert)
     const mEl = target.closest('[data-mark]');
     const mView = mEl?.closest('[data-view]')?.getAttribute('data-view');
@@ -2071,7 +2111,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       if (dimTool.b) delete dimTool.b; else if (dimTool.a) delete dimTool.a; else setDimTool(null);
       dimHint(); drawDimPreview();
     }
-    else if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else close(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else if (panel) { panel = null; drawSide(); } else close(); }
     // 0.137 Entf löscht alles Markierte
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !o.readOnly && picked.length) { e.preventDefault(); removePicked(); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); pick(items().map((x) => x.it)); }
