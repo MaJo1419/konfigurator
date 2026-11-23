@@ -2417,3 +2417,5 @@ input.pre-calc { border-color: var(--accent); background: color-mix(in srgb, var
 .ds-f { display: flex; flex-direction: column; gap: 2px; font-size: .75rem; color: var(--muted); }
 .ds-f input { min-height: 30px; }
 .ds-upload { cursor: pointer; }
+/* 0.266 markierte Kurzzeichen / Prozesssymbole */
+.drw-svg .sel > [data-mark-hit], .drw-svg .sel > .drw-psym-hit { stroke: var(--accent); stroke-width: 0.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; }

@@ -668,13 +668,25 @@ export const MARK_LINE = 3.6;
 /** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig oder ausgeblendet (0.246 noLine) */
 export function markLeader(m: SheetMark): { x1: number; y1: number; x2: number; y2: number } | null {
   if (!m.at || m.noLine) return null;
-  const dx = m.at.x - m.x, dy = m.at.y - m.y;
+  return edgeLeader(m.at, m, markBox(m));
+}
+/** 0.266 Linie von at bis an den Rand eines Kastens (w/h) bzw. Kreises (r) um die Mitte p; null = zu kurz */
+export function edgeLeader(at: { x: number; y: number }, p: { x: number; y: number }, b: { w: number; h: number; r?: number }): { x1: number; y1: number; x2: number; y2: number } | null {
+  const dx = at.x - p.x, dy = at.y - p.y;
   const len = Math.hypot(dx, dy);
-  const b = markBox(m);
+  if (!len) return null;
   // Rand der Beschriftung in Richtung Maschine
   const edge = b.r !== undefined ? b.r : Math.min(dx ? b.w / 2 / Math.abs(dx) : Infinity, dy ? b.h / 2 / Math.abs(dy) : Infinity) * len;
   if (len < edge + 1.5) return null;
-  return { x1: m.at.x, y1: m.at.y, x2: m.x + (dx / len) * edge, y2: m.y + (dy / len) * edge };
+  return { x1: at.x, y1: at.y, x2: p.x + (dx / len) * edge, y2: p.y + (dy / len) * edge };
+}
+/** 0.266 Bezugslinie eines verschobenen Prozesssymbols (Bildschirm und PDF) */
+export function symLeaderSvg(sy: NonNullable<SheetViewDraw['symbols']>[number]): string {
+  if (!sy.at || sy.noLine || !sy.box) return '';
+  const ld = edgeLeader(sy.at, sy, sy.box);
+  if (!ld) return '';
+  const c = sy.color ?? '#000000';
+  return `<g data-psym-ld="${escXml(sy.uid)}" stroke="${c}"><line x1="${n2(ld.x1)}" y1="${n2(ld.y1)}" x2="${n2(ld.x2)}" y2="${n2(ld.y2)}" stroke-width="0.18"/><circle cx="${n2(ld.x1)}" cy="${n2(ld.y1)}" r="0.5" fill="${c}" stroke="none"/></g>`;
 }
 
 /** Eine Ansicht fürs Blatt, fertig umgerechnet */
@@ -704,7 +716,7 @@ export interface SheetViewDraw {
   /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
   dims?: DimDraw[];
   /** 0.233 Prozesssymbole: Lage relativ zur Mitte (Blatt-mm) und fertige SVG-Linien (Mitte bei 0/0) */
-  symbols?: { uid: string; x: number; y: number; svg: string }[];
+  symbols?: { uid: string; x: number; y: number; svg: string; at?: { x: number; y: number }; noLine?: boolean; box?: { w: number; h: number }; color?: string }[];
 }
 
 /** 0.227 Maß als SVG (Bildschirm mit Trefferfläche) und Linien/Schrift fürs PDF; dx/dy = Lage des Bezugs auf dem Blatt */
@@ -840,6 +852,8 @@ export function buildSheet(o: {
       markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${ts.map((t) => textEl(t, cx, cy)).join('')}</g></g>`);
     }
     // 0.233 Prozesssymbole (eigene Farbe, auch im PDF)
+    // 0.266 (Basti): verschobene Symbole mit Bezugslinie zur Maschine (wie Kurzzeichen)
+    for (const sy of v.symbols ?? []) g.push(symLeaderSvg(sy));
     for (const sy of v.symbols ?? []) g.push(`<g data-psym="${escXml(sy.uid)}" transform="translate(${n2(sy.x)} ${n2(sy.y)})">${sy.svg}</g>`);
     // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
     const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
