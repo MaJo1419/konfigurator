@@ -1352,6 +1352,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /**
+   * 0.257: Kopie der PA in einer Position (ItemGen) ohne Vorkonfigurationen – z. B. vor 0.255 angelegt oder aus einer
+   * Maschinengruppe – bekommt die Vorkonfigurationen der Maschine aus dem Katalog (nur diese, Maße/Elemente bleiben).
+   */
+  function withCatalogPresets(it: ProjectItem, a: Asset): ProjectItem {
+    const presets = a.gen?.pa?.presets;
+    if (!it.gen?.cfg.pa || it.gen.cfg.pa.presets?.length || !presets?.length) return it;
+    return { ...it, gen: { ...it.gen, cfg: { ...it.gen.cfg, pa: { ...it.gen.cfg.pa, presets: structuredClone(presets) } } } };
+  }
+
+  /**
    * 0.256: Vorkonfiguration („automatisch nach ZD/ZD1“) auch für Maschinen aus einer Maschinengruppe.
    * Nur für die neuen Positionen `uids`, die noch keine gewählt haben (eine in der Gruppe gespeicherte bleibt).
    */
@@ -1364,7 +1374,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const out = all.map((it) => {
       if (!want.has(it.uid) || it.gen?.preset) return it;
       const a = byId.get(it.assetId);
-      const gen = it.gen ?? (a ? snapshotGen(a) : undefined);
+      const gen = a ? (withCatalogPresets(it, a).gen ?? snapshotGen(a)) : it.gen;
       const par = it.parent ? byUid.get(it.parent) : undefined;
       const pa = par && byId.get(par.assetId);
       const pre = gen?.cfg.pa?.presets?.length && pa ? presetAfter(gen.cfg.pa, kurzPrefix(pa), labels.get(par!.uid)) : undefined;
@@ -2524,9 +2534,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
    */
   function openSettings(uid: string) {
     if (!project || !catalog) return;
-    const it = project.items.find((x) => x.uid === uid);
     const { byId } = maps();
-    const asset: Asset | undefined = it && byId.get(it.assetId);
+    const raw = project.items.find((x) => x.uid === uid);
+    const asset: Asset | undefined = raw && byId.get(raw.assetId);
+    // 0.257: ältere Kopie (z. B. Maschine in einer Maschinengruppe) bekommt die Vorkonfigurationen aus dem Katalog
+    const it = raw && asset ? withCatalogPresets(raw, asset) : raw;
     if (!it || !asset) return;
     const set = itemSetOf(it, asset);
     const g = genOf(asset, it);
@@ -2546,7 +2558,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         if (!cur) return;
         const patch: Partial<ProjectItem> = {};
         if (r.values) {
-          const gen = cur.gen ?? snapshotGen(asset);
+          const gen = withCatalogPresets(cur, asset).gen ?? snapshotGen(asset);
           // 0.255: Vorkonfiguration und von Hand überschriebene Werte merken
           const pre = r.preset !== undefined ? { preset: r.preset || undefined, manual: r.manual?.length ? r.manual : undefined } : {};
           const next = gen ? { ...gen, values: r.values, ...pre } : undefined;
