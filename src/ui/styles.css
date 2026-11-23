@@ -2387,8 +2387,9 @@ input.pre-calc { border-color: var(--accent); background: color-mix(in srgb, var
 .drw-hint-x[data-drw="shp-stop"] { background: var(--surface-2, #e4e4e7); color: var(--fg); }
 /* 0.263 Zeichnen/Ändern: kleine Knöpfe in drei Zeilen */
 .drw-grp-sm .drw-grp-body { display: grid; grid-template-rows: repeat(3, auto); grid-auto-flow: column; gap: 1px 4px; align-content: center; }
-.drw-rb.drw-rb-sm { flex-direction: row; justify-content: flex-start; gap: 5px; width: auto; min-width: 92px; padding: 1px 6px 1px 2px; font-size: .7rem; border-radius: 8px; }
+.drw-rb.drw-rb-sm { flex-direction: row; justify-content: flex-start; gap: 5px; width: auto; min-width: 100px; padding: 1px 6px 1px 2px; white-space: nowrap; font-size: .7rem; border-radius: 8px; }
 .drw-rb.drw-rb-sm .drw-ic { width: 20px; height: 20px; border-radius: 6px; }
+.drw-rb.drw-rb-sm .drw-lb { display: block; overflow: visible; }
 .drw-rb.drw-rb-sm .drw-ic svg { width: 16px; height: 16px; }
 .drw-rb.drw-rb-sm:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .drw.compact .drw-rb.drw-rb-sm { width: auto; min-width: 0; }
