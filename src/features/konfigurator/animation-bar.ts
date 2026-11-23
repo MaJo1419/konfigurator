@@ -44,6 +44,10 @@ export interface AnimationBar {
   close(): void;
   /** 0.190: Kapazität wie im Reiter 📊 (fürs Angebot), null = keine Linie */
   capa(): CapaReport | null;
+  /** 0.261: Steuerleiste oben in der Mitte ausgeklappt? */
+  ctrlOpen(): boolean;
+  /** 0.261: Abspielen/Anhalten umschalten (Leertaste, gesteuert von der Anlagen-Seite) */
+  togglePlay(): void;
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -286,12 +290,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
-  const onKey = (e: KeyboardEvent) => {
-    if (e.code !== 'Space' || (e.target as HTMLElement).closest('input, select, textarea')) return;
-    e.preventDefault();
-    setPlay(!playing);
-  };
-  document.addEventListener('keydown', onKey);
+  // 0.261 (Basti): Leertaste wertet jetzt die Anlagen-Seite aus (Animation nur bei ausgeklappter Steuerleiste oder ohne aktives Asset)
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -690,7 +689,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     closed = true;
     clearTimeout(saveTimer);
     if (unsaved) o.save({ ...s });
-    document.removeEventListener('keydown', onKey);
     o.scene.onFrame(null);
     o.scene.setLayerInput(null);
     document.removeEventListener('pointermove', onPlaneMove);
@@ -706,5 +704,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
   }
-  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null) };
+  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
+    ctrlOpen: () => !ctrl.classList.contains('folded'), togglePlay: () => setPlay(!playing) };
 }
