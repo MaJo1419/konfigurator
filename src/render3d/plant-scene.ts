@@ -900,7 +900,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
 
   // ---------- 0.228 Kurzzeichen am Schild bearbeiten ----------
-  let tagEdit: { n: Node; input: HTMLInputElement } | null = null;
+  let tagEdit: { n: Node; input: HTMLTextAreaElement } | null = null;
   /** 0.250: Schild neu füllen – Kurzzeichen der Maschine, daneben die der Optionen */
   function renderTag(n: Node) {
     n.tag.textContent = n.label;
@@ -930,16 +930,21 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (wantId && !chip!.isConnected) chip = n.tag.querySelector<HTMLElement>(`[data-opt-id="${CSS.escape(wantId)}"]`) ?? undefined;
     if (wantId && !chip) return;
     if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return; }
-    const input = document.createElement('input');
+    // 0.262 (Basti): Textfeld mit Zeilen – Shift+Enter = neue Zeile („Zv4“ / „VS“)
+    const input = document.createElement('textarea');
     input.className = 'ps-tag-in';
     const optId = chip?.dataset.optId;
     const host = chip ?? n.tag;
     input.value = chip ? chip.textContent ?? '' : n.label;
-    input.maxLength = 12;
-    input.autocomplete = 'off';
+    input.maxLength = 24;
+    input.setAttribute('autocomplete', 'off');
     input.spellcheck = false;
     input.setAttribute('aria-label', 'Kurzzeichen');
-    const fit = () => { input.style.width = `${Math.max(3, input.value.length + 1)}ch`; };
+    const fit = () => {
+      const ls = input.value.split('\n');
+      input.style.width = `${Math.max(3, ...ls.map((l) => l.length + 1))}ch`;
+      input.rows = Math.min(3, ls.length);
+    };
     fit();
     host.textContent = '';
     host.append(input);
@@ -957,7 +962,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     input.addEventListener('input', fit);
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); input.blur(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancel = true; input.blur(); }
     });
     input.addEventListener('blur', finish);

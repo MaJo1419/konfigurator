@@ -226,6 +226,12 @@ export interface SheetView {
   markAt?: Record<string, { x: number; y: number }>;
   /** 0.246 (Basti): bei diesen Maschinen (uid) keine Bezugslinie zum verschobenen Kurzzeichen */
   noLeader?: string[];
+  /** 0.262 (Basti): eigener Name der Ansicht (fehlt = automatisch, z. B. „Draufsicht“) */
+  name?: string;
+  /** 0.262 (Basti): Bezeichnung unter der Ansicht ausblenden (Name + Maßstab) */
+  noTitle?: boolean;
+  /** 0.262 (Basti): Prozesssymbole von Hand verschoben – Versatz je Maschine (uid) in Blatt-mm */
+  symAt?: Record<string, { x: number; y: number }>;
 }
 /** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
 export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
@@ -644,8 +650,12 @@ export interface SheetMark { x: number; y: number; text: string; kind: 'tag' | '
 /** 0.244 Größe der Beschriftung auf dem Blatt (für Trefferfläche und Hinweislinie) */
 export function markBox(m: Pick<SheetMark, 'text' | 'kind'>): { w: number; h: number; r?: number } {
   if (m.kind === 'pos') { const r = Math.max(2.6, m.text.length * 1.05 + 0.9); return { w: 2 * r, h: 2 * r, r }; }
-  return { w: Math.max(4, m.text.length * 3 * 0.62) + 1.2, h: 4 };
+  // 0.262 (Basti): Kurzzeichen mit Zeilenumbruch („Zv4“ / „VS“) – je Zeile 3,6 mm höher
+  const lines = m.text.split('\n');
+  return { w: Math.max(4, ...lines.map((l) => l.length * 3 * 0.62)) + 1.2, h: 4 + (lines.length - 1) * MARK_LINE };
 }
+/** 0.262 Zeilenabstand mehrzeiliger Kurzzeichen (Blatt-mm) */
+export const MARK_LINE = 3.6;
 
 /** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig oder ausgeblendet (0.246 noLine) */
 export function markLeader(m: SheetMark): { x1: number; y1: number; x2: number; y2: number } | null {
@@ -680,6 +690,8 @@ export interface SheetViewDraw {
   /** 0.134 Schnittverläufe, die in dieser Ansicht eingezeichnet werden (relativ zur Mitte) */
   cuts?: CutMark[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
+  /** 0.262 Bezeichnung unter der Ansicht ausblenden */
+  noTitle?: boolean;
   marks: SheetMark[];
   /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
   dims?: DimDraw[];
@@ -802,20 +814,21 @@ export function buildSheet(o: {
       const ld = markLeader(m);
       if (ld) parts.push(`<line x1="${n2(ld.x1)}" y1="${n2(ld.y1)}" x2="${n2(ld.x2)}" y2="${n2(ld.y2)}" stroke-width="0.18"/><circle cx="${n2(ld.x1)}" cy="${n2(ld.y1)}" r="0.5" fill="#000000" stroke="none"/>`);
       const b = markBox(m);
-      const t: SheetText = m.kind === 'pos'
-        ? { x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 }
-        : { x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true };
+      const ls = m.kind === 'pos' ? [m.text] : m.text.split('\n');
+      const ts: SheetText[] = ls.map((line, li) => (m.kind === 'pos'
+        ? { x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: line, center: 20 }
+        : { x: cx + m.x - 15, y: cy + m.y + 1.05 + (li - (ls.length - 1) / 2) * MARK_LINE, size: 3, text: line, center: 30, bold: true, halo: true }));
       if (b.r !== undefined) parts.push(`<circle cx="${n2(m.x)}" cy="${n2(m.y)}" r="${n2(b.r)}" fill="#ffffff" stroke-width="0.25"/>`);
       markPdf.push(parts.join(''));
-      markT.push(t);
+      markT.push(...ts);
       const hit = m.uid ? `<rect data-mark-hit="1" x="${n2(m.x - b.w / 2)}" y="${n2(m.y - b.h / 2)}" width="${n2(b.w)}" height="${n2(b.h)}" fill="transparent" stroke="none"/>` : '';
-      markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${textEl(t, cx, cy)}</g></g>`);
+      markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${ts.map((t) => textEl(t, cx, cy)).join('')}</g></g>`);
     }
     // 0.233 Prozesssymbole (eigene Farbe, auch im PDF)
     for (const sy of v.symbols ?? []) g.push(`<g data-psym="${escXml(sy.uid)}" transform="translate(${n2(sy.x)} ${n2(sy.y)})">${sy.svg}</g>`);
     // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
     const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
-    own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });
+    if (!v.noTitle) own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });
     // Legende: Linienstück in der Farbe + Text, mittig unter der Beschriftung, bei Bedarf mehrzeilig
     if (v.legend?.length) {
       const items = v.legend.map((e) => ({ ...e, w: 7 + e.text.length * 2.5 * 0.55 + 5 }));

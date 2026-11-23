@@ -4,7 +4,7 @@ import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
-  type SheetViewDraw, type TitleKey, type ViewKind, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
+  type SheetViewDraw, type TitleKey, type ViewKind, markBox, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
 } from '@/domain/drawing-sheet';
 import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulation/process-symbol';
 import { autoKind, DIM_DECS, DIM_KINDS, DIM_PREFIXES, DIM_SIZES, DIM_SUFFIXES, DIM_UNITS, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText, mergeDimFmt, type DimDraw, type DimFmt, type DimKind, type DimUnit, type P2, type SheetDim } from '@/domain/drawing-dims';
@@ -142,7 +142,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const b = viewBase(v.kind, v.section);
     return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip } : { d: b.d, u: b.u };
   };
-  const titleOf = (v: SheetView) => viewLabel(v.kind, v.section);
+  /** 0.262 eigener Name oder automatisch */
+  const titleOf = (v: SheetView) => v.name?.trim() || viewLabel(v.kind, v.section);
   const geoCache = new Map<string, ViewGeo>();
   let sel: Sel = null;
   /** 0.137 Mehrfachauswahl (Rahmen, Shift/Strg + Klick); bei mehr als einem Element ist sel = null */
@@ -469,7 +470,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       // 0.248 unsichtbare Klickfläche: Symbol antippen = Einstellungen dieser Maschine (nicht nur die dünnen Linien treffen)
       const hb = procSymbolBox(c.size);
       const hit = `<rect class="drw-psym-hit" x="${-hb.w / 2}" y="${-hb.h / 2}" width="${hb.w}" height="${hb.h}" fill="none" stroke="none" pointer-events="all"/>`;
-      out.push({ uid, x: (u - cx) / k, y: -(w - cy) / k, svg: hit + procSymbolSvg(sym, c.size, c.color ?? PROC_SYM_COLOR) });
+      // 0.262 (Basti): in der Zeichnung von Hand verschoben (je Ansicht, Blatt-mm)
+      const mv = v.symAt?.[uid];
+      out.push({ uid, x: (u - cx) / k + (mv?.x ?? 0), y: -(w - cy) / k + (mv?.y ?? 0), svg: hit + procSymbolSvg(sym, c.size, c.color ?? PROC_SYM_COLOR) });
     }
     return out;
   }
@@ -615,15 +618,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         const noLine = !!doc.noLeaders || !!v.noLeader?.includes(a.uid);
         const main = { x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}), ...(noLine ? { noLine } : {}) };
         // 0.250: Kurzzeichen der Optionen untereinander unter dem der Maschine, je für sich verschiebbar
-        const subs = v.labels !== 'tag' ? [] : (m?.opts ?? []).filter((x) => x.tag).map((x, k) => {
-          const auto = { x: main.x, y: main.y + 4.6 * (k + 1) };
+        // 0.262 mehrzeilige Kurzzeichen schieben die darunter liegenden weiter nach unten
+        let below = main.y + (markBox(main).h - 4) / 2;
+        const subs = v.labels !== 'tag' ? [] : (m?.opts ?? []).filter((x) => x.tag).map((x) => {
+          const hh = (markBox({ text: x.tag, kind: 'tag' }).h - 4) / 2;
+          below += 4.6 + hh;
+          const auto = { x: main.x, y: below };
+          below += hh;
           const o2 = v.markAt?.[x.id];
           const nl = !!doc.noLeaders || !!v.noLeader?.includes(x.id);
           return { x: auto.x + (o2?.x ?? 0), y: auto.y + (o2?.y ?? 0), text: x.tag, kind: 'tag' as const, uid: x.id, ...(o2 ? { at: auto } : {}), ...(nl ? { noLine: nl } : {}) };
         });
         return [main, ...subs];
       });
-      views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
+      views.push({ id: v.id, title: titleOf(v), ...(v.noTitle ? { noTitle: true } : {}), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
         line: v.line, hiddenW: v.hiddenW, marks, legend: legendOf(v, g), symbols: symbolsIn(v, g),
         dims: dimList().filter((d) => d.view === v.id).flatMap((d) => {
@@ -825,13 +833,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <div class="drw-seg"><button type="button" data-drw-cut="v" title="Senkrechte Schnittlinie in dieser Ansicht"${dis()}>│ senkrecht</button>
         <button type="button" data-drw-cut="h" title="Waagrechte Schnittlinie in dieser Ansicht"${dis()}>─ waagrecht</button></div>`;
     const colorMode = COLOR_MODES.find((x) => x.mode === (v.color ?? 'none'))?.label ?? '';
-    return `${propHead(icon, titleOf(v), sub, out)}${quick}
+    // 0.262 (Basti): Name der Ansicht ändern und Bezeichnung ausblenden
+    const naming = `<div class="drw-pad drw-vname">
+        <label class="drw-field"><span>Name der Ansicht</span><input type="text" data-drw-vname value="${esc(v.name ?? '')}" placeholder="${esc(viewLabel(v.kind, v.section))}" maxlength="60"${dis()} /></label>
+        <label class="drw-switch"><input type="checkbox" data-drw-vtitle${v.noTitle ? '' : ' checked'}${dis()} /><span>Bezeichnung unter der Ansicht zeigen</span></label>
+      </div>`;
+    return `${propHead(icon, titleOf(v), sub, out)}${quick}${naming}
       ${vis ? acc('view-elements', 'eye', 'Elemente', vis.badge, vis.body) : ''}
       ${acc('view-scale', 'scale', 'Maßstab & Lage', scaleText(scaleOf(v)), lage)}
       ${acc('view-look', 'pen', 'Linien & Beschriftung', LABEL_MODES.find((x) => x.mode === v.labels)?.label ?? '', look)}
       ${acc('view-color', 'palette', 'Einfärben', colorMode, colorPanel(v))}
       ${acc('view-psym', 'psym', 'Prozesssymbole', symShown(v) ? `${Object.keys(doc.symbols ?? {}).length}` : 'aus', `<label class="drw-switch"><input type="checkbox" data-drw-symview="${esc(v.id)}"${symShown(v) ? ' checked' : ''}${dis()} /><span>in dieser Ansicht zeigen</span></label>
-        <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button></div>`)}
+        <p class="muted small">${o.readOnly ? '' : 'Symbol auf dem Blatt anfassen und ziehen = verschieben, Doppelklick = wieder automatisch.'}</p>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button>
+        ${Object.keys(v.symAt ?? {}).length ? `<button type="button" class="btn small" data-drw="psym-reset"${dis()}>↺ Verschobene wieder automatisch</button>` : ''}</div>`)}
       ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
       ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
   }
@@ -1202,6 +1217,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
+    else if (v && t.matches('[data-drw-vname]')) { const n = t.value.trim(); if (n && n !== viewLabel(v.kind, v.section)) v.name = n; else delete v.name; keepScroll(() => changed()); }
+    else if (v && t.matches('[data-drw-vtitle]')) { if (t.checked) delete v.noTitle; else v.noTitle = true; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-leaders]')) { if (t.checked) delete doc.noLeaders; else doc.noLeaders = true; keepScroll(() => changed()); }
     else if (v && t.matches('[data-drw-leader]')) {
       const uid = t.dataset.drwLeader!, set = new Set(v.noLeader ?? []);
@@ -1445,6 +1462,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
       case 'add-text': addText(); break;
+      case 'psym-reset': { const v = curView(); if (v) { delete v.symAt; keepScroll(() => changed()); } break; }
       case 'dim-auto': setDimTool(dimTool?.mode === 'auto' ? null : 'auto'); break;
       case 'dim-a': setDimTool(dimTool?.mode === 'a' ? null : 'a'); break;
       case 'dim-stop': setDimTool(null); break;
@@ -1789,7 +1807,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     /** 0.227 Maßlinie eines Maßes verschieben */
     | { kind: 'dimoff'; id: string; moved: boolean }
     /** 0.244 Kurzzeichen/Pos.-Nr. einer Maschine in einer Ansicht verschieben; from = Versatz beim Anfassen */
-    | { kind: 'mark'; view: string; uid: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean };
+    | { kind: 'mark'; view: string; uid: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean }
+    /** 0.262 Prozesssymbol einer Maschine in einer Ansicht verschieben; base = Lage vor dem Ziehen (transform) */
+    | { kind: 'psym'; view: string; uid: string; start: { x: number; y: number }; from: { x: number; y: number }; moved: boolean; el: Element; base: string };
   let drag: Drag | null = null;
   /** 0.244 zuletzt angetipptes Kurzzeichen (für Doppelklick) */
   let lastMark: { key: string; t: number } | null = null;
@@ -1842,10 +1862,32 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       }
     }
     // 0.248 (Basti: „Symbol anklicken – Menü schließt sofort“): Prozesssymbol antippen = diese Maschine im Menü einstellen, Ansicht wird nicht markiert
+    // 0.262 (Basti): Prozesssymbol anfassen und ziehen = verschieben (wie Kurzzeichen), Doppelklick = wieder automatisch
     const sEl = target.closest('[data-psym]');
     if (sEl && !(e.shiftKey || e.ctrlKey || e.metaKey)) {
-      focusSym(sEl.getAttribute('data-psym')!);
-      drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+      const uid = sEl.getAttribute('data-psym')!;
+      const sView = sEl.closest('[data-view]')?.getAttribute('data-view');
+      const v = sView ? pg().views.find((x) => x.id === sView) : undefined;
+      if (!v || o.readOnly) {
+        focusSym(uid);
+        drag = { kind: 'pan', last: { x: e.clientX, y: e.clientY }, moved: false };
+        return;
+      }
+      const now = Date.now();
+      if (lastMark && lastMark.key === `sym|${v.id}|${uid}` && now - lastMark.t < 450) {
+        lastMark = null;
+        if (v.symAt?.[uid]) {
+          const all = { ...v.symAt };
+          delete all[uid];
+          if (Object.keys(all).length) v.symAt = all; else delete v.symAt;
+          keepScroll(() => changed());
+        }
+        drag = null;
+        return;
+      }
+      lastMark = { key: `sym|${v.id}|${uid}`, t: now };
+      drag = { kind: 'psym', view: v.id, uid, start: toSheet(e.clientX, e.clientY), from: { ...(v.symAt?.[uid] ?? { x: 0, y: 0 }) }, moved: false, el: sEl, base: sEl.getAttribute('transform') ?? '' };
+      canvas.classList.add('moving');
       return;
     }
     // 0.248 solange das Menü Prozesssymbole offen ist, holt ein Klick aufs Blatt es nicht weg (Blatt nur schieben); ✕ oder Esc schließt
@@ -2002,6 +2044,23 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       status.textContent = `${markText(d.uid, v.labels === 'pos' ? 'pos' : 'tag') ?? 'Beschriftung'} verschoben – Doppelklick setzt zurück`;
       return;
     }
+    if (drag.kind === 'psym') {
+      const d = drag;
+      const v = pg().views.find((x) => x.id === d.view);
+      if (!v) return;
+      const p = toSheet(e.clientX, e.clientY);
+      if (!d.moved && Math.abs(p.x - d.start.x) + Math.abs(p.y - d.start.y) < 0.5) return;
+      d.moved = true;
+      const dx = Math.round((p.x - d.start.x) * 2) / 2, dy = Math.round((p.y - d.start.y) * 2) / 2;
+      const nx = d.from.x + dx, ny = d.from.y + dy;
+      const all = { ...(v.symAt ?? {}) };
+      if (Math.hypot(nx, ny) < 1) delete all[d.uid]; else all[d.uid] = { x: nx, y: ny };
+      if (Object.keys(all).length) v.symAt = all; else delete v.symAt;
+      // nur das Symbol bewegen (schnell), ganz neu gezeichnet wird beim Loslassen
+      d.el.setAttribute('transform', `translate(${dx} ${dy}) ${d.base}`);
+      status.textContent = `Prozesssymbol ${markText(d.uid, 'tag') ?? ''} verschoben – Doppelklick setzt zurück`;
+      return;
+    }
     if (drag.kind === 'crop') {
       const d = drag;
       const v = pg().views.find((x) => x.id === d.id);
@@ -2091,6 +2150,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     canvas.classList.remove('panning');
     if (drag?.kind === 'bomcol' && drag.moved) keepScroll(() => changed());
     if (drag?.kind === 'dimoff' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
+    if (drag?.kind === 'psym') { if (drag.moved) keepScroll(() => changed()); else focusSym(drag.uid); }
     if (drag?.kind === 'mark' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'crop' && drag.moved) { if (cropFrame) { cancelAnimationFrame(cropFrame); cropFrame = 0; } keepScroll(() => changed()); }
     if (drag?.kind === 'cut' && drag.moved) { const v = pg().views.find((x) => x.id === (drag as { id: string }).id); if (v) void recomputeSection(v); }
