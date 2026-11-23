@@ -27,3 +27,18 @@ export function pickByBox(ray: THREE.Ray, list: BoxCandidate[], preferred?: stri
   }
   return best?.uid;
 }
+
+/** 0.258: so weit darf die Maus beim Rechtsklick wandern (vorher 5 px – ein leichtes Zittern schluckte den Klick) */
+export const RIGHT_CLICK_PX = 10;
+
+/**
+ * 0.258 (Basti): Was ein Rechtsklick in der Anlage macht.
+ *  - 'open'    = Element wählen und Einstellungen öffnen (auch im Lesemodus – dort nur ansehen; vorher ging dann gar nichts)
+ *  - 'block'   = nichts (Ziehen mit rechts verschiebt die Ansicht, kein Browser-Menü danach)
+ *  - 'browser' = normales Menü des Browsers (Eingabefelder, Messen, ins Leere)
+ */
+export function contextAction(o: { inInput: boolean; dragging: boolean; measuring: boolean; moved: number; placed: boolean }): 'open' | 'block' | 'browser' {
+  if (o.inInput || o.measuring) return 'browser';
+  if (o.dragging || o.moved > RIGHT_CLICK_PX) return 'block';
+  return o.placed ? 'open' : 'browser';
+}
