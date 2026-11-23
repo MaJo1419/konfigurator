@@ -2325,3 +2325,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .mg-table .nowrap { white-space: nowrap; }
 .legacy-mg { margin-top: 24px; }
 .pill-btn[hidden] { display: none; }
+/* 0.251 Maschinengruppe in der Anlage: ▣ in der Positionsliste, markierte Zeilen */
+.pos-grp { color: var(--accent); font-size: .95rem; padding: 0 4px 0 0; cursor: pointer; flex: none; }
+.pos-row.grp-mark { box-shadow: inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.area-pop button.pop-item.danger { color: #dc2626; }

@@ -29,3 +29,23 @@ describe('Maschinengruppen', () => {
     expect(lenText({})).toBe('');
   });
 });
+
+import { removeRun, replaceRun, runNeighbours } from './machine-groups';
+describe('Gruppe in der Anlage', () => {
+  const r = (it: ProjectItem): ProjectItem => ({ ...it, groupRun: { run: 'r1', group: 'g', name: 'G' } });
+  const items = [item('a', 0, 0, 0, null), { ...r(item('b', 0, 1000, 0, 'a')), parentPort: 'Vorne' }, r(item('c', 0, 2000, 0, 'b')), { ...item('d', 0, 3000, 0, 'c'), parentPort: 'Vorne' }];
+  it('Nachbarn', () => {
+    const nb = runNeighbours(items, 'r1')!;
+    expect([nb.first.uid, nb.last.uid, nb.pred, nb.succ.map((x) => x.uid)]).toEqual(['b', 'c', 'a', ['d']]);
+  });
+  it('löschen: Nachfolger bleibt stehen, hängt am Vorgänger', () => {
+    const out = removeRun(items, 'r1');
+    expect(out.map((x) => x.uid)).toEqual(['a', 'd']);
+    expect(out[1]).toMatchObject({ parent: 'a', parentPort: 'Vorne', place: { y: 3000 } });
+  });
+  it('tauschen: neue an gleicher Stelle, Nachfolger hängt an der letzten neuen', () => {
+    const out = replaceRun(items, 'r1', [item('x', 0, 1000, 0, 'a'), item('y', 0, 3000, 0, 'x')]);
+    expect(out.map((x) => x.uid)).toEqual(['a', 'x', 'y', 'd']);
+    expect(out[3].parent).toBe('y');
+  });
+});

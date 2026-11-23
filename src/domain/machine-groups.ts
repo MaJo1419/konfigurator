@@ -47,7 +47,7 @@ export const groupIdOf = (assetId: string): string | null => (assetId.startsWith
 export function groupItemsFromProject(items: ProjectItem[]): ProjectItem[] {
   const parents = chainParents(items);
   return items.map((it) => {
-    const { pos: _p, tag: _t, optTags: _o, area: _a, free: _f, fixed: _x, off: _off, ...rest } = it;
+    const { pos: _p, tag: _t, optTags: _o, area: _a, free: _f, fixed: _x, off: _off, groupRun: _g, ...rest } = it;
     return { ...rest, parent: parents.get(it.uid) ?? null };
   });
 }
@@ -101,4 +101,54 @@ export function lenText(g: Pick<MachineGroup, 'minLen' | 'maxLen'>): string {
   if (g.minLen) return `Holzlänge ab ${f(g.minLen)} mm`;
   if (g.maxLen) return `Holzlänge bis ${f(g.maxLen)} mm`;
   return '';
+}
+
+/** Positionen eines Einfügens (gleiche `groupRun.run`) in Reihenfolge der Positionsliste */
+export const runItems = (items: ProjectItem[], run: string): ProjectItem[] => items.filter((it) => it.groupRun?.run === run);
+
+/** Vorgänger der Gruppe (außerhalb) und die direkten Nachfolger außerhalb, an der Gruppe hängend */
+export function runNeighbours(items: ProjectItem[], run: string): { first: ProjectItem; last: ProjectItem; pred: string | null; succ: ProjectItem[] } | null {
+  const mine = runItems(items, run);
+  if (!mine.length) return null;
+  const ids = new Set(mine.map((x) => x.uid));
+  const parents = chainParents(items);
+  const first = mine.find((x) => !ids.has(parents.get(x.uid) ?? '')) ?? mine[0];
+  const succ = items.filter((x) => !ids.has(x.uid) && ids.has(parents.get(x.uid) ?? ''));
+  return { first, last: mine[mine.length - 1], pred: parents.get(first.uid) ?? null, succ };
+}
+
+/**
+ * Ganze Gruppe löschen: die Positionen des Einfügens fallen weg; was außerhalb daran hing, bleibt stehen
+ * (Lücke, wie beim Löschen einer Maschine) und hängt am Vorgänger der Gruppe.
+ */
+export function removeRun(items: ProjectItem[], run: string): ProjectItem[] {
+  const nb = runNeighbours(items, run);
+  if (!nb) return items;
+  const succ = new Set(nb.succ.map((x) => x.uid));
+  return withParentsKept(items).filter((x) => x.groupRun?.run !== run)
+    .map((x) => (succ.has(x.uid) ? { ...x, parent: nb.pred, ...(nb.first.parentPort ? { parentPort: nb.first.parentPort } : {}) } : x));
+}
+
+/**
+ * Gruppe tauschen: an der Stelle der alten Positionen stehen die neuen (`fresh`, schon platziert); was außerhalb an der
+ * alten Gruppe hing, hängt jetzt an der letzten Maschine der neuen (Lage wird danach im 3D nachgezogen).
+ */
+export function replaceRun(items: ProjectItem[], run: string, fresh: ProjectItem[]): ProjectItem[] {
+  const nb = runNeighbours(items, run);
+  if (!nb || !fresh.length) return items;
+  const succ = new Set(nb.succ.map((x) => x.uid));
+  const end = fresh[fresh.length - 1].uid;
+  const out: ProjectItem[] = [];
+  let put = false;
+  for (const x of withParentsKept(items)) {
+    if (x.groupRun?.run === run) { if (!put) { out.push(...fresh); put = true; } continue; }
+    out.push(succ.has(x.uid) ? { ...x, parent: end } : x);
+  }
+  return out;
+}
+
+/** Kette fest eintragen, bevor Positionen wegfallen (sonst hängt „ohne Angabe“ plötzlich an einer anderen) */
+function withParentsKept(items: ProjectItem[]): ProjectItem[] {
+  const parents = chainParents(items);
+  return items.map((it) => (it.parent === (parents.get(it.uid) ?? null) ? it : { ...it, parent: parents.get(it.uid) ?? null }));
 }

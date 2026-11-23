@@ -68,7 +68,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -102,6 +102,8 @@ export interface PlantSceneOptions {
   onSelect(uid: string | null): void;
   /** Element wurde verschoben, gedreht oder angedockt; `moves` enthält auch die mitgewanderten Nachfolger (zuerst das Element selbst) */
   onMove(moves: SceneMove[], link?: SceneLink): void;
+  /** 0.251: Name der Maschinengruppe, mit der das Element eingefügt wurde (null = keine) – Werkzeug „Gruppe“ */
+  groupOf?(uid: string): string | null;
   /** 0.128 Lesemodus: nur wählen und ansehen, nichts verschieben */
   isReadOnly?(): boolean;
   /** Element ohne Lage wurde automatisch hinten angehängt */
@@ -1288,6 +1290,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
+    // 0.251: nur bei Maschinen, die als Maschinengruppe eingefügt wurden
+    { a: 'group', icon: '▣', text: 'Gruppe' },
   ];
   // 0.044: zugeklappt nur ein kleines Symbol, Antippen klappt Tauschen … Löschen aus
   // 0.208 (Basti): „Einstellungen“ (0.143: Maße, GO und NGO) sitzt immer sichtbar direkt neben dem Werkzeug-Knopf
@@ -1519,6 +1523,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       selShadow.visible = true;
     }
     tools.hidden = !!drag?.active;
+    { const gname = opts.groupOf?.(n.uid) ?? null; const gb = tools.querySelector<HTMLElement>('[data-tool="group"]'); if (gb) { gb.hidden = !gname; gb.title = gname ? `Maschinengruppe „${gname}“: ganze Gruppe tauschen oder löschen` : ''; } }
     dims.hidden = !!drag?.active;
     // 0.143: „Maße“ steckt jetzt im Fenster „Einstellungen“
     const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
