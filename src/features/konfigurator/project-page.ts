@@ -10,7 +10,7 @@ import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, format
 import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
-import { carry, chainParents, followers, withParents } from '@/domain/chain';
+import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
 import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
@@ -20,7 +20,8 @@ import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openSettingsPopup } from './settings-popup';
-import { familyOf, genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
+import { familyOf, genDerive, genKey, genOf, setLineVars, snapshotGen } from '@/domain/generators';
+import { presetAfter } from '@/domain/generators/pa';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
 import { onUsage, resetUsage } from '@/data/usage';
@@ -1331,6 +1332,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
   }
 
+  /** 0.255: Abstand vom Vorgänger (Nullpunkt → Nullpunkt in Förderrichtung) bei Vorkonfigurationen merken; true = gespeichert */
+  function syncPrevDist(): boolean {
+    if (!project) return false;
+    const byUid = new Map(project.items.map((x) => [x.uid, x]));
+    let changed = false;
+    const items = project.items.map((x) => {
+      if (!x.gen?.preset || !x.place) return x;
+      const par = x.parent ? byUid.get(x.parent) : undefined;
+      const d = par?.place ? prevDistance(par.place, x.place) : undefined;
+      if (d === x.gen.prevDist || (d !== undefined && x.gen.prevDist !== undefined && Math.abs(d - x.gen.prevDist) < 0.5)) return x;
+      changed = true;
+      scene?.resizing(x.uid);
+      const { prevDist: _old, ...gen } = x.gen;
+      return { ...x, gen: d === undefined ? gen : { ...gen, prevDist: d } };
+    });
+    if (changed) persist({ ...project, items }, { history: false, quiet: true });
+    return changed;
+  }
+
   /** Neue Position; Vorgänger = das Element, an dem sie eingerastet ist, sonst die letzte Position */
   function addItem(a: Asset, place?: ProjectItem['place'], link?: SceneLink): string | null {
     if (!project) return null;
@@ -1341,6 +1361,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...genCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
+    // 0.255: passt eine Vorkonfiguration zum Vorgänger (z. B. „nach ZD“), wird sie gleich gewählt
+    const prevIt = project.items.find((x) => x.uid === item.parent);
+    const prevA = prevIt && maps().byId.get(prevIt.assetId);
+    const pre = item.gen && prevA ? presetAfter(item.gen.cfg.pa, (prevA.kurz ?? '').trim() || prevA.type) : undefined;
+    if (item.gen && pre) { item.gen = { ...item.gen, preset: pre.id }; toast(`Vorkonfiguration „${pre.name}“ gewählt (passt zu ${(prevA!.kurz ?? '').trim() || prevA!.type}) – ändern unter ⚙ Einstellungen.`); }
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
@@ -1511,6 +1536,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    // 0.253: Min/Max Holz und Geschwindigkeit der Anlage gelten in allen Formeln (Maschinengruppen-Raum: Testwerte)
+    setLineVars(project && !project.groupDraft ? (project.line ?? {}) : null);
+    // 0.255: „Abstand Vorgänger“ der Positionen mit Vorkonfiguration nachführen (rechnet neu, Nachfolger rücken nach)
+    if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
@@ -2493,8 +2522,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
         const patch: Partial<ProjectItem> = {};
         if (r.values) {
           const gen = cur.gen ?? snapshotGen(asset);
-          if (gen && JSON.stringify(gen.values) !== JSON.stringify(r.values)) {
-            patch.gen = { ...gen, values: r.values };
+          // 0.255: Vorkonfiguration und von Hand überschriebene Werte merken
+          const pre = r.preset !== undefined ? { preset: r.preset || undefined, manual: r.manual?.length ? r.manual : undefined } : {};
+          const next = gen ? { ...gen, values: r.values, ...pre } : undefined;
+          if (gen && next && JSON.stringify(gen) !== JSON.stringify(next)) {
+            const { preset, manual, ...rest } = next;
+            patch.gen = { ...rest, ...(preset ? { preset } : {}), ...(manual ? { manual } : {}) };
             scene?.resizing(uid);
           }
         }
@@ -2535,6 +2568,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
         // Höhe geändert: die ganze Linie hebt/senkt sich mit
         const dz = (line.z ?? 0) - (project.line?.z ?? 0);
         const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
+        // 0.255: Min/Max Holz oder Geschwindigkeit geändert – PA (Formeln, Vorkonfiguration) rechnen neu, Nachfolger rücken nach
+        const l0 = project.line ?? {};
+        if (l0.woodMin !== line.woodMin || l0.woodMax !== line.woodMax || l0.speed !== line.speed) {
+          for (const x of project.items) if (x.gen) scene?.resizing(x.uid);
+        }
         persist({ ...project, name, line, items }, { history: !!dz });
         // WW-Seite der Linie gleich als Filter in der Auswahlleiste
         if (line.ww && line.ww !== wws) {
@@ -2625,7 +2663,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     clearTimeout(posTimer);
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
-    stopCatalog(); stopProject(); stopOthers();
+    stopCatalog(); stopProject(); stopOthers(); setLineVars(null);
     scene?.dispose();
   };
 }

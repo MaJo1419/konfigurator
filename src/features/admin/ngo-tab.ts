@@ -6,7 +6,7 @@ import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGrou
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
-import { familyOf, genValues } from '@/domain/generators';
+import { LINE_VARS, familyOf, genValues } from '@/domain/generators';
 
 /** 0.205/0.206: Variablen der Maschinen dieser Vorlage (für NGO-Preisformeln), als Knöpfe zum Einsetzen */
 function varHint(members: Asset[]): string {
@@ -25,12 +25,14 @@ function varHint(members: Asset[]): string {
       names.set(key, e);
     }
   }
+  // 0.253: Linienwerte aus den Verkaufs-Infos gehen bei jeder Maschine
+  for (const l of LINE_VARS) if (!names.has(l.name.toLowerCase())) names.set(l.name.toLowerCase(), { name: l.name, std: `Linie, Test ${l.test.toLocaleString('de-DE')} ${l.unit}`, at: [] });
   const vs = [...names.values()];
   return `<div class="pf-vars ngo-vars">
     <span class="small"><strong>Variablen für Preisformeln</strong> <span class="muted">(Maschinen dieser Vorlage · erst ins Preisfeld klicken, dann Variable antippen)</span></span>
-    ${vs.length ? `<div class="pf-chips">${vs.map((v) => `<button type="button" class="pf-chip" data-ngo-var="${esc(v.name)}" title="Bei: ${esc(v.at.join(', '))}"><b>${esc(v.name)}</b><i>Standard ${esc(v.std)} · bei ${v.at.length} Masch.</i></button>`).join('')}</div>`
+    ${vs.length ? `<div class="pf-chips">${vs.map((v) => `<button type="button" class="pf-chip" data-ngo-var="${esc(v.name)}" title="${v.at.length ? `Bei: ${esc(v.at.join(', '))}` : 'aus den Verkaufs-Infos der Anlage'}"><b>${esc(v.name)}</b><i>${v.at.length ? `Standard ${esc(v.std)} · bei ${v.at.length} Masch.` : esc(v.std)}</i></button>`).join('')}</div>`
       : '<span class="muted small">Keine Maschine dieser Vorlage hat Variablen (nur Bauart „Eigene PA“ oder Generator haben welche).</span>'}
-    <span class="muted small">Preis = Zahl in € <strong>oder Formel</strong>. Rechnen mit + − * / und Klammern; <strong>runden(…)</strong> rundet ab ,5 auf, <strong>abrunden(…)</strong> / <strong>aufrunden(…)</strong> auf ganze Zahlen. Beispiel: runden(Länge / 500) * 2500. Hat eine Maschine die Variable nicht, kostet der Eintrag dort 0 €.</span>
+    <span class="muted small">Preis = Zahl in € <strong>oder Formel</strong>. Rechnen mit + − * / und Klammern; <strong>runden(…)</strong> rundet ab ,5 auf, <strong>abrunden(…)</strong> / <strong>aufrunden(…)</strong> auf ganze Zahlen; <strong>max(a; b)</strong> / <strong>min(a; b)</strong> = größerer / kleinerer Wert. Beispiel: runden(Länge / 500) * 2500. Hat eine Maschine die Variable nicht, kostet der Eintrag dort 0 €.</span>
   </div>`;
 }
 

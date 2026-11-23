@@ -2,7 +2,7 @@ import {
   allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
   type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
 } from '@/domain/catalog';
-import { angleToHeight, heightToAngle } from '@/domain/generators/pa';
+import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/domain/generators/pa';
 import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
@@ -22,6 +22,9 @@ export interface SettingsResult {
   selections?: Record<string, NgoValue>;
   /** eigene NGO-Kopie der Position (neu oder angepasst) */
   copy?: ItemNgo;
+  /** 0.255: gewählte Vorkonfiguration ('' = keine) und von Hand überschriebene Variablen */
+  preset?: string;
+  manual?: string[];
 }
 
 export function openSettingsPopup(opts: {
@@ -51,6 +54,16 @@ export function openSettingsPopup(opts: {
   const dims = editable.filter((p) => !(p.kind === 'number' && p.toggle));
   const gos = editable.filter((p) => p.kind === 'number' && p.toggle);
   const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+  // 0.255 Vorkonfiguration je Standort (z. B. „Pos. 1 nach ZD1“): rechnet Variablen/GO aus Formeln
+  const presets = g?.cfg.pa?.presets ?? [];
+  let preset = presets.some((x) => x.id === item.gen?.preset) ? item.gen!.preset! : '';
+  const manual = new Set(item.gen?.manual ?? []);
+  const presetRows = () => presets.find((x) => x.id === preset)?.set.filter((r) => r.f.trim()) ?? [];
+  const presetHtml = presets.length ? `<div class="preset-bar">
+      <label>Vorkonfiguration (Standort)
+        <select data-preset><option value="">keine – alles von Hand</option>${presets.map((x) => `<option value="${esc(x.id)}" ${x.id === preset ? 'selected' : ''}>${esc(x.name || 'Vorkonfiguration')}</option>`).join('')}</select></label>
+      <span class="muted small" data-preset-note></span>
+    </div>` : '';
 
   const prevAngle = (label: string): number | null => {
     const vars = opts.prev?.cfg.pa?.vars.filter((v) => v.angle && !v.toggle) ?? [];
@@ -144,7 +157,8 @@ export function openSettingsPopup(opts: {
       ${hasGen ? '<div class="viewer set-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
       <div class="set-main">
         ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
-        ${hasGen && (dims.length || fixed.length) ? section('dims', 'Maße', 'ändern 3D und Preis', `
+        ${hasGen && (dims.length || fixed.length || presets.length) ? section('dims', 'Maße', 'ändern 3D und Preis', `
+          ${presetHtml}
           <div class="grid2 gen-fields">${dims.map(field).join('')}</div>
           ${fixed.length ? `<p class="muted small">Fest: ${fixed.map(fixedText).join(' · ')}</p>` : ''}
           ${partsText(g!.cfg, true) ? `<p class="muted small">Aufbau: ${esc(partsText(g!.cfg, true))}</p>` : ''}
@@ -171,6 +185,7 @@ export function openSettingsPopup(opts: {
     onSubmit: async (f) => {
       const r: SettingsResult = {};
       if (hasGen) r.values = readGen(f);
+      if (hasGen && presets.length) { r.preset = preset; r.manual = preset ? [...manual].filter((v) => presetRows().some((x) => x.v === v)) : []; }
       if (list.length) {
         r.selections = readNgo(f);
         if (editing || !item.ngo) r.copy = copyOf(f);
@@ -192,7 +207,33 @@ export function openSettingsPopup(opts: {
       const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
       if (el) out[p.key] = cleanValue(p, el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g!.cfg.params?.[p.key]);
     }
-    return out;
+    return preset ? presetValues(g!.cfg.pa, out, preset, [...manual], prevDistNames(item.gen?.prevDist)) : out;
+  }
+  /** 0.255: Felder der Vorkonfiguration kennzeichnen (ƒ Formel bzw. „von Hand“ mit ↺) und ausgerechnete Werte eintragen */
+  function showPreset(values: GenValues) {
+    const note = form.querySelector<HTMLElement>('[data-preset-note]');
+    if (note) note.textContent = preset ? `Abstand Vorgänger: ${(item.gen?.prevDist ?? 0).toLocaleString('de-DE')} mm. Felder mit ƒ rechnet die Vorkonfiguration (auch neu, wenn sich Min/Max Holz oder Geschwindigkeit ändern). Tippst du selbst etwas ein, gilt dein Wert; ↺ rechnet wieder.` : '';
+    const rows = presetRows();
+    for (const p of editable) {
+      const el = form.elements.namedItem(p.key) as HTMLInputElement | null;
+      if (!el) continue;
+      const host = el.closest('label') ?? el.parentElement!;
+      let tag = host.querySelector<HTMLElement>(':scope > [data-pre-tag]');
+      const r = rows.find((x) => x.v === p.key);
+      if (!r) { tag?.remove(); el.classList.remove('pre-calc'); continue; }
+      if (!tag) { tag = document.createElement('span'); tag.dataset.preTag = p.key; tag.className = 'pre-tag small'; host.append(tag); }
+      const own = manual.has(p.key);
+      el.classList.toggle('pre-calc', !own);
+      if (!own) {
+        el.removeAttribute('min'); el.removeAttribute('max');
+        if (el.type === 'checkbox') el.checked = Number(values[p.key]) >= 0.5;
+        else if (document.activeElement !== el) el.value = String(values[p.key]);
+      }
+      const html = own
+        ? `von Hand <button type="button" class="btn ghost small" data-pre-reset="${esc(p.key)}" title="Wieder aus der Vorkonfiguration rechnen: ${esc(r.f)}">↺ ƒ</button>`
+        : `ƒ ${esc(r.f)}`;
+      if (tag.innerHTML !== html) tag.innerHTML = html;
+    }
   }
   function readNgo(f: HTMLFormElement): Record<string, NgoValue> {
     const sel: Record<string, NgoValue> = {};
@@ -276,8 +317,12 @@ export function openSettingsPopup(opts: {
   const row = (label: string, value: number, cls = '') => `<span class="${cls}">${label}</span><span class="${cls} right">${formatEuro(value)}</span>`;
   let preview: ((v: GenValues) => void) | null = null;
   const update = (e?: Event) => {
+    // 0.255: eigene Eingabe in einem Feld der Vorkonfiguration = von Hand
+    const t = e?.target;
+    if (preset && (t instanceof HTMLInputElement) && e?.isTrusted && presetRows().some((x) => x.v === t.name)) manual.add(t.name);
     if (hasGen) syncAngles(e?.target instanceof HTMLInputElement ? e.target : undefined);
     const values = hasGen ? readGen(form) : undefined;
+    if (values && presets.length) showPreset(values);
     const sel = readNgo(form);
     // 0.205: NGO-Preisformeln mit den aktuellen Maßen
     if (values && g) {
@@ -341,7 +386,14 @@ export function openSettingsPopup(opts: {
     closeNow();
     opts.onRefreshNgo();
   });
+  form.querySelector<HTMLSelectElement>('[data-preset]')?.addEventListener('change', (e) => {
+    preset = (e.target as HTMLSelectElement).value;
+    manual.clear();
+    update();
+  });
   form.addEventListener('click', (e) => {
+    const rb = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pre-reset]');
+    if (rb) { e.preventDefault(); manual.delete(rb.dataset.preReset!); update(); return; }
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-angle-prev]');
     const p = b && editable.find((x) => x.key === b.dataset.anglePrev);
     const deg = p ? form.elements.namedItem(p.key) as HTMLInputElement | null : null;
@@ -356,7 +408,7 @@ export function openSettingsPopup(opts: {
   form.addEventListener('focusout', (e) => {
     if (!hasGen) return;
     const el = e.target as HTMLInputElement;
-    const p = el.type === 'checkbox' ? undefined : editable.find((x) => x.key === el.name && x.kind === 'number');
+    const p = el.type === 'checkbox' || el.classList.contains('pre-calc') ? undefined : editable.find((x) => x.key === el.name && x.kind === 'number');
     if (p) el.value = String(cleanValue(p, el.value, g!.cfg.params?.[p.key]));
     const ap = el.dataset.angleMm !== undefined ? editable.find((x) => x.key === el.dataset.angleMm) : undefined;
     const deg = ap ? form.elements.namedItem(ap.key) as HTMLInputElement | null : null;

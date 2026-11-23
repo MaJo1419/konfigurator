@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
 import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
-import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, newExtrusion, num, paPortDefs, paBounds, paInstances, paPrices, paShown, polyArea, polySelfCrossing, sketchOutline, type PaDef } from './pa';
+import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, newExtrusion, num, paPortDefs, paBounds, paInstances, paPrices, paShown, polyArea, polySelfCrossing, sketchOutline, paNames, presetAfter, presetValues, setLineVars, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -363,7 +363,7 @@ describe('0.205 NGO-Preisformeln', () => {
     expect(ngoSurcharge(ngo, false, undefined, { 'anzahl rollen': 7 })).toBe(0);
     const def: PaDef = { vars: [{ id: 'v1', name: 'Anzahl Rollen', default: 4, min: 4, max: 20, step: 1 }], elements: [] };
     const g: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
-    expect(itemNames(asset(g), { gen: { cfg: g, values: { v1: 9 }, at: 0 } })).toEqual({ 'anzahl rollen': 9 });
+    expect(itemNames(asset(g), { gen: { cfg: g, values: { v1: 9 }, at: 0 } })).toMatchObject({ 'anzahl rollen': 9, 'max holz': 6000 });
   });
 });
 
@@ -392,5 +392,81 @@ describe('Skizzen-Maße aus Variablen (0.218)', () => {
     const w = (b: number) => { const bx = paBounds(def, { vB: b })!; return Math.round(bx.max[0] - bx.min[0]); };
     expect(w(400)).toBe(400);
     expect(w(1000)).toBe(1000);
+  });
+});
+
+describe('0.253 Linienwerte und max/min in Formeln', () => {
+  it('max/min mit Semikolon', () => {
+    expect(evalFormula('max(1500 - 500; 2000)', {})).toBe(2000);
+    expect(evalFormula('max(3000 - 500; 2000)', {})).toBe(2500);
+    expect(evalFormula('min(4; 2; 3) * 10', {})).toBe(20);
+    expect(evalFormula('max(1)', {})).toBe(1);
+    expect(Number.isNaN(evalFormula('max(1; )', {}))).toBe(true);
+  });
+  it('Min Holz / Max Holz / Geschwindigkeit aus der Anlage, PA-Variable hat Vorrang', () => {
+    setLineVars({ woodMin: 1800, woodMax: 5200, speed: 120 });
+    const def: PaDef = { vars: [{ id: 'v1', name: 'Teilung', default: 250, min: 0, max: 1000, step: 1 }], elements: [] };
+    const n = paNames(def, { v1: 250 });
+    expect(evalFormula('Max Holz + 2300', n)).toBe(7500);
+    expect(evalFormula('max(Min Holz - 500; 2000)', n)).toBe(2000);
+    expect(evalFormula('Geschwindigkeit / 60', n)).toBe(2);
+    const own: PaDef = { vars: [{ id: 'v2', name: 'Max Holz', default: 1, min: 0, max: 10, step: 1 }], elements: [] };
+    expect(evalFormula('Max Holz', paNames(own, { v2: 7 }))).toBe(7);
+    setLineVars({});
+    expect(evalFormula('Max Holz + 2300', paNames(def, { v1: 250 }))).toBe(2300);
+    setLineVars(null);
+    expect(evalFormula('Max Holz', paNames(def, { v1: 250 }))).toBe(6000);
+  });
+});
+
+describe('0.255 Vorkonfiguration je Standort', () => {
+  const def: PaDef = {
+    vars: [
+      { id: 'len', name: 'Länge', default: 4000, min: 1000, max: 8000, step: 250 },
+      { id: 'hue', name: 'Pos Höhenüberwachung', default: 0, min: 0, max: 10000, step: 1 },
+      { id: 'rv', name: 'Pos RV', default: 0, min: 0, max: 10000, step: 1 },
+      { id: 'go', name: 'Höhenüberwachung', default: 0, min: 0, max: 1, step: 1, toggle: true },
+    ],
+    elements: [],
+    presets: [{ id: 'p1', name: 'Pos. 1 nach ZD1', after: 'ZD', set: [
+      { v: 'len', f: 'Max Holz + 2300 - 400' },
+      { v: 'hue', f: 'max(Min Holz - 500; 2000) - 400' },
+      { v: 'rv', f: 'Max Holz + 300 - 400' },
+      { v: 'go', f: '1' },
+    ] }],
+  };
+  it('rechnet aus den Linienwerten, Grenzen der Variable gelten nicht', () => {
+    setLineVars({ woodMin: 2000, woodMax: 7000, speed: 100 });
+    const v = presetValues(def, { len: 4000, hue: 0, rv: 0, go: 0 }, 'p1');
+    expect(v).toMatchObject({ len: 8900, hue: 1600, rv: 6900, go: 1 });
+    expect(presetValues(def, { len: 4000, hue: 0, rv: 0, go: 0 }, 'p1', ['len']).len).toBe(4000);
+    expect(presetValues(def, { len: 4000 }, undefined).len).toBe(4000);
+    setLineVars(null);
+  });
+  it('über genOf an der Position', () => {
+    setLineVars({ woodMin: 3000, woodMax: 5000 });
+    const g: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
+    const r = genOf(asset(g), { gen: { cfg: g, values: { len: 4000 }, at: 0, preset: 'p1' } });
+    expect(r?.values.len).toBe(6900);
+    expect(r?.values.hue).toBe(2100);
+    setLineVars(null);
+  });
+  it('passt zum Vorgänger-Kurzzeichen', () => {
+    expect(presetAfter(def, 'ZD')?.id).toBe('p1');
+    expect(presetAfter(def, 'zd1')?.id).toBe('p1');
+    expect(presetAfter(def, 'EV')).toBeUndefined();
+    expect(presetAfter(def, '')).toBeUndefined();
+  });
+});
+
+describe('0.255 Abstand Vorgänger in der Vorkonfiguration', () => {
+  it('Rollenanzahl aufgerundet', () => {
+    setLineVars({ woodMax: 6000 });
+    const def: PaDef = { vars: [{ id: 'n', name: 'Anzahl Rollen', default: 5, min: 1, max: 30, step: 1 }], elements: [],
+      presets: [{ id: 'p', name: 'Pos. 1', set: [{ v: 'n', f: 'aufrunden((Max Holz + 2300 - Abstand Vorgänger) / 800)' }] }] };
+    const g: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
+    expect(genOf(asset(g), { gen: { cfg: g, values: {}, at: 0, preset: 'p', prevDist: 700 } })?.values.n).toBe(10); // 7600/800 = 9,5 → 10
+    expect(genOf(asset(g), { gen: { cfg: g, values: {}, at: 0, preset: 'p', prevDist: 1700 } })?.values.n).toBe(9); // 6600/800 = 8,25 → 9
+    setLineVars(null);
   });
 });

@@ -1,5 +1,5 @@
 import { formatEuro, type Asset } from '@/domain/catalog';
-import { PA_FAMILY_ID, genValues } from '@/domain/generators';
+import { LINE_VARS, PA_FAMILY_ID, genValues } from '@/domain/generators';
 import { paId, paPriceFValue, type PaDef, type PaPriceF } from '@/domain/generators/pa';
 import { esc } from '@/ui/dom';
 
@@ -18,7 +18,7 @@ export function priceFormulasHtml(a: Asset): string {
     <div class="pf-list" data-pf-list>${list.map(rowHtml).join('')}</div>
     <button type="button" class="btn small" data-pf-add>＋ Preisformel</button>
     <div class="pf-vars" data-pf-varbox>
-      <span class="small"><strong>Variablen dieser PA</strong> <span class="muted">(antippen = in die Formel einsetzen)</span></span>
+      <span class="small"><strong>Variablen dieser PA und der Linie</strong> <span class="muted">(antippen = in die Formel einsetzen)</span></span>
       <div class="pf-chips" data-pf-chips></div>
     </div>
     <p class="muted small" data-pf-vars></p>
@@ -73,13 +73,15 @@ export function bindPriceFormulas(form: HTMLFormElement): void {
       const std = v.toggle ? ((Number(values[v.id]) || 0) >= 0.5 ? 'ja = 1' : 'nein = 0')
         : `${(Number(values[v.id]) || 0).toLocaleString('de-DE')}${v.angle ? ' °' : v.unit ? ` ${v.unit}` : ''}`;
       return `<button type="button" class="pf-chip" data-pf-var="${esc(v.name.trim())}" title="„${esc(v.name.trim())}“ in die Formel einsetzen"><b>${esc(v.name.trim())}</b><i>Standard ${esc(std)}</i></button>`;
-    }).join('');
+    }).join('')
+      // 0.253: Linienwerte aus den Verkaufs-Infos (in der Vorschau Testwerte)
+      + LINE_VARS.map((l) => `<button type="button" class="pf-chip line" data-pf-var="${esc(l.name)}" title="„${esc(l.name)}“ aus den Verkaufs-Infos der Anlage in die Formel einsetzen"><b>${esc(l.name)}</b><i>Linie · Test ${l.test.toLocaleString('de-DE')} ${l.unit}</i></button>`).join('');
     const box = root.querySelector<HTMLElement>('[data-pf-chips]')!;
     if (box.innerHTML !== chips) box.innerHTML = chips;
-    root.querySelector<HTMLElement>('[data-pf-varbox]')!.hidden = !vars.length;
+    root.querySelector<HTMLElement>('[data-pf-varbox]')!.hidden = false;
     root.querySelector('[data-pf-vars]')!.textContent = vars.length
-      ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern; runden(…) rundet ab ,5 auf, abrunden(…) / aufrunden(…) auf ganze Zahlen.'
-      : 'Die PA hat noch keine Variablen (Reiter „Bauart“). Eine Formel kann auch nur Zahlen enthalten.';
+      ? 'Ergebnis in € mit den Standardwerten; im Konfigurator mit den Maßen der Position. Rechenzeichen: + − * / und Klammern; runden(…) rundet ab ,5 auf, abrunden(…) / aufrunden(…) auf ganze Zahlen; max(a; b) = größerer, min(a; b) = kleinerer Wert. Min Holz, Max Holz und Geschwindigkeit kommen aus den Verkaufs-Infos der Anlage.'
+      : 'Die PA hat noch keine eigenen Variablen (Reiter „Bauart“). Min Holz, Max Holz und Geschwindigkeit aus den Verkaufs-Infos gehen immer.';
     // 0.242: Auswahl „nur mit GO …“ je Zeile, Liste der GO aus dem Editor (Reiter „Bauart“)
     const gos = pa.vars.filter((v) => v.toggle && v.name.trim());
     let sum = 0;

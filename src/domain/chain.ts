@@ -66,6 +66,12 @@ export function withParents<T extends Linkable>(items: T[]): T[] {
 
 const r1 = (v: number) => Math.round(v * 10) / 10 + 0;
 
+/** 0.255: Abstand in Förderrichtung (Y des Vorgängers) von seinem Nullpunkt bis zum Nullpunkt der Position, mm */
+export function prevDistance(parent: Placement, item: Placement): number {
+  const d = rotZ([item.x - parent.x, item.y - parent.y, 0], -parent.rot);
+  return r1(d[1]);
+}
+
 /** Lage verschieben */
 export const shiftPlace = (p: Placement, d: V3): Placement => ({ x: r1(p.x + d[0]), y: r1(p.y + d[1]), z: r1(p.z + d[2]), rot: p.rot });
 

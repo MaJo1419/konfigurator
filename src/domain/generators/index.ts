@@ -4,11 +4,11 @@
  * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
  */
 import { AR_FAMILY } from './ar';
-import { PA_FAMILY_ID, paFamily, paNames, type PaNames } from './pa';
+import { PA_FAMILY_ID, lineNames, lineVarsKey, paFamily, paNames, presetValues, prevDistNames, type PaNames } from './pa';
 import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenPartDef, GenValue, GenValues, ItemGen } from './types';
 
 export * from './types';
-export { PA_FAMILY_ID } from './pa';
+export { PA_FAMILY_ID, LINE_VARS, lineNames, setLineVars } from './pa';
 
 export const FAMILIES: GenFamily[] = [AR_FAMILY];
 
@@ -84,7 +84,12 @@ export function partsText(cfg: AssetGen, all = false): string {
 
 /** Was an Generator-Daten für eine Position gilt: eigene Kopie, sonst wie im Katalog */
 export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cfg: AssetGen; values: GenValues } | null {
-  if (item?.gen && familyOf(item.gen.cfg)) return { cfg: item.gen.cfg, values: genValues(item.gen.cfg, item.gen.values) };
+  if (item?.gen && familyOf(item.gen.cfg)) {
+    const values = genValues(item.gen.cfg, item.gen.values);
+    // 0.255: Vorkonfiguration rechnet ihre Werte aus (ohne Grenzen/Raster – die Formel gilt)
+    if (item.gen.preset && item.gen.cfg.family === PA_FAMILY_ID) return { cfg: item.gen.cfg, values: presetValues(item.gen.cfg.pa, values, item.gen.preset, item.gen.manual, prevDistNames(item.gen.prevDist)) };
+    return { cfg: item.gen.cfg, values };
+  }
   if (asset.gen && familyOf(asset.gen)) return { cfg: asset.gen, values: genValues(asset.gen) };
   return null;
 }
@@ -96,7 +101,7 @@ export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cf
 export function genNames(cfg: AssetGen, values: GenValues): PaNames {
   const v = genValues(cfg, values);
   if (cfg.family === PA_FAMILY_ID) return paNames(cfg.pa ?? { vars: [], elements: [] }, v);
-  const out: PaNames = {};
+  const out: PaNames = lineNames();
   for (const p of familyOf(cfg)?.params ?? []) {
     const n = Number(v[p.key]);
     if (p.kind === 'number' && Number.isFinite(n)) out[p.label.trim().toLowerCase()] = n;
@@ -130,4 +135,4 @@ export function newAssetGen(family: GenFamily): AssetGen {
 }
 
 /** Schlüssel, der sich ändert, sobald sich die Form ändert (3D neu aufbauen) */
-export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}:${JSON.stringify(g.cfg.parts ?? {})}:${JSON.stringify(g.cfg.pa ?? null)}` : '');
+export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}:${JSON.stringify(g.cfg.parts ?? {})}:${JSON.stringify(g.cfg.pa ?? null)}:${lineVarsKey()}` : '');

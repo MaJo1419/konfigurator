@@ -88,4 +88,10 @@ export interface ItemGen {
   values: GenValues;
   /** Zeitpunkt der Kopie */
   at: number;
+  /** 0.255: gewählte Vorkonfiguration (PaPreset.id) – füllt Variablen/GO aus Formeln */
+  preset?: string;
+  /** 0.255: von Hand überschriebene Variablen (rechnen nicht mehr mit der Vorkonfiguration) */
+  manual?: string[];
+  /** 0.255: Abstand in Förderrichtung vom Nullpunkt des Vorgängers bis zum Nullpunkt dieser Position (mm), für „Abstand Vorgänger“ */
+  prevDist?: number;
 }
