@@ -311,7 +311,7 @@ function sumLine(offer: Offer): Content {
 
 /** `withPicture`: Bildspalte zeigen – mit Bild oder, wenn keins da ist, mit Platzhalter */
 function positionBox(p: OfferPosition, image: string | undefined, withPicture: boolean): Content {
-  // 0.248 (Basti): je gewählter Option (GO oder NGO) eine Zeile, dahinter ihr Preis – rechtsbündig wie die Preise darunter
+  // 0.249 (Basti): je gewählter Option (GO oder NGO) eine Zeile, dahinter ihr Preis – rechtsbündig wie die Preise darunter
   const optionRow = (a: OfferAccessory) => {
     const lines = a.text.split('\n').map((l) => l.trim()).filter(Boolean);
     const head = a.go || a.text === a.art ? lines[0] ?? a.art : `${a.art}: ${lines[0] ?? ''}`;
@@ -353,7 +353,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
       layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => SOFT, hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
     } as Content;
 
-  // 0.248 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
+  // 0.249 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
   const PIC = 135, GAP = 12, INSET = 2;
   const badge: Content = { table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
   return {

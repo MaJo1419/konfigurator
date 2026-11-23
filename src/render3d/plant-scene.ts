@@ -193,7 +193,7 @@ export interface PlantScene {
   /** 0.129: Anlage als Zeichnung (helle Flächen, dunkle Kanten), ohne Beschriftung und ohne Bereiche – fürs Deckblatt */
   drawing(width: number, height: number): string | null;
   /**
-   * 0.248 Angebot: nur die Maschine einer Position, freigestellt (durchsichtiger Hintergrund, ohne Raster,
+   * 0.249 Angebot: nur die Maschine einer Position, freigestellt (durchsichtiger Hintergrund, ohne Raster,
    * Anschlusspunkte, Koordinatensystem und Schilder), schräg von vorne, als PNG-Daten-URL; null = Modell nicht geladen
    */
   itemPicture(uid: string, width: number, height: number): string | null;

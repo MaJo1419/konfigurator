@@ -67,7 +67,7 @@ describe('Angebot nach Bereichen', () => {
   });
 });
 
-describe('0.248 GO als Option mit Preis', () => {
+describe('0.249 GO als Option mit Preis', () => {
   it('eingeschaltete GO = eigene Zeile (Aufpreis + Preisformeln „nur mit GO“), Maschinenpreis ohne GO', async () => {
     const { PA_FAMILY_ID } = await import('./generators');
     const { paPrices } = await import('./generators/pa');

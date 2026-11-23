@@ -22,9 +22,9 @@ export interface OfferAccessory {
   art: string;
   /** Bezeichnung wie im Katalog, Zeilenumbrüche bleiben erhalten */
   text: string;
-  /** 0.248: Preis dieser Option in € (Basti: im Angebot je Option eine Zeile mit Preis) */
+  /** 0.249: Preis dieser Option in € (Basti: im Angebot je Option eine Zeile mit Preis) */
   price?: number;
-  /** 0.248: GO (grafische Option einer eigenen PA) statt NGO */
+  /** 0.249: GO (grafische Option einer eigenen PA) statt NGO */
   go?: boolean;
 }
 
@@ -37,7 +37,7 @@ export interface OfferPosition {
   asset: Asset;
   /** z. B. „Hauptmaschinen · Profilspaner · Werkzeugwechsel rechts“ */
   subtitle: string;
-  /** 0.248: Infotext der Maschine (Katalog, Spalte „Info“) – steht im Angebot unter der Kopfzeile */
+  /** 0.249: Infotext der Maschine (Katalog, Spalte „Info“) – steht im Angebot unter der Kopfzeile */
   info: string;
   accessories: OfferAccessory[];
   /** 0.102: parametrisches Bauteil – Maße in einer Zeile, z. B. „7 Rollen Ø 265 · Teilung 800 · L 5.100 × B 1.000 mm …“ */
@@ -86,7 +86,7 @@ export function accessories(selections: Record<string, unknown>, set: NgoSet, na
 }
 
 /**
- * 0.248: eingeschaltete GO (grafische Optionen) einer eigenen PA als Optionen fürs Angebot.
+ * 0.249: eingeschaltete GO (grafische Optionen) einer eigenen PA als Optionen fürs Angebot.
  * Preis = Aufpreis der GO + Preisformeln, die „nur mit dieser GO“ zählen (0.242). Feste (nicht einstellbare) GO
  * ohne Preis gehören zur Bauart und erscheinen nicht.
  */
@@ -122,7 +122,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
     const set = itemNgoSet(it, a, c);
     const total = itemPrice(a, it.selections, byId, set, it);
     const g = genOf(a, it);
-    // 0.248: GO zählen im Angebot als Optionen (eigene Zeile mit Preis), nicht mehr im Maschinenpreis
+    // 0.249: GO zählen im Angebot als Optionen (eigene Zeile mit Preis), nicht mehr im Maschinenpreis
     const gos = goOptions(g, a.wwSeite);
     const machinePrice = Math.round((machineOnly(a, byId, it) - gos.reduce((s, x) => s + (x.price ?? 0), 0)) * 100) / 100 + 0;
     const specs = g ? genDerive(g.cfg, g.values, { wwSeite: a.wwSeite })?.summary : undefined;
