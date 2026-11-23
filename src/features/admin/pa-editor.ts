@@ -50,7 +50,7 @@ export function paEditorHtml(def: PaDef, fixed = false): string {
   </fieldset>
   <fieldset${fixed ? ' hidden' : ''}>
     <legend>Vorkonfigurationen (Standort in der Linie)</legend>
-    <p class="muted small">Eine Vorkonfiguration füllt Variablen und GO im Konfigurator automatisch aus, z. B. „Pos. 1 nach ZD1“. Jede Zeile: Variable ← Formel. In Formeln gehen die Variablen dieser PA und <strong>Min Holz</strong>, <strong>Max Holz</strong>, <strong>Geschwindigkeit</strong> aus den Verkaufs-Infos; <strong>max(a; b)</strong> = größerer Wert, <strong>aufrunden(…)</strong> auf ganze Zahl. <strong>Abstand Vorgänger</strong> = Abstand in Förderrichtung vom Nullpunkt (Basis) der Maschine davor bis zum Anfang dieser PA, wird in der Anlage selbst gemessen (Test 600). Beispiel Anzahl Rollen ← aufrunden((Max Holz + 2300 - Abstand Vorgänger) / 800). GO: 1 = ein, 0 = aus. Steht bei „automatisch nach“ ein Kurzzeichen (z. B. ZD), wird sie beim Ansetzen hinter so einer Maschine gleich gewählt. Ändert sich Max Holz in der Anlage, rechnet sie neu. Werte hier mit Testwerten (Min Holz 3000, Max Holz 6000, Geschwindigkeit 100, Abstand Vorgänger 600).</p>
+    <p class="muted small">Eine Vorkonfiguration füllt Variablen und GO im Konfigurator automatisch aus, z. B. „Pos. 1 nach ZD1“. Jede Zeile: Variable ← Formel. In Formeln gehen die Variablen dieser PA und <strong>Min Holz</strong>, <strong>Max Holz</strong>, <strong>Geschwindigkeit</strong> aus den Verkaufs-Infos; <strong>max(a; b)</strong> = größerer Wert, <strong>aufrunden(…)</strong> auf ganze Zahl. <strong>Abstand Vorgänger</strong> = Abstand in Förderrichtung vom Nullpunkt (Basis) der Maschine davor bis zum Anfang dieser PA, wird in der Anlage selbst gemessen (Test 600). Beispiel Anzahl Rollen ← aufrunden((Max Holz + 2300 - Abstand Vorgänger) / 800). GO: 1 = ein, 0 = aus. Steht bei „automatisch nach“ ein Kurzzeichen, wird sie beim Ansetzen dahinter gleich gewählt: ZD = hinter jedem ZD, ZD1 = nur hinter ZD1 (mehrere mit Komma, z. B. ZD1, ZD3). Ändert sich Max Holz in der Anlage, rechnet sie neu. Werte hier mit Testwerten (Min Holz 3000, Max Holz 6000, Geschwindigkeit 100, Abstand Vorgänger 600).</p>
     <div data-pa-presets></div>
     <div class="row-btns"><button type="button" class="btn small" data-pa="add-preset">＋ Vorkonfiguration</button></div>
   </fieldset>
@@ -195,17 +195,21 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   varsBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onVar(e); });
 
   // ---------- 0.255 Vorkonfigurationen (Standort) ----------
-  const presetVal = (f: string) => {
+  const presetVal = (f: string, id?: string) => {
     if (!f.trim()) return '';
     const { v } = scope();
     const x = evalFormula(f, { 'abstand vorgänger': 600, ...paNames(def, v) });
-    return Number.isFinite(x) ? `= ${fmt(x)}` : '⚠ Formel prüfen';
+    if (!Number.isFinite(x)) return '⚠ Formel prüfen';
+    // 0.256: außerhalb Min/Max der Variable → wird im Konfigurator begrenzt
+    const pv = def.vars.find((y) => y.id === id);
+    const lo = pv?.toggle ? 0 : Math.min(pv?.min ?? x, pv?.max ?? x), hi = pv?.toggle ? 1 : Math.max(pv?.min ?? x, pv?.max ?? x);
+    return x < lo || x > hi ? `= ${fmt(x)} ⚠ außerhalb ${fmt(lo)}–${fmt(hi)}, wird begrenzt` : `= ${fmt(x)}`;
   };
   const refreshPresets = () => {
     for (const out of presetBox.querySelectorAll<HTMLElement>('[data-pre-val]')) {
       const [pid, i] = out.dataset.preVal!.split('|');
       const r = def.presets?.find((p) => p.id === pid)?.set[Number(i)];
-      out.textContent = r ? presetVal(r.f) : '';
+      out.textContent = r ? presetVal(r.f, r.v) : '';
     }
   };
   const drawPresets = () => {
@@ -215,14 +219,14 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
     presetBox.innerHTML = ps.length ? ps.map((p) => `<div class="pa-preset" data-preset="${esc(p.id)}">
       <div class="row-btns">
         <label class="grow">Name <input type="text" data-pre="name" value="${esc(p.name)}" placeholder="z. B. Pos. 1 nach ZD1" /></label>
-        <label>automatisch nach <input type="text" data-pre="after" value="${esc(p.after ?? '')}" placeholder="z. B. ZD" size="6" title="Kurzzeichen des Vorgängers (mehrere mit Komma). Leer = nur von Hand wählbar." /></label>
+        <label>automatisch nach <input type="text" data-pre="after" value="${esc(p.after ?? '')}" placeholder="z. B. ZD" size="6" title="Kurzzeichen des Vorgängers: ZD = hinter jedem ZD, ZD1 = nur hinter ZD1 (mehrere mit Komma). Leer = nur von Hand wählbar." /></label>
         <button type="button" class="icon-btn" data-pa="del-preset" title="Vorkonfiguration löschen" aria-label="Vorkonfiguration ${esc(p.name)} löschen">🗑</button>
       </div>
       <div class="table-scroll"><table class="gen-table pa-preset-rows"><thead><tr><th>Variable / GO</th><th>Formel</th><th>Test</th><th></th></tr></thead><tbody>
       ${p.set.map((r, i) => `<tr data-row="${i}">
         <td><select data-pre="v" aria-label="Variable">${varOpts(r.v)}</select></td>
         <td><input type="text" data-pre="f" value="${esc(r.f)}" placeholder="z. B. Max Holz + 2300 - Abstand" spellcheck="false" autocomplete="off" aria-label="Formel" /></td>
-        <td class="muted small" data-pre-val="${esc(p.id)}|${i}">${esc(presetVal(r.f))}</td>
+        <td class="muted small" data-pre-val="${esc(p.id)}|${i}">${esc(presetVal(r.f, r.v))}</td>
         <td class="c"><button type="button" class="icon-btn" data-pa="del-prerow" title="Zeile löschen" aria-label="Zeile löschen">✕</button></td></tr>`).join('')}
       </tbody></table></div>
       <button type="button" class="btn small" data-pa="add-prerow" ${def.vars.length ? '' : 'disabled title="Erst eine Variable oder GO anlegen"'}>＋ Wert</button>

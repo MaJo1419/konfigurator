@@ -58,6 +58,8 @@ export function openSettingsPopup(opts: {
   const presets = g?.cfg.pa?.presets ?? [];
   let preset = presets.some((x) => x.id === item.gen?.preset) ? item.gen!.preset! : '';
   const manual = new Set(item.gen?.manual ?? []);
+  /** 0.256: Formelergebnisse außerhalb von Min/Max (Variable → eigentliches Ergebnis) */
+  const outside: Record<string, number> = {};
   const presetRows = () => presets.find((x) => x.id === preset)?.set.filter((r) => r.f.trim()) ?? [];
   const presetHtml = presets.length ? `<div class="preset-bar">
       <label>Vorkonfiguration (Standort)
@@ -207,7 +209,8 @@ export function openSettingsPopup(opts: {
       const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
       if (el) out[p.key] = cleanValue(p, el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g!.cfg.params?.[p.key]);
     }
-    return preset ? presetValues(g!.cfg.pa, out, preset, [...manual], prevDistNames(item.gen?.prevDist)) : out;
+    for (const k of Object.keys(outside)) delete outside[k];
+    return preset ? presetValues(g!.cfg.pa, out, preset, [...manual], prevDistNames(item.gen?.prevDist), outside) : out;
   }
   /** 0.255: Felder der Vorkonfiguration kennzeichnen (ƒ Formel bzw. „von Hand“ mit ↺) und ausgerechnete Werte eintragen */
   function showPreset(values: GenValues) {
@@ -231,7 +234,7 @@ export function openSettingsPopup(opts: {
       }
       const html = own
         ? `von Hand <button type="button" class="btn ghost small" data-pre-reset="${esc(p.key)}" title="Wieder aus der Vorkonfiguration rechnen: ${esc(r.f)}">↺ ƒ</button>`
-        : `ƒ ${esc(r.f)}`;
+        : `ƒ ${esc(r.f)}${outside[p.key] !== undefined ? `<br><span class="warn-text">⚠ Formel ergibt ${outside[p.key].toLocaleString('de-DE')} – begrenzt auf ${String(values[p.key]).replace('.', ',')} (Min/Max der Variable). Formel oder Werte prüfen.</span>` : ''}`;
       if (tag.innerHTML !== html) tag.innerHTML = html;
     }
   }
