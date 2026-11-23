@@ -198,6 +198,16 @@ export function openSettingsPopup(opts: {
   dlg.classList.add('set-dlg');
   const form = dlg.querySelector('form')!;
   form.classList.add('ngo-popup');
+  // 0.264 (Basti): Leertaste schließt das Fenster und übernimmt (wie „Übernehmen“) – nicht beim Tippen in Text-/Zahlenfeldern oder Auswahllisten
+  dlg.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target as HTMLElement;
+    const typing = t.closest('textarea, select, [contenteditable]')
+      || (t instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t.type));
+    if (typing) return;
+    e.preventDefault();
+    if (!e.repeat) form.requestSubmit();
+  });
   // Preis unten über die ganze Breite (zwischen Inhalt und Knöpfen)
   const priceEl = document.createElement('div');
   priceEl.className = 'price-box set-price';
