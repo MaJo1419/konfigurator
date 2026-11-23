@@ -1941,6 +1941,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.209/0.213 (Basti): Rechtsklick auf ein Element = wählen und Einstellungen öffnen (wie ⚙).
   // Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
   let rightDown: { x: number; y: number } | null = null;
+  /** 0.259: Zeitpunkt, zu dem der Rechtsklick schon die Einstellungen geöffnet hat (nicht doppelt öffnen) */
+  let openedAt = 0;
   const onRightDown = (e: PointerEvent) => { if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY }; };
   /**
    * 0.229 (Basti): Rechtsklick ging am aktiven Element oft ins Leere – über der Maschine liegen ihre ⊕-Punkte,
@@ -1948,34 +1950,55 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
    */
   const ownerAt = (t: HTMLElement, x: number, y: number): string | undefined => {
     // 0.254: in einer Lücke des Modells (zwischen Rollen) zählt der Außenkasten, zuerst der des aktiven Elements
-    if (t === dom) return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
-      [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
-    const tag = t.closest('.ps-tag');
+    // 0.259: alles, was nicht zu den Symbolen gehört (Leinwand, Hülle), zählt wie die Leinwand
+    const tag = t.closest?.('.ps-tag');
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
-    const plus = t.closest<HTMLElement>('[data-plus]');
+    const plus = t.closest?.<HTMLElement>('[data-plus]');
     if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
-    if (t.closest('.ps-tools')) return selected ?? undefined;
-    return undefined;
+    if (t.closest?.('.ps-tools')) return selected ?? undefined;
+    if (t !== dom && t !== container && t !== overlay) return undefined;
+    return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
+      [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
   };
-  const onContext = (e: MouseEvent) => {
+  /** Rechtsklick auswerten; true = Einstellungen geöffnet bzw. Browser-Menü unterdrücken */
+  const rightClick = (t: HTMLElement, x: number, y: number): 'open' | 'block' | 'browser' => {
     const r = rightDown;
-    rightDown = null;
-    const t = e.target as HTMLElement;
     const inInput = !!t.closest?.('input, textarea, select');
-    const moved = r ? Math.hypot(e.clientX - r.x, e.clientY - r.y) : 0;
-    const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, e.clientX, e.clientY);
+    const moved = r ? Math.hypot(x - r.x, y - r.y) : 0;
+    const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, x, y);
     const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved, placed: !!uid && uid !== '__new' && !!nodes.get(uid)?.place });
-    if (what === 'block') e.preventDefault();
-    if (what !== 'open' || !uid) return;
-    e.preventDefault();
+    if (what !== 'open' || !uid) return what === 'open' ? 'browser' : what;
     if (selected !== uid) setSelected(uid);
     // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)
+    openedAt = performance.now();
     opts.onTool(uid, 'options');
+    return 'open';
   };
-  for (const el of [dom, overlay] as HTMLElement[]) {
-    el.addEventListener('pointerdown', onRightDown, { capture: true });
-    el.addEventListener('contextmenu', onContext);
-  }
+  /**
+   * 0.259 (Basti): Der Rechtsklick hing allein am Browser-Ereignis „contextmenu“ – je nach Browser, Maus/Touchpad
+   * und Fenster kommt das vor oder nach dem Loslassen, an einem anderen Element oder gar nicht. Jetzt öffnet schon
+   * das Loslassen der rechten Taste; „contextmenu“ bleibt als Ersatz (z. B. lange drücken am Touch) und unterdrückt das Browser-Menü.
+   */
+  const onRightUp = (e: PointerEvent) => {
+    if (e.button !== 2 || !rightDown) return;
+    const t = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null) ?? (e.target as HTMLElement);
+    if (!container.contains(t)) { rightDown = null; return; }
+    rightClick(t, e.clientX, e.clientY);
+    rightDown = null;
+  };
+  const onContext = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    // eben schon beim Loslassen geöffnet → nur das Browser-Menü unterdrücken (es käme sonst über dem neuen Fenster)
+    if (performance.now() - openedAt < 800) { e.preventDefault(); rightDown = null; return; }
+    if (!container.contains(t) || t.closest?.('input, textarea, select')) return;
+    const what = rightClick(t, e.clientX, e.clientY);
+    rightDown = null;
+    if (what !== 'browser') e.preventDefault();
+  };
+  container.addEventListener('pointerdown', onRightDown, { capture: true });
+  // auf dem Dokument: auch wenn die Leinwand den Zeiger festhält oder ein anderes Element das Loslassen bekommt
+  document.addEventListener('pointerup', onRightUp, { capture: true });
+  document.addEventListener('contextmenu', onContext, { capture: true });
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onCanvasUp);
   dom.addEventListener('pointermove', onHover);
@@ -2408,6 +2431,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     follow(p) { followAt = p ? p.clone() : null; controls.zoomToCursor = !followAt; },
     dispose() {
       meter.dispose();
+      document.removeEventListener('pointerup', onRightUp, { capture: true });
+      document.removeEventListener('contextmenu', onContext, { capture: true });
       frameCb = null;
       if (layer) scene.remove(layer);
       document.removeEventListener('pointerdown', onInfoDown, true);
