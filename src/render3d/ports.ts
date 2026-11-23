@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { Asset, ModelFrame } from '@/domain/catalog';
-import { autoPorts, handPorts, insertPort, isDockFrame, portAxis, portClass, type Port, type PortAxis, type PortDef, type V3 } from '@/domain/ports';
+import { autoPorts, handPorts, insertPort, isDockFrame, portAxis, portClass, type AutoOffsets, type Port, type PortAxis, type PortDef, type V3 } from '@/domain/ports';
 
 /**
  * Alle Anschlusspunkte eines Assets in Asset-Koordinaten.
  * box = Außenmaße in Asset-Koordinaten, toAsset = Umrechnung Modell → Asset (Ausrichtung + Nullpunkt).
  */
 export function assetPorts(
-  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo'> & { model?: { frames?: ModelFrame[] } },
+  a: Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo' | 'autoOffsets'> & { model?: { frames?: ModelFrame[] } },
   box: THREE.Box3 | null,
   toAsset: THREE.Matrix4 | null,
   hand?: PortDef[],
@@ -15,13 +15,15 @@ export function assetPorts(
   insertOffset: V3 | undefined | null = a.insertOffset,
   /** 0.112 eigene PA: Nullpunkt der PA in Asset-Koordinaten – YE sitzt dort, seitliche Punkte auf seiner Höhe */
   pivot?: V3 | null,
+  /** 0.254: verschobene automatische Punkte (fehlt = die des Assets) */
+  autoOffsets: AutoOffsets | undefined | null = a.autoOffsets,
 ): Port[] {
   const out: Port[] = [];
   if (box && !box.isEmpty()) {
     const min = box.min.toArray() as V3, max = box.max.toArray() as V3;
     // Einfügepunkt YE ersetzt den automatischen Punkt „Hinten“ (gleiche Seite)
     out.push(insertPort(min, max, insert ?? undefined, insertOffset ?? undefined, pivot ?? undefined));
-    if (!a.noAutoPorts) out.push(...autoPorts(min, max, pivot?.[2]).filter((p) => p.name !== 'Hinten'));
+    if (!a.noAutoPorts) out.push(...autoPorts(min, max, pivot?.[2], autoOffsets ?? undefined).filter((p) => p.name !== 'Hinten'));
   }
   if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset, a.portInfo));
   out.push(...handPorts(hand ?? a.ports));

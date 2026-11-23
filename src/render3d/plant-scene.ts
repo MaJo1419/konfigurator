@@ -10,6 +10,7 @@ import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '
 import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
+import { pickByBox } from './pick-box';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
@@ -25,7 +26,7 @@ import { appendFlatLines, projectView, type ProjectedView, type ViewSpec } from 
  * Kette (0.041): jedes Element hängt an einem Vorgänger; die Maße X/Y/Z sind der Abstand
  * vom Anschlusspunkt des Vorgängers zum eigenen Einfügepunkt YE. Bewegt man ein Element, wandern alle Nachfolger mit.
  */
-export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo'> & { model?: { frames?: ModelFrame[] } };
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo' | 'autoOffsets'> & { model?: { frames?: ModelFrame[] } };
 
 /** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
 export interface SceneRelation { own: string; gap: number; preferred: boolean; /** passt automatisch über den Punkt-Namen, z. B. „VZO“ */ byName?: string }
@@ -1946,7 +1947,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
    * das Kurzzeichen (seit 0.228 anklickbar) und ⋯/⚙. Diese gehören jetzt zur Maschine; sonst zählt, was unter dem Zeiger liegt.
    */
   const ownerAt = (t: HTMLElement, x: number, y: number): string | undefined => {
-    if (t === dom) return pick(x, y);
+    // 0.254: in einer Lücke des Modells (zwischen Rollen) zählt der Außenkasten, zuerst der des aktiven Elements
+    if (t === dom) return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
+      [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
     const tag = t.closest('.ps-tag');
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
     const plus = t.closest<HTMLElement>('[data-plus]');

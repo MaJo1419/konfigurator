@@ -9,7 +9,7 @@ import type { Area } from './areas';
 import type { SimSettings } from './simulation/flow';
 import type { ProcessDef } from './simulation/process';
 
-import type { PortDef, V3 } from './ports';
+import type { PortDef, PortDir, V3 } from './ports';
 import type { Rule } from './rules';
 import { genExtraPrice, genNames, genOf, type AssetGen, type ItemGen } from './generators';
 import { evalFormula, type PaNames } from './generators/pa';
@@ -251,6 +251,11 @@ export interface Asset {
   insert?: V3;
   /** Verschiebung des automatischen Einfügepunkts (mm), gilt nur ohne `insert` – passt bei jeder Baulänge */
   insertOffset?: V3;
+  /**
+   * 0.254 (Basti): Verschiebung der automatischen Punkte (Mitte jeder Seite) je Seite, mm in Asset-Koordinaten –
+   * gesetzt per Ziehen im 3D des Admins; gilt ab der Seitenmitte und passt so bei jeder Baulänge.
+   */
+  autoOffsets?: Partial<Record<PortDir, V3>>;
   /** Regelwerk: was darf in welcher Richtung an diese Maschine (Umkehrung gilt automatisch) */
   rules?: Rule[];
   /** 0.102: parametrisches Bauteil – das 3D baut ein Generator (Familie, Grenzen, Preise); fehlt = 3D-Modell bzw. Quader */
