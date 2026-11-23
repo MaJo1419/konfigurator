@@ -44,6 +44,10 @@ export interface AnimationBar {
   close(): void;
   /** 0.190: Kapazität wie im Reiter 📊 (fürs Angebot), null = keine Linie */
   capa(): CapaReport | null;
+  /** 0.261: Steuerleiste oben in der Mitte ausgeklappt? */
+  ctrlOpen(): boolean;
+  /** 0.261: Abspielen/Anhalten umschalten (Leertaste, gesteuert von der Anlagen-Seite) */
+  togglePlay(): void;
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -131,7 +135,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">${UI_ICONS.film}<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
             <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
           </div>
           <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
@@ -286,7 +290,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
-  // 0.261 (Basti): Leertaste startet die Animation nicht mehr (öffnet jetzt die Einstellungen am aktiven Asset) – nur noch per Knopf
+  // 0.261 (Basti): Leertaste wertet jetzt die Anlagen-Seite aus (Animation nur bei ausgeklappter Steuerleiste oder ohne aktives Asset)
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -700,5 +704,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
   }
-  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null) };
+  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
+    ctrlOpen: () => !ctrl.classList.contains('folded'), togglePlay: () => setPlay(!playing) };
 }
