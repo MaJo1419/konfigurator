@@ -84,11 +84,15 @@ export function nearestDir(v: V3): PortDir {
  * Seitliche Punkte liegen auf dem Boden (Unterkante), damit angedockte Maschinen auf dem Boden stehen.
  * 0.112 eigene PA: zLevel = Höhe des Nullpunkts (z. B. Mitte Umlenkung eines Bands), passend zum YE.
  */
-export function autoPorts(min: V3, max: V3, zLevel?: number): Port[] {
+export function autoPorts(min: V3, max: V3, zLevel?: number, offsets?: AutoOffsets): Port[] {
   const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
   const z0 = zLevel !== undefined && Number.isFinite(zLevel) ? Math.min(max[2], Math.max(min[2], zLevel)) : min[2];
   const r = (v: number) => Math.round(v * 10) / 10 + 0;
-  const at = (d: PortDir, p: V3): Port => ({ name: NAMES[d], source: 'auto', pos: p.map(r) as V3, dir: dirVector(d) });
+  // 0.254: je Seite verschoben (im Admin gezogen) – ab der Seitenmitte, passt so bei jeder Baulänge
+  const at = (d: PortDir, p: V3): Port => {
+    const o = offsets?.[d] ?? [0, 0, 0];
+    return { name: NAMES[d], source: 'auto', pos: p.map((v, k) => r(v + o[k])) as V3, dir: dirVector(d) };
+  };
   return [
     at('vorne', [c[0], max[1], z0]),
     at('hinten', [c[0], min[1], z0]),
@@ -97,6 +101,44 @@ export function autoPorts(min: V3, max: V3, zLevel?: number): Port[] {
     at('oben', [c[0], c[1], max[2]]),
     at('unten', [c[0], c[1], min[2]]),
   ];
+}
+
+/** 0.254: Verschiebung der automatischen Punkte je Seite (mm, Asset-Koordinaten) */
+export type AutoOffsets = Partial<Record<PortDir, V3>>;
+
+/** Name eines automatischen Punkts → Seite („Vorne“ → vorne) */
+export const autoSide = (name: string): PortDir | undefined => (Object.keys(NAMES) as PortDir[]).find((d) => NAMES[d] === name);
+
+/** Verschiebungen bereinigen: nur bekannte Seiten, Zahlen auf 0,1 mm, ohne Nullen (leer = undefined) */
+export function cleanAutoOffsets(v: unknown): AutoOffsets | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const out: AutoOffsets = {};
+  for (const d of WHERE_ORDER) {
+    const o = (v as Record<string, unknown>)[d];
+    if (!Array.isArray(o) || o.length !== 3) continue;
+    const p = o.map((x) => { const n = Number(x); return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : 0; }) as V3;
+    if (p.some((x) => x !== 0)) out[d] = p;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * 0.254 (Basti): Punkt im 3D des Admins auf eine neue Lage gezogen – was sich am Asset ändert.
+ * Einfügepunkt YE: automatisch → Verschiebung ab der Mitte der Einlaufkante, von Hand → neue Lage.
+ * Automatischer Punkt: Verschiebung ab seiner Seitenmitte. `old` = bisherige Lage, `to` = neue Lage.
+ */
+export function movedPort(p: Pick<Port, 'source' | 'name'>, old: V3, to: V3, cur: { insertAuto: boolean; insertOffset?: V3; autoOffsets?: AutoOffsets }):
+  { insertOffset: V3 } | { insert: V3 } | { autoOffsets: AutoOffsets } | { hand: V3 } | null {
+  const r = (v: number) => Math.round(v * 10) / 10 + 0;
+  const shift = (base: V3 | undefined): V3 => [0, 1, 2].map((k) => r((base?.[k] ?? 0) + to[k] - old[k])) as V3;
+  if (p.source === 'ins') return cur.insertAuto ? { insertOffset: shift(cur.insertOffset) } : { insert: to.map(r) as V3 };
+  if (p.source === 'hand') return { hand: to.map(r) as V3 };
+  if (p.source === 'auto') {
+    const d = autoSide(p.name);
+    if (!d) return null;
+    return { autoOffsets: cleanAutoOffsets({ ...cur.autoOffsets, [d]: shift(cur.autoOffsets?.[d]) }) ?? {} };
+  }
+  return null; // Solid Edge: Lage kommt aus dem Modell
 }
 
 /** Koordinatensystem aus Solid Edge, das ein Anschlusspunkt ist (Name beginnt mit DOCK, Groß-/Kleinschreibung egal) */

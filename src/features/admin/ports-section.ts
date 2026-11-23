@@ -1,6 +1,6 @@
 import { displayName, type Asset } from '@/domain/catalog';
 import { nameMatches } from '@/domain/rules';
-import { cleanInfo, cleanPortDef, overlaps, PORT_DIRS, portClass, WHERE_LABEL, type Port, type PortDef, type V3 } from '@/domain/ports';
+import { autoSide, cleanAutoOffsets, cleanInfo, cleanPortDef, movedPort, overlaps, PORT_DIRS, portClass, WHERE_LABEL, type AutoOffsets, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { esc, num } from '@/ui/dom';
 import type { Viewer } from '@/render3d/viewer';
 
@@ -13,6 +13,8 @@ export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string
   return `<fieldset class="ports" data-ports ${pa ? 'data-pa-ports' : ''}>
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
+    <input type="hidden" name="auto-off" value="${esc(JSON.stringify(a.autoOffsets ?? {}))}" />
+    <p class="ports-drag-hint small">✋ <b>Punkte verschieben:</b> in der 3D-Ansicht den Punkt (Kugel am Pfeil) anfassen und ziehen – er rastet auf Ecken, Kantenmitten, Kreismitten und Kanten ein (der blaue Ring zeigt, wo). Loslassen = übernehmen, <kbd>Esc</kbd> = abbrechen. Geht für YE, die automatischen und die grünen Punkte; danach „Speichern“.</p>
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
       <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto ax-x">rot = automatisch rechts/links</span> <span class="port-key auto ax-y">gelb = vorne/hinten</span> <span class="port-key auto ax-z">grau = oben/unten</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
@@ -80,7 +82,7 @@ function readCadInfo(d: FormData): Record<string, string> | undefined {
 }
 
 /** Von Hand gesetzte Punkte und Schalter aus dem Formular (undefined = Reiter nicht vorhanden) */
-export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<string, string> | undefined; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined } | undefined {
+export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<string, string> | undefined; noAutoPorts: boolean; insert: V3 | undefined; insertOffset: V3 | undefined; autoOffsets: AutoOffsets | undefined } | undefined {
   if (!d.get('ports-present')) return undefined;
   const names = d.getAll('port-name').map(String);
   const xs = d.getAll('port-x'), ys = d.getAll('port-y'), zs = d.getAll('port-z'), dirs = d.getAll('port-dir').map(String), infos = d.getAll('port-info'), wheres = d.getAll('port-where').map(String);
@@ -99,17 +101,21 @@ export function readPorts(d: FormData): { ports: PortDef[]; portInfo: Record<str
   const insert = auto ? undefined : [r1(d.get('ins-x')), r1(d.get('ins-y')), r1(d.get('ins-z'))] as V3;
   const off = [r1(d.get('ins-off-x')), r1(d.get('ins-off-y')), r1(d.get('ins-off-z'))] as V3;
   const insertOffset = auto && off.some((v) => v !== 0) ? off : undefined;
-  return { ports, portInfo: readCadInfo(d), noAutoPorts: d.get('ports-auto') === null, insert, insertOffset };
+  // 0.254: verschobene automatische Punkte (im 3D gezogen)
+  let autoOffsets: AutoOffsets | undefined;
+  try { autoOffsets = cleanAutoOffsets(JSON.parse(String(d.get('auto-off') ?? '{}'))); } catch { autoOffsets = undefined; }
+  return { ports, portInfo: readCadInfo(d), noAutoPorts: d.get('ports-auto') === null, insert, insertOffset, autoOffsets };
 }
 
 /**
  * Verhalten: Punkte hinzufügen/entfernen, Listen und Pfeile live aktualisieren.
  * compute liefert aus den aktuellen Formularwerten alle Punkte (mit Quelle).
  */
-export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined, portInfo: Record<string, string> | undefined) => Port[], catalog: Asset[] = []) {
+export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, compute: (hand: PortDef[], auto: boolean, insert: V3 | undefined, insertOffset: V3 | undefined, portInfo: Record<string, string> | undefined, autoOffsets: AutoOffsets | undefined) => Port[], catalog: Asset[] = []) {
   const box = form.querySelector<HTMLElement>('[data-ports]');
   let current: Port[] = [];
-  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, current: () => current };
+  if (!box) return { refresh: () => {}, add: (_p: [number, number, number]) => {}, setInsert: (_p: [number, number, number]) => {}, move: (_i: number, _p: V3) => {}, current: () => current };
+  const autoOffEl = box.querySelector<HTMLInputElement>('[name=auto-off]')!;
   const insEl = box.querySelector<HTMLElement>('[data-ports-ins]')!;
   const insManual = box.querySelector<HTMLElement>('[data-ins-manual]')!;
   const insOffset = box.querySelector<HTMLElement>('[data-ins-offset]')!;
@@ -136,14 +142,19 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   function refresh() {
     const r = readPorts(new FormData(form));
     if (!r) return;
-    all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset, r.portInfo);
+    all = compute(r.ports, !r.noAutoPorts, r.insert, r.insertOffset, r.portInfo, r.autoOffsets);
     current = all;
     insManual.hidden = !r.insert;
     insOffset.hidden = !!r.insert;
     insEl.innerHTML = all.filter((p) => p.source === 'ins').map(line).join('');
     const auto = all.filter((p) => p.source === 'auto');
     const cad = all.filter((p) => p.source === 'cad');
-    autoEl.innerHTML = auto.map(line).join('');
+    autoEl.innerHTML = auto.map((p) => {
+      const d = autoSide(p.name);
+      const o = d && r.autoOffsets?.[d];
+      // 0.254: verschoben (im 3D gezogen) – anzeigen und zurücksetzen
+      return o ? line(p).replace(/<\/div>$/, `<span class="badge moved" title="Im 3D verschoben">verschoben X ${fmt(o[0])} · Y ${fmt(o[1])} · Z ${fmt(o[2])}</span><button type="button" class="btn small" data-auto-reset="${d}" title="Wieder in die Mitte der Seite">↺ Mitte</button></div>`) : line(p);
+    }).join('');
     autoEl.hidden = !auto.length;
     drawCad(cad, r.portInfo ?? {});
     // hervorheben: Zeile mit Fokus
@@ -185,9 +196,18 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     handEl.querySelector<HTMLInputElement>('[data-port-row]:last-child [name=port-name]')?.focus();
   }
 
+  const setAutoOffsets = (o: AutoOffsets | undefined) => { autoOffEl.value = JSON.stringify(o ?? {}); };
   box.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('[data-add-port]')) add();
+    const reset = t.closest<HTMLElement>('[data-auto-reset]');
+    if (reset) {
+      const o = { ...readPorts(new FormData(form))?.autoOffsets };
+      delete o[reset.dataset.autoReset as keyof AutoOffsets];
+      setAutoOffsets(cleanAutoOffsets(o));
+      form.dispatchEvent(new Event('input', { bubbles: true }));
+      refresh();
+    }
     const rm = t.closest('[data-remove-port]');
     if (rm) {
       rm.closest('[data-port-row]')?.remove();
@@ -224,5 +244,28 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     refresh();
   }
 
-  return { refresh, add, setInsert, current: () => current };
+  /**
+   * 0.254 (Basti): Punkt Nr. i (wie in `current`) im 3D auf die Lage `to` gezogen (Asset-Koordinaten, ungedreht).
+   * YE automatisch → Verschiebung, YE von Hand → X/Y/Z, automatische → Verschiebung je Seite, grüne → X/Y/Z der Zeile.
+   */
+  function move(i: number, to: V3, from?: V3) {
+    const p = current[i];
+    const r = readPorts(new FormData(form));
+    if (!p || !r) return;
+    const res = movedPort(p, from ?? p.pos, to, { insertAuto: !r.insert, insertOffset: r.insertOffset, autoOffsets: r.autoOffsets });
+    if (!res) return;
+    const put = (scope: Element, names: string[], v: V3) => names.forEach((n, k) => { const el = scope.querySelector<HTMLInputElement>(`[name=${n}]`); if (el) el.value = String(v[k]).replace('.', box!.hasAttribute('data-pa-ports') && n.startsWith('port-') ? ',' : '.'); });
+    if ('insertOffset' in res) put(box!, ['ins-off-x', 'ins-off-y', 'ins-off-z'], res.insertOffset);
+    else if ('insert' in res) put(insManual, ['ins-x', 'ins-y', 'ins-z'], res.insert);
+    else if ('autoOffsets' in res) setAutoOffsets(res.autoOffsets);
+    else if ('hand' in res) {
+      const k = current.filter((x, j) => j < i && x.source === 'hand').length;
+      const row = handEl.querySelectorAll('[data-port-row]')[k];
+      if (row) put(row, ['port-x', 'port-y', 'port-z'], res.hand);
+    }
+    form.dispatchEvent(new Event('input', { bubbles: true }));
+    refresh();
+  }
+
+  return { refresh, add, setInsert, move, current: () => current };
 }
