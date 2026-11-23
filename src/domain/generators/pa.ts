@@ -150,8 +150,41 @@ export const num = (n: number): PaExpr => ({ n });
 
 /** Werte nach Name (für Formeln) */
 export type PaNames = Record<string, number>;
-export function paNames(def: PaDef, values: GenValues): PaNames {
+
+/**
+ * 0.253 Linienwerte in Formeln (Basti 2026-11-23: Ar-Länge aus der Holzlänge).
+ * Min Holz, Max Holz und Geschwindigkeit aus den Verkaufs-Infos der offenen Anlage sind in jeder Formel nutzbar
+ * (Lage/Maße der Elemente, Preisformeln, NGO-Preis). Eine gleichnamige Variable der PA hat Vorrang.
+ * Ohne offene Anlage (Admin) gelten Testwerte, damit die Vorschau etwas zeigt.
+ */
+export interface LineVarSource { woodMin?: number; woodMax?: number; speed?: number }
+export const LINE_VARS: { key: keyof LineVarSource; name: string; alias: string[]; unit: string; test: number }[] = [
+  { key: 'woodMin', name: 'Min Holz', alias: ['min holzlänge', 'minholz'], unit: 'mm', test: 3000 },
+  { key: 'woodMax', name: 'Max Holz', alias: ['max holzlänge', 'maxholz'], unit: 'mm', test: 6000 },
+  { key: 'speed', name: 'Geschwindigkeit', alias: ['geschw'], unit: 'm/min', test: 100 },
+];
+let lineNow: LineVarSource | null = null;
+/** Linienwerte der offenen Anlage setzen (null = keine Anlage offen → Testwerte) */
+export function setLineVars(line: LineVarSource | null | undefined): void {
+  lineNow = line ? { woodMin: line.woodMin, woodMax: line.woodMax, speed: line.speed } : null;
+}
+/** Wert eines Linienwerts: aus der Anlage (fehlt = 0) oder Testwert ohne Anlage */
+export function lineVarValue(v: (typeof LINE_VARS)[number]): number {
+  if (!lineNow) return v.test;
+  const n = Number(lineNow[v.key]);
+  return Number.isFinite(n) ? n : 0;
+}
+/** Alle Linienwerte nach Name (klein geschrieben, mit Kurznamen) */
+export function lineNames(): PaNames {
   const out: PaNames = {};
+  for (const v of LINE_VARS) for (const n of [v.name.toLowerCase(), ...v.alias]) out[n] = lineVarValue(v);
+  return out;
+}
+/** ändert sich, sobald sich ein Linienwert ändert (3D neu aufbauen) */
+export const lineVarsKey = (): string => LINE_VARS.map(lineVarValue).join('/');
+
+export function paNames(def: PaDef, values: GenValues): PaNames {
+  const out: PaNames = lineNames();
   for (const v of def.vars) out[v.name.trim().toLowerCase()] = Number(values[v.id]) || 0;
   return out;
 }
@@ -187,6 +220,15 @@ export function evalFormula(text: string, names: PaNames): number {
     if (c === '-') { i++; return -atom(); }
     // 0.108: Winkelfunktionen in Grad und Wurzel, z. B. sin(Neigung) * Länge
     // 0.205: Runden (abrunden 3,4 → 3; aufrunden 3,4 → 4; runden 3,5 → 4)
+    // 0.253: größter / kleinster Wert, z. B. max(Min Holz - 500; 2000) = mindestens 2000
+    const mm = /^(max|min)\s*\(/.exec(src.slice(i));
+    if (mm) {
+      i += mm[0].length;
+      const xs = [sum()];
+      for (;;) { ws(); if (src[i] === ';') { i++; xs.push(sum()); } else break; }
+      ws(); if (src[i] !== ')') fail(); i++;
+      return mm[1] === 'max' ? Math.max(...xs) : Math.min(...xs);
+    }
     const fn = /^(abrunden|aufrunden|runden|floor|ceil|round|asin|acos|atan|sin|cos|tan|wurzel|sqrt)\s*\(/.exec(src.slice(i));
     if (fn) {
       i += fn[0].length;

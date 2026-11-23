@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arShape } from './ar';
 import { cleanValue, FAMILIES, familyOf, PA_FAMILY_ID, partsText, genDerive, genExtraPrice, genFamily, genOf, genValues, newAssetGen, snapshotGen, type AssetGen } from '.';
-import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, newExtrusion, num, paPortDefs, paBounds, paInstances, paPrices, paShown, polyArea, polySelfCrossing, sketchOutline, type PaDef } from './pa';
+import { angleToHeight, evalExpr, evalFormula, exprText, heightToAngle, newExtrusion, num, paPortDefs, paBounds, paInstances, paPrices, paShown, polyArea, polySelfCrossing, sketchOutline, paNames, setLineVars, type PaDef } from './pa';
 import { machinePrice, type Asset } from '../catalog';
 
 const ar = genFamily('ar')!;
@@ -363,7 +363,7 @@ describe('0.205 NGO-Preisformeln', () => {
     expect(ngoSurcharge(ngo, false, undefined, { 'anzahl rollen': 7 })).toBe(0);
     const def: PaDef = { vars: [{ id: 'v1', name: 'Anzahl Rollen', default: 4, min: 4, max: 20, step: 1 }], elements: [] };
     const g: AssetGen = { family: PA_FAMILY_ID, params: {}, parts: {}, prices: {}, pa: def };
-    expect(itemNames(asset(g), { gen: { cfg: g, values: { v1: 9 }, at: 0 } })).toEqual({ 'anzahl rollen': 9 });
+    expect(itemNames(asset(g), { gen: { cfg: g, values: { v1: 9 }, at: 0 } })).toMatchObject({ 'anzahl rollen': 9, 'max holz': 6000 });
   });
 });
 
@@ -392,5 +392,29 @@ describe('Skizzen-Maße aus Variablen (0.218)', () => {
     const w = (b: number) => { const bx = paBounds(def, { vB: b })!; return Math.round(bx.max[0] - bx.min[0]); };
     expect(w(400)).toBe(400);
     expect(w(1000)).toBe(1000);
+  });
+});
+
+describe('0.253 Linienwerte und max/min in Formeln', () => {
+  it('max/min mit Semikolon', () => {
+    expect(evalFormula('max(1500 - 500; 2000)', {})).toBe(2000);
+    expect(evalFormula('max(3000 - 500; 2000)', {})).toBe(2500);
+    expect(evalFormula('min(4; 2; 3) * 10', {})).toBe(20);
+    expect(evalFormula('max(1)', {})).toBe(1);
+    expect(Number.isNaN(evalFormula('max(1; )', {}))).toBe(true);
+  });
+  it('Min Holz / Max Holz / Geschwindigkeit aus der Anlage, PA-Variable hat Vorrang', () => {
+    setLineVars({ woodMin: 1800, woodMax: 5200, speed: 120 });
+    const def: PaDef = { vars: [{ id: 'v1', name: 'Teilung', default: 250, min: 0, max: 1000, step: 1 }], elements: [] };
+    const n = paNames(def, { v1: 250 });
+    expect(evalFormula('Max Holz + 2300', n)).toBe(7500);
+    expect(evalFormula('max(Min Holz - 500; 2000)', n)).toBe(2000);
+    expect(evalFormula('Geschwindigkeit / 60', n)).toBe(2);
+    const own: PaDef = { vars: [{ id: 'v2', name: 'Max Holz', default: 1, min: 0, max: 10, step: 1 }], elements: [] };
+    expect(evalFormula('Max Holz', paNames(own, { v2: 7 }))).toBe(7);
+    setLineVars({});
+    expect(evalFormula('Max Holz + 2300', paNames(def, { v1: 250 }))).toBe(2300);
+    setLineVars(null);
+    expect(evalFormula('Max Holz', paNames(def, { v1: 250 }))).toBe(6000);
   });
 });

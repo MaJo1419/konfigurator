@@ -213,7 +213,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
         <option value="*" ${op === '*' ? 'selected' : ''}>×</option><option value="+" ${op === '+' ? 'selected' : ''}>+</option><option value="-" ${op === '-' ? 'selected' : ''}>−</option><option value="/" ${op === '/' ? 'selected' : ''}>÷</option>
       </select>
       <input type="number" inputmode="decimal" step="any" data-n value="${e.n}" aria-label="${esc(text)}: Zahl" ${isF ? 'hidden' : ''} />
-      <input type="text" data-ftext value="${esc(e.f ?? '')}" placeholder="z. B. (Variable / Zahl) + Zahl" aria-label="${esc(text)}: Formel" ${isF ? '' : 'hidden'} />
+      <input type="text" data-ftext value="${esc(e.f ?? '')}" placeholder="z. B. (Variable / Zahl) + Zahl oder Max Holz + 2300" title="Variablen der PA und der Linie (Min Holz, Max Holz, Geschwindigkeit aus den Verkaufs-Infos; im Admin Testwerte 3000 / 6000 / 100). max(a; b) / min(a; b) = größerer / kleinerer Wert." aria-label="${esc(text)}: Formel" ${isF ? '' : 'hidden'} />
       <span class="muted small pa-val" data-val></span>
     </div>`;
   };

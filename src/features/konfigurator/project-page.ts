@@ -20,7 +20,7 @@ import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { openSettingsPopup } from './settings-popup';
-import { familyOf, genDerive, genKey, genOf, snapshotGen } from '@/domain/generators';
+import { familyOf, genDerive, genKey, genOf, setLineVars, snapshotGen } from '@/domain/generators';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
 import { onUsage, resetUsage } from '@/data/usage';
@@ -1511,6 +1511,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    // 0.253: Min/Max Holz und Geschwindigkeit der Anlage gelten in allen Formeln (Maschinengruppen-Raum: Testwerte)
+    setLineVars(project && !project.groupDraft ? (project.line ?? {}) : null);
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
@@ -2625,7 +2627,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     clearTimeout(posTimer);
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
-    stopCatalog(); stopProject(); stopOthers();
+    stopCatalog(); stopProject(); stopOthers(); setLineVars(null);
     scene?.dispose();
   };
 }

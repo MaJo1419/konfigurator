@@ -11,7 +11,7 @@ import type { ProcessDef } from './simulation/process';
 
 import type { PortDef, V3 } from './ports';
 import type { Rule } from './rules';
-import { genExtraPrice, genNames, genOf, type AssetGen, type ItemGen } from './generators';
+import { genExtraPrice, genNames, genOf, lineNames, type AssetGen, type ItemGen } from './generators';
 import { evalFormula, type PaNames } from './generators/pa';
 import type { PaDef } from './generators/pa';
 
@@ -404,7 +404,8 @@ export const ngoPriceText = (x: { surcharge?: number; surchargeF?: string }): st
 /** 0.205 Werte nach Name einer Maschine/Position für NGO-Preisformeln (leer ohne parametrisches Bauteil) */
 export function itemNames(asset: Asset, item?: Pick<ProjectItem, 'gen'>): PaNames {
   const g = genOf(asset, item);
-  return g ? genNames(g.cfg, g.values) : {};
+  // 0.253: auch normale Maschinen (NA) kennen die Linienwerte (Min Holz, Max Holz, Geschwindigkeit)
+  return g ? genNames(g.cfg, g.values) : lineNames();
 }
 
 /**

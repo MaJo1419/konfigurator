@@ -4,11 +4,11 @@
  * (dazu den 3D-Aufbau in src/render3d/generators/index.ts).
  */
 import { AR_FAMILY } from './ar';
-import { PA_FAMILY_ID, paFamily, paNames, type PaNames } from './pa';
+import { PA_FAMILY_ID, lineNames, lineVarsKey, paFamily, paNames, type PaNames } from './pa';
 import type { AssetGen, GenContext, GenDerived, GenFamily, GenParamCfg, GenParamDef, GenPartDef, GenValue, GenValues, ItemGen } from './types';
 
 export * from './types';
-export { PA_FAMILY_ID } from './pa';
+export { PA_FAMILY_ID, LINE_VARS, lineNames, setLineVars } from './pa';
 
 export const FAMILIES: GenFamily[] = [AR_FAMILY];
 
@@ -96,7 +96,7 @@ export function genOf(asset: { gen?: AssetGen }, item?: { gen?: ItemGen }): { cf
 export function genNames(cfg: AssetGen, values: GenValues): PaNames {
   const v = genValues(cfg, values);
   if (cfg.family === PA_FAMILY_ID) return paNames(cfg.pa ?? { vars: [], elements: [] }, v);
-  const out: PaNames = {};
+  const out: PaNames = lineNames();
   for (const p of familyOf(cfg)?.params ?? []) {
     const n = Number(v[p.key]);
     if (p.kind === 'number' && Number.isFinite(n)) out[p.label.trim().toLowerCase()] = n;
@@ -130,4 +130,4 @@ export function newAssetGen(family: GenFamily): AssetGen {
 }
 
 /** Schlüssel, der sich ändert, sobald sich die Form ändert (3D neu aufbauen) */
-export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}:${JSON.stringify(g.cfg.parts ?? {})}:${JSON.stringify(g.cfg.pa ?? null)}` : '');
+export const genKey = (g: { cfg: AssetGen; values: GenValues } | null): string => (g ? `${g.cfg.family}:${JSON.stringify(g.values)}:${JSON.stringify(g.cfg.parts ?? {})}:${JSON.stringify(g.cfg.pa ?? null)}:${lineVarsKey()}` : '');
