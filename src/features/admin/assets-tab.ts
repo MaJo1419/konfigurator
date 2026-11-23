@@ -3,6 +3,7 @@ import { PA_FAMILY_ID } from '@/domain/generators';
 import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
+import { assetCsvDialog } from './csv-import';
 import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
@@ -216,6 +217,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
+      ${groups ? '' : '<button type="button" class="btn" data-action="csv-import" title="Viele Assets auf einmal aus einer CSV-Datei (Excel) anlegen: Name, Werkzeugwechselseite, Kurzzeichen">⇪ CSV-Import</button>'}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
     <div class="sel-bar" role="region" aria-label="Sammelaktionen für die abgehakten Zeilen" data-sel-bar hidden>
@@ -394,6 +396,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       renderAssetsTab(panel, c, groups);
     },
     new: () => newAssetDialog(c, groups),
+    'csv-import': () => assetCsvDialog(c),
     'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
     window: (el) => openAssetWindow(el.dataset.id!),

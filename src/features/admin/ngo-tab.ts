@@ -7,6 +7,7 @@ import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { LINE_VARS, familyOf, genValues } from '@/domain/generators';
+import { ngoCsvDialog } from './csv-import';
 
 /** 0.205/0.206: Variablen der Maschinen dieser Vorlage (für NGO-Preisformeln), als Knöpfe zum Einsetzen */
 function varHint(members: Asset[]): string {
@@ -138,6 +139,7 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         <h2 class="grow">NGO-Vorlage „${esc(t.name)}“ <span class="muted small">passt zu ${members.length} Maschinen</span></h2>
         <button type="button" class="btn" data-action="rename-tpl">✎ Umbenennen</button>
         <button type="button" class="btn" data-action="import">⧉ Von anderer Vorlage übernehmen…</button>
+        <button type="button" class="btn" data-action="csv-import" title="Viele Bausteine auf einmal aus einer CSV-Datei (Excel) in diese Vorlage: Überschrift, Baustein, Kurzzeichen">⇪ CSV-Import</button>
         <button type="button" class="btn" data-action="new" title="NGO mit Ja/Nein oder Zahl (z. B. Meter)">+ NGO Ja/Nein oder Zahl</button>
         <button type="button" class="btn danger" data-action="delete-tpl">🗑 Vorlage löschen</button>
       </div>
@@ -160,6 +162,7 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
     new: () => ngoDialog(c, t, null),
     edit: (el) => ngoDialog(c, t, ngos.find((n) => n.id === el.dataset.id) ?? null),
     import: () => importDialog(c, t),
+    'csv-import': () => ngoCsvDialog(c, t),
     'rename-tpl': () => tplNameDialog(c, t),
     'delete-tpl': () => void deleteTpl(c, t),
   });
@@ -175,6 +178,7 @@ function renderList(panel: HTMLElement, c: Catalog): void {
     <section class="card ngo-list">
       <div class="row wrap">
         <h2 class="grow">NGO-Vorlagen <span class="muted small">${list.length}</span></h2>
+        <button type="button" class="btn" data-action="csv-import" title="Viele Bausteine auf einmal aus einer CSV-Datei (Excel) anlegen: Vorlage, Überschrift, Baustein, Kurzzeichen">⇪ CSV-Import</button>
         <button type="button" class="btn accent" data-action="new-tpl">+ Neue Vorlage</button>
       </div>
       <p class="muted small">Eine Vorlage (z. B. „VZO“) passt zu allen Maschinen, deren <strong>Maschinenname</strong> den Vorlagennamen enthält. Zeile anklicken zum Bearbeiten.</p>
@@ -201,6 +205,7 @@ function renderList(panel: HTMLElement, c: Catalog): void {
   const byId = (el: HTMLElement) => c.ngoTemplates.find((x) => x.id === el.dataset.id);
   onAction(panel, {
     'new-tpl': () => tplNameDialog(c, null),
+    'csv-import': () => ngoCsvDialog(c),
     open: (el) => { openTplId = el.dataset.id ?? ''; rerender(panel, c); },
     'delete-tpl': (el) => { const t = byId(el); if (t) void deleteTpl(c, t); },
     purge: (el: HTMLElement) => void purge(c, el as HTMLButtonElement),
