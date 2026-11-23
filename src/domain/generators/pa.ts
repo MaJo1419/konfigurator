@@ -170,11 +170,20 @@ export function presetValues(def: PaDef | undefined, values: GenValues, presetId
   return out;
 }
 
-/** 0.255: passende Vorkonfiguration für einen Vorgänger mit diesem Kurzzeichen (z. B. „ZD“ oder „ZD1“) */
-export function presetAfter(def: PaDef | undefined, prevKurz: string | undefined): PaPreset | undefined {
-  const k = (prevKurz ?? '').trim().toLowerCase().replace(/\d+[a-z]?$/, '');
-  if (!k) return undefined;
-  return def?.presets?.find((p) => (p.after ?? '').split(/[,;]/).map((x) => x.trim().toLowerCase().replace(/\d+[a-z]?$/, '')).filter(Boolean).includes(k));
+/**
+ * 0.255: passende Vorkonfiguration für den Vorgänger.
+ * 0.256 (Basti): „ZD“ = hinter jedem ZD, „ZD1“ = nur hinter genau ZD1 (Kurzzeichen mit Nummer in der Anlage).
+ * `prefix` = Vorsilbe des Vorgängers (z. B. „ZD“), `label` = sein Kurzzeichen in der Anlage (z. B. „ZD2“).
+ */
+export function presetAfter(def: PaDef | undefined, prefix: string | undefined, label?: string): PaPreset | undefined {
+  const pre = (prefix ?? '').trim().toLowerCase();
+  const lab = (label ?? '').trim().toLowerCase();
+  if (!pre && !lab) return undefined;
+  const fits = (want: string) => (/\d/.test(want) ? want === lab : want === pre || (!!lab && want === lab.replace(/\d+[a-z]?$/, '')));
+  // genaue Nummer geht vor
+  const list = def?.presets ?? [];
+  const wants = (p: PaPreset) => (p.after ?? '').split(/[,;]/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return list.find((p) => wants(p).some((w) => /\d/.test(w) && fits(w))) ?? list.find((p) => wants(p).some((w) => !/\d/.test(w) && fits(w)));
 }
 
 /**

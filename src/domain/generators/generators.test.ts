@@ -455,7 +455,14 @@ describe('0.255 Vorkonfiguration je Standort', () => {
   });
   it('passt zum Vorgänger-Kurzzeichen', () => {
     expect(presetAfter(def, 'ZD')?.id).toBe('p1');
-    expect(presetAfter(def, 'zd1')?.id).toBe('p1');
+    expect(presetAfter(def, 'ZD', 'ZD2')?.id).toBe('p1');
+    // 0.256: mit Nummer nur genau dieses Kurzzeichen, genaue Nummer geht vor
+    const two: PaDef = { ...def, presets: [{ id: 'a', name: 'alle', after: 'ZD', set: [] }, { id: 'b', name: 'nur 1', after: 'ZD1, ZD3', set: [] }] };
+    expect(presetAfter(two, 'ZD', 'ZD1')?.id).toBe('b');
+    expect(presetAfter(two, 'ZD', 'ZD3')?.id).toBe('b');
+    expect(presetAfter(two, 'ZD', 'ZD2')?.id).toBe('a');
+    const only1: PaDef = { ...def, presets: [{ id: 'b', name: 'nur 1', after: 'ZD1', set: [] }] };
+    expect(presetAfter(only1, 'ZD', 'ZD2')).toBeUndefined();
     expect(presetAfter(def, 'EV')).toBeUndefined();
     expect(presetAfter(def, '')).toBeUndefined();
   });

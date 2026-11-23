@@ -7,7 +7,7 @@ import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
-import { GRID_STEPS, isPrefixOnly, itemLabels, normalizeTag, normRot, tagParts } from '@/domain/placement';
+import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
@@ -1364,8 +1364,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.255: passt eine Vorkonfiguration zum Vorgänger (z. B. „nach ZD“), wird sie gleich gewählt
     const prevIt = project.items.find((x) => x.uid === item.parent);
     const prevA = prevIt && maps().byId.get(prevIt.assetId);
-    const pre = item.gen && prevA ? presetAfter(item.gen.cfg.pa, (prevA.kurz ?? '').trim() || prevA.type) : undefined;
-    if (item.gen && pre) { item.gen = { ...item.gen, preset: pre.id }; toast(`Vorkonfiguration „${pre.name}“ gewählt (passt zu ${(prevA!.kurz ?? '').trim() || prevA!.type}) – ändern unter ⚙ Einstellungen.`); }
+    const pre = item.gen && prevA ? presetAfter(item.gen.cfg.pa, kurzPrefix(prevA), itemLabels(project.items, maps().byId).get(prevIt!.uid)) : undefined;
+    if (item.gen && pre) { item.gen = { ...item.gen, preset: pre.id }; toast(`Vorkonfiguration „${pre.name}“ gewählt (passt zu ${itemLabels(project.items, maps().byId).get(prevIt!.uid) ?? kurzPrefix(prevA)}) – ändern unter ⚙ Einstellungen.`); }
     selected = item.uid;
     persist({ ...project, items: [...project.items, item] });
     scene?.select(item.uid);
