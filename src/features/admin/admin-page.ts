@@ -4,6 +4,7 @@ import { migrateNgosOnce, migrateTypeTemplatesOnce, seedDefaultsIfEmpty, seedLin
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { renderAssetsTab } from './assets-tab';
+import { renderMachineGroupsTab } from './machine-groups-tab';
 import { closeSheetFilter } from '@/ui/sheet-filter';
 import { renderCategoriesTab } from './categories-tab';
 import { renderFieldsTab } from './fields-tab';
@@ -53,7 +54,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     const host = document.createElement('div');
     panel.replaceChildren(host);
     if (tab === 'assets') renderAssetsTab(host, c, false);
-    if (tab === 'groups') renderAssetsTab(host, c, true);
+    if (tab === 'groups') renderMachineGroupsTab(host, c); // 0.251: neue Maschinengruppen (3D)
     if (tab === 'parts') renderPartsTab(host, c);
     if (tab === 'ngo') renderNgoTab(host, c);
     if (tab === 'fields') renderFieldsTab(host, c);

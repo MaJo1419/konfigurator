@@ -570,6 +570,11 @@ export interface ProjectItem {
   off?: boolean;
   /** 0.102: parametrisches Bauteil – Kopie der Einstellungen beim Platzieren und die eingestellten Maße */
   gen?: ItemGen;
+  /**
+   * 0.251: mit einer Maschinengruppe eingefügt – alle Positionen desselben Einfügens haben dieselbe `run`;
+   * damit lässt sich die ganze Gruppe tauschen oder löschen. Sonst ganz normale Einzelmaschine.
+   */
+  groupRun?: { run: string; group: string; name: string };
 }
 
 /** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
@@ -652,6 +657,8 @@ export interface Project {
   sim?: Partial<SimSettings>;
   /** 0.219 Hintergründe (DWG/DXF) als Referenz im 3D/Grundriss, siehe domain/backdrop.ts */
   backdrops?: import('./backdrop').Backdrop[];
+  /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
+  groupDraft?: import('./machine-groups').GroupDraft;
   createdAt: number;
   updatedAt: number;
 }

@@ -269,6 +269,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   const redrawLocks = () => { const sig = lockSig(); if (sig !== lastSig) { lastSig = sig; drawBody(); } };
   const stopLocks = watchLocks((m) => { locks = m; redrawLocks(); });
   const lockTimer = window.setInterval(redrawLocks, 60_000);
-  const stopProjects = watchProjects((projects) => { all = projects; const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
+  const stopProjects = watchProjects((projects) => { all = projects.filter((p) => !p.groupDraft); // 0.251: 3D-Räume der Maschinengruppen nicht zeigen
+    const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
   return () => { closeFilter(); stopLocks(); clearInterval(lockTimer); stopFields(); stopLayout(); stopProjects(); };
 }

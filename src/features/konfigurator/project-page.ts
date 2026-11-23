@@ -26,6 +26,8 @@ import { myName, setMyName, startSoftLock, storedName, type LockMode } from './s
 import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
+import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from './machine-group-support';
+import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -96,7 +98,9 @@ const CAT_COLORS: Record<string, string> = { HM: '#ef4444', ZV: '#22c55e', MA: '
 type Strip =
   | { kind: 'add'; cat: string | null }
   | { kind: 'plus'; target: PortRef; title: string; /** Schalter „nur passende“ für diese Leiste von Hand gesetzt */ only?: boolean }
-  | { kind: 'swap'; uid: string; label: string };
+  | { kind: 'swap'; uid: string; label: string }
+  /** 0.251: ganze Maschinengruppe (ein Einfügen) gegen eine andere tauschen */
+  | { kind: 'swapGroup'; run: string; label: string; only?: boolean };
 
 /**
  * Eine Anlage bearbeiten (0.030 „Neue Platzierung“): Vollbild-3D, Kopfleiste oben, Dock unten.
@@ -153,10 +157,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     <div class="plant">
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
-        <a class="pill-btn round" href="#/konfigurator" aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
+        <a class="pill-btn round" href="#/konfigurator" data-back aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}<span class="hide-sm">Angebot (PDF)</span></button>
         <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}<span class="hide-sm">Zeichnung</span></button>
+        <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -427,6 +432,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   $<HTMLInputElement>('[data-only-input]').addEventListener('change', (e) => {
     const on = (e.target as HTMLInputElement).checked;
     // gilt für diese Leiste; ohne Namens-Treffer wird es auch als Grundeinstellung gemerkt
+    if (strip?.kind === 'swapGroup') { strip.only = on; drawCards(); return; }
     if (strip?.kind === 'plus') strip.only = on;
     onlyAllowed = on;
     try { localStorage.setItem(ONLY_KEY, onlyAllowed ? '1' : '0'); } catch { /* egal */ }
@@ -463,9 +469,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawCards();
   });
 
-  const maps = () => ({
-    byId: new Map((catalog?.assets ?? []).map((a) => [a.id, a])),
-  });
+  /** 0.251: Maschinengruppen stehen als Pseudo-Assets („grp:…“) mit in byId – nur für Leiste, Suche und Ansetzen */
+  let mapsMemo: { c: Catalog; byId: Map<string, Asset>; groups: Map<string, GroupOffer> } | null = null;
+  const maps = (): { byId: Map<string, Asset>; groups: Map<string, GroupOffer> } => {
+    if (!catalog) return { byId: new Map(), groups: new Map() };
+    if (mapsMemo?.c !== catalog) {
+      const byId = new Map(catalog.assets.map((a) => [a.id, a]));
+      const groups = groupOffers(catalog, byId, (it, a) => itemPrice(a, it.selections, byId, itemSetOf(it, a), it));
+      for (const [k, o] of groups) byId.set(k, o.asset);
+      mapsMemo = { c: catalog, byId, groups };
+    }
+    return mapsMemo;
+  };
+  /** 0.251: was in Leiste und Suche angeboten wird – aktive Assets ohne alte Maschinengruppen, dazu die neuen Gruppen */
+  const offered = (): Asset[] => (catalog ? [...catalog.assets.filter((a) => isActive(a) && !isGroup(a)), ...[...maps().groups.values()].map((o) => o.asset)] : []);
+  /** Kennung für Titel/Hinweise; bei Gruppen nur „Maschinengruppe“ */
+  const kenn = (a: Asset) => (maps().groups.has(a.id) ? `Maschinengruppe ${a.name}` : kennung(a));
+  /** Gruppe → ihre erste Maschine (passt wie diese), sonst das Asset selbst */
+  const leadOf = (a: Asset | undefined): Asset | undefined => (a ? maps().groups.get(a.id)?.lead ?? a : undefined);
   /**
    * Kurzzeichen von Hand setzen (0.120; 0.228 auch direkt im 3D am Schild). Leer oder das automatische = wieder automatisch.
    * Die übrigen automatischen Kurzzeichen ziehen nach (siehe itemLabels) – in Liste, 3D, Zeichnung und Angebot.
@@ -657,7 +678,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene?.portOf(t);
     if (!p || !catalog) return { list: [], total: 0, fitting: false };
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = catalog.assets.filter((a) => isActive(a) && hasPorts(a)).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    const all = offered().filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
     // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
     const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
     const pool = byName.length ? byName : byRule.length ? byRule : all;
@@ -706,7 +727,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quickList.innerHTML = list.map((a, i) => {
       const r = p ? relate(quick!.target.uid, p, a.id) : null;
       const n = p ? useOf(quick!.target.uid, p, a.id).port : 0;
-      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kennung(a))}</span>`)
+      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kenn(a))}</span>`)
         + (n ? ` · <span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
       // 0.121: ℹ bei Maschinen mit Info – Maus drüber zeigt sie, Antippen/Klick lässt sie offen (bis erneut antippen)
       const info = a.description?.trim();
@@ -849,7 +870,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return it ? maps().byId.get(it.assetId) : undefined;
   };
   const relate = (uid: string, port: Port, assetId: string) => {
-    const a = assetOfItem(uid), b = maps().byId.get(assetId);
+    const a = assetOfItem(uid), b = leadOf(maps().byId.get(assetId));
     return a && b ? relationAt(a, port, b) : null;
   };
   /**
@@ -996,7 +1017,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
-    let list = catalog.assets.filter(isActive); // 0.236: inaktive gar nicht anbieten
+    let list = offered(); // 0.236: inaktive gar nicht anbieten; 0.251: mit Maschinengruppen
+    if (strip.kind === 'swap') list = list.filter((a) => !maps().groups.has(a.id)); // tauschen nur gegen Einzelmaschinen
+    // 0.251: Gruppe tauschen – nur Gruppen (außer der eigenen); passend = passt zu Vorgänger UND Nachfolger
+    const swapRun = strip.kind === 'swapGroup' ? strip.run : null;
+    const swapFit = new Map<string, boolean>();
+    if (swapRun) {
+      const own = project ? runItems(project.items, swapRun)[0]?.groupRun?.group : undefined;
+      list = list.filter((a) => { const g = maps().groups.get(a.id); return !!g && g.group.id !== own; });
+      for (const a of list) swapFit.set(a.id, groupFitsRun(swapRun, maps().groups.get(a.id)!));
+    }
     if (strip.kind === 'plus') list = list.filter(hasPorts);
     if (query) list = list.filter((a) => [kennung(a), a.id].some((x) => x.toLowerCase().includes(query)));
     drawCats(list);
@@ -1028,7 +1058,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     // 0.060: alle „passt“-Prüfungen gleich gekennzeichnet – grünes Häkchen, alle anderen ausgegraut (aber wählbar)
     // 1) Punkt/Regelwerk: gibt es Namens-Treffer (z. B. „VZO“), zählen nur diese, sonst die laut Regelwerk erlaubten
-    const byPoint: ((id: string) => boolean) | null = strip.kind === 'plus'
+    const byPoint: ((id: string) => boolean) | null = swapRun ? (id) => !!swapFit.get(id) : strip.kind === 'plus'
       ? (nameCount > 0 ? (id) => !!rel.get(id)?.byName : allowedCount > 0 ? (id) => !!rel.get(id) : null)
       : goes.size ? (id) => goes.has(id) : null;
     // 2) Werkzeugwechselseite: Maschinen ohne Seite passen immer
@@ -1036,7 +1066,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const fits = (a: Asset) => (!byPoint || byPoint(a.id)) && (!byWws || byWws(a));
     const checking = !!byPoint || !!byWws;
     const fitCount = checking ? list.filter(fits).length : 0;
-    const only = checking && (strip.kind === 'plus' ? strip.only ?? onlyAllowed : onlyAllowed);
+    const only = checking && (strip.kind === 'swapGroup' ? (strip.only ?? true) && fitCount > 0 : strip.kind === 'plus' ? strip.only ?? onlyAllowed : onlyAllowed);
     const onlyEl = $('[data-only]');
     onlyEl.hidden = !checking || sugOnly;
     onlyEl.querySelector('span')!.textContent = `nur passende (${fitCount})`;
@@ -1049,9 +1079,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const key = [...rel.values()].find((r) => r?.byName && !r.reverse)?.byName;
     const title = strip.kind === 'plus' ? `Passt an ${strip.title}${key && only ? ` · nur „${key}“` : ''}`
       : strip.kind === 'swap' ? `${strip.label} tauschen gegen …`
+      : strip.kind === 'swapGroup' ? `Maschinengruppe „${strip.label}“ tauschen gegen …`
       : catFilter ? `Hinzufügen · ${catalog.categories.find((c) => c.code === catFilter)?.name ?? catFilter}` : 'Hinzufügen';
     const hint = strip.kind === 'plus' ? 'Antippen setzt dort an · oder in die Anlage ziehen'
       : strip.kind === 'swap' ? 'Antippen tauscht, die Lage bleibt'
+      : strip.kind === 'swapGroup' ? (fitCount ? 'Grün = passt zu Vorgänger und Nachfolger · Antippen tauscht die ganze Gruppe, die Maschinen dahinter rücken nach'
+        : 'Laut Regelwerk/Punkt-Namen passt keine Gruppe sicher – alle gezeigt · Antippen tauscht, die Maschinen dahinter rücken nach')
       : sugOnly ? `Nur, was an ${sugg[0].title.split(' · ')[0]} passt – antippen setzt am Punkt an`
       : sugg.length ? `Zuerst, was an ${sugg[0].title.split(' · ')[0]} passt – antippen setzt am Punkt an · Ziehen setzt an einen Anschlusspunkt`
       : 'Antippen hängt hinten an · Ziehen setzt an einen Anschlusspunkt';
@@ -1071,7 +1104,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             title="${esc(`Passt an ${g.title} – antippen ${folded ? 'klappt auf' : 'klappt zu'}`)}">${inner}<b class="sug-fold-ico" aria-hidden="true">${folded ? '▸' : '◂'}</b></button>`
         : `<div class="sug-head" aria-hidden="true" title="${esc(`Passt an ${g.title}`)}">${inner}</div>`;
       return head + (folded ? '' : g.list.map(({ a, r }) => `<button type="button" class="pcard ok sug" data-card="${esc(a.id)}" data-sug="${gi}"
-          title="${esc(`${kennung(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
+          title="${esc(`${kenn(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
           <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
           <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
           <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
@@ -1089,11 +1122,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const sep = dim && i === topCount && i > 0
         ? `<div class="strip-sep" aria-hidden="true"><span>weitere</span></div>` : '';
       const info = r?.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}`
-        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : kennung(a) + (isGroup(a) ? ' · Gruppe' : '');
+        : r ? `Abstand ${r.gap.toLocaleString('de-DE')} mm${r.reverse ? ' · rückwärts' : ''}` : maps().groups.has(a.id) ? `Maschinengruppe · ${maps().groups.get(a.id)!.group.items.length} Maschinen` : kennung(a);
       // 0.062: Info aus dem Admin immer zeigen (falls vorhanden), abgeschnitten – ganz beim Darüberfahren
       const desc = a.description?.trim() ?? '';
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kennung(a) + (desc ? `\n${desc}` : ''))}">
+      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
         ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
         <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
@@ -1113,7 +1146,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
   }
 
-  const sourceOf = (a: Asset): NewSource => ({
+  const sourceOf = (a: Asset): NewSource => {
+    const g = maps().groups.get(a.id);
+    if (g) {
+      // 0.251: Gruppe – ein Objekt mit allen Maschinen, Punkte der ersten Maschine
+      const parts = groupParts(g, maps().byId);
+      return { id: a.id, key: `${a.id}|${g.group.updatedAt}`, label: a.name, asset: g.lead,
+        build: async () => (await import('@/render3d/asset-object')).buildGroupObject(parts) };
+    }
+    return plainSource(a);
+  };
+  const plainSource = (a: Asset): NewSource => ({
     id: a.id,
     key: `${a.id}|${a.updatedAt}`,
     label: a.kurz?.trim() || a.type || a.id,
@@ -1142,7 +1185,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     press = { id: el.dataset.card!, x: e.clientX, y: e.clientY, pointer: e.pointerId, type: e.pointerType, dragged: false };
   });
   cardsEl.addEventListener('pointermove', (e) => {
-    if (!press || press.dragged || e.pointerId !== press.pointer || strip?.kind === 'swap') return;
+    if (!press || press.dragged || e.pointerId !== press.pointer || strip?.kind === 'swap' || strip?.kind === 'swapGroup') return;
     const dx = e.clientX - press.x, dy = e.clientY - press.y;
     if (Math.hypot(dx, dy) < 10) return;
     // mit dem Finger: waagerecht blättert die Leiste, nach oben ziehen holt die Maschine heraus
@@ -1186,6 +1229,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
    */
   async function pickCard(a: Asset, anchor: DOMRect, force?: PortRef) {
     if (!project || !strip) return;
+    if (strip.kind === 'swapGroup') {
+      const g = maps().groups.get(a.id), run = strip.run;
+      openStrip(null);
+      if (g) await replaceGroup(run, g);
+      return;
+    }
     if (strip.kind === 'swap') {
       const uid = strip.uid;
       openStrip(null);
@@ -1259,7 +1308,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project || !strip) return;
     const from = wasPlus ? (strip as { target: PortRef }).target : null;
     const first = !project.items.length;
-    const uid = addItem(a, place, link);
+    const uid = maps().groups.has(a.id) ? await addGroup(maps().groups.get(a.id)!, place, link) : addItem(a, place, link);
     // 0.058: nach dem Ansetzen am ⊕ bleibt die Leiste offen und springt zum nächsten freien Punkt der neuen Maschine
     // 0.061: ebenso nach der ersten Maschine (⊕ am Nullpunkt)
     if (wasPlus || first) {
@@ -1299,6 +1348,151 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return item.uid;
   }
 
+  /**
+   * 0.251: Maschinengruppe einfügen – die erste Maschine sitzt mit ihrem Einfügepunkt am Punkt, die übrigen kommen
+   * starr mit. Danach sind es ganz normale Einzelmaschinen. Ergebnis = uid der letzten (dort wird weitergebaut).
+   */
+  async function addGroup(g: GroupOffer, place?: ProjectItem['place'], link?: SceneLink): Promise<string | null> {
+    if (!project) return null;
+    const last = project.items[project.items.length - 1]?.uid ?? null;
+    if (!place && last && scene) {
+      // „hinten anhängen“: am nächsten freien Punkt der letzten Maschine
+      const t = scene.nextPoint(last, null);
+      const p = t ? scene.portOf(t) : null;
+      if (t && p) { place = (await scene.attachPlace(t, sourceOf(g.asset))) ?? undefined; if (place) link = { parent: t.uid, parentPort: p.name }; }
+    }
+    if (!project) return null;
+    if (!place) {
+      if (project.items.length) { toast('Kein freier Anschlusspunkt gefunden – Gruppe an ein ⊕ ziehen.', 'err'); return null; }
+      place = { x: 0, y: 0, z: project.line?.z ?? g.leadItem.place?.z ?? 0, rot: 0 };
+    }
+    const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
+    const items = placeGroupItems(g.group, place, () => newId('pos'), link ?? null, last,
+      { ...(area ? { area } : {}), groupRun: { run: newId('run'), group: g.group.id, name: g.group.name } });
+    if (!items.length) return null;
+    const end = items[items.length - 1].uid;
+    selected = end;
+    persist({ ...project, items: [...project.items, ...items] });
+    scene?.select(end);
+    toast(`Maschinengruppe „${g.group.name}“ eingefügt: ${items.length} Maschinen`);
+    return end;
+  }
+
+  /** 0.251: Punkt eines Elements per Name (z. B. „Vorne“); null = Element noch nicht im 3D bzw. Punkt fehlt */
+  function portRefByName(uid: string, name: string | undefined): PortRef | null {
+    if (!scene || !name) return null;
+    for (let i = 0; i < 500; i++) {
+      const p = scene.portOf({ uid, port: i });
+      if (!p) return null;
+      if (p.name === name) return { uid, port: i };
+    }
+    return null;
+  }
+  /** 0.251: passt die Gruppe an die Stelle des Einfügens `run` – erste Maschine zum Vorgänger, letzte zu den Nachfolgern? */
+  function groupFitsRun(run: string, g: GroupOffer): boolean {
+    if (!project) return false;
+    const nb = runNeighbours(project.items, run);
+    if (!nb) return false;
+    const { byId } = maps();
+    if (nb.pred) {
+      const t = portRefByName(nb.pred, nb.first.parentPort), p = t && scene?.portOf(t);
+      if (!p || !relate(nb.pred, p, g.lead.id)) return false;
+    }
+    const lastNew = byId.get(g.group.items[g.group.items.length - 1].assetId);
+    for (const s of nb.succ) {
+      const t = portRefByName(nb.last.uid, s.parentPort), p = t && scene?.portOf(t), sa = byId.get(s.assetId);
+      if (!p || !lastNew || !sa || !relationAt(lastNew, p, sa)) return false;
+    }
+    return true;
+  }
+  /** Quelle für das 3D einer vorhandenen Position (mit ihren Maßen) */
+  const itemSource = (it: ProjectItem, a: Asset): NewSource => ({
+    id: a.id, key: `${a.id}|${a.updatedAt}|${it.uid}`, label: a.kurz?.trim() || a.type || a.id, asset: a,
+    build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a, it),
+  });
+  /** wartet, bis das Element im 3D steht (Punkte bekannt) */
+  async function whenBuilt(uid: string): Promise<boolean> {
+    for (let i = 0; i < 60; i++) {
+      if (disposed || !scene) return false;
+      if (scene.portOf({ uid, port: 0 })) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  }
+
+  /** 0.251: Menü am Werkzeug „Gruppe“ bzw. ▣ in der Positionsliste */
+  function groupMenu(uid: string, anchor: DOMRect) {
+    const it = project?.items.find((x) => x.uid === uid);
+    const gr = it?.groupRun;
+    if (!project || !gr) return;
+    const n = runItems(project.items, gr.run).length;
+    openPop(`
+      <div class="pop-title">Maschinengruppe „${esc(gr.name)}“ · ${n} ${n === 1 ? 'Maschine' : 'Maschinen'}</div>
+      <button type="button" class="pop-item" data-action="group-swap" data-run="${esc(gr.run)}">⇄ Ganze Gruppe tauschen …</button>
+      <button type="button" class="pop-item" data-action="group-select" data-run="${esc(gr.run)}">☰ In der Liste markieren</button>
+      <button type="button" class="pop-item danger" data-action="group-delete" data-run="${esc(gr.run)}">🗑 Ganze Gruppe löschen</button>
+      <hr />
+      <button type="button" class="pop-item" data-action="group-forget" data-run="${esc(gr.run)}" title="Die Maschinen bleiben stehen, gehören aber nicht mehr zusammen">Gruppe auflösen</button>`, anchor);
+  }
+  /** 0.251: ganze Gruppe löschen – was dahinter hängt, bleibt stehen (Lücke) */
+  function deleteGroup(run: string) {
+    if (!project) return;
+    const nb = runNeighbours(project.items, run);
+    if (!nb) return;
+    const name = nb.first.groupRun?.name ?? '';
+    const n = runItems(project.items, run).length;
+    selected = nb.pred ?? nb.succ[0]?.uid ?? null;
+    if (strip && strip.kind !== 'add') openStrip(null);
+    persist({ ...project, items: removeRun(project.items, run) });
+    scene?.select(selected);
+    toast(`Maschinengruppe „${name}“ gelöscht (${n} Maschinen) – Rückgängig mit Strg+Z`);
+  }
+  /**
+   * 0.251: ganze Gruppe tauschen – die neue sitzt am selben Punkt des Vorgängers, die Maschinen dahinter
+   * rücken an die letzte Maschine der neuen Gruppe nach (größer oder kleiner).
+   */
+  async function replaceGroup(run: string, g: GroupOffer) {
+    if (!project || !scene) return;
+    const nb = runNeighbours(project.items, run);
+    if (!nb) return;
+    let place = nb.first.place;
+    let link: SceneLink | null = null;
+    if (nb.pred) {
+      const t = portRefByName(nb.pred, nb.first.parentPort);
+      const pl = t ? await scene.attachPlace(t, sourceOf(g.asset)) : null;
+      if (pl && t) { place = pl; link = { parent: nb.pred, parentPort: scene.portOf(t)!.name }; }
+    }
+    if (!project || !place) { toast('Die Gruppe konnte nicht getauscht werden (Lage unbekannt).', 'err'); return; }
+    const fresh = placeGroupItems(g.group, place, () => newId('pos'), link, nb.pred,
+      { ...(nb.first.area ? { area: nb.first.area } : {}), groupRun: { run: newId('run'), group: g.group.id, name: g.group.name } });
+    const end = fresh[fresh.length - 1].uid;
+    selected = end;
+    persist({ ...project, items: replaceRun(project.items, run, fresh) });
+    scene.select(end);
+    toast(`Getauscht gegen Maschinengruppe „${g.group.name}“`);
+    // Maschinen dahinter an die letzte Maschine der neuen Gruppe ansetzen, ihre Nachfolger kommen starr mit
+    if (!nb.succ.length || !(await whenBuilt(end))) return;
+    const moves: SceneMove[] = [];
+    let first: SceneLink | undefined;
+    for (const s0 of nb.succ) {
+      const s = project?.items.find((x) => x.uid === s0.uid);
+      const sa = s && maps().byId.get(s.assetId);
+      if (!s || !sa || !s.place || !scene) continue;
+      const t = portRefByName(end, s.parentPort) ?? scene.nextPoint(end, null);
+      const pl = t ? await scene.attachPlace(t, itemSource(s, sa)) : null;
+      if (!pl || !t || !project) continue;
+      const parents = chainParents(project.items);
+      moves.push({ uid: s.uid, place: pl });
+      for (const u of followers(s.uid, parents)) {
+        const f = project.items.find((x) => x.uid === u);
+        if (f?.place) moves.push({ uid: u, place: carry(s.place, pl, f.place) });
+      }
+      const pn = scene.portOf(t)?.name;
+      if (!first && pn) first = { parent: end, parentPort: pn };
+    }
+    if (moves.length) applyMoves(moves, first);
+  }
+
   /** 0.095: hat die neu platzierte (oder getauschte) Maschine Optionen, geht das Optionen-Fenster gleich auf (abschaltbar im 👁-Menü) */
   function autoOptions(uid: string, a: Asset) {
     // 0.165: auch bei GO (Schalter ja/nein einer PA), eigener Haken im 👁-Menü
@@ -1332,6 +1526,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const layoutNr = project.line?.layout?.trim();
     const nameEl = $('[data-name]');
     nameEl.textContent = layoutNr || project.name;
+    // 0.251: 3D-Raum einer Maschinengruppe – Speichern-Knopf statt Angebot/Zeichnung, zurück zum Admin
+    const draft = !!project.groupDraft;
+    plant.classList.toggle('group-draft', draft);
+    $('[data-action="save-group"]').hidden = !draft;
+    $('[data-action="offer"]').hidden = draft;
+    $('[data-action="drawing"]').hidden = draft;
+    const back = $<HTMLAnchorElement>('[data-back]');
+    back.href = draft ? '#/admin' : '#/konfigurator';
+    back.title = draft ? 'Zurück zum Admin (Maschinengruppen)' : 'Alle Anlagen';
+    emptyEl.querySelector('p')!.innerHTML = draft
+      ? '<strong>Neue Maschinengruppe</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine – sie wird der Einfügepunkt der Gruppe. Danach an den ⊕ weiterbauen, NGO/GO einstellen und oben „Als Maschinengruppe abspeichern“.'
+      : '<strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.';
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     let sum = 0;
     const row = (it: ProjectItem) => {
@@ -1356,6 +1562,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <input class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" value="${esc(labels.get(it.uid))}" maxlength="12" autocomplete="off" spellcheck="false"
             aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'}" />
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
+            ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
           </button>
           ${lock}
@@ -1648,7 +1855,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       },
       onTool: (uid, action) => tool(uid, action),
       onOriginPlus: () => { openStrip({ kind: 'add', cat: null }); drawProject(); },
-      onDrop: (src, place, link) => { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); },
+      onDrop: (src, place, link) => { const g = maps().groups.get(src.id); if (g) void addGroup(g, place, link); else { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); } },
       relate,
       display,
       panels,
@@ -1659,6 +1866,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onTagEdit: (uid, value) => setTag(uid, value),
       onReadOnlyTry: () => readOnlyHint(),
       isReadOnly: () => readOnly,
+      groupOf: (uid) => project?.items.find((x) => x.uid === uid)?.groupRun?.name ?? null,
     });
     scene.setGrid(grid);
     backdrops.attach(scene);
@@ -1776,7 +1984,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -1795,6 +2003,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
+    } else if (action === 'group') {
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="group"]');
+      groupMenu(uid, (b ?? root).getBoundingClientRect());
     } else if (action === 'options' || action === 'params') openSettings(uid);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
@@ -1812,6 +2023,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     },
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
+    // 0.251: Aufstellung als Maschinengruppe speichern
+    'save-group': () => {
+      if (!project || !catalog) return;
+      if (readOnly) { readOnlyHint(); return; }
+      void flushSave().then(() => {
+        if (!project || !catalog) return;
+        const p = project;
+        openSaveGroupDialog(p, catalog, (g) => {
+          const cur = project;
+          if (cur && (cur.groupDraft?.groupId !== g.id || cur.name !== g.name)) persist({ ...cur, name: g.name, groupDraft: { groupId: g.id } }, { quiet: true, history: false });
+        });
+      });
+    },
     'pos-side': () => {
       posSide = posSide === 'right' ? 'left' : 'right';
       try { localStorage.setItem(POS_SIDE_KEY, posSide); } catch { /* egal */ }
@@ -1869,6 +2093,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-menu': (el) => areaMenu(el.dataset.area!, el.getBoundingClientRect()),
     'area-rename': (el) => { closePop(); startRename(el.dataset.area!); },
     'area-dissolve': (el) => { closePop(); setAreas(dissolveArea(areaState(), el.dataset.area!)); },
+    // 0.251 Maschinengruppe in der Anlage
+    'group-menu': (el) => groupMenu(el.dataset.uid!, el.getBoundingClientRect()),
+    'group-delete': (el) => { closePop(); deleteGroup(el.dataset.run!); },
+    'group-swap': (el) => {
+      closePop();
+      const it = project?.items.find((x) => x.groupRun?.run === el.dataset.run);
+      if (it?.groupRun) openStrip({ kind: 'swapGroup', run: it.groupRun.run, label: it.groupRun.name });
+      drawProject();
+    },
+    'group-select': (el) => {
+      closePop();
+      const list = project ? runItems(project.items, el.dataset.run!) : [];
+      itemsEl.querySelectorAll<HTMLElement>('[data-row]').forEach((r) => r.classList.toggle('grp-mark', list.some((x) => x.uid === r.dataset.row)));
+      if (list[0]) { selected = list[list.length - 1].uid; scene?.select(selected); }
+      posShow(true);
+    },
+    'group-forget': (el) => {
+      closePop();
+      if (!project) return;
+      const run = el.dataset.run!;
+      persist({ ...project, items: project.items.map((x) => (x.groupRun?.run === run ? { ...x, groupRun: undefined } : x)) });
+      toast('Gruppe aufgelöst – die Maschinen bleiben als Einzelmaschinen stehen');
+    },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
@@ -2273,7 +2520,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
 
   // ---------- Verkaufs-Infos (0.072) ----------
-  const stopOthers = watchProjects((ps) => { others = ps; });
+  const stopOthers = watchProjects((ps) => { others = ps.filter((p) => !p.groupDraft); });
   function lineInfo(first = false) {
     if (!project) return;
     const dlg = openLineDialog({
@@ -2315,7 +2562,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     // beim ersten Öffnen einer neuen, leeren Anlage ohne Verkaufs-Infos gleich danach fragen
-    if (!askedLine && !readOnly && !p.line && !p.items.length) { askedLine = true; lineInfo(true); }
+    if (!askedLine && !readOnly && !p.line && !p.items.length && !p.groupDraft) { askedLine = true; lineInfo(true); }
     askedLine = true;
   });
   // ---------- 0.128 Soft Lock ----------
