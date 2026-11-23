@@ -2368,3 +2368,20 @@ input.pre-calc { border-color: var(--accent); background: color-mix(in srgb, var
 .ports-drag-hint { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
 .ports-drag-hint kbd { font: inherit; font-size: .8em; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
 .port-line .badge.moved { background: color-mix(in srgb, #f59e0b 18%, transparent); color: var(--fg); }
+
+/* 0.263 eigene Formen in der Zeichnung */
+.drw-svg [data-shape] { cursor: move; }
+.drw-svg [data-shape]:hover > path:first-child { stroke: var(--accent); }
+.drw-svg [data-shape].sel > path:first-child { stroke: var(--accent); stroke-dasharray: none; }
+.drw-svg [data-shape].sel > .drw-shape-hit { stroke: var(--accent); stroke-opacity: .18; }
+.drw-svg .drw-shprev .g { fill: none; stroke: #0ea5e9; stroke-width: 1.6px; vector-effect: non-scaling-stroke; }
+.drw-svg .drw-shprev .g.thin { stroke-width: 1px; stroke-dasharray: 5 4; }
+.drw-svg .drw-shprev .g.axis { stroke: #a855f7; stroke-width: 1px; stroke-dasharray: 10 4 2 4; }
+.drw-svg .drw-shprev .g.cut { stroke: #dc2626; stroke-width: 3px; stroke-opacity: .6; }
+.drw-hint { flex-wrap: wrap; white-space: normal; }
+.drw-hint-in { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.drw-hint-in input { width: 110px; min-height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; }
+.drw-hint-in input:focus { outline: none; border-color: var(--accent); }
+.drw-hint-chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.drw-hint-x.drw-hint-go[disabled] { opacity: .45; cursor: default; }
+.drw-hint-x[data-drw="shp-stop"] { background: var(--surface-2, #e4e4e7); color: var(--fg); }

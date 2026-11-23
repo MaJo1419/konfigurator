@@ -5,6 +5,7 @@
  */
 import { cleanDimFmt, dimShape, type DimDraw, type DimFmt, type SheetDim } from './drawing-dims';
 import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
+import { cleanShapes, type SheetShape } from './drawing-shapes';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
 
@@ -291,6 +292,8 @@ export interface DrawingPage {
   bom?: BomCfg;
   /** 0.227 Maße (an Ansichten oder frei) */
   dims?: SheetDim[];
+  /** 0.263 (Basti): eigene Formen – Linie, Polylinie/Rechteck, Kreis, Bogen (an Ansicht in Welt-mm oder frei in Blatt-mm) */
+  shapes?: SheetShape[];
 }
 
 /** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
@@ -339,6 +342,7 @@ function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
     ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)).map((d) => { const { fmt, ...rest } = d; const f = cleanDimFmt(fmt); return f ? { ...rest, fmt: f } : rest; }) } : {}),
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
+    ...(cleanShapes(raw.shapes) ? { shapes: cleanShapes(raw.shapes) } : {}),
   };
   if (Array.isArray(raw.views)) {
     page.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
@@ -711,6 +715,9 @@ function dimParts(d: DimDraw, dx: number, dy: number, sel = true): { screen: str
   return { pdf, texts, screen: `<g data-dim="${escXml(d.id)}" stroke-width="0.18">${hit}${s.svg}</g>` };
 }
 
+/** 0.263 eigene Form zum Zeichnen (Blatt-mm) */
+export interface ShapeDraw { id: string; d: string; w: number; dash?: LineDash; color?: string }
+
 export function buildSheet(o: {
   format: SheetFormat; scale: number;
   views: SheetViewDraw[];
@@ -723,6 +730,8 @@ export function buildSheet(o: {
   bom?: { table: BomTable; at: { x: number; y: number } };
   /** 0.227 Maße frei auf dem Blatt (Blatt-mm) */
   dims?: DimDraw[];
+  /** 0.263 eigene Formen, fertig als Pfad in Blatt-mm */
+  shapes?: ShapeDraw[];
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
@@ -921,14 +930,24 @@ export function buildSheet(o: {
     T.push(...q.texts);
   }
 
+  // 0.263 eigene Formen: Bildschirm mit breiter unsichtbarer Trefferlinie, PDF nur die Linie
+  const shp: string[] = [], shpPdf: string[] = [];
+  for (const sh of o.shapes ?? []) {
+    const da = dashArray(sh.dash ?? 'solid', sh.w);
+    const line = `<path d="${sh.d}" stroke-width="${sh.w}"${sh.color && sh.color !== '#000000' ? ` stroke="${escXml(sh.color)}"` : ''}${da ? ` stroke-dasharray="${da}"` : ''}/>`;
+    shpPdf.push(line);
+    shp.push(`<g data-shape="${escXml(sh.id)}">${line}<path class="drw-shape-hit" d="${sh.d}" stroke="#000000" stroke-opacity="0" stroke-width="9" vector-effect="non-scaling-stroke"/></g>`);
+  }
+
   const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
   const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
     svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${[...gridT, ...head].map((x) => textEl(x)).join('')}</g>`
       + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG + freeDims.join(''))}</g>`
+      + strokeG(shp.join(''))
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
-    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join(''))}</svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join('') + shpPdf.join(''))}</svg>`,
     texts: T,
   };
 }
