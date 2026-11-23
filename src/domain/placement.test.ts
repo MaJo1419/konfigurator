@@ -60,7 +60,8 @@ describe('Kurzzeichen', () => {
     expect([...itemLabels([rt('a', 'Av1'), rt('b', 'Av')], byId).values()]).toEqual(['Av1', 'Av2']);
   });
   it('0.120: Kurzzeichen von Hand bereinigen', () => {
-    expect(normalizeTag(' Ar 7 ')).toBe('Ar7');
+    expect(normalizeTag(' Ar  7 ')).toBe('Ar 7');
+    expect(normalizeTag('Zv4\n VS ')).toBe('Zv4\nVS');
     expect(normalizeTag('Ar#7!')).toBe('Ar7');
     expect(normalizeTag('')).toBe('');
   });

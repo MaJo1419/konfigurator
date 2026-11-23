@@ -25,6 +25,8 @@ export const COLLECTIONS = {
   parts: 'parts',
   /** 0.251: Maschinengruppen (Schnell-Einfüger aus einem 3D-Raum) – schreiben nur Admin */
   machineGroups: 'machineGroups',
+  /** 0.265: Symbol-Bibliothek der Zeichnung – schreiben nur Admin */
+  drawSymbols: 'drawSymbols',
   /** Anlagen aus dem Konfigurator */
   projects: 'projects',
   /** 0.128: Soft Lock – wer eine Anlage gerade bearbeitet (Dokument-ID = Anlagen-ID) */

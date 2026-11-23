@@ -5,6 +5,8 @@
  */
 import { cleanDimFmt, dimShape, type DimDraw, type DimFmt, type SheetDim } from './drawing-dims';
 import { normalizeBom, type BomCfg, type BomTable } from './drawing-bom';
+import { cleanShapes, type SheetShape } from './drawing-shapes';
+import { cleanPlacedSymbols, symHeight, symbolInner, symbolTransform, type PlacedSymbol } from './draw-symbols';
 
 export interface SheetFormat { id: string; label: string; w: number; h: number }
 
@@ -226,6 +228,12 @@ export interface SheetView {
   markAt?: Record<string, { x: number; y: number }>;
   /** 0.246 (Basti): bei diesen Maschinen (uid) keine Bezugslinie zum verschobenen Kurzzeichen */
   noLeader?: string[];
+  /** 0.262 (Basti): eigener Name der Ansicht (fehlt = automatisch, z. B. „Draufsicht“) */
+  name?: string;
+  /** 0.262 (Basti): Bezeichnung unter der Ansicht ausblenden (Name + Maßstab) */
+  noTitle?: boolean;
+  /** 0.262 (Basti): Prozesssymbole von Hand verschoben – Versatz je Maschine (uid) in Blatt-mm */
+  symAt?: Record<string, { x: number; y: number }>;
 }
 /** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
 export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
@@ -285,6 +293,10 @@ export interface DrawingPage {
   bom?: BomCfg;
   /** 0.227 Maße (an Ansichten oder frei) */
   dims?: SheetDim[];
+  /** 0.263 (Basti): eigene Formen – Linie, Polylinie/Rechteck, Kreis, Bogen (an Ansicht in Welt-mm oder frei in Blatt-mm) */
+  shapes?: SheetShape[];
+  /** 0.265 (Basti): Symbole aus der Bibliothek (Inhalt kopiert) */
+  stamps?: PlacedSymbol[];
 }
 
 /** Gespeicherter Stand einer Zeichnung (Firestore drawings/<Anlagen-ID>) */
@@ -333,6 +345,8 @@ function normalizePage(raw: Record<string, unknown>, id: string): DrawingPage {
     texts: Array.isArray(raw.texts) ? (raw.texts as FreeText[]) : [],
     ...(Array.isArray(raw.dims) ? { dims: (raw.dims as SheetDim[]).filter((d) => d && d.a && d.b && ['h', 'v', 'a'].includes(d.kind)).map((d) => { const { fmt, ...rest } = d; const f = cleanDimFmt(fmt); return f ? { ...rest, fmt: f } : rest; }) } : {}),
     ...(raw.bom ? { bom: normalizeBom(raw.bom) } : {}),
+    ...(cleanShapes(raw.shapes) ? { shapes: cleanShapes(raw.shapes) } : {}),
+    ...(cleanPlacedSymbols(raw.stamps) ? { stamps: cleanPlacedSymbols(raw.stamps) } : {}),
   };
   if (Array.isArray(raw.views)) {
     page.views = (raw.views as Partial<SheetView>[]).filter((v) => v && (VIEW_KINDS.some((k) => k.kind === v.kind) || (v.kind === 'section' && v.section))).map((v, i) => ({
@@ -644,19 +658,35 @@ export interface SheetMark { x: number; y: number; text: string; kind: 'tag' | '
 /** 0.244 Größe der Beschriftung auf dem Blatt (für Trefferfläche und Hinweislinie) */
 export function markBox(m: Pick<SheetMark, 'text' | 'kind'>): { w: number; h: number; r?: number } {
   if (m.kind === 'pos') { const r = Math.max(2.6, m.text.length * 1.05 + 0.9); return { w: 2 * r, h: 2 * r, r }; }
-  return { w: Math.max(4, m.text.length * 3 * 0.62) + 1.2, h: 4 };
+  // 0.262 (Basti): Kurzzeichen mit Zeilenumbruch („Zv4“ / „VS“) – je Zeile 3,6 mm höher
+  const lines = m.text.split('\n');
+  return { w: Math.max(4, ...lines.map((l) => l.length * 3 * 0.62)) + 1.2, h: 4 + (lines.length - 1) * MARK_LINE };
 }
+/** 0.262 Zeilenabstand mehrzeiliger Kurzzeichen (Blatt-mm) */
+export const MARK_LINE = 3.6;
 
 /** 0.244 Hinweislinie von der automatischen Lage (Maschine) bis an den Rand der verschobenen Beschriftung; null = nicht nötig oder ausgeblendet (0.246 noLine) */
 export function markLeader(m: SheetMark): { x1: number; y1: number; x2: number; y2: number } | null {
   if (!m.at || m.noLine) return null;
-  const dx = m.at.x - m.x, dy = m.at.y - m.y;
+  return edgeLeader(m.at, m, markBox(m));
+}
+/** 0.266 Linie von at bis an den Rand eines Kastens (w/h) bzw. Kreises (r) um die Mitte p; null = zu kurz */
+export function edgeLeader(at: { x: number; y: number }, p: { x: number; y: number }, b: { w: number; h: number; r?: number }): { x1: number; y1: number; x2: number; y2: number } | null {
+  const dx = at.x - p.x, dy = at.y - p.y;
   const len = Math.hypot(dx, dy);
-  const b = markBox(m);
+  if (!len) return null;
   // Rand der Beschriftung in Richtung Maschine
   const edge = b.r !== undefined ? b.r : Math.min(dx ? b.w / 2 / Math.abs(dx) : Infinity, dy ? b.h / 2 / Math.abs(dy) : Infinity) * len;
   if (len < edge + 1.5) return null;
-  return { x1: m.at.x, y1: m.at.y, x2: m.x + (dx / len) * edge, y2: m.y + (dy / len) * edge };
+  return { x1: at.x, y1: at.y, x2: p.x + (dx / len) * edge, y2: p.y + (dy / len) * edge };
+}
+/** 0.266 Bezugslinie eines verschobenen Prozesssymbols (Bildschirm und PDF) */
+export function symLeaderSvg(sy: NonNullable<SheetViewDraw['symbols']>[number]): string {
+  if (!sy.at || sy.noLine || !sy.box) return '';
+  const ld = edgeLeader(sy.at, sy, sy.box);
+  if (!ld) return '';
+  const c = sy.color ?? '#000000';
+  return `<g data-psym-ld="${escXml(sy.uid)}" stroke="${c}"><line x1="${n2(ld.x1)}" y1="${n2(ld.y1)}" x2="${n2(ld.x2)}" y2="${n2(ld.y2)}" stroke-width="0.18"/><circle cx="${n2(ld.x1)}" cy="${n2(ld.y1)}" r="0.5" fill="${c}" stroke="none"/></g>`;
 }
 
 /** Eine Ansicht fürs Blatt, fertig umgerechnet */
@@ -680,11 +710,13 @@ export interface SheetViewDraw {
   /** 0.134 Schnittverläufe, die in dieser Ansicht eingezeichnet werden (relativ zur Mitte) */
   cuts?: CutMark[];
   /** Beschriftung je Maschine, relativ zur Mitte (Blatt-mm) */
+  /** 0.262 Bezeichnung unter der Ansicht ausblenden */
+  noTitle?: boolean;
   marks: SheetMark[];
   /** 0.227 Maße dieser Ansicht, relativ zur Mitte (Blatt-mm) */
   dims?: DimDraw[];
   /** 0.233 Prozesssymbole: Lage relativ zur Mitte (Blatt-mm) und fertige SVG-Linien (Mitte bei 0/0) */
-  symbols?: { uid: string; x: number; y: number; svg: string }[];
+  symbols?: { uid: string; x: number; y: number; svg: string; at?: { x: number; y: number }; noLine?: boolean; box?: { w: number; h: number }; color?: string }[];
 }
 
 /** 0.227 Maß als SVG (Bildschirm mit Trefferfläche) und Linien/Schrift fürs PDF; dx/dy = Lage des Bezugs auf dem Blatt */
@@ -699,6 +731,9 @@ function dimParts(d: DimDraw, dx: number, dy: number, sel = true): { screen: str
   return { pdf, texts, screen: `<g data-dim="${escXml(d.id)}" stroke-width="0.18">${hit}${s.svg}</g>` };
 }
 
+/** 0.263 eigene Form zum Zeichnen (Blatt-mm) */
+export interface ShapeDraw { id: string; d: string; w: number; dash?: LineDash; color?: string }
+
 export function buildSheet(o: {
   format: SheetFormat; scale: number;
   views: SheetViewDraw[];
@@ -711,6 +746,10 @@ export function buildSheet(o: {
   bom?: { table: BomTable; at: { x: number; y: number } };
   /** 0.227 Maße frei auf dem Blatt (Blatt-mm) */
   dims?: DimDraw[];
+  /** 0.263 eigene Formen, fertig als Pfad in Blatt-mm */
+  shapes?: ShapeDraw[];
+  /** 0.265 Symbole aus der Bibliothek, Mitte in Blatt-mm */
+  stamps?: (PlacedSymbol & { cx: number; cy: number })[];
 }): SheetSvg {
   const { format: f, scale } = o;
   const fr = frameRect(f);
@@ -802,20 +841,23 @@ export function buildSheet(o: {
       const ld = markLeader(m);
       if (ld) parts.push(`<line x1="${n2(ld.x1)}" y1="${n2(ld.y1)}" x2="${n2(ld.x2)}" y2="${n2(ld.y2)}" stroke-width="0.18"/><circle cx="${n2(ld.x1)}" cy="${n2(ld.y1)}" r="0.5" fill="#000000" stroke="none"/>`);
       const b = markBox(m);
-      const t: SheetText = m.kind === 'pos'
-        ? { x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: m.text, center: 20 }
-        : { x: cx + m.x - 15, y: cy + m.y + 1.05, size: 3, text: m.text, center: 30, bold: true, halo: true };
+      const ls = m.kind === 'pos' ? [m.text] : m.text.split('\n');
+      const ts: SheetText[] = ls.map((line, li) => (m.kind === 'pos'
+        ? { x: cx + m.x - 10, y: cy + m.y + 1.05, size: 3, text: line, center: 20 }
+        : { x: cx + m.x - 15, y: cy + m.y + 1.05 + (li - (ls.length - 1) / 2) * MARK_LINE, size: 3, text: line, center: 30, bold: true, halo: true }));
       if (b.r !== undefined) parts.push(`<circle cx="${n2(m.x)}" cy="${n2(m.y)}" r="${n2(b.r)}" fill="#ffffff" stroke-width="0.25"/>`);
       markPdf.push(parts.join(''));
-      markT.push(t);
+      markT.push(...ts);
       const hit = m.uid ? `<rect data-mark-hit="1" x="${n2(m.x - b.w / 2)}" y="${n2(m.y - b.h / 2)}" width="${n2(b.w)}" height="${n2(b.h)}" fill="transparent" stroke="none"/>` : '';
-      markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${textEl(t, cx, cy)}</g></g>`);
+      markScreen.push(`<g${m.uid ? ` data-mark="${escXml(m.uid)}"` : ''}>${parts.join('')}${hit}<g fill="#000000" stroke="none">${ts.map((t) => textEl(t, cx, cy)).join('')}</g></g>`);
     }
     // 0.233 Prozesssymbole (eigene Farbe, auch im PDF)
+    // 0.266 (Basti): verschobene Symbole mit Bezugslinie zur Maschine (wie Kurzzeichen)
+    for (const sy of v.symbols ?? []) g.push(symLeaderSvg(sy));
     for (const sy of v.symbols ?? []) g.push(`<g data-psym="${escXml(sy.uid)}" transform="translate(${n2(sy.x)} ${n2(sy.y)})">${sy.svg}</g>`);
     // Beschriftung unter der Ansicht; mit Schnittverlauf etwas tiefer (Pfeile ragen heraus)
     const ly = cy + v.size.h / 2 + (v.cuts?.length ? 16 : 8);
-    own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });
+    if (!v.noTitle) own.push({ x: cx - 60, y: ly, size: 3.5, text: `${v.title}  ${scaleText(v.scale ?? scale)}`, center: 120 });
     // Legende: Linienstück in der Farbe + Text, mittig unter der Beschriftung, bei Bedarf mehrzeilig
     if (v.legend?.length) {
       const items = v.legend.map((e) => ({ ...e, w: 7 + e.text.length * 2.5 * 0.55 + 5 }));
@@ -908,14 +950,35 @@ export function buildSheet(o: {
     T.push(...q.texts);
   }
 
+  // 0.263 eigene Formen: Bildschirm mit breiter unsichtbarer Trefferlinie, PDF nur die Linie
+  const shp: string[] = [], shpPdf: string[] = [];
+  for (const sh of o.shapes ?? []) {
+    const da = dashArray(sh.dash ?? 'solid', sh.w);
+    const line = `<path d="${sh.d}" stroke-width="${sh.w}"${sh.color && sh.color !== '#000000' ? ` stroke="${escXml(sh.color)}"` : ''}${da ? ` stroke-dasharray="${da}"` : ''}/>`;
+    shpPdf.push(line);
+    shp.push(`<g data-shape="${escXml(sh.id)}">${line}<path class="drw-shape-hit" d="${sh.d}" stroke="#000000" stroke-opacity="0" stroke-width="9" vector-effect="non-scaling-stroke"/></g>`);
+  }
+
+  // 0.265 Symbole: Bildschirm mit Trefferfläche, PDF nur der Inhalt
+  const stp: string[] = [], stpPdf: string[] = [];
+  for (const st of o.stamps ?? []) {
+    const tr = symbolTransform(st.cx, st.cy, st.rot, st.flip);
+    const inner = symbolInner(st);
+    stpPdf.push(`<g transform="${tr}">${inner}</g>`);
+    const h = symHeight(st);
+    stp.push(`<g data-stamp="${escXml(st.id)}" transform="${tr}"><rect data-stamp-hit="1" x="${n2(-st.w / 2)}" y="${n2(-h / 2)}" width="${n2(st.w)}" height="${n2(h)}" fill="transparent" stroke="none"/>${inner}</g>`);
+  }
+
   const svgHead = `<svg xmlns="http://www.w3.org/2000/svg" width="${f.w}mm" height="${f.h}mm" viewBox="0 0 ${f.w} ${f.h}">`;
   const paper = `<rect x="0" y="0" width="${f.w}" height="${f.h}" fill="#ffffff" stroke="none"/>`;
   const strokeG = (inner: string) => `<g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
   return {
     svg: `${svgHead}${paper}${strokeG(L.join(''))}<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${[...gridT, ...head].map((x) => textEl(x)).join('')}</g>`
       + `<g font-family="Helvetica, Arial, sans-serif">${strokeG(groups.join('') + bomG + freeDims.join(''))}</g>`
+      + strokeG(shp.join(''))
+      + `<g>${stp.join('')}</g>`
       + `<g fill="#000000" font-family="Helvetica, Arial, sans-serif">${free.join('')}</g></svg>`,
-    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join(''))}</svg>`,
+    lines: `${svgHead}${paper}${strokeG(L.join('') + groupsPdf.join('') + bomPdf + freeDimsPdf.join('') + shpPdf.join(''))}${stpPdf.join('')}</svg>`,
     texts: T,
   };
 }

@@ -11,12 +11,14 @@ import { renderFieldsTab } from './fields-tab';
 import { renderLineFieldsTab } from './line-fields-tab';
 import { renderNgoTab } from './ngo-tab';
 import { renderPartsTab } from './parts-tab';
+import { renderDrawSymbolsTab } from './draw-symbols-tab';
 
-type TabId = 'assets' | 'groups' | 'parts' | 'ngo' | 'fields' | 'lineFields' | 'categories';
+type TabId = 'assets' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'groups', label: 'Maschinengruppen' },
   { id: 'parts', label: 'Bausteine' },
+  { id: 'symbols', label: 'Zeichnungssymbole' },
   { id: 'ngo', label: 'NGO-Vorlagen' },
   { id: 'fields', label: 'Infofelder' },
   { id: 'lineFields', label: 'Verkaufs-Infos (Layout)' },
@@ -56,6 +58,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (tab === 'assets') renderAssetsTab(host, c, false);
     if (tab === 'groups') renderMachineGroupsTab(host, c); // 0.251: neue Maschinengruppen (3D)
     if (tab === 'parts') renderPartsTab(host, c);
+    if (tab === 'symbols') renderDrawSymbolsTab(host, c); // 0.265 Symbol-Bibliothek der Zeichnung
     if (tab === 'ngo') renderNgoTab(host, c);
     if (tab === 'fields') renderFieldsTab(host, c);
     if (tab === 'lineFields') renderLineFieldsTab(host, c);
