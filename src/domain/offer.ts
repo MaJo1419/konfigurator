@@ -7,11 +7,12 @@
  *  - Zubehör = gewählte NGO; aufgeführt wird nur die Bezeichnung (mehrzeilig), ohne Einzelpreis
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
-import { defaultNgoValue, itemNgoSet, itemPrice, machinePrice as machineOnly, selectedChoice, type Asset, type AssetType, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
+import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, selectedChoice, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { positionNumbers } from './positions';
 import { areaGroups, rangeText, type Area } from './areas';
-import { genDerive, genOf } from './generators';
+import { genDerive, genOf, PA_FAMILY_ID, type AssetGen, type GenValues } from './generators';
+import { paGoKey, paPriceFKey } from './generators/pa';
 import type { LineFieldDef, LineInfo } from './catalog';
 import { layoutFields, type LineFieldView, type LineLayout } from './line-layout';
 import { computeAutoValues, varText } from './line-vars';
@@ -21,6 +22,10 @@ export interface OfferAccessory {
   art: string;
   /** Bezeichnung wie im Katalog, Zeilenumbrüche bleiben erhalten */
   text: string;
+  /** 0.249: Preis dieser Option in € (Basti: im Angebot je Option eine Zeile mit Preis) */
+  price?: number;
+  /** 0.249: GO (grafische Option einer eigenen PA) statt NGO */
+  go?: boolean;
 }
 
 export interface OfferPosition {
@@ -32,6 +37,8 @@ export interface OfferPosition {
   asset: Asset;
   /** z. B. „Hauptmaschinen · Profilspaner · Werkzeugwechsel rechts“ */
   subtitle: string;
+  /** 0.249: Infotext der Maschine (Katalog, Spalte „Info“) – steht im Angebot unter der Kopfzeile */
+  info: string;
   accessories: OfferAccessory[];
   /** 0.102: parametrisches Bauteil – Maße in einer Zeile, z. B. „7 Rollen Ø 265 · Teilung 800 · L 5.100 × B 1.000 mm …“ */
   specs?: string;
@@ -52,24 +59,51 @@ export const posNumber = (index: number): string => String((index + 1) * 10).pad
 
 const WW_TEXT: Record<string, string> = { WWR: 'Werkzeugwechsel rechts', WWL: 'Werkzeugwechsel links' };
 
-/** Gewähltes Zubehör einer Position (nur Bezeichnungen, keine Preise, keine interne Info). */
-export function accessories(selections: Record<string, unknown>, set: NgoSet): OfferAccessory[] {
+/**
+ * Gewähltes Zubehör (NGO) einer Position: Bezeichnung und Preis je Option, nie die interne Info.
+ * `names` = Werte der Maschine für Preisformeln (0.205); ohne = feste Preise.
+ */
+export function accessories(selections: Record<string, unknown>, set: NgoSet, names?: Record<string, number>): OfferAccessory[] {
   const out: OfferAccessory[] = [];
   const { ngos, owner } = set;
   for (const id of owner.ngoIds) {
     const n = ngos.get(id);
     if (!n) continue;
     const v = selections[id] ?? defaultNgoValue(n, owner);
+    const price = ngoSurcharge(n, v as NgoValue, owner, names);
     if (n.kind === 'choice') {
       const c = selectedChoice(n, v, owner);
       const text = c?.label.replace(/\r\n?/g, '\n').trim();
-      if (text) out.push({ art: n.name, text });
+      if (text) out.push({ art: n.name, text, price });
     } else if (n.kind === 'bool') {
-      if (v === true) out.push({ art: n.name, text: n.name });
+      if (v === true) out.push({ art: n.name, text: n.name, price });
     } else {
       const num = Number(v) || 0;
-      if (num) out.push({ art: n.name, text: `${num.toLocaleString('de-DE')}${n.unit ? ` ${n.unit}` : ''}` });
+      if (num) out.push({ art: n.name, text: `${num.toLocaleString('de-DE')}${n.unit ? ` ${n.unit}` : ''}`, price });
     }
+  }
+  return out;
+}
+
+/**
+ * 0.249: eingeschaltete GO (grafische Optionen) einer eigenen PA als Optionen fürs Angebot.
+ * Preis = Aufpreis der GO + Preisformeln, die „nur mit dieser GO“ zählen (0.242). Feste (nicht einstellbare) GO
+ * ohne Preis gehören zur Bauart und erscheinen nicht.
+ */
+export function goOptions(g: { cfg: AssetGen; values: GenValues } | null, wwSeite?: Asset['wwSeite']): OfferAccessory[] {
+  if (!g || g.cfg.family !== PA_FAMILY_ID || !g.cfg.pa) return [];
+  const d = genDerive(g.cfg, g.values, { wwSeite });
+  const counts = d?.counts ?? {};
+  const unit = (k: string) => Number(g.cfg.prices?.[k]) || 0;
+  const out: OfferAccessory[] = [];
+  for (const v of g.cfg.pa.vars) {
+    if (!v.toggle || (Number(g.values[v.id]) || 0) < 0.5) continue;
+    let price = (counts[paGoKey(v)] ?? 0) * unit(paGoKey(v));
+    for (const p of g.cfg.pa.priceF ?? []) if (p.when === v.id) price += (counts[paPriceFKey(p)] ?? 0) * unit(paPriceFKey(p));
+    price = Math.round(price * 100) / 100 + 0;
+    if (v.editable === false && !price) continue;
+    const name = v.name?.trim() || 'GO';
+    out.push({ art: name, text: name, price, go: true });
   }
   return out;
 }
@@ -85,10 +119,12 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
   for (const it of items) {
     const a = byId.get(it.assetId);
     if (!a) { missing++; continue; }
-    const machinePrice = machineOnly(a, byId, it);
     const set = itemNgoSet(it, a, c);
     const total = itemPrice(a, it.selections, byId, set, it);
     const g = genOf(a, it);
+    // 0.249: GO zählen im Angebot als Optionen (eigene Zeile mit Preis), nicht mehr im Maschinenpreis
+    const gos = goOptions(g, a.wwSeite);
+    const machinePrice = Math.round((machineOnly(a, byId, it) - gos.reduce((s, x) => s + (x.price ?? 0), 0)) * 100) / 100 + 0;
     const specs = g ? genDerive(g.cfg, g.values, { wwSeite: a.wwSeite })?.summary : undefined;
     positions.push({
       uid: it.uid,
@@ -96,7 +132,8 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
       label: labels.get(it.uid) ?? '',
       asset: a,
       subtitle: [catName.get(a.category), typeName.get(`${a.category}-${a.type}`) ?? a.type, a.wwSeite && WW_TEXT[a.wwSeite]].filter(Boolean).join(' · '),
-      accessories: accessories(it.selections, set),
+      info: (a.description ?? '').replace(/\r\n?/g, '\n').trim(),
+      accessories: [...gos, ...accessories(it.selections, set, itemNames(a, it))],
       ...(specs ? { specs } : {}),
       machinePrice,
       accessoryPrice: total - machinePrice,

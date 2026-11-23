@@ -2164,6 +2164,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
       const images = new Map<string, string>();
       if (o.parts.details) await Promise.all(offer.positions.filter((p) => o.pics.has(p.uid)).map(async (p) => {
+        // 0.249 (Basti): nur die Maschine, freigestellt ohne Hintergrund/Punkte/Raster; ohne geladenes Modell das gespeicherte Vorschaubild
+        const solo = scene?.itemPicture(p.uid, 900, 720) ?? null;
+        if (solo) { images.set(p.uid, solo); return; }
         const url = await previewOf(p.asset);
         const data = url ? await imageData(url) : null;
         if (data) images.set(p.uid, data);
