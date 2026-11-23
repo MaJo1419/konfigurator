@@ -2525,6 +2525,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
+    // 0.261 (Basti): Leertaste öffnet beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙) –
+    // nicht in Eingabefeldern, nicht bei offenem Fenster und nicht in der Zeichnung (dort schiebt die Leertaste das Blatt)
+    else if (e.code === 'Space' && !mod && !e.altKey && selected && !drawingApi && !document.querySelector('dialog[open]')
+      && !(e.target as HTMLElement).closest('[contenteditable], [contenteditable=""]')) {
+      e.preventDefault();
+      // ein zuletzt geklickter Knopf soll nicht zusätzlich per Leertaste „gedrückt“ werden
+      if ((e.target as HTMLElement).closest('button, a, [role="button"]')) (document.activeElement as HTMLElement | null)?.blur?.();
+      if (!e.repeat && project?.items.some((x) => x.uid === selected)) openSettings(selected);
+    }
   };
   document.addEventListener('keydown', onKey);
 

@@ -131,7 +131,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">${UI_ICONS.film}<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten" aria-label="Abspielen oder anhalten">▶</button>
             <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
           </div>
           <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
@@ -286,12 +286,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
-  const onKey = (e: KeyboardEvent) => {
-    if (e.code !== 'Space' || (e.target as HTMLElement).closest('input, select, textarea')) return;
-    e.preventDefault();
-    setPlay(!playing);
-  };
-  document.addEventListener('keydown', onKey);
+  // 0.261 (Basti): Leertaste startet die Animation nicht mehr (öffnet jetzt die Einstellungen am aktiven Asset) – nur noch per Knopf
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -690,7 +685,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     closed = true;
     clearTimeout(saveTimer);
     if (unsaved) o.save({ ...s });
-    document.removeEventListener('keydown', onKey);
     o.scene.onFrame(null);
     o.scene.setLayerInput(null);
     document.removeEventListener('pointermove', onPlaneMove);
