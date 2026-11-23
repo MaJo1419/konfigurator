@@ -43,6 +43,8 @@ export interface PaVar {
   angle?: { len: PaExpr };
   /** 0.163 GO (Schalter): Aufpreis in €, wenn die GO eingeschaltet ist */
   price?: number;
+  /** 0.250 GO: Kurzzeichen, z. B. „Me“ → Me1, Me2 … in der Anlage, solange die GO eingeschaltet ist */
+  kurz?: string;
 }
 
 export type PaAxis = 'x' | 'y' | 'z';

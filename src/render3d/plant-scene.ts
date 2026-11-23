@@ -36,6 +36,8 @@ export interface SceneItem {
   assetId: string;
   /** Kurzzeichen, z. B. RT1 */
   label: string;
+  /** 0.250: Kurzzeichen der eingeschalteten Optionen (GO/NGO) dieser Maschine, z. B. Me1 – id = „uid#Option“ */
+  opts?: SceneOptTag[];
   /** ändert sich der Schlüssel, wird das 3D-Objekt neu aufgebaut */
   key: string;
   asset: PortAsset;
@@ -52,6 +54,9 @@ export interface SceneItem {
   params?: boolean;
   build(): Promise<THREE.Object3D>;
 }
+
+/** 0.250: Kurzzeichen einer Option am Schild der Maschine */
+export interface SceneOptTag { id: string; label: string; name: string }
 
 /** Neue Lage eines Elements */
 export interface SceneMove { uid: string; place: Placement }
@@ -245,6 +250,8 @@ interface Node {
   /** 0.102: parametrisches Bauteil */
   params?: boolean;
   tag: HTMLElement;
+  /** 0.250: Kurzzeichen der Optionen (neben dem Schild) */
+  opts?: SceneOptTag[];
   building: number;
 }
 
@@ -891,33 +898,58 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   // ---------- 0.228 Kurzzeichen am Schild bearbeiten ----------
   let tagEdit: { n: Node; input: HTMLInputElement } | null = null;
-  function startTagEdit(n: Node) {
-    if (tagEdit?.n === n) return;
+  /** 0.250: Schild neu füllen – Kurzzeichen der Maschine, daneben die der Optionen */
+  function renderTag(n: Node) {
+    n.tag.textContent = n.label;
+    if (!n.opts?.length || n.uid === '__new') return;
+    const box = document.createElement('span');
+    box.className = 'ps-tag-opts';
+    for (const o of n.opts) {
+      const chip = document.createElement('span');
+      chip.className = 'ps-tag-opt';
+      chip.dataset.optId = o.id;
+      chip.textContent = o.label;
+      chip.title = `${o.name}${opts.onTagEdit ? ' – anklicken: Kurzzeichen ändern (leer = wieder automatisch)' : ''}`;
+      box.append(chip);
+    }
+    n.tag.append(box);
+  }
+  function startTagEdit(n: Node, chip?: HTMLElement) {
+    if (tagEdit?.n === n && !chip) return;
+    const wantId = chip?.dataset.optId;
     if (tagEdit) tagEdit.input.blur();
+    // das vorige Feld zu schließen baut das Schild neu – den angetippten Chip neu suchen
+    if (wantId && !chip!.isConnected) chip = n.tag.querySelector<HTMLElement>(`[data-opt-id="${CSS.escape(wantId)}"]`) ?? undefined;
+    if (wantId && !chip) return;
     if (drag?.active) return;
     if (selected !== n.uid) setSelected(n.uid);
+    // 0.250: Auswählen kann das Schild neu aufbauen – Chip der Option wieder suchen
+    if (wantId && !chip!.isConnected) chip = n.tag.querySelector<HTMLElement>(`[data-opt-id="${CSS.escape(wantId)}"]`) ?? undefined;
+    if (wantId && !chip) return;
     if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return; }
     const input = document.createElement('input');
     input.className = 'ps-tag-in';
-    input.value = n.label;
+    const optId = chip?.dataset.optId;
+    const host = chip ?? n.tag;
+    input.value = chip ? chip.textContent ?? '' : n.label;
     input.maxLength = 12;
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.setAttribute('aria-label', 'Kurzzeichen');
     const fit = () => { input.style.width = `${Math.max(3, input.value.length + 1)}ch`; };
     fit();
-    n.tag.textContent = '';
-    n.tag.append(input);
-    n.tag.classList.add('editing');
+    host.textContent = '';
+    host.append(input);
+    host.classList.add('editing');
     tagEdit = { n, input };
     let cancel = false;
     const finish = () => {
       if (tagEdit?.input !== input) return;
       tagEdit = null;
-      n.tag.classList.remove('editing');
+      host.classList.remove('editing');
       input.remove();
-      n.tag.textContent = n.label;
-      if (!cancel) opts.onTagEdit?.(n.uid, input.value);
+      renderTag(n);
+      if (!cancel) opts.onTagEdit?.(optId ?? n.uid, input.value);
     };
     input.addEventListener('input', fit);
     input.addEventListener('keydown', (e) => {
@@ -951,7 +983,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       tag.classList.add('edit-able');
       tag.title = 'Kurzzeichen ändern – anklicken (leer = wieder automatisch)';
       tag.addEventListener('pointerdown', (e) => e.stopPropagation());
-      tag.addEventListener('click', (e) => { e.stopPropagation(); startTagEdit(n); });
+      tag.addEventListener('click', (e) => {
+        e.stopPropagation();
+        // 0.250: Kurzzeichen einer Option (Chip neben dem Schild) für sich bearbeiten
+        const chip = (e.target as HTMLElement).closest<HTMLElement>('.ps-tag-opt');
+        if (chip && !chip.classList.contains('editing')) startTagEdit(n, chip);
+        else if (!chip) startTagEdit(n);
+      });
       // Mausrad über dem Schild zoomt trotzdem die Ansicht
       tag.addEventListener('wheel', (e) => { if (tagEdit?.n !== n) { e.preventDefault(); dom.dispatchEvent(new WheelEvent('wheel', e)); } }, { passive: false });
     }
@@ -1129,6 +1167,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (!n) { n = newNode(it.uid, it.assetId, it.label, it.asset); nodes.set(it.uid, n); }
       n.assetId = it.assetId;
       n.label = it.label;
+      n.opts = it.opts;
       n.asset = it.asset;
       n.parent = it.parent;
       n.parentPort = it.parentPort;
@@ -1136,7 +1175,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.off = !!it.off;
       n.params = !!it.params;
       if (n.off && selected === it.uid) setSelected(null, true);
-      if (tagEdit?.n !== n) n.tag.textContent = it.label;
+      if (tagEdit?.n !== n) renderTag(n);
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
       n.tag.classList.toggle('root', !it.parent);
       n.tag.classList.toggle('locked', n.locked);

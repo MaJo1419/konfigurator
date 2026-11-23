@@ -1,3 +1,4 @@
+import { normalizeKurz } from '@/domain/placement';
 import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
@@ -241,7 +242,7 @@ function templateEditorHtml(ngos: Ngo[], members: Asset[]): string {
     .join('');
   return `<form class="tpl-editor" data-tpl novalidate>
     ${varHint(members)}
-    <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+    <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
     <div class="tpl-rows" data-tpl-rows>${rows || '<p class="muted" data-tpl-empty>Noch keine Bausteine. Leg zuerst eine Überschrift an, z. B. „Motoren“.</p>'}</div>
     <div class="row wrap tpl-foot">
       <button type="button" class="btn" data-tpl-add-head>+ Überschrift</button>
@@ -360,7 +361,7 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       toggleFields(row);
     } else if (el.closest('[data-copy]')) {
       const v = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
-      insert(choiceRow(members, null, { label: v('label'), info: v('info'), ...readNgoPrice(v('price')), fields: readFields(row) })
+      insert(choiceRow(members, null, { label: v('label'), info: v('info'), kurz: v('kurz'), ...readNgoPrice(v('price')), fields: readFields(row) })
         .replace('class="entry-row sortable"', 'class="entry-row sortable tpl-row" data-kind="e"'), row)
         .querySelector<HTMLInputElement>('[data-f=price]')!.select();
     } else if (el.closest('[data-remove]')) {
@@ -393,9 +394,11 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       const idEl = f('id') as HTMLInputElement;
       if (!idEl.value) idEl.value = newId('opt');
       const fields = readFields(row);
+      const kurz = normalizeKurz(f('kurz')?.value ?? '');
       groups[groups.length - 1].choices.push({
         id: idEl.value, label, ...readNgoPrice(f('price')!.value),
         ...(info ? { info } : {}),
+        ...(kurz ? { kurz } : {}),
         ...(fields ? { fields } : {}),
         ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
       });
@@ -650,6 +653,7 @@ function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): stri
     <textarea data-f="label" rows="2" placeholder="Text fürs Angebot (Enter = neue Zeile)" aria-label="Bezeichnung (kommt ins Angebot)">${esc(ch?.label ?? '')}</textarea>
     <textarea data-f="info" rows="2" placeholder="Nur zur Info, kommt nicht ins Angebot" aria-label="Info (intern)">${esc(ch?.info ?? '')}</textarea>
     <label class="entry-std" title="Standard in der Vorlage (gilt, wenn die Maschine keinen eigenen Standard hat)"><input type="checkbox" data-f="std" ${ch?.isDefault ? 'checked' : ''} aria-label="Standard" /></label>
+    <input class="entry-kurz" data-f="kurz" value="${esc(ch?.kurz ?? '')}" maxlength="6" autocomplete="off" spellcheck="false" placeholder="–" aria-label="Kurzzeichen" title="Kurzzeichen dieses Bausteins, z. B. Me (Höhenüberwachung) – in der Anlage Me1, Me2 …, zählt mit Maschinen gleichen Kurzzeichens. Leer = keins" />
     <label class="entry-price"><input data-f="price" value="${esc(ngoPriceInput(ch))}" spellcheck="false" autocomplete="off" aria-label="Preis in € oder Formel" title="Preis in € oder Formel mit den Variablen der Maschine, z. B. Anzahl Rollen * 300" /><span>€</span></label>
     <span class="entry-used muted small" title="${esc(used.join('\n'))}" data-used="${used.length}">${used.length ? `bei ${used.length} Masch.` : 'nicht zugewiesen'}</span>
     <span class="entry-btns">
@@ -685,12 +689,13 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           <input type="search" class="grow" placeholder="Einträge durchsuchen (Bezeichnung oder Info)" aria-label="Einträge durchsuchen" data-entry-search />
           <span class="muted small" data-entry-count></span>
         </div>
-        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
         <div class="choices">${(n?.kind === 'choice' && n.choices.length ? n.choices : [undefined]).map((ch) => choiceRow(members, n?.id ?? null, ch)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Eintrag</button>
       </fieldset>
       <fieldset data-kind="bool">
         <legend>Aufpreis bei „Ja“</legend>
+        <label>Kurzzeichen <span class="muted small">z. B. Me – bei „Ja“ in der Anlage Me1, Me2 … (leer = keins)</span><input name="kurzBool" value="${esc(n?.kind === 'bool' ? n.kurz ?? '' : '')}" maxlength="6" autocomplete="off" spellcheck="false" /></label>
         ${varHint(members)}
         <label>Aufpreis in € oder Formel <span class="muted small">z. B. 500 oder Anzahl Rollen * 300</span><input name="surcharge" value="${esc(ngoPriceInput(n?.kind === 'bool' ? n : undefined))}" spellcheck="false" autocomplete="off" title="Preis in € oder Formel mit den Variablen der Maschine, z. B. Anzahl Rollen * 300" /></label>
         ${FIELDS.length ? `<p class="muted small">Infowerte bei „Ja“ – kommen in die technischen Listen im Angebot (leer = nichts):</p><div class="grid2">${fieldInputs(n?.kind === 'bool' ? n.fields : undefined, 'bf-')}</div>` : ''}
@@ -698,6 +703,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
       <fieldset data-kind="number">
         <legend>Zahl mit Preis je Einheit</legend>
         <div class="grid2">
+          <label>Kurzzeichen <span class="muted small">bei Zahl &gt; 0, leer = keins</span><input name="kurzNum" value="${esc(n?.kind === 'number' ? n.kurz ?? '' : '')}" maxlength="6" autocomplete="off" spellcheck="false" /></label>
           <label>Einheit <input name="unit" value="${esc(n?.kind === 'number' ? n.unit ?? '' : '')}" placeholder="z. B. m" /></label>
           <label>Preis je Einheit in € <input name="unitPrice" type="number" inputmode="decimal" step="any" value="${n?.kind === 'number' ? n.unitPrice : 0}" /></label>
           <label>Minimum <input name="min" type="number" inputmode="decimal" step="any" value="${n?.kind === 'number' ? n.min ?? '' : ''}" /></label>
@@ -728,9 +734,11 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           const label = f('label').value.replace(/\s+$/, '').replace(/^\s*\n/, '');
           const info = f('info').value.trim();
           const fields = readFields(row);
+          const kurz = normalizeKurz(row.querySelector<HTMLInputElement>('[data-f="kurz"]')?.value ?? '');
           return {
             id: f('id').value || newId('opt'), label, ...readNgoPrice(f('price').value),
             ...(info ? { info } : {}),
+            ...(kurz ? { kurz } : {}),
             ...(fields ? { fields } : {}),
             ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
           };
@@ -743,9 +751,11 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           const raw = String(d.get(`bf-${fd.key}`) ?? '').trim();
           if (raw !== '') fields[fd.key] = fd.type === 'number' ? num(raw) : raw;
         }
-        ngo = { id, name, kind: 'bool', ...readNgoPrice(String(d.get('surcharge') ?? '')), ...(Object.keys(fields).length ? { fields } : {}) };
+        const kurz = normalizeKurz(String(d.get('kurzBool') ?? ''));
+        ngo = { id, name, kind: 'bool', ...(kurz ? { kurz } : {}), ...readNgoPrice(String(d.get('surcharge') ?? '')), ...(Object.keys(fields).length ? { fields } : {}) };
       } else {
-        ngo = { id, name, kind: 'number', unit: String(d.get('unit')).trim() || undefined, unitPrice: num(d.get('unitPrice')),
+        const kurz = normalizeKurz(String(d.get('kurzNum') ?? ''));
+        ngo = { id, name, kind: 'number', ...(kurz ? { kurz } : {}), unit: String(d.get('unit')).trim() || undefined, unitPrice: num(d.get('unitPrice')),
           min: optNum('min'), max: optNum('max'), default: optNum('default') };
       }
       const list = t.ngos ?? [];
@@ -791,7 +801,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
     if (!row) return;
     if (t.closest('[data-copy]')) {
       const val = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!.value;
-      const copy = add(choiceRow(members, null, { label: val('label'), info: val('info'), ...readNgoPrice(val('price')), fields: readFields(row) }), row);
+      const copy = add(choiceRow(members, null, { label: val('label'), info: val('info'), kurz: val('kurz'), ...readNgoPrice(val('price')), fields: readFields(row) }), row);
       copy.querySelector<HTMLInputElement>('[data-f="price"]')!.select();
       return;
     }

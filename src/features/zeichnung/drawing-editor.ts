@@ -19,7 +19,8 @@ export interface DrawingEditorOptions {
   /** Schriftkopf automatisch (aus den Verkaufs-Infos) */
   autoTitle: Partial<Record<TitleKey, string>>;
   /** Kurzzeichen, Positionsnummer und Bereich (0.133) je Maschine (uid), in Listen-Reihenfolge */
-  marks: Map<string, { tag: string; pos: string; area?: { id: string; title: string; color: string } }>;
+  /** 0.250: opts = Kurzzeichen der Optionen (GO/NGO) dieser Maschine, id = „uid#Option“ – stehen unter dem der Maschine */
+  marks: Map<string, { tag: string; pos: string; area?: { id: string; title: string; color: string }; opts?: { id: string; tag: string }[] }>;
   /** 0.135 Stückliste: Positionen (Listen-Reihenfolge) und wählbare Infofelder */
   bom: { rows: BomRow[]; fields: BomField[] };
   /** Ansicht aus dem 3D-Modell berechnen */
@@ -612,7 +613,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         const off = v.markAt?.[a.uid];
         // 0.246 Bezugslinie zentral (doc.noLeaders) oder je Maschine (v.noLeader) ausblendbar
         const noLine = !!doc.noLeaders || !!v.noLeader?.includes(a.uid);
-        return [{ x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}), ...(noLine ? { noLine } : {}) }];
+        const main = { x: a.x + (off?.x ?? 0), y: a.y + (off?.y ?? 0), text, kind: v.labels as 'tag' | 'pos', uid: a.uid, ...(off ? { at: { x: a.x, y: a.y } } : {}), ...(noLine ? { noLine } : {}) };
+        // 0.250: Kurzzeichen der Optionen untereinander unter dem der Maschine, je für sich verschiebbar
+        const subs = v.labels !== 'tag' ? [] : (m?.opts ?? []).filter((x) => x.tag).map((x, k) => {
+          const auto = { x: main.x, y: main.y + 4.6 * (k + 1) };
+          const o2 = v.markAt?.[x.id];
+          const nl = !!doc.noLeaders || !!v.noLeader?.includes(x.id);
+          return { x: auto.x + (o2?.x ?? 0), y: auto.y + (o2?.y ?? 0), text: x.tag, kind: 'tag' as const, uid: x.id, ...(o2 ? { at: auto } : {}), ...(nl ? { noLine: nl } : {}) };
+        });
+        return [main, ...subs];
       });
       views.push({ id: v.id, title: titleOf(v), scale: scaleOf(v), center: cs.get(v.id)!, size: g.size, ...pathsOf(v, g),
         cutW: Math.max(0.5, v.line.w * 2), cuts: cutsIn(v, g),
@@ -801,7 +810,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         ${moved ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="marks-reset"${dis()}>↺ Alle wieder automatisch</button></div>` : ''}
         ${v.labels !== 'none' ? `<label class="drw-switch"><input type="checkbox" data-drw-leaders${doc.noLeaders ? '' : ' checked'}${dis()} /><span>Bezugslinien zeigen</span></label>
         <p class="muted small">Gilt für alle Ansichten und Blätter, auch im PDF.</p>
-        ${moved && !doc.noLeaders ? `<div class="drw-leaders">${Object.keys(v.markAt ?? {}).map((uid) => { const m = o.marks.get(uid); const t = (v.labels === 'tag' ? m?.tag : m?.pos) || m?.tag || uid;
+        ${moved && !doc.noLeaders ? `<div class="drw-leaders">${Object.keys(v.markAt ?? {}).map((uid) => { const t = markText(uid, v.labels === 'pos' ? 'pos' : 'tag') || uid;
           return `<label class="drw-switch"><input type="checkbox" data-drw-leader="${esc(uid)}"${v.noLeader?.includes(uid) ? '' : ' checked'}${dis()} /><span>Linie bei <b>${esc(t)}</b></span></label>`; }).join('')}</div>` : ''}` : ''}</div>
       <div class="drw-row"><span>Sichtbare Kanten</span>
         ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
@@ -825,6 +834,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button></div>`)}
       ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
       ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
+  }
+
+  /** 0.250: Beschriftung zu einer Kennung – Maschine (uid) oder Option („uid#Option“) */
+  function markText(id: string, kind: 'tag' | 'pos'): string | undefined {
+    const m = o.marks.get(id);
+    if (m) return (kind === 'pos' ? m.pos : m.tag) || m.tag;
+    const i = id.indexOf('#');
+    return i < 0 ? undefined : o.marks.get(id.slice(0, i))?.opts?.find((x) => x.id === id)?.tag;
   }
 
   /** 0.221 Name eines Linien-Besitzers (Maschine oder Hintergrund) */
@@ -1982,7 +1999,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       if (Math.hypot(nx, ny) < 1) delete all[d.uid]; else all[d.uid] = { x: nx, y: ny };
       if (Object.keys(all).length) v.markAt = all; else delete v.markAt;
       cropFrame ||= raf(() => { cropFrame = 0; drawSheet(); });
-      status.textContent = `${o.marks.get(d.uid)?.[v.labels === 'pos' ? 'pos' : 'tag'] ?? 'Beschriftung'} verschoben – Doppelklick setzt zurück`;
+      status.textContent = `${markText(d.uid, v.labels === 'pos' ? 'pos' : 'tag') ?? 'Beschriftung'} verschoben – Doppelklick setzt zurück`;
       return;
     }
     if (drag.kind === 'crop') {
