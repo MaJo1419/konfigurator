@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPorts, cleanPortDef, handPorts, insertPort, isDockFrame, mergeHandPorts, nearestDir, portLabel, type PortDef } from './ports';
+import { autoPorts, autoSide, cleanAutoOffsets, cleanPortDef, handPorts, insertPort, isDockFrame, mergeHandPorts, movedPort, nearestDir, portLabel, type PortDef, type V3 } from './ports';
 
 describe('Anschlusspunkte', () => {
   it('automatisch: Mitte jeder Seite, seitlich auf dem Boden', () => {
@@ -71,5 +71,40 @@ describe('mergeHandPorts (0.238)', () => {
   });
   it('ohne Punkte am Ziel', () => {
     expect(mergeHandPorts(undefined, [p('A', 1, { info: 'unten', where: ['links'] })])).toEqual([p('A', 1, { info: 'unten', where: ['links'] })]);
+  });
+});
+
+describe('0.254 Punkte im 3D verschieben', () => {
+  const min: V3 = [-750, -750, 0], max: V3 = [750, 750, 1600];
+  it('automatische Punkte: Verschiebung je Seite ab der Seitenmitte', () => {
+    const p = autoPorts(min, max, undefined, { vorne: [750, 0, 0] });
+    expect(p.find((x) => x.name === 'Vorne')!.pos).toEqual([750, 750, 0]);
+    expect(p.find((x) => x.name === 'Rechts')!.pos).toEqual([750, 0, 0]);
+  });
+  it('Verschiebung passt bei anderer Baulänge (bleibt an der Seite)', () => {
+    const p = autoPorts([-750, -1500, 0], [750, 1500, 1600], undefined, { vorne: [750, 0, 0] });
+    expect(p.find((x) => x.name === 'Vorne')!.pos).toEqual([750, 1500, 0]);
+  });
+  it('YE automatisch → Verschiebung, YE von Hand → neue Lage', () => {
+    expect(movedPort({ source: 'ins', name: 'YE' }, [0, -750, 0], [-750, -750, 0], { insertAuto: true, insertOffset: [0, 0, 100] }))
+      .toEqual({ insertOffset: [-750, 0, 100] });
+    expect(movedPort({ source: 'ins', name: 'YE' }, [0, -750, 0], [-750, -750, 0], { insertAuto: false })).toEqual({ insert: [-750, -750, 0] });
+  });
+  it('automatischer Punkt: Verschiebung kommt zur bisherigen dazu, andere Seiten bleiben', () => {
+    expect(movedPort({ source: 'auto', name: 'Vorne' }, [750, 750, 0], [750, 750, 800], { insertAuto: true, autoOffsets: { vorne: [750, 0, 0], links: [0, 100, 0] } }))
+      .toEqual({ autoOffsets: { vorne: [750, 0, 800], links: [0, 100, 0] } });
+  });
+  it('zurück in die Mitte gezogen = keine Verschiebung mehr', () => {
+    expect(movedPort({ source: 'auto', name: 'Vorne' }, [750, 750, 0], [0, 750, 0], { insertAuto: true, autoOffsets: { vorne: [750, 0, 0] } }))
+      .toEqual({ autoOffsets: {} });
+  });
+  it('grüner Punkt → neue Lage, Solid Edge bleibt fest', () => {
+    expect(movedPort({ source: 'hand', name: 'VZO' }, [600, 1000, 0], [600, 1000, 800.04], { insertAuto: true })).toEqual({ hand: [600, 1000, 800] });
+    expect(movedPort({ source: 'cad', name: 'DOCK_1' }, [0, 0, 0], [1, 1, 1], { insertAuto: true })).toBeNull();
+  });
+  it('cleanAutoOffsets: unbekannte Seiten und Nullen fallen weg', () => {
+    expect(cleanAutoOffsets({ vorne: [1.04, 0, 0], quer: [1, 1, 1], links: [0, 0, 0] })).toEqual({ vorne: [1, 0, 0] });
+    expect(cleanAutoOffsets({})).toBeUndefined();
+    expect(autoSide('Vorne')).toBe('vorne');
   });
 });

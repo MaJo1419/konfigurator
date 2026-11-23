@@ -16,6 +16,39 @@ import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { stepLabel } from '@/domain/simulation/process';
 import { closeSheetFilter, compareCells, EMPTY, filterValues, openSheetFilter } from '@/ui/sheet-filter';
+import { isDockFrame, portInfoText, type PortDir } from '@/domain/ports';
+
+/** 0.254: ein Anschlusspunkt in der Katalog-Tabelle (ohne 3D – die Lage der automatischen Punkte kennt erst das Modell) */
+interface PortRow { name: string; cls: string; info: string }
+const AUTO_SIDES: [PortDir, string, string][] = [['vorne', 'Vorne', 'y'], ['links', 'Links', 'x'], ['rechts', 'Rechts', 'x'], ['oben', 'Oben', 'z'], ['unten', 'Unten', 'z']];
+/** eigene Punkte (Solid Edge lila, von Hand grün) */
+export function ownPorts(a: Asset): PortRow[] {
+  const out: PortRow[] = [];
+  for (const f of a.model?.frames ?? []) if (isDockFrame(f.name)) out.push({ name: f.name, cls: 'cad', info: a.portInfo?.[f.name] ?? '' });
+  for (const p of a.ports ?? []) out.push({ name: p.name, cls: 'hand', info: portInfoText(p) });
+  return out;
+}
+/** alle Punkte: Einfügepunkt YE, eigene, automatische (Mitte jeder Seite) */
+function catalogPorts(a: Asset): PortRow[] {
+  const moved = (d: PortDir) => a.autoOffsets?.[d]?.some((v) => v !== 0);
+  return [
+    { name: 'YE', cls: 'ins', info: a.insert ? 'Einfügepunkt, von Hand gesetzt' : a.insertOffset ? 'Einfügepunkt, verschoben' : 'Einfügepunkt' },
+    ...ownPorts(a),
+    ...(a.noAutoPorts ? [] : AUTO_SIDES.map(([d, n, ax]) => ({ name: n, cls: `auto ax-${ax}`, info: moved(d) ? 'automatisch, verschoben' : 'automatisch' }))),
+  ];
+}
+/** 0.254 (Basti): Spalte „Anschlusspunkte“ – eigene Punkte, bei mehreren zum Aufklappen (alle inkl. YE und automatische) */
+function portsCell(a: Asset, open: boolean): string {
+  const own = ownPorts(a);
+  const all = catalogPorts(a);
+  const dot = (r: PortRow) => `<span class="port-dot ${r.cls}"></span>`;
+  const summary = own.length
+    ? `${own.slice(0, 4).map(dot).join('')}<span class="cp-names">${esc(own.map((r) => r.name).join(', '))}</span>`
+    : `<span class="muted">${a.noAutoPorts ? 'nur YE' : 'YE + automatisch'}</span>`;
+  const list = open ? `<ul class="cp-list">${all.map((r) => `<li>${dot(r)}<b>${esc(r.name)}</b>${r.info ? ` <span class="muted">${esc(r.info)}</span>` : ''}</li>`).join('')}</ul>` : '';
+  return `<button type="button" class="cp-toggle" data-action="ports-toggle" data-id="${esc(a.id)}" aria-expanded="${open}"
+    title="${open ? 'Zuklappen' : `Alle ${all.length} Punkte zeigen (Einfügepunkt, eigene, automatische)`}"><span class="cp-arrow" aria-hidden="true">${open ? '▾' : '▸'}</span>${summary}${own.length > 1 ? `<span class="cp-count">${own.length}</span>` : ''}</button>${list}`;
+}
 
 /** 0.153 (Basti): sieht man in der Liste, ob bei einer Maschine eine Bearbeitung (Animation) angelegt ist */
 function processBadge(a: Asset): string {
@@ -34,11 +67,19 @@ interface ListState {
   edit: boolean; q: string; focus: string | null; filters: Record<string, Set<string>>; sort: { id: string; dir: 1 | -1 };
   /** 0.241: abgehakte Zeilen in der Auswahlspalte (für Sammelaktionen wie Löschen, Aktiv/Inaktiv) */
   sel: Set<string>;
+  /** 0.254: aufgeklappte Anschlusspunkte je Zeile */
+  ports: Set<string>;
+  /** 0.254: ausgeblendete Spalten (im Browser gemerkt) */
+  hide: Set<string>;
 }
 const listState: Record<'assets' | 'groups', ListState> = {
-  assets: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, sel: new Set() },
-  groups: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, sel: new Set() },
+  assets: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, sel: new Set(), ports: new Set(), hide: new Set() },
+  groups: { edit: false, q: '', focus: null, filters: {}, sort: { id: 'nr', dir: 1 }, sel: new Set(), ports: new Set(), hide: new Set() },
 };
+const COLS_KEY = (groups: boolean) => `konfigurator.katalog-spalten-aus${groups ? '-gruppen' : ''}`;
+for (const g of [false, true]) {
+  try { const s = JSON.parse(localStorage.getItem(COLS_KEY(g)) ?? 'null'); if (Array.isArray(s)) listState[g ? 'groups' : 'assets'].hide = new Set(s.map(String)); } catch { /* egal */ }
+}
 const SORT_KEY = (groups: boolean) => `konfigurator.katalog-sortierung${groups ? '-gruppen' : ''}`;
 for (const g of [false, true]) {
   try { const s = JSON.parse(localStorage.getItem(SORT_KEY(g)) ?? 'null'); if (s?.id) listState[g ? 'groups' : 'assets'].sort = s; } catch { /* egal */ }
@@ -130,6 +171,9 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
       text: (a) => (steps(a) ? `${steps(a)} ${steps(a) === 1 ? 'Funktion' : 'Funktionen'}` : 'keine'), html: processBadge },
     !groups && { id: 'model', label: '3D-Modell', get: (a) => (a.model ? 'ja' : a.gen ? 'PA' : 'nein'),
       html: (a) => (a.model ? '✓ ja' : a.gen ? '<span class="muted">PA</span>' : '<span class="muted">–</span>') },
+    // 0.254 (Basti): Anschlusspunkte, bei mehreren zum Aufklappen
+    !groups && { id: 'ports', label: 'Anschlusspunkte', get: (a) => ownPorts(a).length, cls: 'ports-col',
+      text: (a) => ownPorts(a).map((r) => r.name).join(', ') || 'keine eigenen' },
     { id: 'ngo', label: 'NGO', num: true, get: (a) => a.ngoIds.length || undefined },
     ...c.fields.map((f): ACol => ({ id: `f_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number',
       get: (a) => { const v = a.fields?.[f.key]; return v === '' ? undefined : v; } })),
@@ -151,7 +195,9 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   closeSheetFilter();
   const st = listState[groups ? 'groups' : 'assets'];
   const items = c.assets.filter((a) => isGroup(a) === groups);
-  const cols = assetColumns(c, groups);
+  const allCols = assetColumns(c, groups);
+  // 0.254 (Basti): Spalten ein-/ausblenden – Nr. bleibt immer
+  const cols = allCols.filter((k) => k.id === 'nr' || !st.hide.has(k.id));
   for (const k of Object.keys(st.filters)) if (!cols.some((x) => x.id === k)) delete st.filters[k];
 
   panel.innerHTML = `
@@ -159,6 +205,14 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       <input type="search" class="grow" placeholder="🔍 In allen Spalten suchen (Nr., Name, Kurzzeichen, Info …)" aria-label="Suchen" data-search autocomplete="off" />
       <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
       <span class="muted small" data-count></span>
+      <span class="col-pick">
+        <button type="button" class="btn" data-action="cols" aria-expanded="false" aria-haspopup="true" title="Spalten ein- oder ausblenden">☰ Spalten${allCols.length - cols.length ? ` <span class="badge">${allCols.length - cols.length} aus</span>` : ''}</button>
+        <div class="col-pop" data-col-pop hidden role="group" aria-label="Spalten ein- oder ausblenden">
+          <p class="muted small">Haken = Spalte wird gezeigt</p>
+          ${allCols.map((k) => `<label class="check"><input type="checkbox" data-col-on="${esc(k.id)}" ${k.id === 'nr' || !st.hide.has(k.id) ? 'checked' : ''} ${k.id === 'nr' ? 'disabled' : ''} /> ${esc(k.label)}</label>`).join('')}
+          <div class="row"><button type="button" class="btn small" data-action="cols-all">Alle zeigen</button></div>
+        </div>
+      </span>
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
@@ -227,7 +281,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     const cell = (k: ACol, a: Asset) => {
       const field = st.edit ? k.edit?.(a) : null;
       const t = colText(k, a);
-      const inner = field ? cellInput(a, field) : k.html ? k.html(a) : esc(t);
+      const inner = field ? cellInput(a, field) : k.id === 'ports' ? portsCell(a, st.ports.has(a.id)) : k.html ? k.html(a) : esc(t);
       return `<td class="${k.num ? 'num' : ''}${k.cls ? ` ${k.cls}` : ''}${field ? ' editing' : ''}"${k.id === 'info' && t && !field ? ` title="${esc(t)}"` : ''}>${inner}</td>`;
     };
     for (const id of [...st.sel]) if (!items.some((a) => a.id === id)) st.sel.delete(id);
@@ -275,6 +329,30 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
 
   search.value = st.q;
   search.addEventListener('input', () => { st.q = search.value; draw(); });
+  const saveCols = () => { try { localStorage.setItem(COLS_KEY(groups), JSON.stringify([...st.hide])); } catch { /* egal */ } };
+  const colPop = panel.querySelector<HTMLElement>('[data-col-pop]')!;
+  colPop.addEventListener('change', (e) => {
+    const box = (e.target as HTMLElement).closest<HTMLInputElement>('[data-col-on]');
+    if (!box) return;
+    if (box.checked) st.hide.delete(box.dataset.colOn!); else st.hide.add(box.dataset.colOn!);
+    saveCols();
+    renderAssetsTab(panel, c, groups);
+    // Auswahl bleibt offen, damit man mehrere Spalten nacheinander umschalten kann
+    const pop = panel.querySelector<HTMLElement>('[data-col-pop]');
+    if (pop) { pop.hidden = false; panel.querySelector('[data-action="cols"]')?.setAttribute('aria-expanded', 'true'); }
+  });
+  // daneben tippen schließt die Spaltenauswahl
+  const closeCols = (e: PointerEvent) => {
+    if (!panel.isConnected) { document.removeEventListener('pointerdown', closeCols, true); return; }
+    const pop = panel.querySelector<HTMLElement>('[data-col-pop]');
+    if (pop && !pop.hidden && !(e.target as HTMLElement).closest('.col-pick')) {
+      pop.hidden = true;
+      panel.querySelector('[data-action="cols"]')?.setAttribute('aria-expanded', 'false');
+    }
+  };
+  offCols.get(panel)?.();
+  document.addEventListener('pointerdown', closeCols, true);
+  offCols.set(panel, () => document.removeEventListener('pointerdown', closeCols, true));
   drawHead();
   draw();
   // Tastatur: Enter auf einer Zeile öffnet die Maschine
@@ -324,6 +402,21 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       setSort(st.sort.id === id ? { id, dir: (st.sort.dir * -1) as 1 | -1 } : { id, dir: 1 });
     },
     filter: (el) => openFilter(el),
+    // 0.254: Anschlusspunkte einer Zeile auf-/zuklappen (öffnet nicht die Maschine)
+    'ports-toggle': (el) => {
+      const id = el.dataset.id!;
+      if (st.ports.has(id)) st.ports.delete(id); else st.ports.add(id);
+      const td = el.closest('td');
+      const a = items.find((x) => x.id === id);
+      if (td && a) td.innerHTML = portsCell(a, st.ports.has(id));
+    },
+    // 0.254: Spalten ein-/ausblenden
+    cols: (el) => {
+      const pop = panel.querySelector<HTMLElement>('[data-col-pop]')!;
+      pop.hidden = !pop.hidden;
+      el.setAttribute('aria-expanded', String(!pop.hidden));
+    },
+    'cols-all': () => { st.hide.clear(); saveCols(); renderAssetsTab(panel, c, groups); },
     // 0.239 (Basti): Asset kopieren (3D-Modell lässt sich danach tauschen)
     copy: (el) => { const a = c.assets.find((x) => x.id === el.dataset.id); if (a) copyAssetDialog(a); },
     // 0.241 (Basti): Auswahlspalte – abhaken, dann Sammelaktion (ersetzt den Löschen-Modus aus 0.239)
@@ -364,6 +457,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
   }));
 }
 const offActions = new WeakMap<HTMLElement, () => void>();
+const offCols = new WeakMap<HTMLElement, () => void>();
 
 function componentRow(c: Catalog, selfId: string | null, comp?: Component): string {
   const byId = new Map(c.assets.map((a) => [a.id, a]));

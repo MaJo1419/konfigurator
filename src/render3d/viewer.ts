@@ -69,6 +69,12 @@ export interface ViewerOptions {
   onPick?: (hit: THREE.Object3D | null, at?: { point: [number, number, number]; normal: [number, number, number] }) => void;
   /** 0.106: Teil mit userData.paGizmo bekommt Zieh-Pfeile; nach dem Loslassen die Verschiebung (mm, Koordinaten des Teils) */
   onGizmo?: (delta: [number, number, number]) => void;
+  /**
+   * 0.254 (Basti): Anschlusspunkte (Kugel am Pfeil) lassen sich ziehen und rasten auf Ecken, Kantenmitten, Kreismitten,
+   * Kanten ein. Nach dem Loslassen: Nr. des Punkts (wie in showPorts), neue und alte Lage (Asset-Koordinaten).
+   * Punkte aus Solid Edge (lila) bleiben fest.
+   */
+  onPortDrag?: (i: number, to: [number, number, number], from: [number, number, number]) => void;
 }
 
 export function createViewer(container: HTMLElement, options: ViewerOptions = {}): Viewer {
@@ -242,6 +248,131 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     });
   }
 
+  // 0.254: Anschlusspunkte ziehen (mit Fangen wie beim Messen)
+  const portDrag = options.onPortDrag ? createPortDrag() : null;
+  function createPortDrag() {
+    const dom = renderer.domElement;
+    let snapper: import('./snap').Snapper | null = null;
+    let snapFor: THREE.Object3D | null = null;
+    let preparing: Promise<void> | null = null;
+    const prepare = () => {
+      if (!content || (snapper && snapFor === content)) return Promise.resolve();
+      preparing ??= import('./snap').then(({ createSnapper }) => {
+        snapper?.dispose();
+        snapper = content ? createSnapper(content, holder, () => camera, dom) : null;
+        snapFor = content;
+      }).finally(() => { preparing = null; });
+      return preparing;
+    };
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 24), new THREE.MeshBasicMaterial({ color: 0x0ea5e9, depthTest: false, side: THREE.DoubleSide }));
+    ring.renderOrder = 22;
+    ring.visible = false;
+    scene.add(ring);
+    const tip = document.createElement('div');
+    tip.className = 'snap-tip';
+    tip.hidden = true;
+    container.append(tip);
+    let drag: { i: number; from: THREE.Vector3; to: THREE.Vector3 | null; pointer: number } | null = null;
+    const busy = () => !!tool?.button.classList.contains('on') || !!aligner?.button.classList.contains('on');
+    const canDrag = (p: Port) => p.source !== 'cad';
+    /** Punkt unter dem Zeiger (Kugel, höchstens 16 px daneben) */
+    const hitPort = (x: number, y: number): number => {
+      if (!ports?.length) return -1;
+      const r = dom.getBoundingClientRect();
+      let best = -1, bd = 16;
+      ports.forEach((p, i) => {
+        if (!canDrag(p)) return;
+        const s = new THREE.Vector3(...p.pos).project(camera);
+        const d = Math.hypot(r.left + ((s.x + 1) / 2) * r.width - x, r.top + ((1 - s.y) / 2) * r.height - y);
+        if (d < bd) { bd = d; best = i; }
+      });
+      return best;
+    };
+    const showTip = (text: string, at: THREE.Vector3) => {
+      const r = dom.getBoundingClientRect();
+      const s = at.clone().project(camera);
+      tip.hidden = false;
+      tip.textContent = text;
+      tip.style.left = `${((s.x + 1) / 2) * r.width + 14}px`;
+      tip.style.top = `${((1 - s.y) / 2) * r.height - 26}px`;
+    };
+    const drawAt = (pos: THREE.Vector3 | null) => {
+      if (!drag || !ports) return;
+      const keep = ports;
+      ports = keep.map((p, i) => (i === drag!.i && pos ? { ...p, pos: [pos.x, pos.y, pos.z] as Port['pos'] } : p));
+      drawPorts();
+      ports = keep;
+    };
+    const end = (apply: boolean) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      try { dom.releasePointerCapture(d.pointer); } catch { /* schon weg */ }
+      controls.enabled = true;
+      ring.visible = false;
+      tip.hidden = true;
+      container.classList.remove('port-dragging');
+      const r1 = (v: number) => Math.round(v * 10) / 10 + 0;
+      if (apply && d.to && d.to.distanceTo(d.from) > 0.05) options.onPortDrag!(d.i, [r1(d.to.x), r1(d.to.y), r1(d.to.z)], [r1(d.from.x), r1(d.from.y), r1(d.from.z)]);
+      else drawPorts();
+    };
+    let frame = 0;
+    let pending: { x: number; y: number } | null = null;
+    const move = (x: number, y: number) => {
+      if (!drag) return;
+      const r = snapper && snapFor === content ? snapper.query(x, y) : null;
+      if (!r) { ring.visible = false; if (!snapper) showTip('Kanten werden vorbereitet …', drag.to ?? drag.from); return; }
+      drag.to = r.point.clone();
+      ring.position.copy(r.point);
+      ring.quaternion.copy(camera.quaternion);
+      ring.visible = true;
+      const p = ports?.[drag.i];
+      showTip(`${p ? portLabel(p) : ''} → ${r.label}`, r.point);
+      drawAt(drag.to);
+    };
+    dom.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || drag || busy() || !content) return;
+      const i = hitPort(e.clientX, e.clientY);
+      if (i < 0) return;
+      // Kamera nicht drehen, nichts auswählen
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const p = ports![i];
+      drag = { i, from: new THREE.Vector3(...p.pos), to: null, pointer: e.pointerId };
+      try { dom.setPointerCapture(e.pointerId); } catch { /* egal */ }
+      controls.enabled = false;
+      container.classList.add('port-dragging');
+      showTip(`${portLabel(p)} ziehen …`, drag.from);
+      void prepare().then(() => { if (drag && pending) move(pending.x, pending.y); });
+    }, { capture: true });
+    dom.addEventListener('pointermove', (e) => {
+      if (!drag) {
+        if (e.pointerType === 'mouse' && !busy()) dom.style.cursor = hitPort(e.clientX, e.clientY) >= 0 ? 'grab' : '';
+        return;
+      }
+      e.stopImmediatePropagation();
+      pending = { x: e.clientX, y: e.clientY };
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (pending) move(pending.x, pending.y); });
+    }, { capture: true });
+    dom.addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.pointer) { e.stopImmediatePropagation(); end(true); } }, { capture: true });
+    dom.addEventListener('pointercancel', () => end(false));
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); end(false); } };
+    window.addEventListener('keydown', onKey, true);
+    return {
+      update(worldPerPx: number) { ring.scale.setScalar(worldPerPx * 9); },
+      reset() { end(false); snapper?.dispose(); snapper = null; snapFor = null; },
+      dispose() {
+        window.removeEventListener('keydown', onKey, true);
+        cancelAnimationFrame(frame);
+        snapper?.dispose();
+        scene.remove(ring);
+        ring.geometry.dispose();
+        (ring.material as THREE.Material).dispose();
+        tip.remove();
+      },
+    };
+  }
+
   let raf = 0;
   let lastT = performance.now();
   // 0.081: 3D-Maus – Taste = alles zeigen
@@ -264,6 +395,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     cube.update(camera);
     tool?.update(viewSize / camera.zoom / (container.clientHeight || 220));
     aligner?.update(viewSize / camera.zoom / (container.clientHeight || 220));
+    portDrag?.update(viewSize / camera.zoom / (container.clientHeight || 220));
     drawing?.update(camera);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(loop);
@@ -374,6 +506,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     }
     tool?.reset();
     aligner?.reset();
+    portDrag?.reset();
     portSize = Math.max(r * 0.16, 120);
     drawPorts();
     queueMicrotask(() => options.onFit?.());
@@ -439,6 +572,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       gizmo?.dispose();
       tool?.dispose();
       aligner?.dispose();
+      portDrag?.dispose();
       drawing?.dispose();
       if (content) disposeTree(content);
       renderer.dispose();

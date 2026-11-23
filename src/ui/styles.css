@@ -2338,3 +2338,31 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .pre-tag { display: block; color: var(--accent); font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 .pre-tag .btn { padding: 0 .4rem; margin-left: .3rem; }
 input.pre-calc { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+/* 0.254 (Basti): ⋯ „Werkzeuge zeigen“ und ⚙ „Einstellungen“ am aktiven Element so groß wie Drehen, Löschen usw. */
+.ps-tools .ps-mini { width: 52px; height: 52px; margin-top: 0; font-size: 1.45rem; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+.ps-tools .ps-opt { margin-left: 0; }
+
+/* 0.254 (Basti): Katalog – Spalte Anschlusspunkte (aufklappbar) und Spalten ein-/ausblenden */
+.sheet td.ports-col { white-space: normal; min-width: 180px; max-width: 320px; vertical-align: top; }
+.cp-toggle { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 5px; max-width: 100%; cursor: pointer; border-radius: 6px; padding: 1px 4px; margin: -1px -4px; }
+.cp-toggle:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cp-toggle:focus-visible { outline: 2px solid var(--accent); }
+.cp-arrow { color: var(--muted); width: 1em; flex-shrink: 0; }
+.cp-toggle .port-dot { width: 10px; height: 10px; margin-right: -2px; }
+.cp-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-left: 4px; }
+.cp-count { flex-shrink: 0; padding: 0 6px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); font-size: .75rem; font-weight: 700; }
+.cp-list { list-style: none; margin: 6px 0 2px; padding: 0 0 0 1.2em; display: grid; gap: 3px; font-size: .85rem; }
+.cp-list li { display: flex; align-items: center; gap: 6px; }
+.cp-list .port-dot { width: 10px; height: 10px; }
+.col-pick { position: relative; }
+.col-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; gap: 4px; min-width: 220px; max-height: 60vh; overflow: auto;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 12px 30px rgba(0,0,0,.18); }
+.col-pop[hidden] { display: none; }
+.col-pop p { margin: 0 0 4px; }
+.col-pop .check { white-space: nowrap; min-height: 30px; padding: 2px 0; gap: 8px; }
+.col-pick .badge { margin-left: 4px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 700; }
+/* 0.254: Anschlusspunkte im 3D ziehen */
+.viewer.port-dragging canvas, .port-dragging canvas { cursor: grabbing !important; }
+.ports-drag-hint { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+.ports-drag-hint kbd { font: inherit; font-size: .8em; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.port-line .badge.moved { background: color-mix(in srgb, #f59e0b 18%, transparent); color: var(--fg); }

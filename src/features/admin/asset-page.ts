@@ -150,9 +150,11 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     // 0.108: bei gedrehter PA zeigt die Ansicht die gedrehten Punkte – gespeichert wird im ungedrehten Bezug
     onAddPort: (p) => { showTab('ports'); ports?.add(unturn(p)); },
     onSetInsert: (p) => { showTab('ports'); ports?.setInsert(unturn(p)); },
+    // 0.254 (Basti): Punkt im 3D gezogen (YE, automatische, grüne) – Lage übernehmen
+    onPortDrag: (i, to, from) => { showTab('ports'); ports?.move(i, unturn(to), unturn(from)); },
   });
   if (model) {
-    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset, portInfo) => {
+    ports = bindPorts(form, () => model.viewer(), (hand, auto, insert, insertOffset, portInfo, autoOffsets) => {
       const v = model.viewer();
       if (!calc || !v) return [];
       const g = genNow();
@@ -162,7 +164,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       // Generator: Punkte am eigentlichen Förderer (ohne seitlichen Antrieb), Koordinatensysteme aus einem Modell gelten nicht
       return calc.turnPorts(calc.assetPorts({ ...model.latest(), noAutoPorts: !auto, portInfo, ...(d ? { model: undefined } : {}) },
         d ? calc.boxToAsset(d.portBox.min, d.portBox.max, v.toAsset()) : v.assetBox(), d ? null : v.toAsset(), hand, insert ?? null, insertOffset ?? null,
-        g?.cfg.family === PA_FAMILY_ID ? calc.pointToAsset([0, 0, 0], v.toAsset()) : null),
+        g?.cfg.family === PA_FAMILY_ID ? calc.pointToAsset([0, 0, 0], v.toAsset()) : null, autoOffsets ?? null),
       calc.genTurnMatrix(d?.turn, v.toAsset()));
     }, c.assets.filter((x) => x.id !== asset.id));
     bindRules(form, c, asset, () => ports?.current() ?? []);
