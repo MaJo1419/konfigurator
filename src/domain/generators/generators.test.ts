@@ -435,10 +435,12 @@ describe('0.255 Vorkonfiguration je Standort', () => {
       { v: 'go', f: '1' },
     ] }],
   };
-  it('rechnet aus den Linienwerten, Grenzen der Variable gelten nicht', () => {
+  it('rechnet aus den Linienwerten, 0.256 begrenzt auf Min/Max', () => {
     setLineVars({ woodMin: 2000, woodMax: 7000, speed: 100 });
-    const v = presetValues(def, { len: 4000, hue: 0, rv: 0, go: 0 }, 'p1');
-    expect(v).toMatchObject({ len: 8900, hue: 1600, rv: 6900, go: 1 });
+    const raw: Record<string, number> = {};
+    const v = presetValues(def, { len: 4000, hue: 0, rv: 0, go: 0 }, 'p1', [], {}, raw);
+    expect(v).toMatchObject({ len: 8000, hue: 1600, rv: 6900, go: 1 });
+    expect(raw).toEqual({ len: 8900 });
     expect(presetValues(def, { len: 4000, hue: 0, rv: 0, go: 0 }, 'p1', ['len']).len).toBe(4000);
     expect(presetValues(def, { len: 4000 }, undefined).len).toBe(4000);
     setLineVars(null);

@@ -148,8 +148,8 @@ export interface PaPreset {
 export const PREV_DIST = { name: 'Abstand Vorgänger', test: 600 };
 export const prevDistNames = (mm: number | undefined): PaNames => ({ 'abstand vorgänger': Number.isFinite(mm) ? mm! : 0 });
 
-/** 0.255: Werte mit Vorkonfiguration (Reihenfolge egal: Formeln dürfen auf andere vorkonfigurierte Variablen verweisen) */
-export function presetValues(def: PaDef | undefined, values: GenValues, presetId: string | undefined, manual: string[] = [], extra: PaNames = {}): GenValues {
+/** 0.255: Werte mit Vorkonfiguration (0.256: begrenzt auf Min/Max der Variable; `raw` sammelt, was die Formel eigentlich ergab) (Reihenfolge egal: Formeln dürfen auf andere vorkonfigurierte Variablen verweisen) */
+export function presetValues(def: PaDef | undefined, values: GenValues, presetId: string | undefined, manual: string[] = [], extra: PaNames = {}, raw?: Record<string, number>): GenValues {
   const pre = def?.presets?.find((p) => p.id === presetId);
   if (!def || !pre) return values;
   const out: GenValues = { ...values };
@@ -158,7 +158,13 @@ export function presetValues(def: PaDef | undefined, values: GenValues, presetId
     const names = { ...extra, ...paNames(def, out) };
     for (const r of rows) {
       const x = evalFormula(r.f, names);
-      if (Number.isFinite(x)) out[r.v] = Math.round(x * 1000) / 1000;
+      if (!Number.isFinite(x)) continue;
+      // 0.256: nie über Min/Max der Variable hinaus (sonst z. B. 8.000 Rollen statt 8); GO nur 0 oder 1
+      const v = def.vars.find((y) => y.id === r.v)!;
+      const lo = v.toggle ? 0 : Math.min(v.min, v.max), hi = v.toggle ? 1 : Math.max(v.min, v.max);
+      const val = Math.round(x * 1000) / 1000;
+      if (raw) { if (val < lo || val > hi) raw[r.v] = val; else delete raw[r.v]; }
+      out[r.v] = Math.min(hi, Math.max(lo, val));
     }
   }
   return out;

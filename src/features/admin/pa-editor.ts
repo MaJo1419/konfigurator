@@ -195,17 +195,21 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
   varsBox.addEventListener('change', (e) => { if ((e.target as HTMLElement).tagName === 'SELECT') onVar(e); });
 
   // ---------- 0.255 Vorkonfigurationen (Standort) ----------
-  const presetVal = (f: string) => {
+  const presetVal = (f: string, id?: string) => {
     if (!f.trim()) return '';
     const { v } = scope();
     const x = evalFormula(f, { 'abstand vorgänger': 600, ...paNames(def, v) });
-    return Number.isFinite(x) ? `= ${fmt(x)}` : '⚠ Formel prüfen';
+    if (!Number.isFinite(x)) return '⚠ Formel prüfen';
+    // 0.256: außerhalb Min/Max der Variable → wird im Konfigurator begrenzt
+    const pv = def.vars.find((y) => y.id === id);
+    const lo = pv?.toggle ? 0 : Math.min(pv?.min ?? x, pv?.max ?? x), hi = pv?.toggle ? 1 : Math.max(pv?.min ?? x, pv?.max ?? x);
+    return x < lo || x > hi ? `= ${fmt(x)} ⚠ außerhalb ${fmt(lo)}–${fmt(hi)}, wird begrenzt` : `= ${fmt(x)}`;
   };
   const refreshPresets = () => {
     for (const out of presetBox.querySelectorAll<HTMLElement>('[data-pre-val]')) {
       const [pid, i] = out.dataset.preVal!.split('|');
       const r = def.presets?.find((p) => p.id === pid)?.set[Number(i)];
-      out.textContent = r ? presetVal(r.f) : '';
+      out.textContent = r ? presetVal(r.f, r.v) : '';
     }
   };
   const drawPresets = () => {
@@ -222,7 +226,7 @@ export function bindPaEditor(body: HTMLElement, hooks: { selected: () => void; v
       ${p.set.map((r, i) => `<tr data-row="${i}">
         <td><select data-pre="v" aria-label="Variable">${varOpts(r.v)}</select></td>
         <td><input type="text" data-pre="f" value="${esc(r.f)}" placeholder="z. B. Max Holz + 2300 - Abstand" spellcheck="false" autocomplete="off" aria-label="Formel" /></td>
-        <td class="muted small" data-pre-val="${esc(p.id)}|${i}">${esc(presetVal(r.f))}</td>
+        <td class="muted small" data-pre-val="${esc(p.id)}|${i}">${esc(presetVal(r.f, r.v))}</td>
         <td class="c"><button type="button" class="icon-btn" data-pa="del-prerow" title="Zeile löschen" aria-label="Zeile löschen">✕</button></td></tr>`).join('')}
       </tbody></table></div>
       <button type="button" class="btn small" data-pa="add-prerow" ${def.vars.length ? '' : 'disabled title="Erst eine Variable oder GO anlegen"'}>＋ Wert</button>
