@@ -1624,18 +1624,47 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 /* 0.143: Fenster „Einstellungen“ je Position (Maße · GO · NGO · Preis) */
 .set-grid { display: grid; grid-template-columns: minmax(320px, 42%) 1fr; gap: 20px; align-items: start; min-height: 0; }
 .set-grid.no-3d { grid-template-columns: 1fr; }
-.set-viewer { position: sticky; top: 0; height: min(60dvh, 560px); }
-.set-main { display: grid; gap: 14px; min-width: 0; }
+.set-left { position: sticky; top: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.set-viewer { height: min(60dvh, 560px); flex: none; }
+.set-main { display: grid; gap: 14px; min-width: 0; align-content: start; }
+/* 0.269 (Basti): Planungs-PDF unter der 3D-Vorschau */
+.has-pdf .set-viewer { height: min(40dvh, 400px); }
+.set-pdf { flex: 1; min-height: 360px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-2); }
+.set-pdf-bar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); min-width: 0; }
+.set-pdf-bar .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-pdf-view { flex: 1; display: grid; place-items: center; gap: 10px; padding: 0; min-height: 0; }
+.set-pdf-view > p, .set-pdf-view > a { margin: 0 12px; }
+.set-pdf-view iframe { width: 100%; height: 100%; min-height: 340px; border: 0; background: #fff; place-self: stretch; }
+/* 0.269 (Basti): Preis rechts unten, Texte direkt neben den Beträgen; bleibt beim Blättern unten sichtbar */
+.set-price-wrap { position: sticky; bottom: -16px; z-index: 2; display: flex; justify-content: flex-end; padding: 10px 0 16px; margin-bottom: -16px; background: var(--surface); }
+.set-price-wrap .set-price { grid-template-columns: auto auto; column-gap: 28px; min-width: min(100%, 320px); max-width: 100%; }
+/* großes Fenster: links (3D + PDF) füllt die ganze Höhe, rechts blättert für sich */
+.set-dlg.large .dlg-body { overflow: hidden; display: flex; flex-direction: column; padding-bottom: 0; }
+.set-dlg.large .set-grid { flex: 1; min-height: 0; align-items: stretch; }
+.set-dlg.large .set-left { position: static; min-height: 0; padding-bottom: 16px; }
+.set-dlg.large .set-grid:not(.has-pdf) .set-viewer { flex: 1; height: auto; max-height: 640px; }
+.set-dlg.large .set-pdf { min-height: 200px; }
+.set-dlg.large .set-pdf-view iframe { min-height: 0; }
+.set-dlg.large .set-main { overflow: auto; min-height: 0; padding-right: 4px; }
+.set-dlg.large .set-price-wrap { bottom: 0; margin-bottom: 0; }
 .set-sec { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; display: grid; gap: 10px; }
 .set-sec[open] { padding-bottom: 14px; }
 .set-sec > summary { cursor: pointer; list-style-position: inside; }
 .set-sec > summary strong { font-size: 1.05em; margin-right: 8px; }
 .set-gos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
-.set-dlg .set-price { margin: 0 20px 12px; }
 .set-price .right { text-align: right; }
 @media (max-width: 900px) {
   .set-grid { grid-template-columns: 1fr; }
-  .set-viewer { position: static; height: 240px; }
+  .set-left { position: static; }
+  .set-viewer, .has-pdf .set-viewer { height: 240px; }
+  .set-dlg.large .dlg-body { overflow: auto; display: grid; padding-bottom: 16px; }
+  .set-dlg.large .set-grid { flex: none; }
+  .set-dlg.large .set-grid { align-items: start; }
+  .set-dlg.large .set-main { overflow: visible; min-height: auto; }
+  .set-dlg.large .set-grid:not(.has-pdf) .set-viewer { flex: none; height: 240px; }
+  .set-dlg.large .set-left { min-height: auto; padding-bottom: 0; }
+  .set-pdf, .set-dlg.large .set-pdf { flex: none; height: 70dvh; min-height: 360px; }
+  .set-price-wrap .set-price { width: 100%; }
 }
 /* ---------- Animation (0.144, neu gestaltet 0.169) ---------- */
 .anim-side { width: min(var(--aw), calc(100vw - 28px)); right: calc(14px + var(--ppr)); }
