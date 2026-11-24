@@ -31,6 +31,7 @@ import { createBackdropPanel } from './backdrop-panel';
 import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from './machine-group-support';
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
+import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -187,6 +188,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
             <h4>Bereiche</h4>
             <label><input type="checkbox" data-show="areas" ${display.areas ? 'checked' : ''} />Bereiche farbig unter den Maschinen</label>
+            <h4>Gläsern (durchsichtig)</h4>
+            <div class="glass-box" data-glass-box></div>
             <h4>Koordinatensystem</h4>
             <label><input type="checkbox" data-show="axes" ${display.axes ? 'checked' : ''} />Achsen X/Y/Z am Nullpunkt der Anlage</label>
             <label><input type="checkbox" data-show="coords" ${display.coords ? 'checked' : ''} />Werte: Lage des ersten Elements ab Nullpunkt</label>
@@ -346,7 +349,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
   foldViewSections(viewPop);
   const popEl = $('[data-area-pop]');
-  const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); };
+  const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); if (open) drawGlassBox(); };
   // 0.081: 3D-Maus verbinden (WebHID in Chrome/Edge, 0.083 zusätzlich Gamepad-Weg)
   const smBox = viewPop.querySelector<HTMLElement>('[data-sm]');
   const drawSm = () => {
@@ -389,6 +392,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   viewPop.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
+    if (el.dataset.glassKind) { glassKind(el.dataset.glassKind, el.checked); return; }
     if (el.matches('[data-ngo-auto]')) {
       ngoAuto = el.checked;
       try { localStorage.setItem(NGO_AUTO_KEY, ngoAuto ? '1' : '0'); } catch { /* egal */ }
@@ -1486,6 +1490,54 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.251: Menü am Werkzeug „Gruppe“ bzw. ▣ in der Positionsliste */
+  // ---------- 0.272 (Basti): Elemente gläsern (durchsichtig), z. B. ganzer Schutzzaun ----------
+  function setGlassFor(pick: ((it: ProjectItem) => boolean) | null, on: boolean) {
+    if (!project) return;
+    const items = setGlass(project.items, pick, on);
+    if (items.every((x, i) => x === project!.items[i])) return;
+    persist({ ...project, items }, { history: false });
+  }
+  const assetById = (id: string) => maps().byId.get(id);
+  function glassKind(key: string, on: boolean) {
+    setGlassFor((it) => inKind(assetById(it.assetId), key), on);
+  }
+  const glassList = () => (project && catalog ? glassGroups(project.items, assetById, catalog.categories, catalog.types) : []);
+  /** Menü am Werkzeug „◇ Gläsern“: dieses Element, alle dieser Maschinenart, alle der Kategorie, alles wieder normal */
+  function glassMenu(uid: string, anchor: DOMRect) {
+    const it = project?.items.find((x) => x.uid === uid);
+    const a = it && assetById(it.assetId);
+    if (!project || !it || !a) return;
+    const label = itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) ?? '';
+    const g = glassList().find((x) => x.key === catKey(a.category));
+    const t = g?.types.find((x) => x.key === typeKey(a.category, a.type));
+    const kindBtn = (k: { key: string; name: string; count: number; glass: number }, what: string) => {
+      const all = k.glass === k.count;
+      return `<button type="button" class="pop-item" data-action="glass-kind" data-kind="${esc(k.key)}" data-on="${all ? '0' : '1'}">${all ? '◆' : '◇'} ${all ? 'Wieder normal:' : 'Gläsern:'} alle ${what} „${esc(k.name)}“ (${k.count})</button>`;
+    };
+    const any = project.items.filter((x) => x.glass).length;
+    openPop(`
+      <div class="pop-title">Gläsern – durchsichtig im 3D (auch in der Animation)</div>
+      <button type="button" class="pop-item" data-action="glass-one" data-uid="${esc(uid)}">${it.glass ? '◆ Wieder normal' : '◇ Gläsern'}: nur ${esc(label || displayName(a))}</button>
+      ${t && t.count > 1 ? kindBtn(t, 'der Art') : ''}
+      ${g && g.count > (t?.count ?? 0) ? kindBtn(g, 'der Kategorie') : ''}
+      ${any ? `<hr /><button type="button" class="pop-item" data-action="glass-none">Alles wieder normal (${any} gläsern)</button>` : ''}
+      <div class="pop-note muted small">Alle Arten auf einmal: 👁 Anzeige → „Gläsern“</div>`, anchor);
+  }
+  /** Abschnitt „Gläsern“ im 👁-Menü: je Kategorie und Maschinenart ein Haken */
+  function drawGlassBox() {
+    const box = viewPop.querySelector<HTMLElement>('[data-glass-box]');
+    if (!box) return;
+    const gs = glassList();
+    if (!gs.length) { box.innerHTML = '<span class="note">Noch keine Elemente in der Anlage.</span>'; return; }
+    const check = (k: { key: string; name: string; count: number; glass: number }, sub: boolean) =>
+      `<label class="${sub ? 'glass-sub' : ''}"><input type="checkbox" data-glass-kind="${esc(k.key)}"${k.glass === k.count ? ' checked' : ''}${k.glass && k.glass < k.count ? ' data-glass-mixed' : ''}${readOnly ? ' disabled' : ''} />${esc(k.name)} <span class="muted">(${k.glass ? `${k.glass}/` : ''}${k.count})</span></label>`;
+    const any = project?.items.filter((x) => x.glass).length ?? 0;
+    box.innerHTML = gs.map((g) => check(g, false) + (g.types.length > 1 ? g.types.map((t) => check(t, true)).join('') : '')).join('')
+      + `<span class="note">Haken = durchsichtig im 3D, z. B. alle Schutzzäune. Einzelne Elemente: Element antippen → ⋯ → ◇ Gläsern. Wird in der Anlage gespeichert.</span>`
+      + (any ? `<button type="button" class="btn small" data-action="glass-none">Alles wieder normal (${any})</button>` : '');
+    box.querySelectorAll<HTMLInputElement>('[data-glass-mixed]').forEach((c) => { c.indeterminate = true; });
+  }
+
   function groupMenu(uid: string, anchor: DOMRect) {
     const it = project?.items.find((x) => x.uid === uid);
     const gr = it?.groupRun;
@@ -1633,6 +1685,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
+            ${it.glass ? `<span class="pos-glass" role="button" tabindex="0" data-action="glass-one" data-uid="${esc(it.uid)}" title="Gläsern (durchsichtig im 3D) – antippen: wieder normal" aria-label="Gläsern – wieder normal">◇</span>` : ''}
           </button>
           ${lock}
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
@@ -1694,6 +1747,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length); });
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0;
+    if (!viewPop.hidden) drawGlassBox();
     syncScene();
     refreshDrawing();
   }
@@ -1879,6 +1933,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
         locked: isItemFixed(it, (parents.get(it.uid) ?? null) === null),
         off: !!it.off,
+        glass: !!it.glass,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a, it),
       });
     }
@@ -2075,6 +2130,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     } else if (action === 'group') {
       const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="group"]');
       groupMenu(uid, (b ?? root).getBoundingClientRect());
+    } else if (action === 'glass') {
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="glass"]');
+      glassMenu(uid, (b ?? root).getBoundingClientRect());
     } else if (action === 'options' || action === 'params') openSettings(uid);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
@@ -2185,6 +2243,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       persist({ ...project, items: project.items.map((x) => (x.groupRun?.run === run ? { ...x, groupRun: undefined } : x)) });
       toast('Gruppe aufgelöst – die Maschinen bleiben als Einzelmaschinen stehen');
     },
+    // 0.272 gläsern
+    'glass-one': (el) => { closePop(); const it = project?.items.find((x) => x.uid === el.dataset.uid); if (it) setGlassFor((x) => x.uid === it.uid, !it.glass); },
+    'glass-kind': (el) => { closePop(); glassKind(el.dataset.kind!, el.dataset.on === '1'); },
+    'glass-none': () => { closePop(); setGlassFor(null, false); },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
