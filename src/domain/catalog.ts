@@ -197,6 +197,9 @@ export interface PdfRef {
   uploadedAt: number;
 }
 
+/** 0.272: alle Planungs-PDFs eines Assets (auch das einzelne aus 0.271) */
+export const assetPdfs = (a: Pick<Asset, 'planPdf' | 'planPdfs'>): PdfRef[] => a.planPdfs ?? (a.planPdf ? [a.planPdf] : []);
+
 export interface ModelRef {
   version: string;
   glbPath: string;
@@ -273,6 +276,8 @@ export interface Asset {
   process?: ProcessDef;
   /** 0.271 (Basti): PDF mit Planungs-Infos – wird im Fenster „Einstellungen“ unter der 3D-Vorschau gezeigt */
   planPdf?: PdfRef;
+  /** 0.272 (Basti): mehrere PDFs mit Planungs-Infos (ersetzt planPdf; das alte Feld wird beim nächsten Ändern übernommen) */
+  planPdfs?: PdfRef[];
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   createdAt: number;
