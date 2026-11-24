@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, slideGeo, slideWidths, doorWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, zaunArtValue, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -185,5 +185,23 @@ describe('Sägeboden (0.282)', () => {
     expect(sawFloorZ({ z: 4000 })).toBe(4000);
     expect(sawFloorZ({})).toBe(0);
     expect(sawFloorZ(undefined)).toBe(0);
+  });
+});
+
+describe('Zaun-Art je Asset (0.284)', () => {
+  it('gewählt geht vor dem Namen, Breite aus dem Namen, „–“ = kein Zaunteil', () => {
+    expect(fenceRoleOf({ name: 'Zaun Tür 1000 Anschlag links' })).toMatchObject({ kind: 'door', width: 1000, hinge: 'L', auto: true });
+    expect(fenceRoleOf({ name: 'Tor 1500', zaunArt: 'door|R' })).toEqual({ kind: 'door', width: 1500, hinge: 'R' });
+    expect(fenceRoleOf({ name: 'Zaunelement Standart', zaunArt: 'none' })).toBeNull();
+    expect(fenceNameUnknown({ name: 'Tor groß', zaunArt: 'door|L' })).toBe(true);
+    expect(zaunArtValue({ name: 'Schiebetür rechts' })).toBe('slide|R');
+    expect(zaunArtValue({ name: 'Rollentransporteur' })).toBe('');
+    const fa = fenceAssets([...cat, { ...A('x', 'Tor 1500', 5), zaunArt: 'door|R' } as Asset]);
+    expect(fa.doors.get('1500|R')?.id).toBe('x');
+  });
+  it('Standardteile: nur fehlende anlegen', () => {
+    expect(missingFenceParts([]).length).toBe(9);
+    expect(missingFenceParts(cat.filter((a) => !/schiebe/i.test(a.name))).map((p) => p.name)).toEqual(['Schiebetür links', 'Schiebetür rechts']);
+    expect(missingFenceParts(cat)).toEqual([]);
   });
 });

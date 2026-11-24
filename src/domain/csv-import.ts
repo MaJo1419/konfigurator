@@ -232,6 +232,8 @@ export const ASSET_COLUMNS = {
   kurz: ['Kurzzeichen', 'Kurzz', 'Kürzel'],
   kategorie: ['Kategorie'],
   art: ['Maschinenart', 'Art', 'Typ'],
+  /** 0.284: optional – Zaun-Art (Zaunelement, Tür links, Schiebetür rechts, Hydraulikelement, Portal, kein); leer = automatisch am Namen */
+  zaun: ['Zaun-Art', 'Zaunart', 'Zaun'],
 } as const;
 export type AssetCol = keyof typeof ASSET_COLUMNS;
 
@@ -249,6 +251,8 @@ export interface AssetPlanRow {
   name: string;
   ww?: WwSeite;
   kurz?: string;
+  /** 0.284: Zaun-Art (fehlt = automatisch) */
+  zaun?: string;
   category: string;
   type: string;
   status: RowStatus;
@@ -292,7 +296,12 @@ export function planAssetImport(
     if (w.err) { bad(w.err); continue; }
     const k = checkKurz(v.kurz);
     if (k.err) { bad(k.err); continue; }
-    const row = { ...base, ww: w.ww, kurz: k.kurz };
+    const zr = (v.zaun ?? '').trim().toLowerCase().replace(/ü/g, 'ue');
+    const ZA: [RegExp, string][] = [[/^(nein|kein.*|-|0)$/, 'none'], [/^zaun\s*-?element/, 'std'], [/^schiebe.*links/, 'slide|L'], [/^schiebe.*rechts/, 'slide|R'],
+      [/^(zaun\s*)?tuer.*links/, 'door|L'], [/^(zaun\s*)?tuer.*rechts/, 'door|R'], [/^hydraulik/, 'hyd'], [/^portal/, 'portal']];
+    const zaun = !zr ? undefined : ZA.find(([re]) => re.test(zr))?.[1] ?? null;
+    if (zaun === null) { bad(`Zaun-Art „${v.zaun}“ unbekannt – z. B. Zaunelement, Tür links, Schiebetür rechts, Hydraulikelement, Portal, kein`); continue; }
+    const row = { ...base, ww: w.ww, kurz: k.kurz, ...(zaun !== undefined ? { zaun } : {}) };
     if (seen.some((s) => sameName(s.name, v.name) && s.ww === w.ww)) {
       count.skipped++;
       rows.push({ ...row, status: 'übersprungen', note: 'steht weiter oben in der Datei schon' });

@@ -2673,3 +2673,13 @@ legend::before, .set-sec > summary strong::before {
 .fence-bar .btn { min-height: 36px; border-radius: 999px; padding: 0 14px; }
 .fence-bar-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 @media (max-width: 700px) { .fence-bar-txt { white-space: normal; font-size: .78rem; } }
+/* 0.284 Zaun-Art im Katalog */
+.fence-cell { display: flex; gap: 4px; align-items: center; }
+.fence-cell input { width: 84px; }
+.fence-parts { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 4px; }
+.fence-parts li.neu { color: var(--accent); font-weight: 600; }
+.fence-parts li.da { color: var(--muted); }
+.zaun-sel { width: 140px; }
+.zaun-col { min-width: 200px; }
+.zaun-sel.auto { color: var(--muted); border-style: dashed; }
+.zaun-col { white-space: nowrap; }

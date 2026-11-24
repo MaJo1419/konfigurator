@@ -24,8 +24,8 @@ describe('CSV lesen', () => {
   });
   it('Spalten in anderer Reihenfolge und Schreibweise', () => {
     const t = readTable('kurzzeichen;WW-Seite;Name;Extra\nZD;wwr;VM10;x\n;;;\n', ASSET_COLUMNS);
-    expect(t.rows).toEqual([{ line: 2, v: { name: 'VM10', ww: 'wwr', kurz: 'ZD', kategorie: '', art: '' } }]);
-    expect(t.missing).toEqual(['kategorie', 'art']);
+    expect(t.rows).toEqual([{ line: 2, v: { name: 'VM10', ww: 'wwr', kurz: 'ZD', kategorie: '', art: '', zaun: '' } }]);
+    expect(t.missing).toEqual(['kategorie', 'art', 'zaun']);
     expect(t.ignored).toEqual(['Extra']);
   });
   it('Werkzeugwechselseite', () => {

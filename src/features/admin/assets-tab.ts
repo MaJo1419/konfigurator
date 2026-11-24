@@ -4,6 +4,8 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { assetCsvDialog } from './csv-import';
+import { fencePartsDialog } from './fence-parts';
+import { fenceNameUnknown, fenceRoleOf, fenceRoleText, ZAUN_ARTEN, zaunArtValue } from '@/domain/fence';
 import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
@@ -111,6 +113,7 @@ async function saveListField(id: string, field: string, raw: string, el: HTMLInp
   else if (field === 'wwSeite') value = asWwSeite(raw);
   else if (field === 'price') value = Math.max(0, num(raw.replace(',', '.')));
   else if (field === 'description') value = raw.trim();
+  else if (field === 'zaunArt') value = raw || 'none';
   else return;
   el.classList.add('saving');
   try {
@@ -164,6 +167,15 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
         aria-label="${esc(kennung(a))} aktiv">${isActive(a) ? '✓' : ''}</button>` },
     { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || a.type, edit: groups ? undefined : () => 'kurz' },
     { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
+    // 0.284 (Basti): Zaun-Art als Auswahl (leer = kein Zaunteil); ohne Wahl aus dem Namen vorbelegt (blass)
+    !groups && { id: 'zaun', label: 'Zaun-Art', get: (a) => fenceRoleText(fenceRoleOf(a)) || (fenceNameUnknown(a) ? 'Breite fehlt' : undefined), cls: 'zaun-col',
+      html: (a) => {
+        const v = zaunArtValue(a), auto = !a.zaunArt;
+        const warn = fenceNameUnknown(a);
+        return `<select class="cell-in zaun-sel${auto && v ? ' auto' : ''}" data-action="zaun-art" data-edit-id="${esc(a.id)}" data-edit-field="zaunArt" aria-label="Zaun-Art"
+          title="${auto && v ? 'Aus dem Namen erkannt – auswählen legt es fest' : 'Was der Sicherheitszaun aus diesem Asset baut (leer = kein Zaunteil). Die Breite kommt aus der Zahl im Namen.'}">
+          <option value="none">–</option>${ZAUN_ARTEN.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>${fenceRoleOf(a)?.width ? ` <span class="muted small">${fenceRoleOf(a)!.width}</span>` : ''}${warn ? ' <span class="err small" title="Für eine Tür muss die Breite im Namen stehen, z. B. „Zaun Tür 900 Anschlag links“">⚠ Breite im Namen?</span>' : ''}`;
+      } },
     !groups && { id: 'ww', label: 'WW-Seite', get: (a) => a.wwSeite ?? '', edit: () => 'wwSeite' },
     !groups && { id: 'cat', label: 'Kategorie', get: (a) => catName.get(a.category) ?? a.category },
     { id: 'type', label: 'Maschinenart', get: (a) => typeName.get(`${a.category}-${a.type}`) ?? a.type },
@@ -217,6 +229,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
+      ${groups ? '' : '<button type="button" class="btn" data-action="fence-parts" title="Fehlende Teile des Sicherheitszauns anlegen (Zaunelement, Türen, Hydraulik, Schiebetüren, Portal)">▦ Zaun-Standardteile</button>'}
       ${groups ? '' : '<button type="button" class="btn" data-action="csv-import" title="Viele Assets auf einmal aus einer CSV-Datei (Excel) anlegen: Name, Werkzeugwechselseite, Kurzzeichen">⇪ CSV-Import</button>'}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
@@ -397,6 +410,8 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     },
     new: () => newAssetDialog(c, groups),
     'csv-import': () => assetCsvDialog(c),
+    'fence-parts': () => fencePartsDialog(c),
+    'zaun-art': () => { /* Auswahl – gespeichert wird beim Ändern */ },
     'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
     window: (el) => openAssetWindow(el.dataset.id!),

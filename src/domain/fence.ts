@@ -16,7 +16,7 @@
  *
  * Reine Rechenregeln, keine Grafik. Welt in mm, Z oben, Y = Förderrichtung.
  */
-import type { Asset, Placement } from './catalog';
+import type { Asset, AssetFence, Placement } from './catalog';
 
 export type FencePt = [number, number];
 /** gespeicherter Punkt (Firestore kann keine Listen in Listen) */
@@ -299,30 +299,100 @@ export interface FenceAssets {
 }
 export const doorKey = (width: number, hinge: 'L' | 'R') => `${width}|${hinge}`;
 
-/** Zaun-Assets im Katalog am Namen erkennen (Zaunelement Standard, Zaun Tür 1000 Anschlag links …, Hydraulikelement) */
+/** Zaun-Art aus dem Namen (wie bis 0.283): „Zaunelement“, „Zaun Tür 1000 Anschlag links“, „Schiebetür rechts“, „Hydraulikelement“, „Portal“ */
+export function fenceRoleFromName(name: string): AssetFence | null {
+  const n = norm(name ?? '');
+  const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : undefined;
+  const wm = n.match(/(\d{3,4})/);
+  const w = wm ? Number(wm[1]) : undefined;
+  if (/portal/.test(n)) return { kind: 'portal' };
+  if (/schiebe/.test(n)) return h ? { kind: 'slide', hinge: h, ...(w ? { width: w } : {}) } : null;
+  if (/tuer/.test(n) && /zaun/.test(n)) return h && w ? { kind: 'door', width: w, hinge: h } : null;
+  if (/hydraulik/.test(n) && /element/.test(n)) return { kind: 'hyd' };
+  if (/zaun\s*-?element/.test(n) && !/pass|anpass/.test(n)) return { kind: 'std' };
+  return null;
+}
+
+/** 0.284: Auswahl „Zaun-Art“ im Katalog (Wert → Text) */
+export const ZAUN_ARTEN: [string, string][] = [
+  ['std', 'Zaunelement'], ['door|L', 'Tür links'], ['door|R', 'Tür rechts'], ['slide|L', 'Schiebetür links'], ['slide|R', 'Schiebetür rechts'],
+  ['hyd', 'Hydraulikelement'], ['portal', 'Portal'],
+];
+const artOf = (r: AssetFence): string => `${r.kind}${r.kind === 'door' || r.kind === 'slide' ? `|${r.hinge ?? 'L'}` : ''}`;
+
+/** Zaun-Art eines Assets: gewählt (Breite aus dem Namen), sonst aus dem Namen erkannt (`auto`) */
+export function fenceRoleOf(a: Pick<Asset, 'name' | 'zaunArt'>): (AssetFence & { auto?: boolean }) | null {
+  if (a.zaunArt === 'none') return null;
+  if (!a.zaunArt) { const r = fenceRoleFromName(a.name ?? ''); return r ? { ...r, auto: true } : null; }
+  const [kind, hinge] = a.zaunArt.split('|') as [AssetFence['kind'], 'L' | 'R' | undefined];
+  const wm = (a.name ?? '').match(/(\d{3,4})/);
+  const width = wm ? Number(wm[1]) : undefined;
+  if (kind === 'door' && !width) return null; // Tür ohne Breite im Namen → Warnung
+  return { kind, ...(hinge ? { hinge } : {}), ...((kind === 'door' || kind === 'slide') && width ? { width } : {}) };
+}
+
+/** Wert für die Auswahl (gewählt oder vorbelegt aus dem Namen; '' = kein Zaunteil) */
+export function zaunArtValue(a: Pick<Asset, 'name' | 'zaunArt'>): string {
+  if (a.zaunArt) return a.zaunArt === 'none' ? '' : a.zaunArt;
+  const r = fenceRoleFromName(a.name ?? '');
+  return r ? artOf(r) : '';
+}
+
+/** Warnung: Tür gewählt, aber keine Breite im Namen (z. B. „Zaun Tür 900 …“) */
+export const fenceNameUnknown = (a: Pick<Asset, 'name' | 'zaunArt'>): boolean => !!a.zaunArt && a.zaunArt !== 'none' && !fenceRoleOf(a);
+
+/** Text für die Katalog-Spalte, z. B. „Tür 1000 links“ */
+export function fenceRoleText(r: AssetFence | null): string {
+  if (!r || r.kind === 'none') return '';
+  const side = r.hinge === 'L' ? ' links' : r.hinge === 'R' ? ' rechts' : '';
+  const w = r.width ? ` ${r.width}` : '';
+  return { std: 'Zaunelement', hyd: 'Hydraulik', portal: 'Portal', door: `Tür${w}${side}`, slide: `Schiebetür${w}${side}`, none: '' }[r.kind];
+}
+
+/** Wert der Auswahl „Zaun-Art“ für ein Standardteil */
+export const zaunArtOf = (r: AssetFence): string => artOf(r);
+
+/** 0.284: die Zaun-Standardteile (Knopf im Admin legt fehlende an) */
+export const FENCE_STANDARD_PARTS: { name: string; fence: AssetFence }[] = [
+  { name: 'Zaunelement Standart', fence: { kind: 'std' } },
+  { name: 'Zaun Tür 1000 Anschlag links', fence: { kind: 'door', width: 1000, hinge: 'L' } },
+  { name: 'Zaun Tür 1000 Anschlag rechts', fence: { kind: 'door', width: 1000, hinge: 'R' } },
+  { name: 'Zaun Tür 1200 Anschlag links', fence: { kind: 'door', width: 1200, hinge: 'L' } },
+  { name: 'Zaun Tür 1200 Anschlag rechts', fence: { kind: 'door', width: 1200, hinge: 'R' } },
+  { name: 'Hydraulikelement Standart', fence: { kind: 'hyd' } },
+  { name: 'Schiebetür links', fence: { kind: 'slide', hinge: 'L' } },
+  { name: 'Schiebetür rechts', fence: { kind: 'slide', hinge: 'R' } },
+  { name: 'Zaun Portal', fence: { kind: 'portal' } },
+];
+
+/** Standardteile, die im Katalog noch fehlen (gleiche Zaun-Art schon da → fehlt nicht) */
+export function missingFenceParts(assets: Pick<Asset, 'name' | 'zaunArt'>[]): { name: string; fence: AssetFence }[] {
+  const key = (r: AssetFence) => `${r.kind}|${r.width ?? ''}|${r.hinge ?? ''}`;
+  const have = new Set(assets.map((a) => fenceRoleOf(a)).filter((r): r is AssetFence => !!r).map(key));
+  const names = new Set(assets.map((a) => norm(a.name ?? '').trim()));
+  return FENCE_STANDARD_PARTS.filter((p) => !have.has(key(p.fence)) && !names.has(norm(p.name)));
+}
+
+/** Zaun-Assets im Katalog (0.284: nach Zaun-Art; ohne gewählte Art wie bisher am Namen) */
 export function fenceAssets(assets: Asset[]): FenceAssets {
   const out: FenceAssets = { doors: new Map(), slides: new Map() };
   const live = assets.filter((a) => !a.inactive);
   for (const a of [...live, ...assets.filter((x) => x.inactive)]) {
-    const n = norm(a.name ?? '');
-    if (/portal/.test(n)) { out.portal ??= a; }
-    else if (/schiebe/.test(n)) {
-      const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : null;
-      const w = n.match(/(\d{3,4})/);
-      const key = h && (w ? doorKey(Number(w[1]), h) : h);
-      if (key && !out.slides.has(key)) out.slides.set(key, a);
+    const r = fenceRoleOf(a);
+    if (!r) continue;
+    if (r.kind === 'portal') out.portal ??= a;
+    else if (r.kind === 'hyd') out.hyd ??= a;
+    else if (r.kind === 'std') out.std ??= a;
+    else if (r.kind === 'door') {
+      if (r.width && r.hinge && !out.doors.has(doorKey(r.width, r.hinge))) out.doors.set(doorKey(r.width, r.hinge), a);
+    } else if (r.kind === 'slide' && r.hinge) {
+      const key = r.width ? doorKey(r.width, r.hinge) : r.hinge;
+      if (!out.slides.has(key)) out.slides.set(key, a);
     }
-    else if (/tuer/.test(n) && /zaun/.test(n)) {
-      const w = n.match(/(\d{3,4})/);
-      const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : null;
-      if (w && h && !out.doors.has(doorKey(Number(w[1]), h))) out.doors.set(doorKey(Number(w[1]), h), a);
-    } else if (/hydraulik/.test(n) && /element/.test(n)) { out.hyd ??= a; }
-    else if (/zaun\s*-?element/.test(n) && !/pass|anpass/.test(n)) { out.std ??= a; }
   }
   return out;
 }
 
-/** Türbreiten, die es im Katalog gibt (aufsteigend); ohne Katalog-Türen die Standardbreiten 1000/1200 */
 /**
  * 0.283: Schiebetür-Breiten aus den Katalog-Namen (z. B. „Schiebetür 1500 links“);
  * Schiebetüren ohne Zahl im Namen gelten für die Standardbreiten 1000/1200.
