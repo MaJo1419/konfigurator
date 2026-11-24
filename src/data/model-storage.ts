@@ -2,10 +2,10 @@ import {
   collection, doc, Bytes,
 } from 'firebase/firestore';
 import { getDoc, getDocs, writeBatch } from './fs';
-import type { Asset, Dims, ModelFrame, ModelRef, Part, PartBuild } from '@/domain/catalog';
+import type { Asset, Dims, ModelFrame, ModelRef, Part, PartBuild, PdfRef } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
-import { deletePartDoc, saveAsset, savePart } from './catalog-repo';
+import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
 
 /**
  * Dateiablage für 3D-Modelle – kostenlos in Firestore (kein Firebase Storage nötig).
@@ -241,7 +241,45 @@ export async function deleteFile(id: string, col: string = COLLECTIONS.modelFile
 
 /** Alle Modell-Dateien, auf die diese Assets zeigen (aktuelles Modell und Versionen) */
 export const modelFilesOf = (assets: Asset[]): Set<string> =>
-  new Set(assets.flatMap((a) => [a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf)));
+  new Set(assets.flatMap((a) => [...[a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf),
+    ...(a.planPdf ? [a.planPdf.path] : [])]));
+
+/** 0.271: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
+export const MAX_PDF_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 0.271 (Basti): PDF mit Planungs-Infos zum Asset hochladen. Liegt wie die 3D-Modelle kostenlos
+ * in Firestore (modelFiles, nur Admin schreibt, Zugang liest) – kein Firebase Storage nötig.
+ * Trägt das PDF beim Asset ein (frisch gelesen, damit nichts anderes überschrieben wird); ein vorheriges
+ * PDF wird gelöscht (außer eine Kopie des Assets nutzt es noch).
+ */
+export async function uploadPlanPdf(asset: Asset, file: File): Promise<PdfRef> {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (!isPdf) throw new Error('Bitte eine PDF-Datei wählen.');
+  if (file.size > MAX_PDF_BYTES) {
+    throw new Error(`Das PDF ist zu groß (${(file.size / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_PDF_BYTES / 1024 / 1024} MB). Tipp: In Acrobat „Datei → Als anderes speichern → Reduzierte PDF“.`);
+  }
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+  const path = fileId(asset.id, version, 'planung.pdf');
+  const stored = await putFile(path, file, 'application/pdf');
+  const planPdf: PdfRef = { path, fileName: file.name, sizeBytes: file.size, storedBytes: stored, uploadedAt: Date.now() };
+  let old: PdfRef | undefined;
+  await patchAsset(asset.id, (a) => { old = a.planPdf; return { ...a, planPdf }; });
+  if (old && old.path !== path) await dropPdfFile(asset.id, old.path);
+  return planPdf;
+}
+
+/** 0.271: Planungs-PDF vom Asset entfernen (Datei wird gelöscht, außer eine Kopie nutzt sie noch) */
+export async function removePlanPdf(asset: Asset): Promise<void> {
+  let old: PdfRef | undefined;
+  await patchAsset(asset.id, (a) => { old = a.planPdf; const u = { ...a }; delete u.planPdf; return u; });
+  if (old) await dropPdfFile(asset.id, old.path);
+}
+
+async function dropPdfFile(assetId: string, path: string): Promise<void> {
+  const keep = await filesUsedByOthers([assetId]);
+  if (!keep.has(path)) await deleteFile(path).catch(() => {});
+}
 
 /**
  * 0.239: Seit „Asset kopieren“ können sich mehrere Assets dieselben Modell-Dateien teilen (die Kopie

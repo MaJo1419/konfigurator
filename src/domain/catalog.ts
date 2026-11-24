@@ -188,6 +188,15 @@ export const partsUsingPart = (parts: Part[], id: string): Part[] =>
  * Ablage: assets/<ASSET-ID>/<version>/modell.glb (+ original.step, vorschau.png)
  * Das GLB folgt der glTF-Norm (Meter, Y oben); die App rechnet in mm mit Z oben um.
  */
+/** 0.271: hochgeladenes PDF (Datei in modelFiles, wie die 3D-Modelle) */
+export interface PdfRef {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  storedBytes: number;
+  uploadedAt: number;
+}
+
 export interface ModelRef {
   version: string;
   glbPath: string;
@@ -262,6 +271,8 @@ export interface Asset {
   gen?: AssetGen;
   /** 0.144 Animation: Bearbeitung des Stamms in dieser Maschine (Hauptmaschinen), siehe domain/simulation/process.ts */
   process?: ProcessDef;
+  /** 0.271 (Basti): PDF mit Planungs-Infos – wird im Fenster „Einstellungen“ unter der 3D-Vorschau gezeigt */
+  planPdf?: PdfRef;
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   createdAt: number;

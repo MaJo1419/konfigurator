@@ -15,6 +15,7 @@ import { bindPriceFormulas, priceFormulasHtml } from './price-formulas';
 import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
 import { bindProcess, processTabHtml, readProcess, showProcessTab } from './process-section';
+import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
@@ -51,7 +52,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const group = isGroup(asset);
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
-    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${parts.used}` },
+    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${planPdfHtml()}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
@@ -110,6 +111,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
 
   bindAssetForm(form, form, c, asset, parts);
   bindProcess(form);
+  // 0.271: Planungs-PDF (wirkt sofort, „Speichern“ übernimmt den aktuellen Stand)
+  const pdf = bindPlanPdf(form, asset);
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
   const genNow = () => {
@@ -186,14 +189,14 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const setDirty = (on: boolean) => { dirty = on; dirtyBadge.hidden = !on; };
   form.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step]')) return; // Messen/Hochladen ändern das Formular nicht
+    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return; // Messen/Hochladen ändern das Formular nicht
     if (['name', 'kurz'].includes(t.getAttribute('name') ?? '')) updateTitle();
     setDirty(true);
   });
   form.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.getAttribute('name') === 'wwSeite') updateTitle();
-    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step]')) return;
+    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return;
     setDirty(true);
   });
   // „Nullpunkt verschieben“ aus dem Messen ändert die Verschiebungsfelder
@@ -209,7 +212,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
-      await saveAsset({ ...base, ...data, gen, process });
+      await saveAsset({ ...base, ...data, gen, process, planPdf: pdf.current() });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
@@ -244,7 +247,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   // 0.239 (Basti): Asset kopieren – kopiert den gespeicherten Stand
   form.querySelector('[data-copy]')?.addEventListener('click', () => {
     if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Kopiert wird der zuletzt gespeicherte Stand, die Änderungen hier gehen verloren. Fortfahren?')) return;
-    copyAssetDialog(model?.latest() ?? asset, () => setDirty(false));
+    copyAssetDialog({ ...(model?.latest() ?? asset), planPdf: pdf.current() }, () => setDirty(false));
   },
   );
   form.querySelector<HTMLButtonElement>('[data-delete]')!.addEventListener('click', async (e) => {
@@ -253,7 +256,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     b.disabled = true;
     msg.textContent = '';
     try {
-      await removeAsset(model?.latest() ?? asset, parts.usedIn);
+      await removeAsset({ ...(model?.latest() ?? asset), planPdf: pdf.current() }, parts.usedIn);
       setDirty(false);
       toast('Gelöscht');
       if (ownWindow) window.close(); else navigate('/admin');

@@ -6,6 +6,7 @@ import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/dom
 import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
+import { fileUrl } from '@/data/model-storage';
 
 /**
  * 0.143: EIN Fenster „Einstellungen“ je Position (ersetzt „Maße“ 0.102 und „Optionen“ 0.087).
@@ -154,9 +155,19 @@ export function openSettingsPopup(opts: {
       ${inner}
     </details>`;
 
+  // 0.271 (Basti): PDF mit Planungs-Infos aus dem Katalog – links unter der 3D-Vorschau
+  const pdf = asset.planPdf;
+  const hasLeft = hasGen || !!pdf;
   const body = `
-    <div class="set-grid${hasGen ? '' : ' no-3d'}">
-      ${hasGen ? '<div class="viewer set-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
+    <div class="set-grid${hasLeft ? '' : ' no-3d'}${pdf ? ' has-pdf' : ''}">
+      ${hasLeft ? `<div class="set-left">
+        ${hasGen ? '<div class="viewer set-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
+        ${pdf ? `<section class="set-pdf" data-pdf>
+          <header class="set-pdf-bar"><strong>Planungs-Infos</strong><span class="muted small grow" title="${esc(pdf.fileName)}">${esc(pdf.fileName)}</span>
+            <a class="btn small" data-pdf-tab target="_blank" rel="noopener" hidden title="PDF in einem eigenen Browser-Tab öffnen (größer, drucken, speichern)">↗ Groß öffnen</a></header>
+          <div class="set-pdf-view" data-pdf-view><span class="muted small">PDF wird geladen …</span></div>
+        </section>` : ''}
+      </div>` : ''}
       <div class="set-main">
         ${asset.description ? `<p class="muted">${esc(asset.description)}</p>` : ''}
         ${hasGen && (dims.length || fixed.length || presets.length) ? section('dims', 'Maße', 'ändern 3D und Preis', `
@@ -175,6 +186,7 @@ export function openSettingsPopup(opts: {
            ${list.length ? '<button type="button" class="btn small" data-ngo-editmode aria-pressed="false" title="Preise und Texte nur für diese Position ändern">✎ Anpassen</button>' : ''}
            <button type="button" class="btn small" data-refresh-ngo title="NGO neu aus dem Katalog übernehmen (eigene Anpassungen dieser Position gehen verloren)">↻ Aus Katalog</button>`)}
         ${hasGen ? '<p class="muted small">Die nachfolgenden Maschinen rücken beim Übernehmen automatisch nach.</p>' : ''}
+        <div class="set-price-wrap"><div class="price-box set-price" data-price></div></div>
       </div>
     </div>`;
 
@@ -182,7 +194,7 @@ export function openSettingsPopup(opts: {
     title: `${kennung(asset)} · Einstellungen`,
     submitLabel: 'Übernehmen',
     wide: true,
-    large: hasGen,
+    large: hasLeft,
     body,
     onSubmit: async (f) => {
       const r: SettingsResult = {};
@@ -208,10 +220,8 @@ export function openSettingsPopup(opts: {
     e.preventDefault();
     if (!e.repeat) form.requestSubmit();
   });
-  // Preis unten über die ganze Breite (zwischen Inhalt und Knöpfen)
-  const priceEl = document.createElement('div');
-  priceEl.className = 'price-box set-price';
-  dlg.querySelector('.dlg-foot')!.before(priceEl);
+  // 0.271 (Basti): Preis unten in der rechten Spalte, Texte direkt links neben den Beträgen (bleibt beim Blättern sichtbar)
+  const priceEl = dlg.querySelector<HTMLElement>('[data-price]')!;
 
   function readGen(f: HTMLFormElement): GenValues {
     const out: GenValues = { ...g!.values };
@@ -428,6 +438,25 @@ export function openSettingsPopup(opts: {
     if (ap && deg) deg.value = String(cleanValue(ap, deg.value, g!.cfg.params?.[ap.key]));
     if (p || ap) syncAngles();
   });
+
+  // ---------- 0.271 Planungs-PDF (eingebettet; ohne eingebauten PDF-Betrachter, z. B. Handy: Knopf zum Öffnen) ----------
+  const pdfView = dlg.querySelector<HTMLElement>('[data-pdf-view]');
+  if (pdf && pdfView) {
+    void fileUrl(pdf.path).then((url) => {
+      if (!dlg.isConnected) return;
+      const tab = dlg.querySelector<HTMLAnchorElement>('[data-pdf-tab]')!;
+      tab.href = url;
+      tab.hidden = false;
+      if (navigator.pdfViewerEnabled === false) {
+        pdfView.innerHTML = `<p class="muted small">Dieser Browser zeigt PDFs nicht im Fenster an.</p><a class="btn" href="${url}" target="_blank" rel="noopener">📄 Planungs-Infos öffnen</a>`;
+        return;
+      }
+      const frame = document.createElement('iframe');
+      frame.title = `Planungs-Infos: ${pdf.fileName}`;
+      frame.src = `${url}#view=FitH&navpanes=0`;
+      pdfView.replaceChildren(frame);
+    }).catch(() => { pdfView.innerHTML = '<p class="muted small">Das PDF konnte nicht geladen werden.</p>'; });
+  }
 
   // ---------- 3D-Vorschau (nur PA), wird bei jeder Änderung neu aufgebaut ----------
   const el = dlg.querySelector<HTMLElement>('[data-viewer]');
