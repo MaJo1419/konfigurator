@@ -8,6 +8,10 @@
  *  - Feld dazwischen: Gitter 1600 mm hoch, 200 mm über dem Boden, Maschenweite 80 × 80 (Hydraulik: 25-mm-Platte).
  *  - Passfeld: genauso aufgebaut, Breite passt sich an; je gerader Strecke am Anfang oder Ende; kostet wie ein Standardelement.
  *  - Türen 1000/1200, Anschlag links/rechts: gleicher Aufbau + Sturz oben, Durchgangshöhe 2000 mm; Schwenkbereich sichtbar.
+ *  - 0.281 Portal: wie ein Zaunelement, aber das Gitter ist nur 600 mm hoch und beginnt 1200 mm über dem Boden
+ *    (darunter frei zum Durchfahren); Länge Pfostenmitte–Pfostenmitte frei, wird wie eine Tür ins Feld gezogen.
+ *  - 0.281 Schiebetür links/rechts: Pfosten + Sturz wie die Tür, Breite 1000 oder 1200 (Basti); der Flügel läuft außen vor dem Zaun
+ *    und schiebt (von innen gesehen) nach links bzw. rechts vor das Nachbarfeld – Schiebeweg am Boden sichtbar.
  *  - Verschiebt man die ganze Anlage (erstes Element), wandert der Zaun mit; einzelne Maschinen verschieben ihn nicht.
  *
  * Reine Rechenregeln, keine Grafik. Welt in mm, Z oben, Y = Förderrichtung.
@@ -26,10 +30,10 @@ export interface FenceInsert {
   seg: number;
   /** so viele Standardfelder stehen auf dieser Strecke davor */
   slot: number;
-  kind: 'door' | 'hyd';
-  /** Pfostenmitte bis Pfostenmitte (Tür 1000/1200, Hydraulik 2000) */
+  kind: 'door' | 'hyd' | 'portal' | 'slide';
+  /** Pfostenmitte bis Pfostenmitte (Tür 1000/1200, Hydraulik 2000, Portal frei) */
   width: number;
-  /** Tür: Anschlag (DIN: gesehen von der Seite, zu der die Tür aufgeht) */
+  /** Tür: Anschlag (DIN: gesehen von der Seite, zu der die Tür aufgeht). Schiebetür: schiebt nach links/rechts (von innen gesehen) */
   hinge?: 'L' | 'R';
   /** Tür: geht nach innen (zur Anlage) oder nach außen auf */
   swing?: 'in' | 'out';
@@ -66,16 +70,24 @@ export const FENCE = {
   gridH: 1600,
   mesh: 80,
   hydT: 25,
+  /** Portal: Gitter 600 hoch ab 1200 (darunter frei), Länge frei, ohne Angabe 2000 */
+  portalZ: 1200,
+  portalH: 600,
+  portalMin: 300,
+  /** Schiebetür: Flügel läuft so weit vor der Zaunlinie (außen) */
+  slideOff: 70,
   /** Sturz über der Tür (Durchgang darunter = postH) */
   lintel: 50,
   stdWidth: 2000,
   /** kleiner darf ein Passfeld nicht werden – sonst teilen sich zwei Passfelder den Rest */
   minPass: 200,
+  /** Fang beim Zeichnen (Eckpunkte), mm */
+  snap: 250,
   /** kürzeste Strecke beim Zeichnen */
   minSeg: 100,
 } as const;
 
-export type FenceFieldKind = 'std' | 'pass' | 'door' | 'hyd';
+export type FenceFieldKind = 'std' | 'pass' | 'door' | 'hyd' | 'portal' | 'slide';
 
 export interface FenceField {
   seg: number;
@@ -217,6 +229,33 @@ export function doorGeo(f: Pick<Fence, 'pts' | 'closed'>, field: FenceField, cen
   return { hinge, closedEnd, openEnd: [hinge[0] + side[0] * leaf, hinge[1] + side[1] * leaf], side, leaf };
 }
 
+export interface SlideGeo {
+  /** Flügel geschlossen (vor der Öffnung, außen versetzt) */
+  closed: [FencePt, FencePt];
+  /** Flügel ganz offen (vor dem Nachbarfeld) */
+  open: [FencePt, FencePt];
+  /** nach außen (Einheitsvektor) */
+  out: FencePt;
+}
+
+/** Schiebetür: Flügel außen vor dem Zaun, schiebt von innen gesehen nach links bzw. rechts */
+export function slideGeo(f: Pick<Fence, 'pts' | 'closed'>, field: FenceField, center?: FencePt | null): SlideGeo {
+  const nin = innerNormal(f, field, center);
+  const out: FencePt = [-nin[0], -nin[1]];
+  // von innen gesehen (Blick nach außen = out): rechts davon
+  const right: FencePt = [out[1], -out[0]];
+  const da = field.a[0] * right[0] + field.a[1] * right[1], db = field.b[0] * right[0] + field.b[1] * right[1];
+  const leftEnd = da <= db ? field.a : field.b, rightEnd = da <= db ? field.b : field.a;
+  const o = FENCE.slideOff;
+  const off = (p: FencePt): FencePt => [p[0] + out[0] * o, p[1] + out[1] * o];
+  const closed: [FencePt, FencePt] = [off(leftEnd), off(rightEnd)];
+  const dir: FencePt = (field.insert?.hinge ?? 'L') === 'L'
+    ? [leftEnd[0] - rightEnd[0], leftEnd[1] - rightEnd[1]] : [rightEnd[0] - leftEnd[0], rightEnd[1] - leftEnd[1]];
+  const k = 1; // um eine ganze Breite
+  const open: [FencePt, FencePt] = [[closed[0][0] + dir[0] * k, closed[0][1] + dir[1] * k], [closed[1][0] + dir[0] * k, closed[1][1] + dir[1] * k]];
+  return { closed, open, out };
+}
+
 // ---------- mitwandern mit dem ersten Element ----------
 
 const rot = (p: FencePt, deg: number): FencePt => {
@@ -251,6 +290,10 @@ const norm = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 
 export interface FenceAssets {
   std?: Asset;
   hyd?: Asset;
+  /** Portal (Name mit „Portal“) */
+  portal?: Asset;
+  /** Schiebetüren je Richtung („L“) oder Breite und Richtung („1000|L“), falls der Name eine Breite trägt */
+  slides: Map<string, Asset>;
   /** Türen je „Breite|Anschlag“, z. B. „1000|L“ */
   doors: Map<string, Asset>;
 }
@@ -258,11 +301,18 @@ export const doorKey = (width: number, hinge: 'L' | 'R') => `${width}|${hinge}`;
 
 /** Zaun-Assets im Katalog am Namen erkennen (Zaunelement Standard, Zaun Tür 1000 Anschlag links …, Hydraulikelement) */
 export function fenceAssets(assets: Asset[]): FenceAssets {
-  const out: FenceAssets = { doors: new Map() };
+  const out: FenceAssets = { doors: new Map(), slides: new Map() };
   const live = assets.filter((a) => !a.inactive);
   for (const a of [...live, ...assets.filter((x) => x.inactive)]) {
     const n = norm(a.name ?? '');
-    if (/tuer/.test(n) && /zaun/.test(n)) {
+    if (/portal/.test(n)) { out.portal ??= a; }
+    else if (/schiebe/.test(n)) {
+      const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : null;
+      const w = n.match(/(\d{3,4})/);
+      const key = h && (w ? doorKey(Number(w[1]), h) : h);
+      if (key && !out.slides.has(key)) out.slides.set(key, a);
+    }
+    else if (/tuer/.test(n) && /zaun/.test(n)) {
       const w = n.match(/(\d{3,4})/);
       const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : null;
       if (w && h && !out.doors.has(doorKey(Number(w[1]), h))) out.doors.set(doorKey(Number(w[1]), h), a);
@@ -295,7 +345,18 @@ export function fenceBom(f: Fence, fa: FenceAssets): FenceBomLine[] {
   for (const x of lay.fields) {
     if (x.kind === 'std') add('std', 'Zaunelement Standard', fa.std, fa.std ? undefined : missing);
     else if (x.kind === 'hyd') add('hyd', 'Hydraulikelement Standard', fa.hyd, fa.hyd ? undefined : missing);
-    else if (x.kind === 'door') {
+    else if (x.kind === 'portal') {
+      // Preis je Portal pauschal (Eigenpreis im Katalog), Länge steht dabei
+      const w = Math.round(x.width);
+      add(`portal|${w}`, `Zaun Portal ${w.toLocaleString('de-DE')} mm`, fa.portal, fa.portal ? undefined : missing);
+      const l = lines.get(`portal|${w}`)!;
+      if (fa.portal) l.name = `${fa.portal.name} ${w.toLocaleString('de-DE')} mm`;
+    } else if (x.kind === 'slide') {
+      const h = x.insert?.hinge ?? 'L', w = Math.round(x.width), a = fa.slides.get(doorKey(w, h)) ?? fa.slides.get(h);
+      const label = `Schiebetür ${h === 'L' ? 'links' : 'rechts'}`;
+      add(`slide|${w}|${h}`, `${label} ${w}`, a, a ? undefined : missing);
+      if (a && !/\d{3,4}/.test(a.name ?? '')) lines.get(`slide|${w}|${h}`)!.name = `${a.name} ${w}`;
+    } else if (x.kind === 'door') {
       const h = x.insert?.hinge ?? 'L';
       const a = fa.doors.get(doorKey(x.width, h));
       add(`door|${x.width}|${h}`, DOOR_NAME(x.width, h), a, a ? undefined : missing);
@@ -336,8 +397,9 @@ export function fenceSummary(f: Fence): string {
   const lay = fenceLayout(f);
   const m = (lay.length / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 });
   const corners = Math.max(0, f.closed ? f.pts.length : f.pts.length - 2);
-  const doors = lay.fields.filter((x) => x.kind === 'door').length;
-  return [`Länge ${m} m`, `${lay.fields.length} Felder`, corners ? `${corners} Ecke${corners === 1 ? '' : 'n'}` : '', doors ? `${doors} Tür${doors === 1 ? '' : 'en'}` : '', f.closed ? 'geschlossen' : '']
+  const doors = lay.fields.filter((x) => x.kind === 'door' || x.kind === 'slide').length;
+  const portals = lay.fields.filter((x) => x.kind === 'portal').length;
+  return [`Länge ${m} m`, `${lay.fields.length} Felder`, corners ? `${corners} Ecke${corners === 1 ? '' : 'n'}` : '', doors ? `${doors} Tür${doors === 1 ? '' : 'en'}` : '', portals ? `${portals} Portal${portals === 1 ? '' : 'e'}` : '', f.closed ? 'geschlossen' : '']
     .filter(Boolean).join(' · ');
 }
 

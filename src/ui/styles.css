@@ -2623,6 +2623,11 @@ legend::before, .set-sec > summary strong::before {
 .fence-chip.door { border-color: color-mix(in srgb, #16a34a 55%, var(--border)); color: #15803d; }
 .fence-chip.hyd { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--accent); }
 :root[data-theme="dark"] .fence-chip.door { color: #4ade80; }
+.fence-chip.portal { border-color: color-mix(in srgb, #9333ea 50%, var(--border)); color: #7e22ce; flex: 1; }
+:root[data-theme="dark"] .fence-chip.portal { color: #c084fc; }
+.fence-chip-wrap { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; }
+.fence-plen { display: flex; align-items: center; gap: 4px; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.fence-plen input { width: 78px; }
 .fence-chip:hover { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .fence-chip:active { cursor: grabbing; }
 .fence-item { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 12px; padding: 4px 6px; }

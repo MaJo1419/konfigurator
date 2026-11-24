@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -11,6 +11,9 @@ const cat = [
   A('5', 'Zaun Tür 1200 Anschlag rechts', 410),
   A('6', 'Hydraulikelement Standart', 200),
   A('7', 'Rollentransporteur', 999),
+  A('8', 'Zaun Portal', 700),
+  A('9', 'Schiebetür links', 800),
+  A('10', 'Schiebetür rechts', 810),
 ];
 
 describe('Sicherheitszaun', () => {
@@ -60,6 +63,33 @@ describe('Sicherheitszaun', () => {
     // Hydraulik 2000 an Stelle 0
     const h = fenceLayout({ ...f, inserts: [{ id: 'h', seg: 0, slot: 0, kind: 'hyd', width: 2000 }] });
     expect(h.fields.map((x) => x.kind)).toEqual(['hyd', 'std', 'std', 'std']);
+  });
+
+  it('Portal: Länge frei, Nachbarn rücken nach, Preis pauschal je Portal', () => {
+    const f: Fence = { id: 'f', pts: [{ x: 0, y: 0 }, { x: 8000, y: 0 }], inserts: [{ id: 'p', seg: 0, slot: 1, kind: 'portal', width: 2600 }] };
+    const lay = fenceLayout(f);
+    expect(lay.fields.map((x) => x.kind)).toEqual(['std', 'portal', 'std', 'pass']);
+    expect(lay.fields[1].width).toBe(2600);
+    expect(lay.fields[3].width).toBeCloseTo(1400);
+    const fa = fenceAssets(cat);
+    expect(fa.portal?.id).toBe('8');
+    const bom = fenceBom(f, fa);
+    expect(bom.find((l) => l.key === 'portal|2600')).toMatchObject({ name: 'Zaun Portal 2.600 mm', count: 1, each: 700 });
+  });
+
+  it('Schiebetür: Breite 1000/1200, schiebt von innen gesehen nach links/rechts, Preis je Richtung', () => {
+    const f: Fence = { id: 'f', pts: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }], closed: true, inserts: [{ id: 's', seg: 0, slot: 0, kind: 'slide', width: 1200, hinge: 'L' }] };
+    const fa = fenceAssets(cat);
+    expect(fa.slides.get('R')?.id).toBe('10');
+    expect(fa.doors.size).toBe(4);
+    const lay = fenceLayout(f);
+    const s = lay.fields[0];
+    expect(s.kind).toBe('slide');
+    const g = slideGeo(f, s);
+    // innen = +Y, Flügel außen (−Y), von innen nach außen geschaut ist links = +X
+    expect(g.closed[0][1]).toBeCloseTo(-70);
+    expect(g.open[0][0]).toBeGreaterThan(g.closed[0][0]);
+    expect(fenceBom(f, fa).find((l) => l.key === 'slide|1200|L')).toMatchObject({ name: 'Schiebetür links 1200', each: 800 });
   });
 
   it('Einsatz ohne Platz fällt weg (bleibt gespeichert)', () => {
