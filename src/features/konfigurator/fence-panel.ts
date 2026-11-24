@@ -125,6 +125,8 @@ export function createFencePanel(o: {
     if (s && pop.hidden) show(true);
     pushLayer();
     draw();
+    // 0.292 (Basti): angeklickte Tür/Schiebetür/Portal – Einstellungen gleich sichtbar (Fenster dorthin rollen)
+    if (s?.insert) requestAnimationFrame(() => pop.querySelector('.fence-box.sel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
 
   // ---------- Fenster ----------
@@ -174,14 +176,14 @@ export function createFencePanel(o: {
           <div class="fence-seg">Geht auf <span class="pill seg2"><button type="button" data-fence-swing="in" class="${ins.swing !== 'out' ? 'on' : ''}"${ro}>nach innen</button><button type="button" data-fence-swing="out" class="${ins.swing === 'out' ? 'on' : ''}"${ro}>nach außen</button></span></div>
           <div class="fence-seg">Anschlag <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span></div>
           <div class="fence-seg">Breite <span class="pill seg2">${ws.map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
-          <div class="fence-actions"><button type="button" class="btn" data-fence-turn${ro}>↻ Drehen</button><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
+          <div class="fence-actions"><button type="button" class="btn" data-fence-turn${ro}>↻ Drehen (R)</button><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
           <p class="note">Anschlag wie DIN: von der Seite gesehen, zu der die Tür aufgeht. Tür im 3D anfassen und weiterziehen = verschieben, aus dem Zaun ziehen = entfernen.</p></div>`);
       } else if (ins.kind === 'slide') {
         out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Schiebetür · schiebt nach ${ins.hinge === 'R' ? 'rechts' : 'links'} · Flügel ${ins.swing === 'in' ? 'innen' : 'außen'}</div>
           <div class="fence-seg">Schiebt nach <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span><span class="muted small">von innen gesehen</span></div>
           <div class="fence-seg">Flügel <span class="pill seg2"><button type="button" data-fence-swing="in" class="${ins.swing === 'in' ? 'on' : ''}"${ro}>innen</button><button type="button" data-fence-swing="out" class="${ins.swing !== 'in' ? 'on' : ''}"${ro}>außen</button></span><span class="muted small">am Zaun</span></div>
           <div class="fence-seg">Breite <span class="pill seg2">${slideWidths(fa()).map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
-          <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
+          <div class="fence-actions"><button type="button" class="btn" data-fence-turn${ro}>↻ Drehen (R)</button><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
           <p class="note">Der Flügel läuft vor dem Zaun (innen oder außen), der grüne Streifen am Boden zeigt den Schiebeweg. Im 3D anfassen und weiterziehen = verschieben.</p></div>`);
       } else if (ins.kind === 'portal') {
         out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Portal · Gitter 600 hoch ab 1200 mm</div>
@@ -353,6 +355,15 @@ export function createFencePanel(o: {
   const onKey = (e: KeyboardEvent) => {
     if (!sel || layer?.isDrawing()) return;
     if ((e.target as HTMLElement).closest?.('input, textarea, select, dialog, [contenteditable]')) return;
+    // 0.292 (Basti): gesetzte Tür/Schiebetür nachträglich drehen – R wie beim Setzen (Anschlag/Richtung, innen/außen)
+    if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const c = curIns();
+      if (!c || (c.i.kind !== 'door' && c.i.kind !== 'slide')) return;
+      if (o.readOnly()) { o.onReadOnlyTry(); return; }
+      e.preventDefault();
+      void import('@/render3d/fence-layer').then(({ nextOrientation }) => setIns(nextOrientation(c.i)));
+      return;
+    }
     if (e.key !== 'Delete' && e.key !== 'Backspace') return;
     e.preventDefault();
     const c = curIns();
