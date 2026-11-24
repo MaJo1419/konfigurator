@@ -109,6 +109,31 @@ label { display: block; font-size: 0.9rem; font-weight: 500; }
 .content .login-card { margin: 32px auto; }
 .msg:empty { display: none; }
 
+/* 0.277: Willkommen – oben zwei Drittel Animation (Stamm wird profiliert), Anmeldefeld im unteren Drittel */
+.login-stage {
+  position: fixed; left: 0; right: 0; top: 0; height: 66.7vh; height: 66.7dvh; z-index: 0; pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 40%, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0%, var(--bg) 70%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+.login-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.2s ease; }
+.login-stage canvas.on { opacity: 1; }
+.login-step {
+  position: absolute; left: 50%; bottom: 13%; transform: translateX(-50%); z-index: 1;
+  font-size: 0.8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  white-space: nowrap;
+}
+.login-step:empty { display: none; }
+.login-main { position: relative; z-index: 1; align-content: end; padding-top: calc(66.7dvh - 64px - 40px); padding-bottom: 24px; }
+.login-main .login-card {
+  margin: 0 auto; gap: 12px; padding: 22px 24px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 10px 30px rgb(0 0 0 / .08);
+}
+:root[data-theme="dark"] .login-main .login-card { box-shadow: 0 10px 30px rgb(0 0 0 / .45); }
+@media (max-height: 640px) { .login-main { padding-top: 40vh; } .login-stage { height: 50vh; } }
+
 /* ---------- Übersicht ---------- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--gap); margin: 24px 0; }
 .tile {
