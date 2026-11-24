@@ -3,7 +3,7 @@
  * Die Teile stehen als Zeilen mit Stückzahl und Preis darunter; Passfelder kosten wie ein Standardelement (Basti).
  */
 import type { Asset } from './catalog';
-import { fenceBom, fencePrice, fenceSummary, fenceTags, type Fence, type FenceAssets } from './fence';
+import { fenceBom, fenceLayout, fencePrice, fenceSummary, fenceTags, type Fence, type FenceAssets } from './fence';
 import { posNumber, type Offer, type OfferPosition } from './offer';
 
 const fenceAsset = (std: Asset | undefined): Asset => ({
@@ -33,7 +33,7 @@ export function fenceOfferPositions(fences: Fence[], fa: FenceAssets, start: num
       label: tags.get(f.id) ?? '',
       asset: fenceAsset(fa.std),
       subtitle: 'Sicherheit · Schutzzaun',
-      info: `${fenceSummary(f)}\nPfosten 50 × 50 mm, 2000 mm hoch, Grundplatte 200 × 200 mm · Gitter 1600 mm hoch, 200 mm über Boden, Masche 80 × 80 · Türen mit Sturz, Durchgang 2000 mm`,
+      info: `${fenceSummary(f)}\nPfosten 50 × 50 mm, 2000 mm hoch, Grundplatte 200 × 200 mm · Gitter 1600 mm hoch, 200 mm über Boden, Masche 80 × 80 · Türen mit Sturz, Durchgang 2000 mm${fenceLayout(f).fields.some((x) => x.kind === 'portal') ? ' · Portal: Gitter 600 mm hoch ab 1200 mm, darunter frei' : ''}`,
       accessories: bom.map((l) => ({ art: 'Zaun', text: `${l.count}× ${l.name}${l.note ? ` (${l.note})` : ''}`, price: Math.round(l.count * l.each * 100) / 100 })),
       machinePrice: 0,
       accessoryPrice: total,

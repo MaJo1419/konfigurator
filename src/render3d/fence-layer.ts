@@ -20,7 +20,7 @@ export interface FenceSel {
 }
 
 /** was man gerade in den Zaun zieht */
-export interface InsertSpec { kind: 'door' | 'hyd'; width: number; hinge?: 'L' | 'R'; swing?: 'in' | 'out' }
+export interface InsertSpec { kind: 'door' | 'hyd' | 'portal' | 'slide'; width: number; hinge?: 'L' | 'R'; swing?: 'in' | 'out' }
 
 export interface FenceLayerState {
   fences: Fence[];
@@ -65,7 +65,8 @@ const ORIENT: { hinge: 'L' | 'R'; swing: 'in' | 'out' }[] = [
   { hinge: 'L', swing: 'in' }, { hinge: 'R', swing: 'in' }, { hinge: 'R', swing: 'out' }, { hinge: 'L', swing: 'out' },
 ];
 
-export function nextOrientation(i: { hinge?: 'L' | 'R'; swing?: 'in' | 'out' }): { hinge: 'L' | 'R'; swing: 'in' | 'out' } {
+export function nextOrientation(i: { kind?: string; hinge?: 'L' | 'R'; swing?: 'in' | 'out' }): { hinge: 'L' | 'R'; swing?: 'in' | 'out' } {
+  if (i.kind === 'slide') return { hinge: i.hinge === 'R' ? 'L' : 'R' };
   const k = ORIENT.findIndex((o) => o.hinge === (i.hinge ?? 'L') && o.swing === (i.swing ?? 'in'));
   return ORIENT[(k + 1) % ORIENT.length];
 }
@@ -153,7 +154,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     const bg = o.scene.backdropSnap(p[0], p[1], tol);
     if (bg) take([bg.x, bg.y], 'Hintergrund');
     if (best) return { p: (best as { p: FencePt }).p, how: (best as { how: string }).how };
-    return { p: snapNext(prev, p, st.grid), how: '' };
+    // 0.281 (Basti): Zaun rastet immer im 250-mm-Raster ein – unabhängig vom Raster der Maschinen und vom sichtbaren 1-m-Raster
+    return { p: snapNext(prev, p, FENCE.snap), how: '' };
   }
 
   // ---------- Aufbauen ----------
@@ -309,24 +311,24 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   function insertTip(cx: number, cy: number) {
     if (drag?.kind !== 'insert') return;
     const i = drag.ins;
-    const what = i.kind === 'door' ? `Tür ${i.width} · Anschlag ${i.hinge === 'R' ? 'rechts' : 'links'} · geht nach ${i.swing === 'out' ? 'außen' : 'innen'} auf` : 'Hydraulikelement';
-    showTip(`<b>${what}</b><br><span class="muted">${drag.target ? 'Loslassen = hier einsetzen' : drag.isNew ? 'auf ein Zaunfeld ziehen' : 'Loslassen = aus dem Zaun nehmen'}${i.kind === 'door' ? ' · R oder Mausrad = drehen' : ''}</span>`, cx, cy);
+    const what = i.kind === 'door' ? `Tür ${i.width} · Anschlag ${i.hinge === 'R' ? 'rechts' : 'links'} · geht nach ${i.swing === 'out' ? 'außen' : 'innen'} auf` : i.kind === 'slide' ? `Schiebetür ${Math.round(i.width)} mm · schiebt nach ${i.hinge === 'R' ? 'rechts' : 'links'}` : i.kind === 'portal' ? `Portal ${Math.round(i.width)} mm · Gitter 600 hoch ab 1200` : 'Hydraulikelement';
+    showTip(`<b>${what}</b><br><span class="muted">${drag.target ? 'Loslassen = hier einsetzen' : drag.isNew ? 'auf ein Zaunfeld ziehen' : 'Loslassen = aus dem Zaun nehmen'}${i.kind === 'door' ? ' · R oder Mausrad = drehen' : i.kind === 'slide' ? ' · R oder Mausrad = Richtung wechseln' : ''}</span>`, cx, cy);
   }
 
   const onDragKey = (e: KeyboardEvent) => {
     if (drag?.kind !== 'insert') return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelDrag(); return; }
-    if ((e.key === 'r' || e.key === 'R') && drag.ins.kind === 'door') { e.preventDefault(); e.stopImmediatePropagation(); turnDragged(); }
+    if ((e.key === 'r' || e.key === 'R') && (drag.ins.kind === 'door' || drag.ins.kind === 'slide')) { e.preventDefault(); e.stopImmediatePropagation(); turnDragged(); }
   };
   const onDragWheel = (e: WheelEvent) => {
-    if (drag?.kind !== 'insert' || drag.ins.kind !== 'door') return;
+    if (drag?.kind !== 'insert' || (drag.ins.kind !== 'door' && drag.ins.kind !== 'slide')) return;
     e.preventDefault(); e.stopImmediatePropagation();
     turnDragged();
   };
   let lastXY: [number, number] = [0, 0];
   function turnDragged() {
     if (drag?.kind !== 'insert') return;
-    drag.ins = { ...drag.ins, ...nextOrientation(drag.ins) };
+    drag.ins = { ...drag.ins, ...nextOrientation(drag.ins) } as FenceInsert;
     drag.moved = true;
     drag.target = targetAt(lastXY[0], lastXY[1], drag.ins);
     refresh();
@@ -538,7 +540,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
       const ins: FenceInsert = {
         id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, seg: 0, slot: 0, kind: spec.kind,
         width: spec.kind === 'hyd' ? FENCE.stdWidth : spec.width,
-        ...(spec.kind === 'door' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'in' } : {}),
+        ...(spec.kind === 'door' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'in' } : spec.kind === 'slide' ? { hinge: spec.hinge ?? 'L' } : {}),
       };
       drag = { kind: 'insert', ins, from: null, target: null, sx: e.clientX, sy: e.clientY, moved: true, pointer: e.pointerId, isNew: true };
       lastXY = [e.clientX, e.clientY];

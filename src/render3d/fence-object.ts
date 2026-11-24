@@ -1,10 +1,10 @@
 /**
- * 0.280 Sicherheitszaun im 3D: Pfosten mit Grundplatte, Gitterfeld (Maschenweite 80 × 80), Hydraulik-Platte,
+ * 0.280 Sicherheitszaun im 3D: Pfosten mit Grundplatte, Gitterfeld (Maschenweite 80 × 80), Hydraulik-Platte, Portal (0.281),
  * Tür mit Sturz und Schwenkbereich (Viertelkreis am Boden). Alles in Weltkoordinaten (mm, Z oben).
  * Maße siehe domain/fence.ts (FENCE).
  */
 import * as THREE from 'three';
-import { doorGeo, FENCE, fenceLayout, type Fence, type FenceField, type FencePt, type FenceXY } from '@/domain/fence';
+import { doorGeo, FENCE, slideGeo, fenceLayout, type Fence, type FenceField, type FencePt, type FenceXY } from '@/domain/fence';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -57,16 +57,16 @@ const lerp = (a: FencePt, b: FencePt, t: number): FencePt => [a[0] + (b[0] - a[0
  * Gitterfeld zwischen a und b (Pfostenmitten): Rahmen 20 × 20 rundum, darin Drähte alle 80 mm (als Linien, sparsam).
  * `lines` sammelt die Drähte (x,y,z-Paare) für eine gemeinsame Linien-Geometrie.
  */
-function gridPanel(g: THREE.Group, a: FencePt, b: FencePt, look: FenceLook, lines: number[], frameMat = look.frame) {
+function gridPanel(g: THREE.Group, a: FencePt, b: FencePt, look: FenceLook, lines: number[], frameMat = look.frame, gz: number = FENCE.gridZ, gh: number = FENCE.gridH) {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const gap = FENCE.post / 2 + 10;
   if (len <= gap * 2 + 20) return;
   const p0 = lerp(a, b, gap / len), p1 = lerp(a, b, 1 - gap / len);
-  const z0 = FENCE.gridZ, z1 = FENCE.gridZ + FENCE.gridH, f = 20;
+  const z0 = gz, z1 = gz + gh, f = 20;
   g.add(bar(p0, p1, f, z0, f, frameMat));
   g.add(bar(p0, p1, f, z1 - f, f, frameMat));
-  g.add(block(p0, f, f, z0, FENCE.gridH, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
-  g.add(block(p1, f, f, z0, FENCE.gridH, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
+  g.add(block(p0, f, f, z0, gh, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
+  g.add(block(p1, f, f, z0, gh, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
   const w = len - gap * 2;
   for (let s = FENCE.mesh; s < w - 5; s += FENCE.mesh) {
     const q = lerp(p0, p1, s / w);
@@ -109,6 +109,41 @@ function swingArea(g: THREE.Group, hinge: FencePt, from: FencePt, to: FencePt, r
   g.add(l);
 }
 
+/** Schiebeweg am Boden: Streifen vor dem Nachbarfeld + Umriss als Linien (auch in der Zeichnung) */
+function slideArea(g: THREE.Group, from: [FencePt, FencePt], to: [FencePt, FencePt], out: FencePt, look: FenceLook) {
+  const w = 60; // Streifenbreite quer
+  const q = (p: FencePt, k: number): FencePt => [p[0] + out[0] * k, p[1] + out[1] * k];
+  // Fläche über geschlossen + offen (die ganze Laufbahn)
+  const ends = [from[0], from[1], to[0], to[1]];
+  const d: FencePt = [from[1][0] - from[0][0], from[1][1] - from[0][1]];
+  const L = Math.hypot(d[0], d[1]) || 1;
+  const u: FencePt = [d[0] / L, d[1] / L];
+  const proj = ends.map((p) => (p[0] - from[0][0]) * u[0] + (p[1] - from[0][1]) * u[1]);
+  const t0 = Math.min(...proj), t1 = Math.max(...proj);
+  const A: FencePt = [from[0][0] + u[0] * t0, from[0][1] + u[1] * t0], B: FencePt = [from[0][0] + u[0] * t1, from[0][1] + u[1] * t1];
+  const c = [q(A, -w / 2), q(B, -w / 2), q(B, w / 2), q(A, w / 2)];
+  const shape = new THREE.Shape(c.map((p) => new THREE.Vector2(p[0], p[1])));
+  const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), look.swing);
+  fill.position.z = 2;
+  fill.userData.glow = true;
+  fill.renderOrder = 2;
+  g.add(fill);
+  // offener Flügel als Umriss + Pfeil in Schieberichtung
+  const seg: number[] = [];
+  const o0 = q(to[0], -w / 2), o1 = q(to[1], -w / 2), o2 = q(to[1], w / 2), o3 = q(to[0], w / 2);
+  for (const [a, b] of [[o0, o1], [o1, o2], [o2, o3], [o3, o0]] as [FencePt, FencePt][]) seg.push(a[0], a[1], 3, b[0], b[1], 3);
+  const m0: FencePt = [(from[0][0] + from[1][0]) / 2, (from[0][1] + from[1][1]) / 2], m1: FencePt = [(to[0][0] + to[1][0]) / 2, (to[0][1] + to[1][1]) / 2];
+  const dl = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]) || 1, v: FencePt = [(m1[0] - m0[0]) / dl, (m1[1] - m0[1]) / dl];
+  const head = Math.min(150, dl / 4);
+  seg.push(m0[0], m0[1], 3, m1[0], m1[1], 3);
+  for (const s of [1, -1]) seg.push(m1[0], m1[1], 3, m1[0] - v[0] * head + out[0] * head * 0.6 * s, m1[1] - v[1] * head + out[1] * head * 0.6 * s, 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+  const l = new THREE.LineSegments(geo, look.swingLine);
+  l.userData.toDrawing = true;
+  g.add(l);
+}
+
 export interface FenceBuild {
   group: THREE.Group;
   /** Mesh → Feldnummer (fürs Anklicken) */
@@ -135,6 +170,15 @@ export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, loo
     part.add(block(x.a, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
     if (x.kind === 'std' || x.kind === 'pass') {
       gridPanel(part, x.a, x.b, look, lines, x.kind === 'pass' && o.showPass ? look.pass : look.frame);
+    } else if (x.kind === 'slide') {
+      // Schiebetür: Sturz wie die Tür, Flügel außen vor der Öffnung, Schiebeweg am Boden
+      part.add(bar(x.a, x.b, FENCE.post, FENCE.postH, FENCE.lintel, look.post));
+      const s = slideGeo(fx, x, center);
+      gridPanel(part, s.closed[0], s.closed[1], look, lines);
+      slideArea(part, s.closed, s.open, s.out, look);
+    } else if (x.kind === 'portal') {
+      // Portal: Gitter nur 600 hoch ab 1200 (darunter frei zum Durchfahren)
+      gridPanel(part, x.a, x.b, look, lines, look.frame, FENCE.portalZ, FENCE.portalH);
     } else if (x.kind === 'hyd') {
       const len = x.width, gap = FENCE.post / 2 + 10;
       if (len > gap * 2) part.add(bar(lerp(x.a, x.b, gap / len), lerp(x.a, x.b, 1 - gap / len), FENCE.hydT, FENCE.gridZ, FENCE.gridH, look.hyd));
