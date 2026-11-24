@@ -2,7 +2,7 @@ import {
   collection, doc, Bytes,
 } from 'firebase/firestore';
 import { getDoc, getDocs, writeBatch } from './fs';
-import type { Asset, Dims, ModelFrame, ModelRef, Part, PartBuild, PdfRef } from '@/domain/catalog';
+import { assetPdfs, type Asset, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
@@ -242,7 +242,7 @@ export async function deleteFile(id: string, col: string = COLLECTIONS.modelFile
 /** Alle Modell-Dateien, auf die diese Assets zeigen (aktuelles Modell und Versionen) */
 export const modelFilesOf = (assets: Asset[]): Set<string> =>
   new Set(assets.flatMap((a) => [...[a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf),
-    ...(a.planPdf ? [a.planPdf.path] : [])]));
+    ...assetPdfs(a).map((p) => p.path)]));
 
 /** 0.271: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -250,30 +250,47 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 /**
  * 0.271 (Basti): PDF mit Planungs-Infos zum Asset hochladen. Liegt wie die 3D-Modelle kostenlos
  * in Firestore (modelFiles, nur Admin schreibt, Zugang liest) – kein Firebase Storage nötig.
- * Trägt das PDF beim Asset ein (frisch gelesen, damit nichts anderes überschrieben wird); ein vorheriges
- * PDF wird gelöscht (außer eine Kopie des Assets nutzt es noch).
+ * 0.272: mehrere PDFs je Asset – das neue kommt hinten an die Liste (Asset frisch gelesen, damit nichts überschrieben wird).
  */
-export async function uploadPlanPdf(asset: Asset, file: File): Promise<PdfRef> {
+export async function uploadPlanPdf(asset: Asset, file: File): Promise<PdfRef[]> {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-  if (!isPdf) throw new Error('Bitte eine PDF-Datei wählen.');
+  if (!isPdf) throw new Error(`„${file.name}“ ist keine PDF-Datei.`);
   if (file.size > MAX_PDF_BYTES) {
-    throw new Error(`Das PDF ist zu groß (${(file.size / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_PDF_BYTES / 1024 / 1024} MB). Tipp: In Acrobat „Datei → Als anderes speichern → Reduzierte PDF“.`);
+    throw new Error(`„${file.name}“ ist zu groß (${(file.size / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_PDF_BYTES / 1024 / 1024} MB). Tipp: In Acrobat „Datei → Als anderes speichern → Reduzierte PDF“.`);
   }
   const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
-  const path = fileId(asset.id, version, 'planung.pdf');
+  const path = fileId(asset.id, `${version}${Math.random().toString(36).slice(2, 6)}`, 'planung.pdf');
   const stored = await putFile(path, file, 'application/pdf');
-  const planPdf: PdfRef = { path, fileName: file.name, sizeBytes: file.size, storedBytes: stored, uploadedAt: Date.now() };
-  let old: PdfRef | undefined;
-  await patchAsset(asset.id, (a) => { old = a.planPdf; return { ...a, planPdf }; });
-  if (old && old.path !== path) await dropPdfFile(asset.id, old.path);
-  return planPdf;
+  const pdf: PdfRef = { path, fileName: file.name, sizeBytes: file.size, storedBytes: stored, uploadedAt: Date.now() };
+  let list: PdfRef[] = [];
+  await patchAsset(asset.id, (a) => { list = [...assetPdfs(a), pdf]; return withPdfs(a, list); });
+  return list;
 }
 
-/** 0.271: Planungs-PDF vom Asset entfernen (Datei wird gelöscht, außer eine Kopie nutzt sie noch) */
-export async function removePlanPdf(asset: Asset): Promise<void> {
-  let old: PdfRef | undefined;
-  await patchAsset(asset.id, (a) => { old = a.planPdf; const u = { ...a }; delete u.planPdf; return u; });
-  if (old) await dropPdfFile(asset.id, old.path);
+/** 0.272: ein Planungs-PDF entfernen (Datei wird gelöscht, außer eine Kopie des Assets nutzt sie noch) */
+export async function removePlanPdf(asset: Asset, path: string): Promise<PdfRef[]> {
+  let list: PdfRef[] = [];
+  await patchAsset(asset.id, (a) => { list = assetPdfs(a).filter((p) => p.path !== path); return withPdfs(a, list); });
+  await dropPdfFile(asset.id, path);
+  return list;
+}
+
+/** 0.272: Reihenfolge der PDFs ändern (nur die Liste, Dateien bleiben) */
+export async function orderPlanPdfs(asset: Asset, paths: string[]): Promise<PdfRef[]> {
+  let list: PdfRef[] = [];
+  await patchAsset(asset.id, (a) => {
+    const all = assetPdfs(a);
+    list = [...paths.map((p) => all.find((x) => x.path === p)).filter((x): x is PdfRef => !!x), ...all.filter((x) => !paths.includes(x.path))];
+    return withPdfs(a, list);
+  });
+  return list;
+}
+
+function withPdfs(a: Asset, list: PdfRef[]): Asset {
+  const u: Asset = { ...a, planPdfs: list };
+  delete u.planPdf;
+  if (!list.length) delete u.planPdfs;
+  return u;
 }
 
 async function dropPdfFile(assetId: string, path: string): Promise<void> {
