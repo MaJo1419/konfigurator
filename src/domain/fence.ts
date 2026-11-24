@@ -54,6 +54,8 @@ export interface Fence {
   tag?: string;
   /** Positionsnummer von Hand (fehlt = nach den Maschinen) */
   pos?: string;
+  /** 0.290 (Basti): in der Positionsliste in diesen Bereich einsortiert (id aus Project.areas; fehlt = Block „Sicherheitszaun“ unten) */
+  area?: string;
   glass?: boolean;
   off?: boolean;
   /** erstes Element der Anlage und seine Lage beim letzten Ändern – verschiebt man es, wandert der Zaun mit */

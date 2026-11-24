@@ -18,8 +18,13 @@ export interface FencePanel {
   /** Maschine gewählt → Zaun-Auswahl weg */
   deselect(): void;
   selected(): string | null;
-  /** Zeilen für die Positionsliste; `posOf` = Positionsnummer */
-  listHtml(posOf: (f: Fence, i: number) => string): string;
+  /** Zeilen für die Positionsliste (ohne Überschrift); `posOf` = Positionsnummer, `only` = nur diese Zäune */
+  listHtml(posOf: (f: Fence, i: number) => string, only?: (f: Fence) => boolean): string;
+  /** 0.290 (Basti): Kurzzeichen (SZ1) von Hand; leer oder das automatische = wieder automatisch */
+  setTag(id: string, raw: string): void;
+  /** 0.290 (Basti): Zaun in einen Bereich der Positionsliste einsortieren (null = Block „Sicherheitszaun“) */
+  setArea(id: string, area: string | null): void;
+  fences(): Fence[];
   /** Klick in der Positionsliste auf eine Zaun-Zeile (true = war eine) */
   onListAction(el: HTMLElement): boolean;
   /** Summe aller Zäune (€) */
@@ -409,17 +414,22 @@ export function createFencePanel(o: {
     },
     deselect() { if (sel) { sel = null; pushLayer(); if (!pop.hidden) draw(); } },
     selected: () => sel?.id ?? null,
-    listHtml(posOf) {
-      if (!list.length) return '';
+    listHtml(posOf, only) {
+      const idx = new Map(list.map((f, i) => [f.id, i]));
+      const shown = only ? list.filter(only) : list;
+      if (!shown.length) return '';
       const t = tags();
       const f0 = fa();
-      return `<div class="area-head fence-head" style="--c:#64748b"><span class="area-name">Sicherheitszaun</span></div>` + list.map((f, i) => {
+      return shown.map((f) => {
+        const i = idx.get(f.id) ?? 0;
         const price = fencePrice(fenceBom(withWorld(f), f0));
+        const own = !!f.tag?.trim();
         return `<div class="pos-row${sel?.id === f.id ? ' on' : ''}${f.off ? ' off' : ''}" data-fence-row="${esc(f.id)}">
           <input type="checkbox" class="pos-check" data-fence-show="${esc(f.id)}"${f.off ? '' : ' checked'} title="In 3D zeigen / ausblenden" aria-label="In 3D zeigen" />
-          <span class="pos-grip" aria-hidden="true"></span>
+          <span class="pos-grip" data-grip="fence:${esc(f.id)}" role="button" tabindex="0" title="Ziehen: in einen Bereich einsortieren (zurück: auf „Sicherheitszaun“ ziehen)" aria-label="Bereich wählen">⠿</span>
           <span class="pos-nr fence-nr">${esc(posOf(f, i))}</span>
-          <span class="kurz pos-kurz fence-kurz">${esc(t.get(f.id) ?? '')}</span>
+          <input class="kurz pos-kurz fence-kurz${own ? ' manual' : ''}" data-fence-kurz="${esc(f.id)}" value="${esc(t.get(f.id) ?? '')}" maxlength="24" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen Zaun" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen des Zauns (automatisch) – zum Ändern hineinklicken'}" />
           <button type="button" class="pos-main" data-fence-pick="${esc(f.id)}" title="${esc(`${fenceSummary(withWorld(f))} · ${formatEuro(price)}`)}"><span class="grow one-line">Schutzzaun <span class="muted small">${esc(fenceSummary(withWorld(f)))}</span></span></button>
           <button type="button" class="icon-btn pos-glass${f.glass ? ' on' : ''}" data-fence-glass="${esc(f.id)}" aria-pressed="${!!f.glass}" title="${f.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="Gläsern">${f.glass ? '◆' : '◇'}</button>
           <span class="icon-btn pos-lock" aria-hidden="true"></span>
@@ -427,6 +437,18 @@ export function createFencePanel(o: {
         </div>`;
       }).join('');
     },
+    setTag(id, raw) {
+      const f = list.find((x) => x.id === id);
+      if (!f) return;
+      const v = raw.replace(/\s+/g, '').slice(0, 24);
+      const auto = fenceTags(list.map((x) => (x.id === id ? { ...x, tag: undefined } : x))).get(id);
+      change(id, (x) => { const n = { ...x }; if (!v || v === auto) delete n.tag; else n.tag = v; return n; });
+    },
+    setArea(id, area) {
+      if (!list.some((x) => x.id === id)) return;
+      change(id, (x) => { const n = { ...x }; if (area) n.area = area; else delete n.area; return n; });
+    },
+    fences: () => list,
     onListAction(el) {
       const b = el.closest<HTMLElement>('[data-fence-pick], [data-fence-glass], [data-fence-del], [data-fence-show]');
       if (!b) return false;
