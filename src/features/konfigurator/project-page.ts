@@ -480,7 +480,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // Positionsnummer und Kurzzeichen (0.120) von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
   /** 0.262 Zeilen eines Kurzzeichen-Felds */
   const tagRows = (t: string | undefined) => Math.min(3, (t ?? '').split('\n').length);
-  const handField = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr], [data-pos-kurz]');
+  const handField = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
   itemsEl.addEventListener('keydown', (e) => {
     const el = handField(e);
     if (!el) return;
@@ -496,6 +496,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   itemsEl.addEventListener('focusout', (e) => {
     const el = handField(e);
     if (!el || !project) return;
+    // 0.290: Kurzzeichen eines Zauns (SZ1) von Hand
+    if (el.dataset.fenceKurz) { if (el.dataset.cancel) { delete el.dataset.cancel; drawProject(); return; } fences.setTag(el.dataset.fenceKurz, el.value); drawProject(); return; }
     const uid = splitTagId(el.dataset.posNr ?? el.dataset.posKurz!).uid;
     const it = project.items.find((x) => x.uid === uid);
     if (!it) return;
@@ -1782,7 +1784,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     // 0.280: Zäune nach den Maschinen (eigene Überschrift), Nummern laufen weiter
     sum += fences.total();
-    const fenceRows = () => fences.listHtml((f, i) => (project?.fenceAsOne !== false ? '' : f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0')));
+    const fencePos = (f: Fence, i: number) => (project?.fenceAsOne !== false ? '' : f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0'));
+    // 0.290 (Basti): Zäune lassen sich per ⠿ in einen Bereich ziehen – dort stehen sie unter dessen Maschinen, die übrigen im Block „Sicherheitszaun“
+    const inArea = (f: Fence) => !!f.area && gs.some((g) => g.area.id === f.area);
+    const fenceRows = () => { const r = fences.listHtml(fencePos, (f) => !inArea(f)); return r ? `<div class="area-head fence-head" data-area-head="fence" style="--c:#64748b"><span class="area-name">Sicherheitszaun</span></div>${r}` : ''; };
+    const areaFenceRows = (id: string) => fences.listHtml(fencePos, (f) => f.area === id);
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
     const gs = groups();
@@ -1790,7 +1796,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
     else if (!project.items.length && !project.fences?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows();
@@ -1815,7 +1821,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           })()}
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
-        <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
+        <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
     }).join('') + fenceRows();
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
@@ -1954,9 +1960,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
     const head = el?.closest<HTMLElement>('[data-area-head]');
     if (head) return head.dataset.areaHead!;
+    const fr = el?.closest<HTMLElement>('[data-fence-row]');
+    if (fr) { const f = fences.fences().find((x) => x.id === fr.dataset.fenceRow); return f?.area && groups().some((g) => g.area.id === f.area) ? f.area : 'fence'; }
     const r = el?.closest<HTMLElement>('[data-row]');
     return r && project ? areaOf(project.items, project.areas ?? []).get(r.dataset.row!) ?? null : null;
   };
+  const rowOfGrip = (uid: string) => itemsEl.querySelector(uid.startsWith('fence:') ? `[data-fence-row="${CSS.escape(uid.slice(6))}"]` : `[data-row="${CSS.escape(uid)}"]`);
   const markDrop = (id: string | null) => itemsEl.querySelectorAll<HTMLElement>('[data-area-head]').forEach((h) => h.classList.toggle('drop', h.dataset.areaHead === id));
   itemsEl.addEventListener('pointerdown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
@@ -1968,7 +1977,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   itemsEl.addEventListener('pointermove', (e) => {
     if (!grip || e.pointerId !== grip.pid) return;
     if (!grip.moved && Math.hypot(e.clientX - grip.x, e.clientY - grip.y) < 6) return;
-    if (!grip.moved) { grip.moved = true; itemsEl.querySelector(`[data-row="${CSS.escape(grip.uid)}"]`)?.classList.add('dragging'); }
+    if (!grip.moved) { grip.moved = true; rowOfGrip(grip.uid)?.classList.add('dragging'); }
     grip.over = groups().length ? areaUnder(e.clientX, e.clientY) : null;
     markDrop(grip.over);
   });
@@ -1977,15 +1986,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const g = grip;
     grip = null;
     markDrop(null);
-    itemsEl.querySelector(`[data-row="${CSS.escape(g.uid)}"]`)?.classList.remove('dragging');
+    rowOfGrip(g.uid)?.classList.remove('dragging');
     if (e.type === 'pointercancel') return;
+    // 0.290: Zaun-Zeile → in den Bereich einsortieren („fence“ = zurück in den Block Sicherheitszaun)
+    if (g.uid.startsWith('fence:')) {
+      const fid = g.uid.slice(6);
+      if (!g.moved) { fences.onListAction(itemsEl.querySelector<HTMLElement>(`[data-fence-pick="${CSS.escape(fid)}"]`) ?? itemsEl); return; }
+      if (g.over) fences.setArea(fid, g.over === 'fence' ? null : g.over);
+      return;
+    }
     if (!g.moved) {
       const el = itemsEl.querySelector<HTMLElement>(`[data-grip="${CSS.escape(g.uid)}"]`);
       if (el) rowMenu(g.uid, el.getBoundingClientRect());
       return;
     }
     const cur = project && areaOf(project.items, project.areas ?? []).get(g.uid);
-    if (g.over && g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber')));
+    if (g.over && g.over !== 'fence' && g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber')));
   };
   itemsEl.addEventListener('pointerup', gripEnd);
   itemsEl.addEventListener('pointercancel', gripEnd);
