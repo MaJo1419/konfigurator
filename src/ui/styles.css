@@ -2692,3 +2692,151 @@ legend::before, .set-sec > summary strong::before {
   .plant:has(> .bd-pop:not([hidden])) .plant-host .viewcube { right: calc(min(420px, 100vw - 24px) + 24px); transition: right .15s ease; }
   .plant:has(> .fence-pop:not([hidden])) .plant-host .viewcube { right: calc(min(440px, 100vw - 24px) + 24px); }
 }
+
+/* ==========================================================================
+   0.295 (Basti): mehr Farbe, Pfiff und Pep – kräftigere Akzente, Verläufe,
+   farbige Gruppen in der Zeichnungs-Menüleiste, sanfte Bewegung.
+   Grün/Rot/Gelb bleiben den Maschinengruppen vorbehalten, Magenta den Kurzzeichen.
+   ========================================================================== */
+:root {
+  --accent: #2f5bff;
+  --accent-2: #8b3dff;                       /* zweite Verlaufsfarbe (Violett) */
+  --accent-strong: #1d3fd6;
+  --grad: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  --grad-soft: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, var(--surface)), color-mix(in srgb, var(--accent-2) 14%, var(--surface)));
+  --bg: #eef1f8;
+  --surface-2: #f6f7fb;
+  --border: #e1e5ef;
+  --border-strong: #cdd3e1;
+  --glow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+  /* Farbtöne für Gruppen/Kacheln */
+  --t-blue: #2f5bff; --t-teal: #0d9488; --t-violet: #7c3aed; --t-orange: #ea580c;
+  --t-cyan: #0891b2; --t-indigo: #4f46e5; --t-sky: #0284c7; --t-slate: #475569;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+:root[data-theme="dark"] {
+  --accent: #6b8cff;
+  --accent-2: #b07cff;
+  --accent-fg: #0a0f24;
+  --accent-strong: #a9bcff;
+  --bg: #0b0d14;
+  --surface: #151823;
+  --surface-2: #1b1f2c;
+  --border: #272c3b;
+  --border-strong: #363c4f;
+  --glow: 0 6px 22px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+  --grad: linear-gradient(135deg, #4a68ff 0%, #8f45ff 100%);   /* gefüllte Flächen: weiße Schrift gut lesbar */
+  --t-blue: #6b8cff; --t-teal: #2dd4bf; --t-violet: #a78bfa; --t-orange: #fb923c;
+  --t-cyan: #22d3ee; --t-indigo: #818cf8; --t-sky: #38bdf8; --t-slate: #94a3b8;
+}
+[data-tone="blue"] { --tone: var(--t-blue); }     [data-tone="teal"] { --tone: var(--t-teal); }
+[data-tone="violet"] { --tone: var(--t-violet); } [data-tone="orange"] { --tone: var(--t-orange); }
+[data-tone="cyan"] { --tone: var(--t-cyan); }     [data-tone="indigo"] { --tone: var(--t-indigo); }
+[data-tone="sky"] { --tone: var(--t-sky); }       [data-tone="slate"] { --tone: var(--t-slate); }
+[data-tone="accent"] { --tone: var(--accent); }
+
+/* ---------- Seiten-Hintergrund mit leichtem Farbschimmer ---------- */
+.app { background:
+  radial-gradient(900px 420px at 0% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+  radial-gradient(800px 400px at 100% 0%, color-mix(in srgb, var(--accent-2) 9%, transparent), transparent 70%),
+  var(--bg); }
+
+/* ---------- Kopfzeile: Logo-Marke, Farbband unten, Version als Verlaufs-Pille ---------- */
+.topbar:not(.plain) { border-bottom: 0; background: color-mix(in srgb, var(--surface) 86%, transparent);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.topbar:not(.plain)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--grad); }
+.topbar .title { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.01em; }
+.topbar .title::before { content: ''; flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--grad);
+  box-shadow: var(--glow);
+ }
+.ver-tag { color: #fff; background: var(--grad); border: 0; font-weight: 600; box-shadow: var(--glow); }
+.badge { background: var(--grad); color: #fff; }
+
+/* ---------- Überschriften ---------- */
+.content > h1, .content h1:first-child { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; width: fit-content; }
+h3 { color: var(--accent-strong); }
+
+/* ---------- Kacheln der Übersicht: farbige Verlaufs-Icons, Heben beim Darüberfahren ---------- */
+.tile { position: relative; overflow: hidden; border-color: var(--border);
+  transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+.tile::before { content: ''; position: absolute; left: 0; top: 0; right: 0; height: 4px; background: linear-gradient(90deg, var(--tone), color-mix(in srgb, var(--tone) 40%, var(--accent-2))); }
+.tile::after { content: ''; position: absolute; right: -60px; top: -60px; width: 200px; height: 200px; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--tone) 16%, transparent), transparent); pointer-events: none; transition: transform .35s var(--ease); }
+.tile-icon { width: 56px; height: 56px; border-radius: 16px; color: #fff;
+  background: linear-gradient(135deg, var(--tone), color-mix(in srgb, var(--tone) 55%, var(--accent-2)));
+  box-shadow: 0 8px 20px -8px var(--tone); }
+@media (hover: hover) {
+  .tile:hover { transform: translateY(-4px); border-color: color-mix(in srgb, var(--tone) 55%, var(--border));
+    box-shadow: 0 18px 36px -18px color-mix(in srgb, var(--tone) 70%, transparent); }
+  .tile:hover::after { transform: scale(1.35); }
+}
+
+/* ---------- Hauptknöpfe: Verlauf + Leuchten ---------- */
+.btn.accent, .btn.primary-inline, .btn.primary, button.primary {
+  background: var(--grad); border-color: transparent; color: #fff; box-shadow: var(--glow); }
+.btn, button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .2s, transform .12s var(--ease); }
+.btn:not(:disabled):active, .pill-btn:not(:disabled):active { transform: scale(.97); }
+@media (hover: hover) {
+  .btn.accent:not(:disabled):hover, .btn.primary-inline:not(:disabled):hover, .btn.primary:not(:disabled):hover, button.primary:not(:disabled):hover {
+    background: var(--grad); border-color: transparent; filter: brightness(1.08) saturate(1.1);
+    box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--accent) 75%, transparent); transform: translateY(-1px); }
+}
+
+/* ---------- Reiter: Verlaufs-Unterstrich ---------- */
+.tab[aria-selected="true"] { border-bottom-color: transparent; position: relative; }
+.tab[aria-selected="true"]::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--grad); }
+
+/* ---------- Fenster: Verlaufs-Strich an der Überschrift, Abschnitte farbig ---------- */
+.dlg-head h2::before, legend::before, .set-sec > summary strong::before { background: var(--grad); }
+.dlg-head { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, var(--surface)), var(--surface)); }
+
+/* ---------- Tabellen: getönte Kopfzeile, Zeilen leuchten beim Darüberfahren ---------- */
+.sheet thead th { background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); color: color-mix(in srgb, var(--accent-strong) 55%, var(--fg)); }
+@media (hover: hover) { .sheet tbody tr:hover > td { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); } }
+
+/* ---------- 3D: Knopfleiste oben ---------- */
+.pill, .pill-btn { border-color: color-mix(in srgb, var(--accent) 14%, var(--border)); box-shadow: 0 6px 20px -8px rgba(30, 40, 90, .28); }
+.pill-btn .ui-ic { color: var(--accent); }
+.pill-btn[aria-pressed="true"], .view-menu > .pill-btn[aria-expanded="true"], .pill-btn[data-backdrops][aria-expanded="true"] {
+  background: var(--grad); border-color: transparent; color: #fff; box-shadow: var(--glow); }
+.pill-btn[aria-pressed="true"] .ui-ic, .view-menu > .pill-btn[aria-expanded="true"] .ui-ic, .pill-btn[data-backdrops][aria-expanded="true"] .ui-ic { color: inherit; }
+@media (hover: hover) { .pill-btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--accent) 60%, transparent); } }
+.chip[aria-pressed="true"], .chip.on { background: var(--grad); border-color: transparent; color: #fff; }
+.strip-title strong, .strip-head strong { background: linear-gradient(135deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pcard { transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s; }
+@media (hover: hover) { .pcard:hover { transform: translateY(-3px); box-shadow: 0 12px 24px -14px color-mix(in srgb, var(--accent) 70%, transparent); } }
+
+/* ---------- Zeichnung: Kopfzeile + farbige Gruppen in der Menüleiste ---------- */
+.drw-top { position: relative; }
+.drw-top::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--grad); }
+.drw-title-ic { background: var(--grad); color: #fff; box-shadow: var(--glow); }
+.drw-ribbon { background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--accent) 4%, var(--surface))); }
+:where(.tile, .drw-grp) { --tone: var(--accent); }
+.drw-grp-label { color: var(--tone); opacity: 1; font-weight: 700; }
+.drw-rb .drw-ic { color: var(--tone); background: color-mix(in srgb, var(--tone) 11%, transparent); transition: background .15s, color .15s, box-shadow .2s, transform .15s var(--ease); }
+.drw-rb:disabled .drw-ic { background: none; }
+.drw-grp-sm .drw-rb .drw-ic { background: none; }
+@media (hover: hover) {
+  .drw-rb:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 9%, transparent); }
+  .drw-rb:hover:not(:disabled) .drw-ic { background: color-mix(in srgb, var(--tone) 20%, transparent); transform: translateY(-1px); }
+}
+.drw-rb.on, .drw-rb.on:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 12%, transparent); }
+.drw-rb.on .drw-ic, .drw-rb.on:hover:not(:disabled) .drw-ic, .drw-rb.drw-primary .drw-ic, .drw-rb.drw-primary:hover:not(:disabled) .drw-ic {
+  background: linear-gradient(135deg, var(--tone), color-mix(in srgb, var(--tone) 55%, var(--accent-2))); color: #fff;
+  box-shadow: 0 6px 14px -6px var(--tone); }
+.drw-rb.drw-rb-del:hover:not(:disabled) .drw-ic { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.drw-grp.drw-ctx { --tone: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 40%, var(--border)); background: color-mix(in srgb, var(--accent-2) 8%, var(--surface)); }
+.drw-pages button[aria-pressed="true"] { background: var(--grad); color: #fff; }
+
+/* Bewegung abschalten, wenn das Gerät das wünscht */
+@media (prefers-reduced-motion: reduce) {
+  .tile, .tile::after, .pcard, .btn, button, .pill-btn, .drw-rb .drw-ic { transition: none !important; transform: none !important; }
+}
+/* 0.295: 3D – Umschalter, Abspielen, Positionsliste, Leiste unten */
+.seg2 button[aria-pressed="true"] { background: var(--grad); color: #fff; box-shadow: var(--glow); }
+.anim-play { background: var(--grad) !important; color: #fff !important; border-color: transparent !important; box-shadow: var(--glow); }
+.pos-head { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, var(--surface)), color-mix(in srgb, var(--accent-2) 18%, var(--surface))); }
+.pos-head strong, .pos-head h2 { color: var(--accent-strong); }
+.plant-strip { border-color: transparent; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent), 0 12px 30px -14px color-mix(in srgb, var(--accent) 55%, transparent); }
+.type-chip[aria-pressed="true"] b, .type-chip.on b { background: var(--grad); color: #fff; }
+.type-chip[aria-pressed="true"], .type-chip.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }

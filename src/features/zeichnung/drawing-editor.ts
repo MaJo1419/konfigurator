@@ -1359,7 +1359,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
     const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean; cls?: string } = {}) =>
       `<button type="button" class="drw-rb${opt.on ? ' on' : ''}${opt.cls ? ` ${opt.cls}` : ''}" ${attrs} title="${esc(title)}" aria-label="${esc(label)}"${opt.on ? ' aria-pressed="true"' : ''}${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}><span class="drw-ic">${ICONS[icon] ?? ''}</span><span class="drw-lb">${esc(label)}</span></button>`;
-    const group = (label: string, inner: string) => `<div class="drw-grp" role="group" aria-label="${esc(label)}"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
+    // 0.295 (Basti): jede Gruppe der Menüleiste hat ihre eigene Farbe (siehe CSS-Block 0.295)
+    const tone = (label: string) => ({ Datei: 'blue', Blatt: 'teal', Ansichten: 'violet', Einfügen: 'orange', Bemaßen: 'cyan', Zeichnen: 'indigo', Ändern: 'sky', Bearbeiten: 'slate' } as Record<string, string>)[label] ?? 'accent';
+    const group = (label: string, inner: string) => `<div class="drw-grp" data-tone="${tone(label)}" role="group" aria-label="${esc(label)}"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
     ribbon.innerHTML = [
       group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false, cls: 'drw-primary' })
         + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false })),
