@@ -167,3 +167,12 @@ describe('Sicherheitszaun', () => {
     expect(p[1]).toBeCloseTo(0);
   });
 });
+
+describe('Sägeboden (0.282)', () => {
+  it('Zaun steht auf „Höhe Sägeboden“ (= Höhe erstes Element), sonst 0', async () => {
+    const { sawFloorZ } = await import('./catalog');
+    expect(sawFloorZ({ z: 4000 })).toBe(4000);
+    expect(sawFloorZ({})).toBe(0);
+    expect(sawFloorZ(undefined)).toBe(0);
+  });
+});

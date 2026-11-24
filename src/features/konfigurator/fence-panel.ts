@@ -35,6 +35,8 @@ export function createFencePanel(o: {
   /** erstes Element der Anlage (mit ihm wandert der Zaun) */
   anchor(): { uid: string; place: Placement } | null;
   grid(): number;
+  /** 0.282: Höhe Sägeboden (Z), auf der der Zaun steht */
+  floorZ(): number;
   save(list: Fence[], opt?: { history?: boolean }): void;
   /** Zaun gewählt → Maschinen-Auswahl weg */
   onSelectFence(id: string | null): void;
@@ -103,7 +105,7 @@ export function createFencePanel(o: {
 
   function pushLayer() {
     if (!layer) return;
-    layer.update({ fences: list, world: new Map(list.map((f) => [f.id, worldOf(f)])), center: center(), sel, readOnly: o.readOnly(), grid: o.grid() });
+    layer.update({ fences: list, world: new Map(list.map((f) => [f.id, worldOf(f)])), center: center(), sel, readOnly: o.readOnly(), grid: o.grid(), z: o.floorZ() });
   }
 
   function select(s: FenceSel | null) {

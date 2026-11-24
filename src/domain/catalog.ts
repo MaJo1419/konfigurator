@@ -658,6 +658,15 @@ export const FIXED_LINE_FIELDS: { key: string; label: string; short: string; typ
   { key: 'diaMax', label: 'Max Durchmesser', short: 'Max Ø', type: 'number', unit: 'mm' },
   { key: 'z', label: 'Höhe erstes Element', short: 'Höhe', type: 'number', unit: 'mm' },
 ];
+
+/**
+ * 0.282 (Basti): Höhe Sägeboden der Anlage (Z ab Nullpunkt) – darauf steht der Sicherheitszaun.
+ * Das ist das feste Feld „Höhe erstes Element“ (key 'z'), bei Basti im Layout umbenannt in „Höhe Sägeboden“.
+ */
+export function sawFloorZ(line: LineInfo | undefined): number {
+  return typeof line?.z === 'number' && Number.isFinite(line.z) ? line.z : 0;
+}
+
 /** 0.084: einmalig angelegt (Basti): TSM, TPM, TSE als Dropdown, Werte pflegt der Admin */
 export const DEFAULT_LINE_FIELDS: LineFieldDef[] = [
   { key: 'tsm', label: 'TSM', type: 'select', options: [], sort: 10 },
