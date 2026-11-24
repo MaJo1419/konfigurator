@@ -221,6 +221,10 @@ export interface ModelRef {
   frames?: ModelFrame[];
 }
 
+/** Art eines Zaunteils (aus dem Namen erkannt, siehe domain/fence.ts) */
+export type FenceRole = 'none' | 'std' | 'door' | 'slide' | 'hyd' | 'portal';
+export interface AssetFence { kind: FenceRole; width?: number; hinge?: 'L' | 'R' }
+
 export interface Asset {
   id: string;                         // laufende Nummer, z. B. 00001
   category: string;
@@ -230,6 +234,11 @@ export interface Asset {
   kurz?: string;
   /** Werkzeugwechselseite: rechts oder links (fehlt = keine) */
   wwSeite?: WwSeite;
+  /**
+   * 0.284 (Basti): Haken „Zaun“ – gehört zum Sicherheitszaun und erscheint im Zaun-Fenster.
+   * Fehlt = automatisch (Name passt zu einem Zaunteil); die Art (Tür, Breite …) kommt aus dem Namen.
+   */
+  zaun?: boolean;
   description: string;
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;

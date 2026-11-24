@@ -4,6 +4,8 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { assetCsvDialog } from './csv-import';
+import { fencePartsDialog } from './fence-parts';
+import { fenceNameUnknown, fenceRoleOf, fenceRoleText } from '@/domain/fence';
 import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
@@ -164,6 +166,14 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
         aria-label="${esc(kennung(a))} aktiv">${isActive(a) ? '✓' : ''}</button>` },
     { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || a.type, edit: groups ? undefined : () => 'kurz' },
     { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
+    // 0.284 (Basti): Haken „Zaun“ = gehört zum Sicherheitszaun; ohne Haken-Wahl automatisch am Namen (grau). Art steht dahinter.
+    !groups && { id: 'zaun', label: 'Zaun', get: (a) => (fenceRoleOf(a) ? `Zaun: ${fenceRoleText(fenceRoleOf(a))}` : fenceNameUnknown(a) ? 'Zaun: ?' : 'kein Zaunteil'), cls: 'active-col zaun-col',
+      html: (a) => {
+        const r = fenceRoleOf(a), on = !!r || a.zaun === true, auto = a.zaun === undefined;
+        const warn = fenceNameUnknown(a);
+        return `<button type="button" class="active-box${auto ? ' auto' : ''}" role="checkbox" aria-checked="${on}" data-action="toggle-zaun" data-id="${esc(a.id)}"
+          title="${on ? (auto ? 'Automatisch Zaunteil (am Namen erkannt). Antippen = kein Zaunteil' : 'Gehört zum Sicherheitszaun. Antippen = kein Zaunteil') : 'Kein Zaunteil. Antippen = gehört zum Sicherheitszaun'}">${on ? '✓' : ''}</button>${r ? ` <span class="muted small">${esc(fenceRoleText(r))}</span>` : ''}${warn ? ' <span class="err small" title="Name passt zu keinem Zaunteil – im Namen muss z. B. „Zaun Tür 1000 links“, „Schiebetür rechts“, „Zaunelement“, „Hydraulikelement“ oder „Portal“ stehen">⚠ Name?</span>' : ''}`;
+      } },
     !groups && { id: 'ww', label: 'WW-Seite', get: (a) => a.wwSeite ?? '', edit: () => 'wwSeite' },
     !groups && { id: 'cat', label: 'Kategorie', get: (a) => catName.get(a.category) ?? a.category },
     { id: 'type', label: 'Maschinenart', get: (a) => typeName.get(`${a.category}-${a.type}`) ?? a.type },
@@ -217,6 +227,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
       ${groups ? '' : '<button type="button" class="btn" data-action="new-pa" title="Parametrisches Bauteil: Variablen und Elemente (Quader, Zylinder) komplett hier anlegen">＋ Neue PA</button>'}
       <button type="button" class="btn edit-lock${st.edit ? ' on' : ''}" data-action="edit-lock" aria-pressed="${st.edit}"
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
+      ${groups ? '' : '<button type="button" class="btn" data-action="fence-parts" title="Fehlende Teile des Sicherheitszauns anlegen (Zaunelement, Türen, Hydraulik, Schiebetüren, Portal)">▦ Zaun-Standardteile</button>'}
       ${groups ? '' : '<button type="button" class="btn" data-action="csv-import" title="Viele Assets auf einmal aus einer CSV-Datei (Excel) anlegen: Name, Werkzeugwechselseite, Kurzzeichen">⇪ CSV-Import</button>'}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
@@ -397,6 +408,14 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     },
     new: () => newAssetDialog(c, groups),
     'csv-import': () => assetCsvDialog(c),
+    'fence-parts': () => fencePartsDialog(c),
+    'toggle-zaun': (el) => {
+      const a = c.assets.find((x) => x.id === el.dataset.id);
+      if (!a) return;
+      const on = !!fenceRoleOf(a) || a.zaun === true;
+      void patchAsset(a.id, (x) => ({ ...x, zaun: !on })).then(() => toast(on ? 'Kein Zaunteil mehr' : fenceRoleOf({ ...a, zaun: true }) ? 'Gehört jetzt zum Sicherheitszaun' : 'Zaun-Haken gesetzt – aber der Name passt zu keinem Zaunteil (z. B. „Zaun Tür 1000 links“)', on ? undefined : 'ok'))
+        .catch((e) => toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'));
+    },
     'new-pa': () => newAssetDialog(c, false, true),
     edit: (el) => navigate(assetHref(el.dataset.id!).slice(1)),
     window: (el) => openAssetWindow(el.dataset.id!),

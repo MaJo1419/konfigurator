@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, slideGeo, slideWidths, doorWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -185,5 +185,21 @@ describe('Sägeboden (0.282)', () => {
     expect(sawFloorZ({ z: 4000 })).toBe(4000);
     expect(sawFloorZ({})).toBe(0);
     expect(sawFloorZ(undefined)).toBe(0);
+  });
+});
+
+describe('Haken Zaun je Asset (0.284)', () => {
+  it('ohne Haken-Wahl am Namen, Haken aus = kein Zaunteil, Haken an mit unbekanntem Namen = Warnung', () => {
+    expect(fenceRoleOf({ name: 'Zaun Tür 1000 Anschlag links' })).toEqual({ kind: 'door', width: 1000, hinge: 'L' });
+    expect(fenceRoleOf({ name: 'Zaunelement Standart', zaun: false })).toBeNull();
+    expect(fenceNameUnknown({ name: 'Tor groß', zaun: true })).toBe(true);
+    expect(fenceNameUnknown({ name: 'Zaun Tür 1500 rechts', zaun: true })).toBe(false);
+    const fa = fenceAssets([...cat, { ...A('x', 'Zaunelement Standart', 5), zaun: false } as Asset].reverse());
+    expect(fa.std?.id).toBe('1');
+  });
+  it('Standardteile: nur fehlende anlegen', () => {
+    expect(missingFenceParts([]).length).toBe(9);
+    expect(missingFenceParts(cat.filter((a) => !/schiebe/i.test(a.name))).map((p) => p.name)).toEqual(['Schiebetür links', 'Schiebetür rechts']);
+    expect(missingFenceParts(cat)).toEqual([]);
   });
 });

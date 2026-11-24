@@ -159,7 +159,7 @@ export function assetCsvDialog(c: Catalog): void {
     wide: true,
     submitLabel: 'Anlegen',
     body: `
-      <p class="muted small">Spalten: <b>Name</b> · <b>Werkzeugwechselseite</b> (WWR, WWL oder leer) · <b>Kurzzeichen</b> (nur Buchstaben, z. B. ZD). Alles andere (Maße, Preis, 3D-Modell …) pflegst du danach in der Tabelle.
+      <p class="muted small">Spalten: <b>Name</b> · <b>Werkzeugwechselseite</b> (WWR, WWL oder leer) · <b>Kurzzeichen</b> (nur Buchstaben, z. B. ZD) · optional <b>Zaun</b> (ja = gehört zum Sicherheitszaun). Alles andere (Maße, Preis, 3D-Modell …) pflegst du danach in der Tabelle.
       Gibt es ein Asset mit <b>gleichem Namen und gleicher Werkzeugwechselseite</b> schon, wird die Zeile übersprungen. Die Nummer (z. B. 00146) wird automatisch vergeben.</p>
       ${stepsHtml('Asset', ASSET_SAMPLE, `<li><strong>Kategorie und Maschinenart</strong> für alle neuen Assets wählen <span class="muted small">(oder je Zeile in den Spalten „Kategorie“ / „Maschinenart“ mit Kürzel)</span>
         <div class="grid2 csv-ctx">
@@ -182,7 +182,7 @@ export function assetCsvDialog(c: Catalog): void {
           // wie „+ Asset“: die NGO-Vorlage, deren Name im Maschinennamen vorkommt, kommt gleich mit
           const tpl = bestTemplate(r.name, c.ngoTemplates);
           await createAsset({
-            category: r.category, type: r.type, name: r.name.trim(), kurz: r.kurz, ...(r.ww ? { wwSeite: r.ww } : {}),
+            category: r.category, type: r.type, name: r.name.trim(), kurz: r.kurz, ...(r.ww ? { wwSeite: r.ww } : {}), ...(r.zaun !== undefined ? { zaun: r.zaun } : {}),
             description: '', price: 0, fields: {},
             ...templateAssignment(tpl?.ngos ?? []),
             ...(tpl ? { ngoTemplate: tpl.id } : {}),

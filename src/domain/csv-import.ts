@@ -232,6 +232,8 @@ export const ASSET_COLUMNS = {
   kurz: ['Kurzzeichen', 'Kurzz', 'Kürzel'],
   kategorie: ['Kategorie'],
   art: ['Maschinenart', 'Art', 'Typ'],
+  /** 0.284: optional – „ja“/„x“/„1“ = gehört zum Sicherheitszaun, „nein“/„0“ = nicht, leer = automatisch am Namen */
+  zaun: ['Zaun', 'Sicherheitszaun'],
 } as const;
 export type AssetCol = keyof typeof ASSET_COLUMNS;
 
@@ -249,6 +251,8 @@ export interface AssetPlanRow {
   name: string;
   ww?: WwSeite;
   kurz?: string;
+  /** 0.284: Haken „Zaun“ (fehlt = automatisch) */
+  zaun?: boolean;
   category: string;
   type: string;
   status: RowStatus;
@@ -292,7 +296,10 @@ export function planAssetImport(
     if (w.err) { bad(w.err); continue; }
     const k = checkKurz(v.kurz);
     if (k.err) { bad(k.err); continue; }
-    const row = { ...base, ww: w.ww, kurz: k.kurz };
+    const zr = (v.zaun ?? '').trim().toLowerCase();
+    const zaun = !zr ? undefined : /^(ja|j|x|1|yes|wahr)$/.test(zr) ? true : /^(nein|n|0|no|-)$/.test(zr) ? false : null;
+    if (zaun === null) { bad(`Zaun „${v.zaun}“: bitte ja, nein oder leer`); continue; }
+    const row = { ...base, ww: w.ww, kurz: k.kurz, ...(zaun !== undefined ? { zaun } : {}) };
     if (seen.some((s) => sameName(s.name, v.name) && s.ww === w.ww)) {
       count.skipped++;
       rows.push({ ...row, status: 'übersprungen', note: 'steht weiter oben in der Datei schon' });
