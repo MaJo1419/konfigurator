@@ -46,8 +46,10 @@ export interface AnimationBar {
   capa(): CapaReport | null;
   /** 0.261: Steuerleiste oben in der Mitte ausgeklappt? */
   ctrlOpen(): boolean;
-  /** 0.261: Abspielen/Anhalten umschalten (0.270: Alt + Leertaste, gesteuert von der Anlagen-Seite) */
+  /** 0.261: Abspielen/Anhalten umschalten (0.275: Taste S, gesteuert von der Anlagen-Seite) */
   togglePlay(): void;
+  /** 0.275: Taste X – anhalten und zurück auf Anfang */
+  reset(): void;
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -134,8 +136,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <div class="anim-row anim-main">
           <button type="button" class="anim-fold" data-a="fold" aria-expanded="false" title="Animation – Steuerung aus-/einklappen (läuft weiter)" aria-label="Animation aus- oder einklappen">${UI_ICONS.film}<b aria-hidden="true">▾</b></button>
           <div class="anim-transport">
-            <button type="button" class="anim-ic" data-a="restart" title="Von vorn" aria-label="Von vorn">⏮</button>
-            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Alt + Leertaste)" aria-label="Abspielen oder anhalten">▶</button>
+            <button type="button" class="anim-ic" data-a="restart" title="Von vorn – zurück auf Anfang (Taste X: anhalten und zurück)" aria-label="Von vorn">⏮</button>
+            <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Taste S)" aria-label="Abspielen oder anhalten">▶</button>
             <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
           </div>
           <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
@@ -290,7 +292,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
-  // 0.270 (Basti): Alt + Leertaste wertet die Anlagen-Seite aus (startet/stoppt die Animation immer; bloße Leertaste = Einstellungen)
+  // 0.275 (Basti): Tasten S (Start/Stopp) und X (zurück) wertet die Anlagen-Seite aus; die Leertaste steuert die Animation nicht mehr
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -705,5 +707,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     o.onClose();
   }
   return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
-    ctrlOpen: () => !ctrl.classList.contains('folded'), togglePlay: () => setPlay(!playing) };
+    ctrlOpen: () => !ctrl.classList.contains('folded'), togglePlay: () => setPlay(!playing),
+    reset: () => { setPlay(false); t = 0; followN = -1; } };
 }
