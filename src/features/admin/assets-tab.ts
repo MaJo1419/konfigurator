@@ -172,7 +172,7 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
       html: (a) => `<button type="button" class="active-box" role="checkbox" aria-checked="${isActive(a)}" data-action="toggle-active" data-id="${esc(a.id)}"
         title="${isActive(a) ? 'Aktiv – wird im Konfigurator angeboten. Antippen = inaktiv schalten' : 'Inaktiv – wird im Konfigurator nicht angezeigt. Antippen = wieder aktiv'}"
         aria-label="${esc(kennung(a))} aktiv">${isActive(a) ? '✓' : ''}</button>` },
-    { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || a.type, edit: groups ? undefined : () => 'kurz' },
+    { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || (fenceRoleOf(a) ? '' : a.type), edit: groups ? undefined : () => 'kurz' },
     { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
     // 0.284 (Basti): Zaun-Art als Auswahl (leer = kein Zaunteil); ohne Wahl aus dem Namen vorbelegt (blass)
     !groups && { id: 'zaun', label: 'Zaun-Art', get: (a) => fenceRoleText(fenceRoleOf(a)) || (fenceNameUnknown(a) ? 'Breite fehlt' : undefined), cls: 'zaun-col',
