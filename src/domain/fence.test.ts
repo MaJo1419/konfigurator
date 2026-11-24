@@ -229,3 +229,22 @@ describe('Schiebetür innen/außen + Kurzzeichen je Teil (0.285)', () => {
     expect(fenceBom(f, fa, t).find((l) => l.key === 'hyd')?.tags).toEqual(['SHy1', 'SHy2']);
   });
 });
+
+describe('Zaun im Angebot als eine Position (0.286)', () => {
+  it('alle Zäune zusammen, ganz am Schluss, ohne Pos.-Nr., gleiche Teile zusammengezählt', async () => {
+    const { withFences } = await import('./fence-offer');
+    const fa = fenceAssets(cat);
+    const f1: Fence = { id: 'a', pts: [{ x: 0, y: 0 }, { x: 4000, y: 0 }], inserts: [{ id: 'h1', seg: 0, slot: 0, kind: 'hyd', width: 2000 }] };
+    const f2: Fence = { id: 'b', pts: [{ x: 0, y: 5000 }, { x: 4000, y: 5000 }], inserts: [{ id: 'h2', seg: 0, slot: 0, kind: 'hyd', width: 2000 }] };
+    const offer = { positions: [{ uid: 'm', pos: '010', total: 1000 }], total: 1000 } as unknown as Parameters<typeof withFences>[0];
+    const one = withFences(offer, [f1, f2], fa, true);
+    expect(one.positions.length).toBe(2);
+    const z = one.positions[1];
+    expect(z.pos).toBe('');
+    expect(z.asset.name).toBe('Schutzzaun komplett');
+    expect(z.accessories.find((a) => a.text.includes('Hydraulik'))?.text).toBe('2× SHy1, SHy2 Hydraulikelement Standart');
+    expect(z.total).toBe(2 * 200 + 2 * 100);
+    expect(one.total).toBe(1000 + z.total);
+    expect(withFences(offer, [f1, f2], fa).positions.map((p) => p.pos)).toEqual(['010', '020', '030']);
+  });
+});

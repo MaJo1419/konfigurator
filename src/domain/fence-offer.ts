@@ -3,7 +3,7 @@
  * Die Teile stehen als Zeilen mit Stückzahl und Preis darunter; Passfelder kosten wie ein Standardelement (Basti).
  */
 import type { Asset } from './catalog';
-import { fenceBom, fenceLayout, fencePrice, fenceSummary, fenceTags, insertTags, type Fence, type FenceAssets } from './fence';
+import { fenceBom, fenceLayout, fencePrice, fenceSummary, fenceTags, insertTags, type Fence, type FenceAssets, type FenceBomLine } from './fence';
 import { posNumber, type Offer, type OfferPosition } from './offer';
 
 const fenceAsset = (std: Asset | undefined): Asset => ({
@@ -21,6 +21,8 @@ const fenceAsset = (std: Asset | undefined): Asset => ({
   updatedAt: std?.updatedAt ?? 0,
 } as Asset);
 
+const FENCE_INFO = 'Pfosten 50 × 50 mm, 2000 mm hoch, Grundplatte 200 × 200 mm · Gitter 1600 mm hoch, 200 mm über Boden, Masche 80 × 80 · Türen mit Sturz, Durchgang 2000 mm';
+
 /** Positionen der Zäune; `start` = Anzahl Positionen davor (Nummern laufen weiter: 070, 080 …) */
 export function fenceOfferPositions(fences: Fence[], fa: FenceAssets, start: number): OfferPosition[] {
   const tags = fenceTags(fences);
@@ -34,7 +36,7 @@ export function fenceOfferPositions(fences: Fence[], fa: FenceAssets, start: num
       label: tags.get(f.id) ?? '',
       asset: fenceAsset(fa.std),
       subtitle: 'Sicherheit · Schutzzaun',
-      info: `${fenceSummary(f)}\nPfosten 50 × 50 mm, 2000 mm hoch, Grundplatte 200 × 200 mm · Gitter 1600 mm hoch, 200 mm über Boden, Masche 80 × 80 · Türen mit Sturz, Durchgang 2000 mm${fenceLayout(f).fields.some((x) => x.kind === 'portal') ? ' · Portal: Gitter 600 mm hoch ab 1200 mm, darunter frei' : ''}`,
+      info: `${fenceSummary(f)}\n${FENCE_INFO}${fenceLayout(f).fields.some((x) => x.kind === 'portal') ? ' · Portal: Gitter 600 mm hoch ab 1200 mm, darunter frei' : ''}`,
       accessories: bom.map((l) => ({ art: 'Zaun', text: `${l.count}× ${l.tags?.length ? `${l.tags.join(', ')} ` : ''}${l.name}${l.note ? ` (${l.note})` : ''}`, price: Math.round(l.count * l.each * 100) / 100 })),
       machinePrice: 0,
       accessoryPrice: total,
@@ -43,10 +45,38 @@ export function fenceOfferPositions(fences: Fence[], fa: FenceAssets, start: num
   });
 }
 
-/** Angebot um die Zäune ergänzen (Zäune mit Punkten wie heute) */
-export function withFences(offer: Offer, fences: Fence[], fa: FenceAssets): Offer {
+/**
+ * 0.286 (Basti): alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Schluss, ohne Positionsnummer.
+ * Gleiche Teile aller Zäune stehen zusammengezählt darunter.
+ */
+export function fenceOfferAsOne(fences: Fence[], fa: FenceAssets): OfferPosition {
+  const it = insertTags(fences, fa);
+  const lines = new Map<string, FenceBomLine>();
+  for (const f of fences) for (const l of fenceBom(f, fa, it)) {
+    const k = `${l.key}|${l.name}`;
+    const m = lines.get(k);
+    if (m) { m.count += l.count; if (l.tags) m.tags = [...(m.tags ?? []), ...l.tags]; } else lines.set(k, { ...l, ...(l.tags ? { tags: [...l.tags] } : {}) });
+  }
+  const bom = [...lines.values()];
+  const total = fencePrice(bom);
+  return {
+    uid: 'fence:all',
+    pos: '',
+    label: '',
+    asset: { ...fenceAsset(fa.std), name: 'Schutzzaun komplett' } as Asset,
+    subtitle: 'Sicherheit · Schutzzaun',
+    info: `${fences.map((f) => fenceSummary(f)).join('\n')}\n${FENCE_INFO}${fences.some((f) => fenceLayout(f).fields.some((x) => x.kind === 'portal')) ? ' · Portal: Gitter 600 mm hoch ab 1200 mm, darunter frei' : ''}`,
+    accessories: bom.map((l) => ({ art: 'Zaun', text: `${l.count}× ${l.tags?.length ? `${l.tags.join(', ')} ` : ''}${l.name}${l.note ? ` (${l.note})` : ''}`, price: Math.round(l.count * l.each * 100) / 100 })),
+    machinePrice: 0,
+    accessoryPrice: total,
+    total,
+  };
+}
+
+/** Angebot um die Zäune ergänzen (Zäune mit Punkten wie heute); `asOne` = eine Position am Schluss ohne Pos.-Nr. */
+export function withFences(offer: Offer, fences: Fence[], fa: FenceAssets, asOne = false): Offer {
   const shown = fences.filter((f) => f.pts.length >= 2);
   if (!shown.length) return offer;
-  const pos = fenceOfferPositions(shown, fa, offer.positions.length);
+  const pos = asOne ? [fenceOfferAsOne(shown, fa)] : fenceOfferPositions(shown, fa, offer.positions.length);
   return { ...offer, positions: [...offer.positions, ...pos], total: offer.total + pos.reduce((s, p) => s + p.total, 0) };
 }

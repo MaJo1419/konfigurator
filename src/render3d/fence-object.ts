@@ -154,13 +154,16 @@ export interface FenceBuild {
  * Zaun bauen. `pts` = Eckpunkte wie heute (mitgewandert), `center` = Mitte der Anlage (Innenseite bei offenen Zäunen).
  * Jedes Teil trägt userData.fence (id) und userData.field (Feldnummer, Pfosten = Feld, zu dem er gehört).
  */
-export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, look: FenceLook, o: { showPass?: boolean } = {}): FenceBuild {
+export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, look: FenceLook, o: { showPass?: boolean; tags?: Map<string, string> } = {}): FenceBuild {
   const fx: Fence = { ...f, pts };
   const lay = fenceLayout(fx);
   const g = new THREE.Group();
   g.name = `fence:${f.id}`;
   g.userData.uid = `fence:${f.id}`;
   const lines: number[] = [];
+  /** 0.286: Kurzzeichen je Einsatz (SHy1 …) – Punkt oben mittig auf dem Feld, für das Schild im 3D und die Zeichnung */
+  const tagPts: FenceTagPt[] = [];
+  g.userData.tagPts = tagPts;
   const tag = (o3: THREE.Object3D, field: number) => { o3.traverse((c) => { c.userData.fence = f.id; c.userData.field = field; }); };
   lay.fields.forEach((x, i) => {
     const part = new THREE.Group();
@@ -192,6 +195,8 @@ export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, loo
     }
     tag(part, i);
     g.add(part);
+    const t = x.insert ? o.tags?.get(x.insert.id) : undefined;
+    if (x.insert && t) tagPts.push({ uid: `fenceins:${x.insert.id}`, text: t, p: [(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2, FENCE.postH + FENCE.lintel] });
   });
   if (lay.endPost) {
     const x = lay.fields[lay.fields.length - 1];
@@ -212,6 +217,9 @@ export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, loo
   }
   return { group: g, fields: lay.fields };
 }
+
+/** 0.286: Kurzzeichen-Punkt eines Einsatzes (Koordinaten der Zaun-Gruppe) */
+export interface FenceTagPt { uid: string; text: string; p: [number, number, number] }
 
 /** gebaute Geometrie freigeben (Kasten-Geometrie und Materialien sind geteilt und bleiben) */
 export function disposeFence(g: THREE.Object3D): void {

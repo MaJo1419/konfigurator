@@ -400,3 +400,12 @@ export function appendFlatLines(view: ProjectedView | null, spec: ViewSpec, line
     anchors: view?.anchors ?? [], cut: view?.cut ?? new Float32Array(0), cutOwner: view?.cutOwner ?? new Uint16Array(0),
   };
 }
+
+/** 0.286: zusätzliche Kurzzeichen-Punkte (z. B. Zaun-Türen SHy1 …) als Anker in die Ansicht (Schnitt: nur hinter der Ebene) */
+export function addPointAnchors(view: ProjectedView | null, spec: ViewSpec, pts: { uid: string; p: THREE.Vector3 }[]): ProjectedView | null {
+  if (!view || !pts.length) return view;
+  const D = new THREE.Vector3(...spec.d), U = new THREE.Vector3(...spec.u);
+  const R = U.clone().cross(D.clone().negate());
+  const add = pts.filter((x) => spec.clip === undefined || x.p.dot(D) >= spec.clip).map((x) => ({ uid: x.uid, u: x.p.dot(R), v: x.p.dot(U) }));
+  return add.length ? { ...view, anchors: [...view.anchors, ...add] } : view;
+}

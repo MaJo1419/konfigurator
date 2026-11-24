@@ -29,7 +29,7 @@ import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
-import { fenceAssets, fencePoints, type Fence } from '@/domain/fence';
+import { fenceAssets, fencePoints, insertTags, type Fence } from '@/domain/fence';
 import { withFences } from '@/domain/fence-offer';
 import type { Offer } from '@/domain/offer';
 import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from './machine-group-support';
@@ -296,6 +296,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     anchor: chainRoot,
     grid: () => grid,
     floorZ: () => sawFloorZ(project?.line),
+    asOne: () => !!project?.fenceAsOne,
+    setAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); },
     save: (list, o) => { if (project && !readOnly) persist({ ...project, fences: list }, o); },
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
     onReadOnlyTry: () => readOnlyHint(),
@@ -305,7 +307,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const a = p === project ? chainRoot() : null;
     return (p.fences ?? []).map((f) => ({ ...f, pts: fencePoints(f, f.anchor && a && f.anchor.uid === a.uid ? a.place : undefined) }));
   };
-  const addFences = (offer: Offer, p: Project): Offer => withFences(offer, worldFences(p), fenceAssets(catalog?.assets ?? []));
+  const addFences = (offer: Offer, p: Project): Offer => withFences(offer, worldFences(p), fenceAssets(catalog?.assets ?? []), !!p.fenceAsOne);
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
   // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
   const syncStripSpace = () => {
@@ -2497,7 +2499,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const optsOf = (it: ProjectItem) => itemOptions(it, maps().byId.get(it.assetId), cat).map((o) => { const id = optTagId(it.uid, o.key); return { id, tag: tags.get(id) ?? o.kurz }; });
     const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid), opts: optsOf(it) }]));
     // 0.280: Zäune bekommen ihr Kurzzeichen (SZ1 …) und ihre Positionsnummer in der Zeichnung
-    for (const x of offer.positions) if (x.uid.startsWith('fence:')) marks.set(x.uid, { tag: x.label, pos: x.pos, area: undefined, opts: [] });
+    // 0.286 (Basti): das Kurzzeichen des ganzen Zauns (SZ1) steht nicht mehr in der Zeichnung – nur noch die Türen/Hydraulik/Portale
+    // 0.286: Kurzzeichen je Tür/Schiebetür/Hydraulik/Portal (SHy1 …) über ihrem Feld
+    for (const [id, t] of insertTags(worldFences(p), fenceAssets(catalog?.assets ?? []))) marks.set(`fenceins:${id}`, { tag: t, pos: '', area: undefined, opts: [] });
     // 0.135 Stückliste: Positionen mit Name, Art, Maße, Zubehör, Preis und den Infofeldern (wie technische Listen)
     const lists = infoLists(offer, p.items, cat);
     const fieldText = new Map<string, Record<string, string>>();
@@ -2665,7 +2669,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const sections = areas ? offerSections(offer, project.items, areas) : undefined;
       // 0.280: Zäune gehören zu keinem Bereich – eigener Abschnitt am Ende
       const fencePos = offer.positions.filter((x) => x.uid.startsWith('fence:'));
-      if (sections && fencePos.length) sections.push({ title: 'Sicherheitszaun', range: fencePos.map((x) => x.pos).join(', '), color: '#64748b', positions: fencePos, total: fencePos.reduce((s2, x) => s2 + x.total, 0) });
+      if (sections && fencePos.length) sections.push({ title: 'Sicherheitszaun', range: fencePos.map((x) => x.pos).filter(Boolean).join(', '), color: '#64748b', positions: fencePos, total: fencePos.reduce((s2, x) => s2 + x.total, 0) });
       const lists = infoLists(offer, project.items, catalog, areas).filter((l) => o.lists.has(l.key));
       const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
       const images = new Map<string, string>();
