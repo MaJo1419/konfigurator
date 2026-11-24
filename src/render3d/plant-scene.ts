@@ -59,6 +59,13 @@ export interface SceneItem {
 }
 
 /** 0.250: Kurzzeichen einer Option am Schild der Maschine */
+/** 0.280: eigene Zeiger-Bedienung einer Ebene (Zaun). `machineAt` = Abstand zur getroffenen Maschine entlang des Strahls (Infinity = keine) */
+export interface SceneInput {
+  down(e: PointerEvent, ray: THREE.Ray, machineAt: number): boolean;
+  /** Mauszeiger über der Leinwand: CSS-Cursor (null = egal) */
+  hover(e: PointerEvent, ray: THREE.Ray): string | null;
+  dblclick?(e: MouseEvent, ray: THREE.Ray): boolean;
+}
 export interface SceneOptTag { id: string; label: string; name: string }
 
 /** Neue Lage eines Elements */
@@ -219,6 +226,17 @@ export interface PlantScene {
   setLayer(o: THREE.Object3D | null): void;
   /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
   setBackdrop(o: THREE.Object3D | null): void;
+  /**
+   * 0.280 Sicherheitszaun: eigene Ebene (je Zaun eine Gruppe mit userData.uid „fence:<id>“) – kommt mit ins Angebotsbild,
+   * in die Zeichnung und ins „Alles zeigen“. userData.normal(true) schaltet gläserne Zäune fürs Bild kurz normal.
+   */
+  setFence(o: THREE.Object3D | null): void;
+  /** 0.280 Zaun: Zeiger-Bedienung (zeichnen, Ecken/Türen ziehen); `down` true = Zeiger gehört dem Zaun */
+  setFenceInput(h: SceneInput | null): void;
+  /** 0.280: Bildschirmpunkt (clientX/Y) eines Weltpunkts */
+  screenPos(p: THREE.Vector3): { x: number; y: number };
+  /** 0.280: Fangpunkt auf Hintergründen (DWG/DXF) nahe (x, y), höchstens `tol` mm entfernt */
+  backdropSnap(x: number, y: number, tol: number): { x: number; y: number } | null;
   /** 0.144 Animation: wird bei jedem Bild aufgerufen (dt in Sekunden); null = aus */
   onFrame(cb: ((dt: number) => void) | null): void;
   /**
@@ -355,6 +373,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.144 Animation
   let layer: THREE.Object3D | null = null;
   let backdrop: THREE.Object3D | null = null;
+  // 0.280 Sicherheitszaun
+  let fenceRoot: THREE.Object3D | null = null;
+  let fenceInput: SceneInput | null = null;
+  let bgIdx: { at: number; idx: SnapIndex | null } | null = null;
   let frameCb: ((dt: number) => void) | null = null;
   let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
   let followAt: THREE.Vector3 | null = null;
@@ -434,6 +456,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function sceneBox(): THREE.Box3 {
     const b = new THREE.Box3();
     for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     return b;
   }
 
@@ -531,6 +554,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
     const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
+    // 0.280: Zäune (Pfosten, Rahmen, Platten, Sturz) wie Maschinen; Türbogen kommt als Linie dazu
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) items.push({ uid: c.userData.uid as string, obj: c });
     for (let i = 0; i < 120 && (backdrop?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
     // 0.220: Hintergründe mit Haken „in Zeichnung“ (Linien mit userData.toDrawing)
     // 0.225: Teile mit gleichem Besitzer (Hintergrund ohne eigene Farbe) zusammenfassen
@@ -543,6 +568,20 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (f) f.parts.push(l.geometry.getAttribute('position').array);
       else byUid.set(uid, { uid, parts: [l.geometry.getAttribute('position').array], matrix: l.matrix });
     });
+    if (fenceRoot?.visible) {
+      fenceRoot.updateMatrixWorld(true);
+      for (const c of fenceRoot.children) {
+        if (!c.visible) continue;
+        c.traverse((o) => {
+          const l = o as THREE.LineSegments;
+          if (!l.isLineSegments || !l.userData.toDrawing) return;
+          const uid = c.userData.uid as string;
+          const f = byUid.get(uid);
+          if (f) f.parts.push(l.geometry.getAttribute('position').array);
+          else byUid.set(uid, { uid, parts: [l.geometry.getAttribute('position').array], matrix: l.matrixWorld });
+        });
+      }
+    }
     const flat = [...byUid.values()].map((f) => {
       if (f.parts.length === 1) return { uid: f.uid, pos: f.parts[0], matrix: f.matrix };
       const pos = new Float32Array(f.parts.reduce((s, p) => s + p.length, 0));
@@ -560,14 +599,17 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function itemPicture(uid: string, width: number, height: number): string | null {
     const n = nodes.get(uid);
-    if (!n?.obj) return null;
+    const fenceObj = uid.startsWith('fence:') ? fenceRoot?.children.find((c) => c.userData.uid === uid) ?? null : null;
+    if (!n?.obj && !fenceObj) return null;
+    fenceRoot?.userData.normal?.(true);
     // Kopie des Modells (teilt Geometrie und Material) in einer eigenen, leeren Szene – nur Licht, sonst nichts
     const solo = new THREE.Scene();
     solo.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
     const light = new THREE.DirectionalLight(0xffffff, 1.5);
     light.position.set(1, -2, 3);
     solo.add(light);
-    const copy = n.obj.clone(true);
+    const copy = (n?.obj ?? fenceObj)!.clone(true);
+    fenceRoot?.userData.normal?.(false);
     copy.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments && o.userData.toDrawing) o.visible = false; });
     setGlassObj(copy, false); // 0.273: Bild im Angebot immer normal (nicht gläsern)
     solo.add(copy);
@@ -667,6 +709,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.273: Übersichtsbild (Angebot) immer normal – gläserne Elemente kurz zurückschalten
     const glassy = list.filter((n) => n.glass && n.obj);
     for (const n of glassy) setGlassObj(n.obj!, false);
+    fenceRoot?.userData.normal?.(true);
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     const out = document.createElement('canvas');
@@ -682,6 +725,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     hidden.forEach((o) => { o.visible = true; });
     for (const n of glassy) if (n.glass && n.obj) setGlassObj(n.obj, true);
+    fenceRoot?.userData.normal?.(false);
     renderer.setPixelRatio(oldRatio);
     renderer.setSize(old.x, old.y, false);
     resize();
@@ -1957,6 +2001,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.227 beim Messen: nichts wählen oder verschieben, Ziehen dreht die Ansicht
     if (meter.active) return;
     if (layerInput?.down(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (fenceInput) {
+      const rc = rayAt(e.clientX, e.clientY);
+      const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
+      if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
@@ -1984,7 +2033,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     if (!drag && e.pointerType === 'mouse') {
       if (meter.active) { dom.style.cursor = 'crosshair'; return; }
-      dom.style.cursor = layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '';
+      const fc = fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
+      dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
   };
   const onWheel = (e: WheelEvent) => {
@@ -2056,6 +2106,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   document.addEventListener('contextmenu', onContext, { capture: true });
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onCanvasUp);
+  const onDbl = (e: MouseEvent) => { if (fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
+  dom.addEventListener('dblclick', onDbl, { capture: true });
   dom.addEventListener('pointermove', onHover);
   dom.addEventListener('wheel', onWheel, { capture: true, passive: false });
 
@@ -2472,6 +2524,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       backdrop = o;
       if (o) scene.add(o);
     },
+    setFence(o) {
+      if (fenceRoot) scene.remove(fenceRoot);
+      fenceRoot = o;
+      if (o) scene.add(o);
+    },
+    setFenceInput(h) { fenceInput = h; },
+    screenPos(p) { const q = toScreen(p); const r = container.getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; },
+    backdropSnap(x, y, tol) {
+      if (!bgIdx || performance.now() - bgIdx.at > 3000) bgIdx = { at: performance.now(), idx: backdropSnapIndex() };
+      const q = bgIdx.idx?.near(x, y, tol);
+      return q ? { x: q.x, y: q.y } : null;
+    },
     setLayer(o) {
       if (layer) scene.remove(layer);
       layer = o;
@@ -2490,6 +2554,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       document.removeEventListener('contextmenu', onContext, { capture: true });
       frameCb = null;
       if (layer) scene.remove(layer);
+      if (fenceRoot) scene.remove(fenceRoot);
+      fenceInput = null;
+      dom.removeEventListener('dblclick', onDbl, { capture: true });
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);
       previewAt(null);

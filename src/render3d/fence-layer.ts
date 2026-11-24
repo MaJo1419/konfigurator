@@ -1,0 +1,560 @@
+/**
+ * 0.280 Sicherheitszaun im 3D: zeichnen (Punkte klicken, Raster/Winkel/Fang), Eckpunkte ziehen,
+ * Türen und Hydraulikelement per Ziehen in ein Feld setzen (R / Mausrad = drehen), aus dem Zaun ziehen = entfernen.
+ * Keine Daten – meldet Änderungen über die Rückrufe (Punkte in Weltkoordinaten, mm).
+ */
+import * as THREE from 'three';
+import {
+  FENCE, fenceLayout, fenceWidth, insertCorner, nearestField, placeInsert, slotAt, snapNext,
+  type Fence, type FenceInsert, type FencePt, type FenceXY,
+} from '@/domain/fence';
+import { buildFence, disposeFence, fenceLook, type FenceLook } from './fence-object';
+import type { PlantScene, SceneInput } from './plant-scene';
+
+export interface FenceSel {
+  id: string;
+  /** gewählter Eckpunkt */
+  corner?: number;
+  /** gewählte Tür/Hydraulik (id des Einsatzes) */
+  insert?: string;
+}
+
+/** was man gerade in den Zaun zieht */
+export interface InsertSpec { kind: 'door' | 'hyd'; width: number; hinge?: 'L' | 'R'; swing?: 'in' | 'out' }
+
+export interface FenceLayerState {
+  fences: Fence[];
+  /** Eckpunkte je Zaun wie heute (mitgewandert) */
+  world: Map<string, FenceXY[]>;
+  center: FencePt | null;
+  sel: FenceSel | null;
+  readOnly: boolean;
+  grid: number;
+}
+
+export interface FenceLayer {
+  group: THREE.Group;
+  input: SceneInput;
+  update(st: FenceLayerState): void;
+  startDraw(): void;
+  stopDraw(finish?: boolean): void;
+  isDrawing(): boolean;
+  /** aus der Leiste ziehen (Zeiger ist unten) */
+  dragNew(spec: InsertSpec, e: PointerEvent): void;
+  dispose(): void;
+}
+
+export interface FenceLayerOptions {
+  scene: PlantScene;
+  /** Hinweis-Element für Länge/Felder beim Zeichnen und Ziehen */
+  host: HTMLElement;
+  onSelect(sel: FenceSel | null): void;
+  /** neuer Zaun fertig gezeichnet */
+  onCreate(pts: FenceXY[], closed: boolean): void;
+  /** Zaun geändert (Punkte wie heute) */
+  onChange(id: string, patch: Partial<Pick<Fence, 'pts' | 'inserts' | 'closed'>>): void;
+  /** Einsatz von Zaun `from` nach `to` (oder aus dem Zaun heraus = to null) */
+  onMoveInsert(from: string | null, to: string | null, ins: FenceInsert): void;
+  /** Zeichnen an/aus (Knopf nachführen) */
+  onDrawState(on: boolean): void;
+  onReadOnlyTry(): void;
+}
+
+const SNAP_PX = 14;
+const ORIENT: { hinge: 'L' | 'R'; swing: 'in' | 'out' }[] = [
+  { hinge: 'L', swing: 'in' }, { hinge: 'R', swing: 'in' }, { hinge: 'R', swing: 'out' }, { hinge: 'L', swing: 'out' },
+];
+
+export function nextOrientation(i: { hinge?: 'L' | 'R'; swing?: 'in' | 'out' }): { hinge: 'L' | 'R'; swing: 'in' | 'out' } {
+  const k = ORIENT.findIndex((o) => o.hinge === (i.hinge ?? 'L') && o.swing === (i.swing ?? 'in'));
+  return ORIENT[(k + 1) % ORIENT.length];
+}
+
+const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
+
+export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
+  const group = new THREE.Group();
+  group.name = 'fences';
+  const look = fenceLook();
+  // gläsern: gleiche Teile, durchsichtige Materialien
+  const glassLook: FenceLook = {
+    ...look,
+    post: look.post.clone(), plate: look.plate.clone(), frame: look.frame.clone(), hyd: look.hyd.clone(), pass: look.pass.clone(),
+    mesh: look.mesh.clone(),
+  };
+  for (const m of [glassLook.post, glassLook.plate, glassLook.frame, glassLook.hyd, glassLook.pass]) { m.transparent = true; m.opacity = 0.18; m.depthWrite = false; }
+  glassLook.mesh.opacity = 0.18;
+  const ghostLook: FenceLook = {
+    ...glassLook,
+    post: glassLook.post.clone(), plate: glassLook.plate.clone(), frame: glassLook.frame.clone(), hyd: glassLook.hyd.clone(), mesh: glassLook.mesh.clone(),
+  };
+  for (const m of [ghostLook.post, ghostLook.plate, ghostLook.frame, ghostLook.hyd]) { m.color.set(0x2563eb); m.opacity = 0.45; }
+  ghostLook.mesh.color.set(0x2563eb); ghostLook.mesh.opacity = 0.45;
+  const toNormal = new Map<THREE.Material, THREE.Material>([
+    [glassLook.post, look.post], [glassLook.plate, look.plate], [glassLook.frame, look.frame], [glassLook.hyd, look.hyd], [glassLook.pass, look.pass], [glassLook.mesh, look.mesh],
+  ]);
+  const swapped: { m: THREE.Mesh | THREE.LineSegments; was: THREE.Material }[] = [];
+  group.userData.normal = (on: boolean) => {
+    if (on) {
+      group.traverse((x) => {
+        const m = x as THREE.Mesh;
+        const n = m.material && toNormal.get(m.material as THREE.Material);
+        if (n) { swapped.push({ m, was: m.material as THREE.Material }); m.material = n; }
+      });
+    } else { for (const s of swapped) s.m.material = s.was; swapped.length = 0; }
+  };
+
+  let st: FenceLayerState = { fences: [], world: new Map(), center: null, sel: null, readOnly: false, grid: 100 };
+  const built = new Map<string, { key: string; obj: THREE.Group; fields: ReturnType<typeof fenceLayout>['fields'] }>();
+  const handles = new THREE.Group();
+  handles.name = 'fence-ui';
+  group.add(handles);
+
+  // ---------- Hinweis-Schild ----------
+  const tip = document.createElement('div');
+  tip.className = 'fence-tip';
+  tip.hidden = true;
+  document.body.append(tip);
+  const showTip = (html: string | null, x = 0, y = 0) => {
+    if (!html) { tip.hidden = true; return; }
+    tip.innerHTML = html;
+    tip.hidden = false;
+    tip.style.left = `${Math.round(x + 18)}px`;
+    tip.style.top = `${Math.round(y + 18)}px`;
+  };
+
+  // ---------- Hilfen ----------
+  const floorOf = (ray: THREE.Ray): FencePt | null => {
+    const hit = new THREE.Vector3();
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit) ? [hit.x, hit.y] : null;
+  };
+  /** mm je Bildschirmpunkt an dieser Stelle */
+  const mmPerPx = (x: number, y: number) => {
+    const a = floorOf(o.scene.rayAt(x, y)), b = floorOf(o.scene.rayAt(x + 20, y));
+    return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) / 20 : 10;
+  };
+  const worldOf = (f: Fence): FenceXY[] => st.world.get(f.id) ?? f.pts;
+  const fenceById = (id: string) => st.fences.find((f) => f.id === id);
+
+  function machineCorners(): FencePt[] {
+    const out: FencePt[] = [];
+    for (const b of o.scene.itemBoxes().values()) for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) out.push([x, y]);
+    return out;
+  }
+
+  /** Punkt zum Zeichnen einrasten: Startpunkt (schließen), DWG/DXF, Maschinen-Ecken, andere Zaunpunkte, sonst Raster + 45° */
+  function snapDraw(p: FencePt, prev: FencePt | null, cx: number, cy: number, extra: FencePt[] = []): { p: FencePt; how: string } {
+    const tol = mmPerPx(cx, cy) * SNAP_PX;
+    let best: { p: FencePt; d: number; how: string } | null = null;
+    const take = (q: FencePt, how: string) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d <= tol && (!best || d < best.d)) best = { p: q, d, how }; };
+    for (const q of extra) take(q, 'Punkt');
+    for (const f of st.fences) for (const q of worldOf(f)) take([q.x, q.y], 'Zaun');
+    for (const q of machineCorners()) take(q, 'Maschinen-Ecke');
+    const bg = o.scene.backdropSnap(p[0], p[1], tol);
+    if (bg) take([bg.x, bg.y], 'Hintergrund');
+    if (best) return { p: (best as { p: FencePt }).p, how: (best as { how: string }).how };
+    return { p: snapNext(prev, p, st.grid), how: '' };
+  }
+
+  // ---------- Aufbauen ----------
+  function rebuild(f: Fence, pts: FenceXY[], ghost = false): void {
+    const sel = st.sel?.id === f.id;
+    const key = JSON.stringify([pts, f.closed, f.width, f.passStart, f.inserts, f.glass, f.off, sel, st.center, ghost]);
+    const old = built.get(f.id);
+    if (old && old.key === key) return;
+    if (old) { group.remove(old.obj); disposeFence(old.obj); }
+    const b = buildFence(f, pts, st.center, ghost ? ghostLook : f.glass ? glassLook : look, { showPass: sel });
+    b.group.visible = !f.off;
+    group.add(b.group);
+    built.set(f.id, { key, obj: b.group, fields: b.fields });
+  }
+
+  function drawHandles() {
+    for (const c of [...handles.children]) { handles.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
+    const f = st.sel ? fenceById(st.sel.id) : null;
+    if (!f || drawing) return;
+    const pts = drag?.kind === 'corner' && drag.id === f.id ? drag.pts : worldOf(f);
+    pts.forEach((p, i) => {
+      const on = st.sel?.corner === i;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(140, 140, 30, 28), new THREE.MeshBasicMaterial({ color: on ? 0x2563eb : 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
+      m.rotation.x = Math.PI / 2;
+      m.position.set(p.x, p.y, 2150);
+      m.renderOrder = 10;
+      m.userData.glow = true;
+      m.userData.corner = i;
+      m.userData.fence = f.id;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(140, 22, 8, 32), new THREE.MeshBasicMaterial({ color: 0x0ea5e9, depthTest: false }));
+      ring.renderOrder = 11;
+      ring.userData.glow = true;
+      ring.position.copy(m.position);
+      handles.add(m, ring);
+      // Stiel zum Boden
+      const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p.x, p.y, 0), new THREE.Vector3(p.x, p.y, 2150)]);
+      const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x0ea5e9 }));
+      handles.add(l);
+    });
+    // gewählte Tür/Hydraulik markieren
+    const b = built.get(f.id);
+    const fi = st.sel?.insert ? b?.fields.findIndex((x) => x.insert?.id === st.sel!.insert) ?? -1 : -1;
+    if (b && fi >= 0) handles.add(fieldGlow(b.fields[fi].a, b.fields[fi].b, 0x2563eb));
+  }
+
+  function fieldGlow(a: FencePt, b: FencePt, color: number): THREE.Mesh {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(1, len), 160, 2200), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false }));
+    m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 1100);
+    m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    m.userData.glow = true;
+    m.renderOrder = 3;
+    return m;
+  }
+
+  function refresh() {
+    const ids = new Set(st.fences.map((f) => f.id));
+    for (const [id, b] of built) if (!ids.has(id)) { group.remove(b.obj); disposeFence(b.obj); built.delete(id); }
+    for (const f of st.fences) {
+      if (drag?.kind === 'corner' && drag.id === f.id) rebuild(f, drag.pts);
+      else if (drag?.kind === 'insert' && drag.target?.id === f.id) rebuild(drag.target.fence, worldOf(f), false);
+      else if (drag?.kind === 'insert' && drag.from === f.id) { const id = drag.ins.id; rebuild({ ...f, inserts: (f.inserts ?? []).filter((x) => x.id !== id) }, worldOf(f)); }
+      else rebuild(f, worldOf(f));
+    }
+    drawHandles();
+  }
+
+  // ---------- Zeichnen ----------
+  let drawing: { pts: FencePt[]; hover: FencePt | null; preview: THREE.Group | null; line: THREE.Line | null } | null = null;
+  const drawFence = (): Fence => ({ id: '__draw', pts: (drawing?.pts ?? []).concat(drawing?.hover ? [drawing.hover] : []).map((p) => ({ x: p[0], y: p[1] })) });
+
+  function drawPreview(cx?: number, cy?: number, how = '') {
+    if (!drawing) return;
+    if (drawing.preview) { group.remove(drawing.preview); disposeFence(drawing.preview); drawing.preview = null; }
+    if (drawing.line) { group.remove(drawing.line); drawing.line.geometry.dispose(); drawing.line = null; }
+    const f = drawFence();
+    if (f.pts.length >= 2) {
+      const b = buildFence(f, f.pts, st.center, ghostLook);
+      drawing.preview = b.group;
+      group.add(b.group);
+    }
+    const all = f.pts.map((p) => new THREE.Vector3(p.x, p.y, 15));
+    if (all.length) {
+      drawing.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(all), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false }));
+      drawing.line.renderOrder = 12;
+      group.add(drawing.line);
+    }
+    if (cx === undefined || cy === undefined) return;
+    const n = drawing.pts.length;
+    if (!n) { showTip(`<b>Zaun zeichnen</b><br>Ersten Punkt klicken${how ? ` · rastet ein: ${how}` : ''}`, cx, cy); return; }
+    if (!drawing.hover) { showTip(`<b>Ecke ${n} gesetzt</b><br><span class="muted">nächste Ecke klicken · Doppelklick/Enter = fertig</span>`, cx, cy); return; }
+    const last = drawing.pts[n - 1];
+    const len = Math.hypot(drawing.hover[0] - last[0], drawing.hover[1] - last[1]);
+    const lay = fenceLayout({ id: 'x', pts: [{ x: last[0], y: last[1] }, { x: drawing.hover[0], y: drawing.hover[1] }] });
+    const std = lay.fields.filter((x) => x.kind === 'std').length;
+    const pass = lay.fields.filter((x) => x.kind === 'pass');
+    const closing = n >= 3 && Math.hypot(drawing.hover[0] - drawing.pts[0][0], drawing.hover[1] - drawing.pts[0][1]) < 1;
+    showTip(`<b>${fmt(len)} mm</b> · ${std}× Standard${pass.length ? ` + Passfeld ${pass.map((x) => fmt(x.width)).join(' / ')} mm` : ''}`
+      + `${how ? `<br><span class="muted">rastet ein: ${how}</span>` : ''}`
+      + `<br><span class="muted">${closing ? 'Klick = Zaun schließen' : 'Klick = Ecke · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg'}</span>`, cx, cy);
+  }
+
+  function finishDraw(closed: boolean) {
+    if (!drawing) return;
+    const pts = drawing.pts.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) >= FENCE.minSeg);
+    endDraw();
+    if (pts.length >= 2) o.onCreate(pts.map((p) => ({ x: p[0], y: p[1] })), closed && pts.length >= 3);
+  }
+  function endDraw() {
+    if (!drawing) return;
+    if (drawing.preview) { group.remove(drawing.preview); disposeFence(drawing.preview); }
+    if (drawing.line) { group.remove(drawing.line); drawing.line.geometry.dispose(); }
+    drawing = null;
+    showTip(null);
+    window.removeEventListener('keydown', onDrawKey, true);
+    o.onDrawState(false);
+    drawHandles();
+  }
+  const onDrawKey = (e: KeyboardEvent) => {
+    if (!drawing) return;
+    if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+    if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); finishDraw(false); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (drawing.pts.length >= 2) finishDraw(false); else endDraw(); }
+    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); drawing.pts.pop(); drawPreview(); }
+  };
+
+  // ---------- Ziehen (Ecke, Tür) ----------
+  type Drag =
+    | { kind: 'corner'; id: string; i: number; pts: FenceXY[]; sx: number; sy: number; moved: boolean; pointer: number }
+    | { kind: 'insert'; ins: FenceInsert; from: string | null; target: { id: string; fence: Fence } | null; sx: number; sy: number; moved: boolean; pointer: number; isNew: boolean };
+  let drag: Drag | null = null;
+  let downEmpty: { x: number; y: number } | null = null;
+
+  /** bestes Ziel-Feld für einen Einsatz unter dem Zeiger */
+  function targetAt(cx: number, cy: number, ins: FenceInsert): { id: string; fence: Fence } | null {
+    const p = floorOf(o.scene.rayAt(cx, cy));
+    if (!p) return null;
+    const tol = Math.max(700, mmPerPx(cx, cy) * 40);
+    let best: { id: string; fence: Fence; d: number } | null = null;
+    for (const f of st.fences) {
+      if (f.off) continue;
+      const base: Fence = { ...f, pts: worldOf(f), inserts: (f.inserts ?? []).filter((x) => x.id !== ins.id) };
+      const lay = fenceLayout(base);
+      const n = nearestField(lay, p);
+      if (!n || n.dist > tol || (best && n.dist >= best.d)) continue;
+      const s = slotAt(lay, n.index);
+      const next = placeInsert(base, { ...ins, seg: s.seg, slot: s.slot });
+      best = { id: f.id, fence: { ...next, pts: f.pts }, d: n.dist };
+    }
+    return best && { id: best.id, fence: best.fence };
+  }
+
+  function insertTip(cx: number, cy: number) {
+    if (drag?.kind !== 'insert') return;
+    const i = drag.ins;
+    const what = i.kind === 'door' ? `Tür ${i.width} · Anschlag ${i.hinge === 'R' ? 'rechts' : 'links'} · geht nach ${i.swing === 'out' ? 'außen' : 'innen'} auf` : 'Hydraulikelement';
+    showTip(`<b>${what}</b><br><span class="muted">${drag.target ? 'Loslassen = hier einsetzen' : drag.isNew ? 'auf ein Zaunfeld ziehen' : 'Loslassen = aus dem Zaun nehmen'}${i.kind === 'door' ? ' · R oder Mausrad = drehen' : ''}</span>`, cx, cy);
+  }
+
+  const onDragKey = (e: KeyboardEvent) => {
+    if (drag?.kind !== 'insert') return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelDrag(); return; }
+    if ((e.key === 'r' || e.key === 'R') && drag.ins.kind === 'door') { e.preventDefault(); e.stopImmediatePropagation(); turnDragged(); }
+  };
+  const onDragWheel = (e: WheelEvent) => {
+    if (drag?.kind !== 'insert' || drag.ins.kind !== 'door') return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    turnDragged();
+  };
+  let lastXY: [number, number] = [0, 0];
+  function turnDragged() {
+    if (drag?.kind !== 'insert') return;
+    drag.ins = { ...drag.ins, ...nextOrientation(drag.ins) };
+    drag.moved = true;
+    drag.target = targetAt(lastXY[0], lastXY[1], drag.ins);
+    refresh();
+    if (drag.target) ghostGlow();
+    insertTip(lastXY[0], lastXY[1]);
+  }
+  function ghostGlow() {
+    if (drag?.kind !== 'insert' || !drag.target) return;
+    const b = built.get(drag.target.id);
+    const id = drag.ins.id;
+    const fi = b?.fields.findIndex((x) => x.insert?.id === id) ?? -1;
+    if (b && fi >= 0) handles.add(fieldGlow(b.fields[fi].a, b.fields[fi].b, 0x16a34a));
+  }
+
+  const onMove = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    lastXY = [e.clientX, e.clientY];
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+    drag.moved = true;
+    e.preventDefault();
+    if (drag.kind === 'corner') {
+      const f = fenceById(drag.id);
+      if (!f) return;
+      const pts = worldOf(f);
+      const p = floorOf(o.scene.rayAt(e.clientX, e.clientY));
+      if (!p) return;
+      const prevI = drag.i > 0 ? drag.i - 1 : f.closed ? pts.length - 1 : -1;
+      const prev = prevI >= 0 ? pts[prevI] : null;
+      const ci = drag.i;
+      const others = pts.filter((_, k) => k !== ci && k !== prevI).map((q) => [q.x, q.y] as FencePt);
+      const s = snapDraw(p, prev ? [prev.x, prev.y] : null, e.clientX, e.clientY, others);
+      drag.pts = pts.map((q, k) => (k === ci ? { x: s.p[0], y: s.p[1] } : q));
+      refresh();
+      const a = prev ? Math.hypot(s.p[0] - prev.x, s.p[1] - prev.y) : 0;
+      showTip(`<b>Eckpunkt ${drag.i + 1}</b>${prev ? ` · ${fmt(a)} mm zum vorigen` : ''}${s.how ? `<br><span class="muted">rastet ein: ${s.how}</span>` : ''}`, e.clientX, e.clientY);
+    } else {
+      drag.target = targetAt(e.clientX, e.clientY, drag.ins);
+      refresh();
+      ghostGlow();
+      insertTip(e.clientX, e.clientY);
+    }
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const d = drag;
+    stopListen();
+    drag = null;
+    showTip(null);
+    if (d.kind === 'corner') {
+      if (d.moved) o.onChange(d.id, { pts: d.pts });
+      o.onSelect({ id: d.id, corner: d.i });
+    } else if (!d.moved) {
+      if (d.from) o.onSelect({ id: d.from, insert: d.ins.id });
+    } else if (d.target) {
+      const placed = d.target.fence.inserts?.find((x) => x.id === d.ins.id);
+      if (placed) o.onMoveInsert(d.from, d.target.id, placed);
+      o.onSelect({ id: d.target.id, insert: d.ins.id });
+    } else if (d.from) o.onMoveInsert(d.from, null, d.ins);
+    refresh();
+  };
+  function cancelDrag() { stopListen(); drag = null; showTip(null); refresh(); }
+  function listen() {
+    document.addEventListener('pointermove', onMove, { capture: true });
+    document.addEventListener('pointerup', onUp, { capture: true });
+    document.addEventListener('pointercancel', cancelDrag as () => void, { capture: true });
+    window.addEventListener('keydown', onDragKey, true);
+    window.addEventListener('wheel', onDragWheel, { capture: true, passive: false });
+  }
+  function stopListen() {
+    document.removeEventListener('pointermove', onMove, { capture: true });
+    document.removeEventListener('pointerup', onUp, { capture: true });
+    document.removeEventListener('pointercancel', cancelDrag as () => void, { capture: true });
+    window.removeEventListener('keydown', onDragKey, true);
+    window.removeEventListener('wheel', onDragWheel, { capture: true });
+  }
+
+  // ---------- Treffer ----------
+  function hitAt(ray: THREE.Ray): { fence: string; field?: number; corner?: number; dist: number } | null {
+    const rc = new THREE.Raycaster(ray.origin, ray.direction);
+    rc.params.Line = { threshold: 0 };
+    const hs = rc.intersectObjects(handles.children, false).find((h) => h.object.userData.corner !== undefined);
+    if (hs) return { fence: hs.object.userData.fence as string, corner: hs.object.userData.corner as number, dist: 0 };
+    const objs = [...built.values()].filter((b) => b.obj.visible).map((b) => b.obj);
+    const h = rc.intersectObjects(objs, true).find((x) => (x.object as THREE.Mesh).isMesh && x.object.userData.fence && !x.object.userData.glow);
+    if (h) return { fence: h.object.userData.fence as string, field: h.object.userData.field as number | undefined, dist: h.distance };
+    // Gitter ist nur aus Linien: Treffer über die Fläche des Felds (Boden-Projektion des Strahls auf Höhe 1 m)
+    const p = new THREE.Vector3();
+    if (!ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -1000), p)) return null;
+    let best: { fence: string; field: number; dist: number } | null = null;
+    for (const f of st.fences) {
+      if (f.off) continue;
+      const b = built.get(f.id);
+      if (!b) continue;
+      const lay = { fields: b.fields, posts: [], endPost: false, length: 0, dropped: [] };
+      const n = nearestField(lay, [p.x, p.y]);
+      if (n && n.dist < 120 && (!best || n.dist < best.dist)) best = { fence: f.id, field: n.index, dist: ray.origin.distanceTo(p) };
+    }
+    return best;
+  }
+
+  const input: SceneInput = {
+    down(e, ray, machineAt) {
+      if (e.button !== 0) return false;
+      if (drawing) {
+        const p = floorOf(ray);
+        if (!p) return true;
+        const n = drawing.pts.length;
+        const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, n >= 3 ? [drawing.pts[0]] : []);
+        if (n >= 3 && Math.hypot(s.p[0] - drawing.pts[0][0], s.p[1] - drawing.pts[0][1]) < 1) { finishDraw(true); return true; }
+        if (n && Math.hypot(s.p[0] - drawing.pts[n - 1][0], s.p[1] - drawing.pts[n - 1][1]) < FENCE.minSeg) { if (n >= 2) finishDraw(false); return true; }
+        drawing.pts.push(s.p);
+        drawing.hover = null;
+        drawPreview(e.clientX, e.clientY, s.how);
+        return true;
+      }
+      const h = hitAt(ray);
+      if (!h || h.dist > machineAt) {
+        if (st.sel) downEmpty = { x: e.clientX, y: e.clientY };
+        return false;
+      }
+      const f = fenceById(h.fence);
+      if (!f) return false;
+      const b = built.get(f.id);
+      const field = h.field !== undefined ? b?.fields[h.field] : undefined;
+      if (st.readOnly) { o.onSelect({ id: f.id, ...(field?.insert ? { insert: field.insert.id } : {}) }); return true; }
+      if (h.corner !== undefined) {
+        drag = { kind: 'corner', id: f.id, i: h.corner, pts: worldOf(f), sx: e.clientX, sy: e.clientY, moved: false, pointer: e.pointerId };
+        listen();
+        o.onSelect({ id: f.id, corner: h.corner });
+        return true;
+      }
+      if (field?.insert) {
+        drag = { kind: 'insert', ins: field.insert, from: f.id, target: null, sx: e.clientX, sy: e.clientY, moved: false, pointer: e.pointerId, isNew: false };
+        lastXY = [e.clientX, e.clientY];
+        listen();
+        return true;
+      }
+      o.onSelect({ id: f.id });
+      return true;
+    },
+    hover(e, ray) {
+      if (drawing) {
+        const p = floorOf(ray);
+        const n = drawing.pts.length;
+        if (p) {
+          const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, n >= 3 ? [drawing.pts[0]] : []);
+          const same = drawing.hover && drawing.hover[0] === s.p[0] && drawing.hover[1] === s.p[1];
+          drawing.hover = s.p;
+          if (!same) drawPreview(e.clientX, e.clientY, s.how);
+          else { tip.style.left = `${Math.round(e.clientX + 18)}px`; tip.style.top = `${Math.round(e.clientY + 18)}px`; }
+        }
+        return 'crosshair';
+      }
+      if (drag) return 'grabbing';
+      const h = hitAt(ray);
+      if (!h) return null;
+      if (h.corner !== undefined) return st.readOnly ? 'pointer' : 'move';
+      const field = h.field !== undefined ? built.get(h.fence)?.fields[h.field] : undefined;
+      return field?.insert && !st.readOnly ? 'grab' : 'pointer';
+    },
+    dblclick(_e, ray) {
+      if (drawing) return true;
+      if (st.readOnly || !st.sel) return false;
+      const h = hitAt(ray);
+      const f = h ? fenceById(h.fence) : null;
+      if (!h || !f || f.id !== st.sel.id || h.field === undefined) return false;
+      // Doppelklick auf eine Strecke: neuer Eckpunkt dort
+      const fld = built.get(f.id)?.fields[h.field];
+      const p = floorOf(ray);
+      if (!fld || !p) return false;
+      const dx = fld.b[0] - fld.a[0], dy = fld.b[1] - fld.a[1], l2 = dx * dx + dy * dy || 1;
+      const t = Math.min(1, Math.max(0, ((p[0] - fld.a[0]) * dx + (p[1] - fld.a[1]) * dy) / l2));
+      const q: FenceXY = { x: Math.round(fld.a[0] + dx * t), y: Math.round(fld.a[1] + dy * t) };
+      const next = insertCorner({ ...f, pts: worldOf(f) }, fld.seg, q);
+      o.onChange(f.id, { pts: next.pts, inserts: next.inserts });
+      o.onSelect({ id: f.id, corner: fld.seg + 1 });
+      return true;
+    },
+  };
+  const onDocUp = (e: PointerEvent) => {
+    if (!downEmpty) return;
+    if (Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5 && !drag) o.onSelect(null);
+    downEmpty = null;
+  };
+  document.addEventListener('pointerup', onDocUp);
+
+  return {
+    group,
+    input,
+    update(next) {
+      st = next;
+      if (drag?.kind === 'corner' && !fenceById(drag.id)) cancelDrag();
+      refresh();
+    },
+    startDraw() {
+      if (st.readOnly) { o.onReadOnlyTry(); return; }
+      if (drawing) return;
+      drawing = { pts: [], hover: null, preview: null, line: null };
+      o.onSelect(null);
+      window.addEventListener('keydown', onDrawKey, true);
+      o.onDrawState(true);
+      drawHandles();
+    },
+    stopDraw(finish = false) { if (finish) finishDraw(false); else endDraw(); },
+    isDrawing: () => !!drawing,
+    dragNew(spec, e) {
+      if (st.readOnly) { o.onReadOnlyTry(); return; }
+      if (drawing) endDraw();
+      const ins: FenceInsert = {
+        id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, seg: 0, slot: 0, kind: spec.kind,
+        width: spec.kind === 'hyd' ? FENCE.stdWidth : spec.width,
+        ...(spec.kind === 'door' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'in' } : {}),
+      };
+      drag = { kind: 'insert', ins, from: null, target: null, sx: e.clientX, sy: e.clientY, moved: true, pointer: e.pointerId, isNew: true };
+      lastXY = [e.clientX, e.clientY];
+      listen();
+      insertTip(e.clientX, e.clientY);
+    },
+    dispose() {
+      endDraw();
+      if (drag) cancelDrag();
+      document.removeEventListener('pointerup', onDocUp);
+      for (const b of built.values()) disposeFence(b.obj);
+      built.clear();
+      tip.remove();
+    },
+  };
+}
+
+/** Standardbreite eines Zauns (für Anzeigen) */
+export const fenceStd = (f: Fence) => fenceWidth(f);

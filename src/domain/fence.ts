@@ -1,0 +1,423 @@
+/**
+ * 0.280 (Basti): Sicherheitszaun. Man zeichnet im 3D einen Zaunverlauf (Linienzug), der Zaun wird Element für Element
+ * daraufgesetzt. Türen und Hydraulikelement zieht man danach in ein Feld (ersetzt es), die übrigen Felder ordnen sich neu.
+ *
+ * Aufbau (Basti, 2026-11-24):
+ *  - Jedes Element (Zaun, Tür, Hydraulik) hat EINEN Pfosten 50 × 50 mm, 2000 mm hoch, mit Grundplatte 200 × 200 mm.
+ *  - Zaunelement Standard und Hydraulikelement: 2000 mm Pfostenmitte bis Pfostenmitte.
+ *  - Feld dazwischen: Gitter 1600 mm hoch, 200 mm über dem Boden, Maschenweite 80 × 80 (Hydraulik: 25-mm-Platte).
+ *  - Passfeld: genauso aufgebaut, Breite passt sich an; je gerader Strecke am Anfang oder Ende; kostet wie ein Standardelement.
+ *  - Türen 1000/1200, Anschlag links/rechts: gleicher Aufbau + Sturz oben, Durchgangshöhe 2000 mm; Schwenkbereich sichtbar.
+ *  - Verschiebt man die ganze Anlage (erstes Element), wandert der Zaun mit; einzelne Maschinen verschieben ihn nicht.
+ *
+ * Reine Rechenregeln, keine Grafik. Welt in mm, Z oben, Y = Förderrichtung.
+ */
+import type { Asset, Placement } from './catalog';
+
+export type FencePt = [number, number];
+/** gespeicherter Punkt (Firestore kann keine Listen in Listen) */
+export interface FenceXY { x: number; y: number }
+export const xy = (p: FenceXY): FencePt => [p.x, p.y];
+
+/** eingesetztes Feld: Tür oder Hydraulikelement */
+export interface FenceInsert {
+  id: string;
+  /** Strecke (0 = vom ersten zum zweiten Eckpunkt) */
+  seg: number;
+  /** so viele Standardfelder stehen auf dieser Strecke davor */
+  slot: number;
+  kind: 'door' | 'hyd';
+  /** Pfostenmitte bis Pfostenmitte (Tür 1000/1200, Hydraulik 2000) */
+  width: number;
+  /** Tür: Anschlag (DIN: gesehen von der Seite, zu der die Tür aufgeht) */
+  hinge?: 'L' | 'R';
+  /** Tür: geht nach innen (zur Anlage) oder nach außen auf */
+  swing?: 'in' | 'out';
+}
+
+export interface Fence {
+  id: string;
+  /** Eckpunkte in mm (Anlagen-Koordinaten zum Zeitpunkt von `anchor`) */
+  pts: FenceXY[];
+  /** geschlossen: letzter Punkt läuft zurück zum ersten */
+  closed?: boolean;
+  /** Standardbreite Pfostenmitte–Pfostenmitte (fehlt = 2000) */
+  width?: number;
+  /** Strecken, bei denen das Passfeld am Anfang sitzt (sonst am Ende) */
+  passStart?: number[];
+  inserts?: FenceInsert[];
+  /** Kurzzeichen von Hand (fehlt = SZ1, SZ2 …) */
+  tag?: string;
+  /** Positionsnummer von Hand (fehlt = nach den Maschinen) */
+  pos?: string;
+  glass?: boolean;
+  off?: boolean;
+  /** erstes Element der Anlage und seine Lage beim letzten Ändern – verschiebt man es, wandert der Zaun mit */
+  anchor?: { uid: string; place: Placement };
+}
+
+export const FENCE = {
+  post: 50,
+  postH: 2000,
+  plate: 200,
+  plateT: 10,
+  /** Gitter/Platte: Unterkante und Höhe */
+  gridZ: 200,
+  gridH: 1600,
+  mesh: 80,
+  hydT: 25,
+  /** Sturz über der Tür (Durchgang darunter = postH) */
+  lintel: 50,
+  stdWidth: 2000,
+  /** kleiner darf ein Passfeld nicht werden – sonst teilen sich zwei Passfelder den Rest */
+  minPass: 200,
+  /** kürzeste Strecke beim Zeichnen */
+  minSeg: 100,
+} as const;
+
+export type FenceFieldKind = 'std' | 'pass' | 'door' | 'hyd';
+
+export interface FenceField {
+  seg: number;
+  kind: FenceFieldKind;
+  /** Anfang (hier steht der Pfosten des Elements) und Ende, Pfostenmitte */
+  a: FencePt;
+  b: FencePt;
+  width: number;
+  /** Tür/Hydraulik */
+  insert?: FenceInsert;
+  /** Standardfeld: laufende Nummer der Standardfelder auf der Strecke (für Einsetzen „an dieser Stelle“) */
+  slot: number;
+}
+
+export interface FenceSeg { a: FencePt; b: FencePt; len: number; dir: FencePt }
+
+export interface FenceLayout {
+  fields: FenceField[];
+  /** alle Pfosten (je Element einer, beim offenen Zaun dazu der Endpfosten) */
+  posts: FencePt[];
+  /** offener Zaun: letzter Pfosten gehört zu keinem Element */
+  endPost: boolean;
+  length: number;
+  /** Einsätze, die auf ihrer Strecke keinen Platz haben */
+  dropped: FenceInsert[];
+}
+
+export const fenceWidth = (f: Pick<Fence, 'width'>): number => (f.width && f.width >= 300 ? f.width : FENCE.stdWidth);
+
+export function fenceSegments(f: Pick<Fence, 'pts' | 'closed'>): FenceSeg[] {
+  const out: FenceSeg[] = [];
+  const n = f.pts.length;
+  const last = f.closed && n > 2 ? n : n - 1;
+  for (let i = 0; i < last; i++) {
+    const a = xy(f.pts[i]), b = xy(f.pts[(i + 1) % n]);
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    out.push({ a, b, len, dir: len > 0 ? [(b[0] - a[0]) / len, (b[1] - a[1]) / len] : [1, 0] });
+  }
+  return out;
+}
+
+/** Felder und Pfosten des Zauns */
+export function fenceLayout(f: Fence): FenceLayout {
+  const W = fenceWidth(f);
+  const segs = fenceSegments(f);
+  const fields: FenceField[] = [];
+  const dropped: FenceInsert[] = [];
+  segs.forEach((s, si) => {
+    if (s.len < 1) return;
+    const ins = (f.inserts ?? []).filter((x) => x.seg === si).sort((x, y) => x.slot - y.slot);
+    // passt nicht alles drauf: hinterste Einsätze fallen weg (bleiben aber gespeichert)
+    let used = 0;
+    const keep: FenceInsert[] = [];
+    for (const x of ins) { if (used + x.width <= s.len + 0.5) { keep.push(x); used += x.width; } else dropped.push(x); }
+    const rest0 = s.len - used;
+    let n = Math.floor((rest0 + 0.5) / W);
+    let rest = rest0 - n * W;
+    const pass: number[] = [];
+    if (rest > 0.5) {
+      if (rest < FENCE.minPass && n > 0) { n -= 1; pass.push((rest + W) / 2, (rest + W) / 2); }
+      else pass.push(rest);
+    } else rest = 0;
+    type Tok = { kind: FenceFieldKind; width: number; insert?: FenceInsert; slot: number };
+    const toks: Tok[] = [];
+    let k = 0;
+    for (let i = 0; i <= n; i++) {
+      for (const x of keep) if (Math.min(Math.max(0, Math.round(x.slot)), n) === i) toks.push({ kind: x.kind, width: x.width, insert: x, slot: i });
+      if (i < n) toks.push({ kind: 'std', width: W, slot: k++ });
+    }
+    const passToks: Tok[] = pass.map((w) => ({ kind: 'pass', width: w, slot: -1 }));
+    const seq = f.passStart?.includes(si) ? [...passToks, ...toks] : [...toks, ...passToks];
+    let at = 0;
+    for (const t of seq) {
+      const a: FencePt = [s.a[0] + s.dir[0] * at, s.a[1] + s.dir[1] * at];
+      at += t.width;
+      const b: FencePt = [s.a[0] + s.dir[0] * at, s.a[1] + s.dir[1] * at];
+      fields.push({ seg: si, kind: t.kind, a, b, width: t.width, slot: t.slot, ...(t.insert ? { insert: t.insert } : {}) });
+    }
+  });
+  const posts = fields.map((x) => x.a);
+  const endPost = !f.closed && fields.length > 0;
+  if (endPost) posts.push(fields[fields.length - 1].b);
+  return { fields, posts, endPost, length: segs.reduce((s, x) => s + x.len, 0), dropped };
+}
+
+/** Fläche mit Vorzeichen (> 0 = gegen den Uhrzeigersinn) */
+export function signedArea(pts: FencePt[]): number {
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  return s / 2;
+}
+
+/**
+ * Richtung „innen“ (zur Anlage hin) an einem Feld, Einheitsvektor quer zur Strecke.
+ * Geschlossener Zaun: die Innenseite des Umrisses. Offener Zaun: die Seite, auf der `center` liegt (Mitte der Anlage).
+ */
+export function innerNormal(f: Pick<Fence, 'pts' | 'closed'>, field: Pick<FenceField, 'a' | 'b'>, center?: FencePt | null): FencePt {
+  const dx = field.b[0] - field.a[0], dy = field.b[1] - field.a[1];
+  const l = Math.hypot(dx, dy) || 1;
+  const left: FencePt = [-dy / l, dx / l];
+  let leftIn = true;
+  if (f.closed && f.pts.length > 2) leftIn = signedArea(f.pts.map(xy)) > 0;
+  else if (center) {
+    const m: FencePt = [(field.a[0] + field.b[0]) / 2, (field.a[1] + field.b[1]) / 2];
+    const side = (center[0] - m[0]) * left[0] + (center[1] - m[1]) * left[1];
+    if (Math.abs(side) > 1) leftIn = side > 0;
+  }
+  return leftIn ? left : [-left[0], -left[1]];
+}
+
+export interface DoorGeo {
+  /** Drehpunkt (Pfostenmitte der Anschlagseite) */
+  hinge: FencePt;
+  /** Ende der geschlossenen Tür (andere Pfostenmitte) */
+  closedEnd: FencePt;
+  /** Ende der ganz geöffneten Tür (90°) */
+  openEnd: FencePt;
+  /** Seite, zu der sie aufgeht (Einheitsvektor) */
+  side: FencePt;
+  /** Türflügel-Länge (lichte Breite) */
+  leaf: number;
+}
+
+/**
+ * Tür: Drehpunkt und Schwenkbereich. Anschlag nach DIN: man steht auf der Seite, zu der die Tür aufgeht,
+ * und schaut auf die Tür – „links“ = Bänder links.
+ */
+export function doorGeo(f: Pick<Fence, 'pts' | 'closed'>, field: FenceField, center?: FencePt | null): DoorGeo {
+  const nin = innerNormal(f, field, center);
+  const side: FencePt = (field.insert?.swing ?? 'in') === 'in' ? nin : [-nin[0], -nin[1]];
+  // Blick auf die Tür = gegen `side`; rechts davon:
+  const fwd: FencePt = [-side[0], -side[1]];
+  const right: FencePt = [fwd[1], -fwd[0]];
+  const da = field.a[0] * right[0] + field.a[1] * right[1], db = field.b[0] * right[0] + field.b[1] * right[1];
+  const leftEnd = da <= db ? field.a : field.b, rightEnd = da <= db ? field.b : field.a;
+  const hinge = (field.insert?.hinge ?? 'L') === 'L' ? leftEnd : rightEnd;
+  const closedEnd = hinge === leftEnd ? rightEnd : leftEnd;
+  const leaf = Math.max(100, field.width - FENCE.post);
+  return { hinge, closedEnd, openEnd: [hinge[0] + side[0] * leaf, hinge[1] + side[1] * leaf], side, leaf };
+}
+
+// ---------- mitwandern mit dem ersten Element ----------
+
+const rot = (p: FencePt, deg: number): FencePt => {
+  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
+};
+
+/**
+ * Eckpunkte in der Anlage heute: hat sich das erste Element seit dem letzten Ändern bewegt/gedreht,
+ * geht der Zaun um genau das mit. `now` = heutige Lage des Ankers (undefined = Anker weg → bleibt stehen).
+ */
+export function fencePoints(f: Fence, now: Placement | undefined): FenceXY[] {
+  const was = f.anchor?.place;
+  if (!was || !now) return f.pts;
+  const d = now.rot - was.rot;
+  if (Math.abs(d) < 1e-9 && Math.abs(now.x - was.x) < 1e-9 && Math.abs(now.y - was.y) < 1e-9) return f.pts;
+  return f.pts.map((p) => { const q = rot([p.x - was.x, p.y - was.y], d); return { x: q[0] + now.x, y: q[1] + now.y }; });
+}
+
+/** Zaun auf den heutigen Stand bringen (Punkte wie heute, Anker = heutige Lage) – vor jedem Ändern */
+export function rebaseFence(f: Fence, anchor: { uid: string; place: Placement } | null): Fence {
+  const pts = fencePoints(f, f.anchor && anchor && f.anchor.uid === anchor.uid ? anchor.place : undefined);
+  const out: Fence = { ...f, pts };
+  if (anchor) out.anchor = { uid: anchor.uid, place: { ...anchor.place } }; else delete out.anchor;
+  return out;
+}
+
+// ---------- Katalog, Stückliste, Preis ----------
+
+const norm = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+
+export interface FenceAssets {
+  std?: Asset;
+  hyd?: Asset;
+  /** Türen je „Breite|Anschlag“, z. B. „1000|L“ */
+  doors: Map<string, Asset>;
+}
+export const doorKey = (width: number, hinge: 'L' | 'R') => `${width}|${hinge}`;
+
+/** Zaun-Assets im Katalog am Namen erkennen (Zaunelement Standard, Zaun Tür 1000 Anschlag links …, Hydraulikelement) */
+export function fenceAssets(assets: Asset[]): FenceAssets {
+  const out: FenceAssets = { doors: new Map() };
+  const live = assets.filter((a) => !a.inactive);
+  for (const a of [...live, ...assets.filter((x) => x.inactive)]) {
+    const n = norm(a.name ?? '');
+    if (/tuer/.test(n) && /zaun/.test(n)) {
+      const w = n.match(/(\d{3,4})/);
+      const h = /links/.test(n) ? 'L' : /rechts/.test(n) ? 'R' : null;
+      if (w && h && !out.doors.has(doorKey(Number(w[1]), h))) out.doors.set(doorKey(Number(w[1]), h), a);
+    } else if (/hydraulik/.test(n) && /element/.test(n)) { out.hyd ??= a; }
+    else if (/zaun\s*-?element/.test(n) && !/pass|anpass/.test(n)) { out.std ??= a; }
+  }
+  return out;
+}
+
+/** Türbreiten, die es im Katalog gibt (aufsteigend); ohne Katalog-Türen die Standardbreiten 1000/1200 */
+export function doorWidths(fa: FenceAssets): number[] {
+  const ws = [...new Set([...fa.doors.keys()].map((k) => Number(k.split('|')[0])))].sort((a, b) => a - b);
+  return ws.length ? ws : [1000, 1200];
+}
+
+export interface FenceBomLine { key: string; name: string; count: number; each: number; asset?: Asset; note?: string }
+
+const DOOR_NAME = (w: number, h: 'L' | 'R') => `Zaun Tür ${w} Anschlag ${h === 'L' ? 'links' : 'rechts'}`;
+
+/** Stückliste eines Zauns: Standard, Passfelder (Preis wie Standard), Türen, Hydraulik, Endpfosten */
+export function fenceBom(f: Fence, fa: FenceAssets): FenceBomLine[] {
+  const lay = fenceLayout(f);
+  const lines = new Map<string, FenceBomLine>();
+  const add = (key: string, name: string, asset: Asset | undefined, note?: string) => {
+    const l = lines.get(key);
+    if (l) { l.count++; return; }
+    lines.set(key, { key, name: asset?.name ?? name, count: 1, each: asset?.price ?? 0, ...(asset ? { asset } : {}), ...(note ? { note } : {}) });
+  };
+  const missing = 'nicht im Katalog';
+  for (const x of lay.fields) {
+    if (x.kind === 'std') add('std', 'Zaunelement Standard', fa.std, fa.std ? undefined : missing);
+    else if (x.kind === 'hyd') add('hyd', 'Hydraulikelement Standard', fa.hyd, fa.hyd ? undefined : missing);
+    else if (x.kind === 'door') {
+      const h = x.insert?.hinge ?? 'L';
+      const a = fa.doors.get(doorKey(x.width, h));
+      add(`door|${x.width}|${h}`, DOOR_NAME(x.width, h), a, a ? undefined : missing);
+    }
+  }
+  const out = [...lines.values()];
+  // Passfelder einzeln mit Maß (Montage), Preis wie Standardelement (Basti)
+  const pass = lay.fields.filter((x) => x.kind === 'pass');
+  if (pass.length) {
+    const by = new Map<number, number>();
+    for (const p of pass) { const w = Math.round(p.width); by.set(w, (by.get(w) ?? 0) + 1); }
+    for (const [w, c] of [...by].sort((a, b) => b[0] - a[0])) {
+      out.push({ key: `pass|${w}`, name: `Passfeld ${w.toLocaleString('de-DE')} mm (wie ${fa.std?.name ?? 'Zaunelement Standard'})`, count: c, each: fa.std?.price ?? 0, ...(fa.std ? { asset: fa.std } : {}) });
+    }
+  }
+  if (lay.endPost) out.push({ key: 'endpost', name: 'Endpfosten 50 × 50 mit Grundplatte', count: 1, each: 0, note: 'Preis noch nicht im Katalog' });
+  return out;
+}
+
+export const fencePrice = (bom: FenceBomLine[]): number => Math.round(bom.reduce((s, l) => s + l.count * l.each, 0) * 100) / 100;
+
+/** Kurzzeichen SZ1, SZ2 … (von Hand überschreibbar) */
+export function fenceTags(fences: Fence[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const own = new Set(fences.map((f) => f.tag?.trim()).filter(Boolean) as string[]);
+  let n = 0;
+  for (const f of fences) {
+    if (f.tag?.trim()) { out.set(f.id, f.tag.trim()); continue; }
+    let t: string;
+    do { t = `SZ${++n}`; } while (own.has(t));
+    out.set(f.id, t);
+  }
+  return out;
+}
+
+/** Kurztext: „Länge 25,2 m · 4 Ecken · 1 Tür“ */
+export function fenceSummary(f: Fence): string {
+  const lay = fenceLayout(f);
+  const m = (lay.length / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  const corners = Math.max(0, f.closed ? f.pts.length : f.pts.length - 2);
+  const doors = lay.fields.filter((x) => x.kind === 'door').length;
+  return [`Länge ${m} m`, `${lay.fields.length} Felder`, corners ? `${corners} Ecke${corners === 1 ? '' : 'n'}` : '', doors ? `${doors} Tür${doors === 1 ? '' : 'en'}` : '', f.closed ? 'geschlossen' : '']
+    .filter(Boolean).join(' · ');
+}
+
+/** Feld, das einem Punkt am nächsten liegt (Abstand zur Mittellinie in mm) */
+export function nearestField(lay: FenceLayout, p: FencePt): { index: number; dist: number; t: number } | null {
+  let best: { index: number; dist: number; t: number } | null = null;
+  lay.fields.forEach((x, i) => {
+    const dx = x.b[0] - x.a[0], dy = x.b[1] - x.a[1];
+    const l2 = dx * dx + dy * dy || 1;
+    const t = Math.min(1, Math.max(0, ((p[0] - x.a[0]) * dx + (p[1] - x.a[1]) * dy) / l2));
+    const d = Math.hypot(p[0] - (x.a[0] + dx * t), p[1] - (x.a[1] + dy * t));
+    if (!best || d < best.dist) best = { index: i, dist: d, t };
+  });
+  return best;
+}
+
+/**
+ * Einsatz an ein Feld setzen (Tür/Hydraulik per Ziehen): ersetzt dort ein Standardfeld.
+ * Liegt das Ziel-Feld auf einem Passfeld oder einem anderen Einsatz, kommt er direkt davor/dahinter.
+ */
+export function slotAt(lay: FenceLayout, fieldIndex: number): { seg: number; slot: number } {
+  const x = lay.fields[fieldIndex];
+  if (x.kind === 'std') return { seg: x.seg, slot: x.slot };
+  // sonst: so viele Standardfelder, wie auf derselben Strecke davor stehen
+  let before = 0;
+  for (let i = 0; i < fieldIndex; i++) if (lay.fields[i].seg === x.seg && lay.fields[i].kind === 'std') before++;
+  return { seg: x.seg, slot: before };
+}
+
+/** Einsatz verschieben/neu setzen: alte Lage weg, neue rein (gleiche id) */
+export function placeInsert(f: Fence, ins: FenceInsert): Fence {
+  return { ...f, inserts: [...(f.inserts ?? []).filter((x) => x.id !== ins.id), ins] };
+}
+
+/** Eckpunkt löschen (mind. 2 bleiben); die beiden Strecken daran werden eine, ihre Einsätze bleiben auf der neuen */
+export function removeCorner(f: Fence, i: number): Fence {
+  if (f.pts.length <= 2) return f;
+  const n = f.pts.length;
+  const pts = f.pts.filter((_, k) => k !== i);
+  const closed = !!f.closed && pts.length > 2;
+  // Strecke i-1 (endet an i) und i (beginnt an i) → eine Strecke i-1; dahinter eins weniger
+  const map = (s: number): number => {
+    if (f.closed) {
+      if (i === 0) { if (s === n - 1 || s === 0) return pts.length - 1; return s - 1; }
+      if (s < i) return s;
+      if (s === i) return i - 1;
+      return s - 1;
+    }
+    if (i === 0) return s - 1;
+    if (i === n - 1) return s;
+    return s < i ? s : s === i ? i - 1 : s - 1;
+  };
+  return {
+    ...f, pts, closed,
+    inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: map(x.seg) })).filter((x) => x.seg >= 0 && x.seg < Math.max(1, closed ? pts.length : pts.length - 1)),
+    passStart: [...new Set((f.passStart ?? []).map(map).filter((s) => s >= 0))],
+  };
+}
+
+/** Eckpunkt in eine Strecke einfügen (an Punkt `p`); Einsätze der Strecke bleiben auf dem vorderen Stück */
+export function insertCorner(f: Fence, seg: number, p: FenceXY): Fence {
+  const pts = [...f.pts];
+  pts.splice(seg + 1, 0, p);
+  const mv = (s: number) => (s > seg ? s + 1 : s);
+  return { ...f, pts, inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: mv(x.seg) })), passStart: (f.passStart ?? []).map(mv) };
+}
+
+/** Punkt auf Raster und Winkel einrasten: ab dem letzten Punkt in 0°/45°/90°…, Länge auf `step` mm */
+export function snapNext(prev: FencePt | null, p: FencePt, step: number, angles = true): FencePt {
+  const r = (v: number) => (step > 0 ? Math.round(v / step) * step : v);
+  if (!prev) return [r(p[0]), r(p[1])];
+  const dx = p[0] - prev[0], dy = p[1] - prev[1];
+  const len = Math.hypot(dx, dy);
+  if (!angles || len < 1) return [r(p[0]), r(p[1])];
+  const ang = Math.atan2(dy, dx);
+  const q = (Math.PI / 4);
+  const sa = Math.round(ang / q) * q;
+  // nur einrasten, wenn der Winkel nah dran ist (±6°); sonst frei, aber auf Raster
+  if (Math.abs(ang - sa) > (6 * Math.PI) / 180) return [r(p[0]), r(p[1])];
+  const L = r(len) || step;
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  return [r1(prev[0] + Math.cos(sa) * L), r1(prev[1] + Math.sin(sa) * L)];
+}
