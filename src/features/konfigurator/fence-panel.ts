@@ -1,0 +1,403 @@
+import {
+  doorWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth,
+  FENCE, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
+} from '@/domain/fence';
+import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
+import type { FenceLayer, FenceSel, InsertSpec } from '@/render3d/fence-layer';
+import type { PlantScene } from '@/render3d/plant-scene';
+import { esc, toast } from '@/ui/dom';
+
+/**
+ * 0.280 Sicherheitszaun: Knopf „Zaun“ oben, Fenster mit „Zaun zeichnen“, Türen/Hydraulik zum Ziehen,
+ * Liste der Zäune und Einstellungen des gewählten Zauns (Strecken, Passfeld Anfang/Ende, Tür drehen, Stückliste).
+ * Die Zäune stehen auch in der Positionsliste (listHtml) und im Angebot (siehe domain/fence.ts → fenceBom).
+ */
+export interface FencePanel {
+  sync(fences: Fence[] | undefined): void;
+  attach(scene: PlantScene): void;
+  /** Maschine gewählt → Zaun-Auswahl weg */
+  deselect(): void;
+  selected(): string | null;
+  /** Zeilen für die Positionsliste; `posOf` = Positionsnummer */
+  listHtml(posOf: (f: Fence, i: number) => string): string;
+  /** Klick in der Positionsliste auf eine Zaun-Zeile (true = war eine) */
+  onListAction(el: HTMLElement): boolean;
+  /** Summe aller Zäune (€) */
+  total(): number;
+  dispose(): void;
+}
+
+export function createFencePanel(o: {
+  button: HTMLButtonElement;
+  host: HTMLElement;
+  readOnly(): boolean;
+  assets(): Asset[];
+  /** erstes Element der Anlage (mit ihm wandert der Zaun) */
+  anchor(): { uid: string; place: Placement } | null;
+  grid(): number;
+  save(list: Fence[], opt?: { history?: boolean }): void;
+  /** Zaun gewählt → Maschinen-Auswahl weg */
+  onSelectFence(id: string | null): void;
+  onReadOnlyTry(): void;
+}): FencePanel {
+  let list: Fence[] = [];
+  let scene: PlantScene | null = null;
+  let layer: FenceLayer | null = null;
+  let sel: FenceSel | null = null;
+  let drawingOn = false;
+
+  const pop = document.createElement('div');
+  pop.className = 'bd-pop fence-pop';
+  pop.hidden = true;
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', 'Sicherheitszaun');
+  o.host.append(pop);
+  // beim Zeichnen: Fenster weg (Platz im 3D), oben eine schmale Leiste mit Fertig/Abbrechen
+  const bar = document.createElement('div');
+  bar.className = 'fence-bar';
+  bar.hidden = true;
+  bar.innerHTML = `<span class="fence-bar-txt"><b>Zaun zeichnen</b> · Ecken klicken · Klick auf den ersten Punkt = schließen · Doppelklick/Enter = fertig · ⌫ = Punkt zurück</span>
+    <button type="button" class="btn accent" data-fence-bar="done">Fertig</button><button type="button" class="btn" data-fence-bar="cancel">Abbrechen</button>`;
+  o.host.append(bar);
+  bar.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-fence-bar]');
+    if (!b || !layer) return;
+    layer.stopDraw(b.dataset.fenceBar === 'done');
+  });
+
+  const fa = (): FenceAssets => fenceAssets(o.assets());
+  const anchorNow = () => o.anchor();
+  /** Eckpunkte wie heute (mit dem ersten Element mitgewandert) */
+  const worldOf = (f: Fence): FenceXY[] => {
+    const a = anchorNow();
+    return fencePoints(f, f.anchor && a && f.anchor.uid === a.uid ? a.place : undefined);
+  };
+  const withWorld = (f: Fence): Fence => ({ ...f, pts: worldOf(f) });
+  const tags = () => fenceTags(list);
+  const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
+
+  function newId() { return `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; }
+
+  function commit(next: Fence[], opt?: { history?: boolean }) {
+    if (o.readOnly()) { o.onReadOnlyTry(); return; }
+    list = next;
+    o.save(next, opt);
+    pushLayer();
+    draw();
+  }
+  /** Zaun ändern: vorher auf den heutigen Stand bringen (Punkte + Anker), dann `patch` (Punkte wie heute) drauf */
+  function change(id: string, patch: Partial<Fence> | ((f: Fence) => Fence)) {
+    commit(list.map((f) => {
+      if (f.id !== id) return f;
+      const base = rebaseFence(f, f.anchor && anchorNow()?.uid !== f.anchor.uid ? null : anchorNow());
+      return typeof patch === 'function' ? patch(base) : { ...base, ...patch };
+    }));
+  }
+
+  function center(): FencePt | null {
+    if (!scene) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const b of scene.itemBoxes().values()) { x0 = Math.min(x0, b.min[0]); y0 = Math.min(y0, b.min[1]); x1 = Math.max(x1, b.max[0]); y1 = Math.max(y1, b.max[1]); }
+    return Number.isFinite(x0) ? [(x0 + x1) / 2, (y0 + y1) / 2] : null;
+  }
+
+  function pushLayer() {
+    if (!layer) return;
+    layer.update({ fences: list, world: new Map(list.map((f) => [f.id, worldOf(f)])), center: center(), sel, readOnly: o.readOnly(), grid: o.grid() });
+  }
+
+  function select(s: FenceSel | null) {
+    const was = sel?.id ?? null;
+    sel = s;
+    if (s && s.id !== was) o.onSelectFence(s.id);
+    if (s && pop.hidden) show(true);
+    pushLayer();
+    draw();
+  }
+
+  // ---------- Fenster ----------
+  const ICON_DOOR = (hinge: 'L' | 'R') => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    ${hinge === 'L' ? '<path d="M3 20h18"/><path d="M4 20V5"/><path d="M4 5a15 15 0 0 1 15 15" stroke-dasharray="2 2.4"/>' : '<path d="M3 20h18"/><path d="M20 20V5"/><path d="M20 5A15 15 0 0 0 5 20" stroke-dasharray="2 2.4"/>'}</svg>`;
+  const ICON_HYD = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="3" height="15"/><rect x="18" y="5" width="3" height="15"/><rect x="7" y="8" width="10" height="9" fill="currentColor" opacity=".35"/></svg>';
+
+  function palette(): string {
+    const f = fa();
+    const chips = doorWidths(f).flatMap((w) => (['L', 'R'] as const).map((h) => {
+      const has = f.doors.has(`${w}|${h}`);
+      return `<button type="button" class="fence-chip door" data-fence-drag="door" data-w="${w}" data-h="${h}" title="${has ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = drehen">${ICON_DOOR(h)}<span>Tür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`;
+    }));
+    chips.push(`<button type="button" class="fence-chip hyd" data-fence-drag="hyd" title="${f.hyd ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen (2000 mm, Platte statt Gitter)">${ICON_HYD}<span>Hydraulik</span></button>`);
+    return `<div class="fence-palette">${chips.join('')}</div>`;
+  }
+
+  function fenceRow(f: Fence, t: string): string {
+    const on = sel?.id === f.id;
+    return `<div class="fence-item${on ? ' on' : ''}${f.off ? ' off' : ''}">
+      <button type="button" class="fence-name" data-fence-sel="${esc(f.id)}"><b class="kurz">${esc(t)}</b> <span class="muted small">${esc(fenceSummary(withWorld(f)))}</span></button>
+      <button type="button" class="icon-btn pos-glass${f.glass ? ' on' : ''}" data-fence-glass="${esc(f.id)}" aria-pressed="${!!f.glass}" title="${f.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}">${f.glass ? '◆' : '◇'}</button>
+      <button type="button" class="icon-btn" data-fence-del="${esc(f.id)}" title="Zaun löschen (Rückgängig mit Strg+Z)" aria-label="Zaun löschen">✕</button>
+    </div>`;
+  }
+
+  function details(f: Fence): string {
+    const wf = withWorld(f);
+    const lay = fenceLayout(wf);
+    const segs = fenceSegments(wf);
+    const ro = o.readOnly() ? ' disabled' : '';
+    const ins = sel?.insert ? (f.inserts ?? []).find((x) => x.id === sel!.insert) : undefined;
+    const out: string[] = [];
+    if (ins) {
+      if (ins.kind === 'door') {
+        const ws = doorWidths(fa());
+        out.push(`<div class="fence-box sel"><div class="fence-sub">Tür ${ins.width} · Anschlag ${ins.hinge === 'R' ? 'rechts' : 'links'}</div>
+          <div class="fence-seg">Geht auf <span class="pill seg2"><button type="button" data-fence-swing="in" class="${ins.swing !== 'out' ? 'on' : ''}"${ro}>nach innen</button><button type="button" data-fence-swing="out" class="${ins.swing === 'out' ? 'on' : ''}"${ro}>nach außen</button></span></div>
+          <div class="fence-seg">Anschlag <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span></div>
+          <div class="fence-seg">Breite <span class="pill seg2">${ws.map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
+          <div class="fence-actions"><button type="button" class="btn" data-fence-turn${ro}>↻ Drehen</button><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
+          <p class="note">Anschlag wie DIN: von der Seite gesehen, zu der die Tür aufgeht. Tür im 3D anfassen und weiterziehen = verschieben, aus dem Zaun ziehen = entfernen.</p></div>`);
+      } else {
+        out.push(`<div class="fence-box sel"><div class="fence-sub">Hydraulikelement · 2000 mm</div>
+          <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div></div>`);
+      }
+    }
+    if (sel?.corner !== undefined && wf.pts[sel.corner]) {
+      const p = wf.pts[sel.corner];
+      out.push(`<div class="fence-box sel"><div class="fence-sub">Eckpunkt ${sel.corner + 1}</div>
+        <div class="fence-xy"><label>X <input type="number" step="10" data-fence-cx value="${Math.round(p.x)}"${ro} /></label><label>Y <input type="number" step="10" data-fence-cy value="${Math.round(p.y)}"${ro} /></label><span class="muted small">mm</span></div>
+        <div class="fence-actions"><button type="button" class="btn" data-fence-delcorner${wf.pts.length <= 2 || o.readOnly() ? ' disabled' : ''}>Eckpunkt löschen</button></div>
+        <p class="note">Eckpunkt im 3D ziehen; Doppelklick auf eine Strecke = neuer Eckpunkt.</p></div>`);
+    }
+    const segRows = segs.map((s, i) => {
+      const pass = lay.fields.filter((x) => x.seg === i && x.kind === 'pass');
+      const start = f.passStart?.includes(i);
+      return `<div class="fence-segrow"><span><b>Strecke ${i + 1}</b> · ${fmt(s.len)} mm${pass.length ? ` · <span class="pass">Passfeld ${pass.map((x) => fmt(x.width)).join(' + ')}</span>` : ' · geht auf'}</span>
+        ${pass.length ? `<span class="pill seg2 small"><button type="button" data-fence-pass="${i}" data-v="start" class="${start ? 'on' : ''}"${ro}>Anfang</button><button type="button" data-fence-pass="${i}" data-v="end" class="${start ? '' : 'on'}"${ro}>Ende</button></span>` : ''}</div>`;
+    }).join('');
+    const bom = fenceBom(wf, fa());
+    const bomRows = bom.map((l) => `<tr><td>${l.count}×</td><td>${esc(l.name)}${l.note ? ` <span class="muted small">(${esc(l.note)})</span>` : ''}</td><td class="r">${l.each ? formatEuro(l.count * l.each) : '–'}</td></tr>`).join('');
+    out.push(`<div class="fence-box">
+      <div class="fence-sub">${esc(tags().get(f.id) ?? '')} · ${esc(fenceSummary(wf))}</div>
+      <div class="fence-seg">Standardelement <label class="fence-w"><input type="number" min="300" step="10" data-fence-width value="${fenceWidth(f)}"${ro} /> mm</label><span class="muted small">Pfostenmitte–Pfostenmitte</span></div>
+      <div class="fence-seg"><label><input type="checkbox" data-fence-closed ${f.closed ? 'checked' : ''}${wf.pts.length < 3 || o.readOnly() ? ' disabled' : ''} /> geschlossen (letzter Punkt zurück zum ersten)</label></div>
+      ${segRows}
+      ${lay.dropped.length ? `<p class="err small">${lay.dropped.length} Tür/Hydraulik passt auf ihrer Strecke nicht mehr – Strecke verlängern oder Einsatz versetzen.</p>` : ''}
+      <table class="fence-bom">${bomRows}<tr class="sum"><td></td><td>Summe ${esc(tags().get(f.id) ?? '')}</td><td class="r">${formatEuro(fencePrice(bom))}</td></tr></table>
+    </div>`);
+    return out.join('');
+  }
+
+  function draw() {
+    const anchorNote = anchorNow() ? '' : '<p class="note">Tipp: Erst die Anlage bauen – der Zaun wandert dann mit, wenn die ganze Anlage verschoben wird.</p>';
+    const t = tags();
+    const cur = sel ? list.find((f) => f.id === sel!.id) : null;
+    const active = document.activeElement;
+    if (active && pop.contains(active) && active.matches('input[type=number]')) return; // beim Tippen nicht neu aufbauen
+    pop.innerHTML = `
+      <div class="bd-head"><strong>Sicherheitszaun</strong><span class="spacer"></span>
+        <button type="button" class="icon-btn" data-fence-close aria-label="Schließen" title="Schließen">✕</button></div>
+      <div class="bd-body">
+        <button type="button" class="btn ${drawingOn ? 'accent' : ''} fence-draw" data-fence-draw aria-pressed="${drawingOn}"${o.readOnly() ? ' disabled' : ''}>✎ ${drawingOn ? 'Zeichnen beenden' : 'Zaun zeichnen'}</button>
+        <p class="note">${drawingOn
+          ? 'Punkte im 3D klicken (Ecken), rastet am Raster, in 45°-Schritten, an Maschinen-Ecken und am Hintergrund ein. Klick auf den ersten Punkt = schließen, Doppelklick/Enter = fertig, ⌫ = letzten Punkt weg, Esc = fertig/abbrechen.'
+          : `Den Zaun-Verlauf im 3D zeichnen: Zaunelemente (${fmt(cur ? fenceWidth(cur) : FENCE.stdWidth)} mm) werden automatisch aufgereiht, der Rest je Strecke wird ein Passfeld.`}</p>
+        ${anchorNote}
+        <div class="fence-sub">Ins Zaunfeld ziehen</div>
+        ${palette()}
+        ${list.length ? `<div class="fence-sub">Zäune</div>${list.map((f) => fenceRow(f, t.get(f.id) ?? '')).join('')}` : ''}
+        ${cur ? details(cur) : ''}
+      </div>`;
+    o.button.classList.toggle('on', drawingOn || !pop.hidden);
+    o.button.setAttribute('aria-expanded', String(!pop.hidden));
+    o.button.setAttribute('aria-pressed', String(drawingOn));
+  }
+
+  function show(on: boolean) {
+    pop.hidden = !on;
+    if (!on && layer?.isDrawing()) layer.stopDraw(true);
+    draw();
+  }
+  o.button.addEventListener('click', () => show(pop.hidden));
+
+  // ---------- Bedienung im Fenster ----------
+  const curIns = (): { f: Fence; i: FenceInsert } | null => {
+    const f = sel ? list.find((x) => x.id === sel!.id) : undefined;
+    const i = f && sel?.insert ? (f.inserts ?? []).find((x) => x.id === sel!.insert) : undefined;
+    return f && i ? { f, i } : null;
+  };
+  const setIns = (patch: Partial<FenceInsert>) => {
+    const c = curIns();
+    if (!c) return;
+    change(c.f.id, (f) => ({ ...f, inserts: (f.inserts ?? []).map((x) => (x.id === c.i.id ? { ...x, ...patch } : x)) }));
+  };
+  const onClick = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    const b = t.closest<HTMLElement>('button, input[type=checkbox]');
+    if (!b) return;
+    if (b.matches('[data-fence-close]')) { show(false); return; }
+    if (b.matches('[data-fence-draw]')) {
+      if (!layer) return;
+      if (layer.isDrawing()) layer.stopDraw(true); else layer.startDraw();
+      return;
+    }
+    if (b.dataset.fenceSel) { select({ id: b.dataset.fenceSel }); return; }
+    if (b.dataset.fenceGlass) { const id = b.dataset.fenceGlass; change(id, (f) => { const n = { ...f }; if (f.glass) delete n.glass; else n.glass = true; return n; }); return; }
+    if (b.dataset.fenceDel) { removeFence(b.dataset.fenceDel); return; }
+    if (b.dataset.fenceSwing) { setIns({ swing: b.dataset.fenceSwing as 'in' | 'out' }); return; }
+    if (b.dataset.fenceHinge) { setIns({ hinge: b.dataset.fenceHinge as 'L' | 'R' }); return; }
+    if (b.dataset.fenceDw) { setIns({ width: Number(b.dataset.fenceDw) }); return; }
+    if (b.matches('[data-fence-turn]')) { const c = curIns(); if (c) void import('@/render3d/fence-layer').then(({ nextOrientation }) => setIns(nextOrientation(c.i))); return; }
+    if (b.matches('[data-fence-unins]')) { const c = curIns(); if (c) { change(c.f.id, (f) => ({ ...f, inserts: (f.inserts ?? []).filter((x) => x.id !== c.i.id) })); select({ id: c.f.id }); } return; }
+    if (b.dataset.fencePass !== undefined) {
+      const i = Number(b.dataset.fencePass), start = b.dataset.v === 'start';
+      change(sel!.id, (f) => ({ ...f, passStart: start ? [...new Set([...(f.passStart ?? []), i])] : (f.passStart ?? []).filter((x) => x !== i) }));
+      return;
+    }
+    if (b.matches('[data-fence-delcorner]') && sel?.corner !== undefined) {
+      const k = sel.corner;
+      change(sel.id, (f) => removeCorner(f, k));
+      select({ id: sel.id });
+      return;
+    }
+  };
+  const onChangeEv = (e: Event) => {
+    const t = e.target as HTMLInputElement;
+    if (!sel) return;
+    if (t.matches('[data-fence-closed]')) { change(sel.id, (f) => { const n = { ...f }; if (t.checked) n.closed = true; else delete n.closed; return n; }); return; }
+    if (t.matches('[data-fence-width]')) {
+      const v = Math.round(Number(t.value));
+      if (!(v >= 300 && v <= 10000)) { toast('Breite: 300 bis 10.000 mm', 'err'); return; }
+      t.blur();
+      change(sel.id, (f) => { const n = { ...f }; if (v === FENCE.stdWidth) delete n.width; else n.width = v; return n; });
+      return;
+    }
+    if (t.matches('[data-fence-cx], [data-fence-cy]') && sel.corner !== undefined) {
+      const k = sel.corner;
+      const x = Number(pop.querySelector<HTMLInputElement>('[data-fence-cx]')?.value), y = Number(pop.querySelector<HTMLInputElement>('[data-fence-cy]')?.value);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      t.blur();
+      change(sel.id, (f) => ({ ...f, pts: f.pts.map((p, i) => (i === k ? { x, y } : p)) }));
+    }
+  };
+  const onKeyIn = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('input[type=number]')) (e.target as HTMLInputElement).blur(); };
+  const onPalDown = (e: PointerEvent) => {
+    const c = (e.target as HTMLElement).closest<HTMLElement>('[data-fence-drag]');
+    if (!c || e.button !== 0 || !layer) return;
+    e.preventDefault();
+    const spec: InsertSpec = c.dataset.fenceDrag === 'hyd' ? { kind: 'hyd', width: FENCE.stdWidth } : { kind: 'door', width: Number(c.dataset.w), hinge: c.dataset.h as 'L' | 'R', swing: 'in' };
+    if (!list.length) { toast('Erst einen Zaun zeichnen – dann Türen hineinziehen.'); return; }
+    layer.dragNew(spec, e);
+  };
+  pop.addEventListener('click', onClick);
+  pop.addEventListener('change', onChangeEv);
+  pop.addEventListener('keydown', onKeyIn);
+  pop.addEventListener('pointerdown', onPalDown);
+
+  function removeFence(id: string) {
+    if (sel?.id === id) sel = null;
+    commit(list.filter((f) => f.id !== id));
+    toast('Zaun gelöscht – Rückgängig mit Strg+Z.');
+  }
+
+  // Entf: gewählte Tür / Ecke / ganzen Zaun weg
+  const onKey = (e: KeyboardEvent) => {
+    if (!sel || layer?.isDrawing()) return;
+    if ((e.target as HTMLElement).closest?.('input, textarea, select, dialog, [contenteditable]')) return;
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    e.preventDefault();
+    const c = curIns();
+    if (c) { change(c.f.id, (f) => ({ ...f, inserts: (f.inserts ?? []).filter((x) => x.id !== c.i.id) })); select({ id: c.f.id }); return; }
+    if (sel.corner !== undefined) { const k = sel.corner, id = sel.id; change(id, (f) => removeCorner(f, k)); select({ id }); return; }
+    removeFence(sel.id);
+  };
+  document.addEventListener('keydown', onKey);
+
+  return {
+    sync(next) {
+      list = next ?? [];
+      if (sel && !list.some((f) => f.id === sel!.id)) sel = null;
+      pushLayer();
+      if (!pop.hidden) draw();
+    },
+    attach(s) {
+      scene = s;
+      void import('@/render3d/fence-layer').then(({ createFenceLayer }) => {
+        if (scene !== s) return;
+        layer?.dispose();
+        layer = createFenceLayer({
+          scene: s,
+          host: o.host,
+          onSelect: (x) => select(x),
+          onCreate: (pts, closed) => {
+            const a = anchorNow();
+            const f: Fence = { id: newId(), pts, ...(closed ? { closed: true } : {}), ...(a ? { anchor: { uid: a.uid, place: { ...a.place } } } : {}) };
+            sel = { id: f.id };
+            commit([...list, f]);
+            o.onSelectFence(f.id);
+            toast(`Zaun ${tags().get(f.id)} angelegt – Türen jetzt aus dem Fenster ins Feld ziehen.`, 'ok');
+          },
+          onChange: (id, patch) => change(id, patch),
+          onMoveInsert: (from, to, ins) => {
+            const next = list.map((f) => {
+              const isFrom = f.id === from, isTo = f.id === to;
+              if (!isFrom && !isTo) return f;
+              const a = anchorNow();
+              let n = rebaseFence(f, f.anchor && a?.uid !== f.anchor.uid ? null : a);
+              n = { ...n, inserts: (n.inserts ?? []).filter((x) => x.id !== ins.id) };
+              if (isTo) n = { ...n, inserts: [...(n.inserts ?? []), ins] };
+              return n;
+            });
+            commit(next);
+          },
+          onDrawState: (on) => {
+            drawingOn = on;
+            bar.hidden = !on;
+            pop.hidden = on;
+            draw();
+          },
+          onReadOnlyTry: () => o.onReadOnlyTry(),
+        });
+        s.setFence(layer.group);
+        s.setFenceInput(layer.input);
+        pushLayer();
+      });
+    },
+    deselect() { if (sel) { sel = null; pushLayer(); if (!pop.hidden) draw(); } },
+    selected: () => sel?.id ?? null,
+    listHtml(posOf) {
+      if (!list.length) return '';
+      const t = tags();
+      const f0 = fa();
+      return `<div class="area-head fence-head" style="--c:#64748b"><span class="area-name">Sicherheitszaun</span></div>` + list.map((f, i) => {
+        const price = fencePrice(fenceBom(withWorld(f), f0));
+        return `<div class="pos-row${sel?.id === f.id ? ' on' : ''}${f.off ? ' off' : ''}" data-fence-row="${esc(f.id)}">
+          <input type="checkbox" class="pos-check" data-fence-show="${esc(f.id)}"${f.off ? '' : ' checked'} title="In 3D zeigen / ausblenden" aria-label="In 3D zeigen" />
+          <span class="pos-grip" aria-hidden="true"></span>
+          <span class="pos-nr fence-nr">${esc(posOf(f, i))}</span>
+          <span class="kurz pos-kurz fence-kurz">${esc(t.get(f.id) ?? '')}</span>
+          <button type="button" class="pos-main" data-fence-pick="${esc(f.id)}" title="${esc(`${fenceSummary(withWorld(f))} · ${formatEuro(price)}`)}"><span class="grow one-line">Schutzzaun <span class="muted small">${esc(fenceSummary(withWorld(f)))}</span></span></button>
+          <button type="button" class="icon-btn pos-glass${f.glass ? ' on' : ''}" data-fence-glass="${esc(f.id)}" aria-pressed="${!!f.glass}" title="${f.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="Gläsern">${f.glass ? '◆' : '◇'}</button>
+          <span class="icon-btn pos-lock" aria-hidden="true"></span>
+          <button type="button" class="icon-btn" data-fence-del="${esc(f.id)}" aria-label="Zaun entfernen" title="Zaun entfernen">✕</button>
+        </div>`;
+      }).join('');
+    },
+    onListAction(el) {
+      const b = el.closest<HTMLElement>('[data-fence-pick], [data-fence-glass], [data-fence-del], [data-fence-show]');
+      if (!b) return false;
+      if (b.dataset.fencePick) select({ id: b.dataset.fencePick });
+      else if (b.dataset.fenceGlass) { const id = b.dataset.fenceGlass; change(id, (f) => { const n = { ...f }; if (f.glass) delete n.glass; else n.glass = true; return n; }); }
+      else if (b.dataset.fenceDel) removeFence(b.dataset.fenceDel);
+      else if (b.dataset.fenceShow) { const id = b.dataset.fenceShow, on = (b as HTMLInputElement).checked; change(id, (f) => { const n = { ...f }; if (on) delete n.off; else n.off = true; return n; }); }
+      return true;
+    },
+    total() { const f0 = fa(); return list.reduce((s, f) => s + fencePrice(fenceBom(withWorld(f), f0)), 0); },
+    dispose() {
+      layer?.dispose();
+      scene?.setFence(null);
+      scene?.setFenceInput(null);
+      document.removeEventListener('keydown', onKey);
+      pop.remove();
+      bar.remove();
+    },
+  };
+}

@@ -1,0 +1,178 @@
+/**
+ * 0.280 Sicherheitszaun im 3D: Pfosten mit Grundplatte, Gitterfeld (Maschenweite 80 × 80), Hydraulik-Platte,
+ * Tür mit Sturz und Schwenkbereich (Viertelkreis am Boden). Alles in Weltkoordinaten (mm, Z oben).
+ * Maße siehe domain/fence.ts (FENCE).
+ */
+import * as THREE from 'three';
+import { doorGeo, FENCE, fenceLayout, type Fence, type FenceField, type FencePt, type FenceXY } from '@/domain/fence';
+
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+
+export interface FenceLook {
+  post: THREE.MeshStandardMaterial;
+  plate: THREE.MeshStandardMaterial;
+  frame: THREE.MeshStandardMaterial;
+  hyd: THREE.MeshStandardMaterial;
+  mesh: THREE.LineBasicMaterial;
+  swing: THREE.MeshBasicMaterial;
+  swingLine: THREE.LineBasicMaterial;
+  pass: THREE.MeshStandardMaterial;
+}
+
+export function fenceLook(): FenceLook {
+  return {
+    post: new THREE.MeshStandardMaterial({ color: 0x3b4250, metalness: 0.3, roughness: 0.6 }),
+    plate: new THREE.MeshStandardMaterial({ color: 0x6b7280, metalness: 0.3, roughness: 0.7 }),
+    frame: new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.3, roughness: 0.6 }),
+    hyd: new THREE.MeshStandardMaterial({ color: 0x9aa3af, metalness: 0.2, roughness: 0.8 }),
+    mesh: new THREE.LineBasicMaterial({ color: 0x4b5563, transparent: true, opacity: 0.85 }),
+    swing: new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+    swingLine: new THREE.LineBasicMaterial({ color: 0x16a34a }),
+    pass: new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.2, roughness: 0.7 }),
+  };
+}
+
+/** Quader von a nach b (Grundriss), Querschnitt `t` (quer) × `h` (hoch), Unterkante z0 */
+function bar(a: FencePt, b: FencePt, t: number, z0: number, h: number, mat: THREE.Material): THREE.Mesh {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  const m = new THREE.Mesh(BOX, mat);
+  m.scale.set(Math.max(1, len), t, h);
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z0 + h / 2);
+  m.rotation.z = Math.atan2(dy, dx);
+  return m;
+}
+
+function block(p: FencePt, sx: number, sy: number, z0: number, h: number, rot: number, mat: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(BOX, mat);
+  m.scale.set(sx, sy, h);
+  m.position.set(p[0], p[1], z0 + h / 2);
+  m.rotation.z = rot;
+  return m;
+}
+
+const lerp = (a: FencePt, b: FencePt, t: number): FencePt => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/**
+ * Gitterfeld zwischen a und b (Pfostenmitten): Rahmen 20 × 20 rundum, darin Drähte alle 80 mm (als Linien, sparsam).
+ * `lines` sammelt die Drähte (x,y,z-Paare) für eine gemeinsame Linien-Geometrie.
+ */
+function gridPanel(g: THREE.Group, a: FencePt, b: FencePt, look: FenceLook, lines: number[], frameMat = look.frame) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const gap = FENCE.post / 2 + 10;
+  if (len <= gap * 2 + 20) return;
+  const p0 = lerp(a, b, gap / len), p1 = lerp(a, b, 1 - gap / len);
+  const z0 = FENCE.gridZ, z1 = FENCE.gridZ + FENCE.gridH, f = 20;
+  g.add(bar(p0, p1, f, z0, f, frameMat));
+  g.add(bar(p0, p1, f, z1 - f, f, frameMat));
+  g.add(block(p0, f, f, z0, FENCE.gridH, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
+  g.add(block(p1, f, f, z0, FENCE.gridH, Math.atan2(b[1] - a[1], b[0] - a[0]), frameMat));
+  const w = len - gap * 2;
+  for (let s = FENCE.mesh; s < w - 5; s += FENCE.mesh) {
+    const q = lerp(p0, p1, s / w);
+    lines.push(q[0], q[1], z0 + f, q[0], q[1], z1 - f);
+  }
+  for (let z = z0 + FENCE.mesh; z < z1 - 5; z += FENCE.mesh) lines.push(p0[0], p0[1], z, p1[0], p1[1], z);
+}
+
+/** Viertelkreis-Fläche + Bogen am Boden (Schwenkbereich der Tür) */
+function swingArea(g: THREE.Group, hinge: FencePt, from: FencePt, to: FencePt, r: number, look: FenceLook) {
+  const a0 = Math.atan2(from[1] - hinge[1], from[0] - hinge[0]);
+  let a1 = Math.atan2(to[1] - hinge[1], to[0] - hinge[0]);
+  let d = a1 - a0;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  a1 = a0 + d;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  const steps = 24;
+  const arc: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = a0 + (d * i) / steps;
+    shape.lineTo(Math.cos(t) * r, Math.sin(t) * r);
+    arc.push(hinge[0] + Math.cos(t) * r, hinge[1] + Math.sin(t) * r, 3);
+  }
+  shape.lineTo(0, 0);
+  const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), look.swing);
+  fill.position.set(hinge[0], hinge[1], 2);
+  fill.userData.glow = true; // nicht als Fläche in die Zeichnung (dort kommt der Bogen als Linie)
+  fill.renderOrder = 2;
+  g.add(fill);
+  // Bogen + offener Flügel als Linien – in der Draufsicht der Zeichnung als Türbogen
+  const seg: number[] = [];
+  for (let i = 0; i + 5 < arc.length; i += 3) seg.push(arc[i], arc[i + 1], arc[i + 2], arc[i + 3], arc[i + 4], arc[i + 5]);
+  seg.push(hinge[0], hinge[1], 3, to[0], to[1], 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+  const l = new THREE.LineSegments(geo, look.swingLine);
+  l.userData.toDrawing = true;
+  g.add(l);
+}
+
+export interface FenceBuild {
+  group: THREE.Group;
+  /** Mesh → Feldnummer (fürs Anklicken) */
+  fields: FenceField[];
+}
+
+/**
+ * Zaun bauen. `pts` = Eckpunkte wie heute (mitgewandert), `center` = Mitte der Anlage (Innenseite bei offenen Zäunen).
+ * Jedes Teil trägt userData.fence (id) und userData.field (Feldnummer, Pfosten = Feld, zu dem er gehört).
+ */
+export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, look: FenceLook, o: { showPass?: boolean } = {}): FenceBuild {
+  const fx: Fence = { ...f, pts };
+  const lay = fenceLayout(fx);
+  const g = new THREE.Group();
+  g.name = `fence:${f.id}`;
+  g.userData.uid = `fence:${f.id}`;
+  const lines: number[] = [];
+  const tag = (o3: THREE.Object3D, field: number) => { o3.traverse((c) => { c.userData.fence = f.id; c.userData.field = field; }); };
+  lay.fields.forEach((x, i) => {
+    const part = new THREE.Group();
+    const rot = Math.atan2(x.b[1] - x.a[1], x.b[0] - x.a[0]);
+    // Pfosten + Grundplatte am Anfang des Elements
+    part.add(block(x.a, FENCE.post, FENCE.post, FENCE.plateT, FENCE.postH - FENCE.plateT, rot, look.post));
+    part.add(block(x.a, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
+    if (x.kind === 'std' || x.kind === 'pass') {
+      gridPanel(part, x.a, x.b, look, lines, x.kind === 'pass' && o.showPass ? look.pass : look.frame);
+    } else if (x.kind === 'hyd') {
+      const len = x.width, gap = FENCE.post / 2 + 10;
+      if (len > gap * 2) part.add(bar(lerp(x.a, x.b, gap / len), lerp(x.a, x.b, 1 - gap / len), FENCE.hydT, FENCE.gridZ, FENCE.gridH, look.hyd));
+    } else if (x.kind === 'door') {
+      // Sturz oben auf den Pfosten, darunter 2000 mm Durchgang
+      part.add(bar(x.a, x.b, FENCE.post, FENCE.postH, FENCE.lintel, look.post));
+      const d = doorGeo(fx, x, center);
+      // Türflügel geschlossen (Gitter wie das Zaunelement), Bänder am Anschlag
+      gridPanel(part, d.hinge, d.closedEnd, look, lines);
+      swingArea(part, d.hinge, d.closedEnd, d.openEnd, d.leaf, look);
+    }
+    tag(part, i);
+    g.add(part);
+  });
+  if (lay.endPost) {
+    const x = lay.fields[lay.fields.length - 1];
+    const rot = Math.atan2(x.b[1] - x.a[1], x.b[0] - x.a[0]);
+    const end = new THREE.Group();
+    end.add(block(x.b, FENCE.post, FENCE.post, FENCE.plateT, FENCE.postH - FENCE.plateT, rot, look.post));
+    end.add(block(x.b, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
+    tag(end, lay.fields.length - 1);
+    g.add(end);
+  }
+  if (lines.length) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    const l = new THREE.LineSegments(geo, look.mesh);
+    l.userData.fence = f.id;
+    l.userData.meshLines = true;
+    g.add(l);
+  }
+  return { group: g, fields: lay.fields };
+}
+
+/** gebaute Geometrie freigeben (Kasten-Geometrie und Materialien sind geteilt und bleiben) */
+export function disposeFence(g: THREE.Object3D): void {
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry && m.geometry !== BOX) m.geometry.dispose();
+  });
+}
