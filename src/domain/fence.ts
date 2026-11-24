@@ -313,14 +313,33 @@ export function fenceRoleFromName(name: string): AssetFence | null {
   return null;
 }
 
-/** 0.284: Zaunteil? Haken „Zaun“ im Katalog (fehlt = automatisch am Namen); die Art kommt immer aus dem Namen */
-export function fenceRoleOf(a: Pick<Asset, 'name' | 'zaun'>): AssetFence | null {
-  if (a.zaun === false) return null;
-  return fenceRoleFromName(a.name ?? '');
+/** 0.284: Auswahl „Zaun-Art“ im Katalog (Wert → Text) */
+export const ZAUN_ARTEN: [string, string][] = [
+  ['std', 'Zaunelement'], ['door|L', 'Tür links'], ['door|R', 'Tür rechts'], ['slide|L', 'Schiebetür links'], ['slide|R', 'Schiebetür rechts'],
+  ['hyd', 'Hydraulikelement'], ['portal', 'Portal'],
+];
+const artOf = (r: AssetFence): string => `${r.kind}${r.kind === 'door' || r.kind === 'slide' ? `|${r.hinge ?? 'L'}` : ''}`;
+
+/** Zaun-Art eines Assets: gewählt (Breite aus dem Namen), sonst aus dem Namen erkannt (`auto`) */
+export function fenceRoleOf(a: Pick<Asset, 'name' | 'zaunArt'>): (AssetFence & { auto?: boolean }) | null {
+  if (a.zaunArt === 'none') return null;
+  if (!a.zaunArt) { const r = fenceRoleFromName(a.name ?? ''); return r ? { ...r, auto: true } : null; }
+  const [kind, hinge] = a.zaunArt.split('|') as [AssetFence['kind'], 'L' | 'R' | undefined];
+  const wm = (a.name ?? '').match(/(\d{3,4})/);
+  const width = wm ? Number(wm[1]) : undefined;
+  if (kind === 'door' && !width) return null; // Tür ohne Breite im Namen → Warnung
+  return { kind, ...(hinge ? { hinge } : {}), ...((kind === 'door' || kind === 'slide') && width ? { width } : {}) };
 }
 
-/** Haken gesetzt (oder automatisch), aber der Name passt zu keiner Zaun-Art → Warnung im Katalog */
-export const fenceNameUnknown = (a: Pick<Asset, 'name' | 'zaun'>): boolean => a.zaun === true && !fenceRoleFromName(a.name ?? '');
+/** Wert für die Auswahl (gewählt oder vorbelegt aus dem Namen; '' = kein Zaunteil) */
+export function zaunArtValue(a: Pick<Asset, 'name' | 'zaunArt'>): string {
+  if (a.zaunArt) return a.zaunArt === 'none' ? '' : a.zaunArt;
+  const r = fenceRoleFromName(a.name ?? '');
+  return r ? artOf(r) : '';
+}
+
+/** Warnung: Tür gewählt, aber keine Breite im Namen (z. B. „Zaun Tür 900 …“) */
+export const fenceNameUnknown = (a: Pick<Asset, 'name' | 'zaunArt'>): boolean => !!a.zaunArt && a.zaunArt !== 'none' && !fenceRoleOf(a);
 
 /** Text für die Katalog-Spalte, z. B. „Tür 1000 links“ */
 export function fenceRoleText(r: AssetFence | null): string {
@@ -329,6 +348,9 @@ export function fenceRoleText(r: AssetFence | null): string {
   const w = r.width ? ` ${r.width}` : '';
   return { std: 'Zaunelement', hyd: 'Hydraulik', portal: 'Portal', door: `Tür${w}${side}`, slide: `Schiebetür${w}${side}`, none: '' }[r.kind];
 }
+
+/** Wert der Auswahl „Zaun-Art“ für ein Standardteil */
+export const zaunArtOf = (r: AssetFence): string => artOf(r);
 
 /** 0.284: die Zaun-Standardteile (Knopf im Admin legt fehlende an) */
 export const FENCE_STANDARD_PARTS: { name: string; fence: AssetFence }[] = [
@@ -344,7 +366,7 @@ export const FENCE_STANDARD_PARTS: { name: string; fence: AssetFence }[] = [
 ];
 
 /** Standardteile, die im Katalog noch fehlen (gleiche Zaun-Art schon da → fehlt nicht) */
-export function missingFenceParts(assets: Pick<Asset, 'name' | 'zaun'>[]): { name: string; fence: AssetFence }[] {
+export function missingFenceParts(assets: Pick<Asset, 'name' | 'zaunArt'>[]): { name: string; fence: AssetFence }[] {
   const key = (r: AssetFence) => `${r.kind}|${r.width ?? ''}|${r.hinge ?? ''}`;
   const have = new Set(assets.map((a) => fenceRoleOf(a)).filter((r): r is AssetFence => !!r).map(key));
   const names = new Set(assets.map((a) => norm(a.name ?? '').trim()));

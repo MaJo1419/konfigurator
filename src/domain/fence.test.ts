@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, zaunArtValue, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -188,14 +188,16 @@ describe('Sägeboden (0.282)', () => {
   });
 });
 
-describe('Haken Zaun je Asset (0.284)', () => {
-  it('ohne Haken-Wahl am Namen, Haken aus = kein Zaunteil, Haken an mit unbekanntem Namen = Warnung', () => {
-    expect(fenceRoleOf({ name: 'Zaun Tür 1000 Anschlag links' })).toEqual({ kind: 'door', width: 1000, hinge: 'L' });
-    expect(fenceRoleOf({ name: 'Zaunelement Standart', zaun: false })).toBeNull();
-    expect(fenceNameUnknown({ name: 'Tor groß', zaun: true })).toBe(true);
-    expect(fenceNameUnknown({ name: 'Zaun Tür 1500 rechts', zaun: true })).toBe(false);
-    const fa = fenceAssets([...cat, { ...A('x', 'Zaunelement Standart', 5), zaun: false } as Asset].reverse());
-    expect(fa.std?.id).toBe('1');
+describe('Zaun-Art je Asset (0.284)', () => {
+  it('gewählt geht vor dem Namen, Breite aus dem Namen, „–“ = kein Zaunteil', () => {
+    expect(fenceRoleOf({ name: 'Zaun Tür 1000 Anschlag links' })).toMatchObject({ kind: 'door', width: 1000, hinge: 'L', auto: true });
+    expect(fenceRoleOf({ name: 'Tor 1500', zaunArt: 'door|R' })).toEqual({ kind: 'door', width: 1500, hinge: 'R' });
+    expect(fenceRoleOf({ name: 'Zaunelement Standart', zaunArt: 'none' })).toBeNull();
+    expect(fenceNameUnknown({ name: 'Tor groß', zaunArt: 'door|L' })).toBe(true);
+    expect(zaunArtValue({ name: 'Schiebetür rechts' })).toBe('slide|R');
+    expect(zaunArtValue({ name: 'Rollentransporteur' })).toBe('');
+    const fa = fenceAssets([...cat, { ...A('x', 'Tor 1500', 5), zaunArt: 'door|R' } as Asset]);
+    expect(fa.doors.get('1500|R')?.id).toBe('x');
   });
   it('Standardteile: nur fehlende anlegen', () => {
     expect(missingFenceParts([]).length).toBe(9);

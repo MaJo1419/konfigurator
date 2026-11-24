@@ -235,10 +235,10 @@ export interface Asset {
   /** Werkzeugwechselseite: rechts oder links (fehlt = keine) */
   wwSeite?: WwSeite;
   /**
-   * 0.284 (Basti): Haken „Zaun“ – gehört zum Sicherheitszaun und erscheint im Zaun-Fenster.
-   * Fehlt = automatisch (Name passt zu einem Zaunteil); die Art (Tür, Breite …) kommt aus dem Namen.
+   * 0.284 (Basti): Zaun-Art – was der Zaun daraus baut: 'std', 'hyd', 'portal', 'door|L', 'door|R', 'slide|L', 'slide|R';
+   * 'none' = kein Zaunteil; fehlt = automatisch aus dem Namen. Die Breite kommt immer aus der Zahl im Namen.
    */
-  zaun?: boolean;
+  zaunArt?: string;
   description: string;
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;

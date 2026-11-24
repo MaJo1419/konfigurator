@@ -2679,5 +2679,7 @@ legend::before, .set-sec > summary strong::before {
 .fence-parts { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 4px; }
 .fence-parts li.neu { color: var(--accent); font-weight: 600; }
 .fence-parts li.da { color: var(--muted); }
-.active-box.auto { opacity: .55; border-style: dashed; }
+.zaun-sel { width: 140px; }
+.zaun-col { min-width: 200px; }
+.zaun-sel.auto { color: var(--muted); border-style: dashed; }
 .zaun-col { white-space: nowrap; }

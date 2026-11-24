@@ -7,7 +7,7 @@ import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import { createAsset, getAssetsFresh } from '@/data/catalog-repo';
 import { GROUP_CATEGORY } from '@/domain/catalog';
-import { fenceRoleText, FENCE_STANDARD_PARTS, missingFenceParts } from '@/domain/fence';
+import { fenceRoleText, FENCE_STANDARD_PARTS, missingFenceParts, zaunArtOf } from '@/domain/fence';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
 
@@ -22,7 +22,7 @@ export function fencePartsDialog(c: Catalog): void {
     title: 'Zaun-Standardteile anlegen',
     submitLabel: miss.length ? `${miss.length} Teil${miss.length === 1 ? '' : 'e'} anlegen` : 'Schließen',
     body: `
-      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit Haken <b>Zaun</b> und Kurzzeichen <b>SZ</b>.
+      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit passender <b>Zaun-Art</b> und Kurzzeichen <b>SZ</b>.
         Den <b>Eigenpreis</b> trägst du danach in der Tabelle ein. Ein 3D-Modell brauchen die Teile nicht.</p>
       <ul class="fence-parts">${FENCE_STANDARD_PARTS.map((p) => `<li class="${missNames.has(p.name) ? 'neu' : 'da'}">${missNames.has(p.name) ? '＋' : '✓'} ${esc(p.name)} <span class="muted small">· ${esc(fenceRoleText(p.fence))}${missNames.has(p.name) ? '' : ' · schon da'}</span></li>`).join('')}</ul>
       ${miss.length ? `<div class="grid2">
@@ -38,7 +38,7 @@ export function fencePartsDialog(c: Catalog): void {
       let done = 0;
       try {
         for (const p of todo) {
-          await createAsset({ category, type, name: p.name, kurz: 'SZ', zaun: true, description: '', price: 0, fields: {}, ngoIds: [] });
+          await createAsset({ category, type, name: p.name, kurz: 'SZ', zaunArt: zaunArtOf(p.fence), description: '', price: 0, fields: {}, ngoIds: [] });
           done++;
         }
       } catch (ex) {
