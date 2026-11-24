@@ -68,7 +68,6 @@ const ORIENT: { hinge: 'L' | 'R'; swing: 'in' | 'out' }[] = [
 ];
 
 export function nextOrientation(i: { kind?: string; hinge?: 'L' | 'R'; swing?: 'in' | 'out' }): { hinge: 'L' | 'R'; swing?: 'in' | 'out' } {
-  if (i.kind === 'slide') return { hinge: i.hinge === 'R' ? 'L' : 'R' };
   const k = ORIENT.findIndex((o) => o.hinge === (i.hinge ?? 'L') && o.swing === (i.swing ?? 'in'));
   return ORIENT[(k + 1) % ORIENT.length];
 }
@@ -313,8 +312,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   function insertTip(cx: number, cy: number) {
     if (drag?.kind !== 'insert') return;
     const i = drag.ins;
-    const what = i.kind === 'door' ? `Tür ${i.width} · Anschlag ${i.hinge === 'R' ? 'rechts' : 'links'} · geht nach ${i.swing === 'out' ? 'außen' : 'innen'} auf` : i.kind === 'slide' ? `Schiebetür ${Math.round(i.width)} mm · schiebt nach ${i.hinge === 'R' ? 'rechts' : 'links'}` : i.kind === 'portal' ? `Portal ${Math.round(i.width)} mm · Gitter 600 hoch ab 1200` : 'Hydraulikelement';
-    showTip(`<b>${what}</b><br><span class="muted">${drag.target ? 'Loslassen = hier einsetzen' : drag.isNew ? 'auf ein Zaunfeld ziehen' : 'Loslassen = aus dem Zaun nehmen'}${i.kind === 'door' ? ' · R oder Mausrad = drehen' : i.kind === 'slide' ? ' · R oder Mausrad = Richtung wechseln' : ''}</span>`, cx, cy);
+    const what = i.kind === 'door' ? `Tür ${i.width} · Anschlag ${i.hinge === 'R' ? 'rechts' : 'links'} · geht nach ${i.swing === 'out' ? 'außen' : 'innen'} auf` : i.kind === 'slide' ? `Schiebetür ${Math.round(i.width)} mm · schiebt nach ${i.hinge === 'R' ? 'rechts' : 'links'} · Flügel ${i.swing === 'in' ? 'innen' : 'außen'}` : i.kind === 'portal' ? `Portal ${Math.round(i.width)} mm · Gitter 600 hoch ab 1200` : 'Hydraulikelement';
+    showTip(`<b>${what}</b><br><span class="muted">${drag.target ? 'Loslassen = hier einsetzen' : drag.isNew ? 'auf ein Zaunfeld ziehen' : 'Loslassen = aus dem Zaun nehmen'}${i.kind === 'door' ? ' · R oder Mausrad = drehen' : i.kind === 'slide' ? ' · R oder Mausrad = Richtung/Seite wechseln' : ''}</span>`, cx, cy);
   }
 
   const onDragKey = (e: KeyboardEvent) => {
@@ -544,7 +543,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
       const ins: FenceInsert = {
         id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, seg: 0, slot: 0, kind: spec.kind,
         width: spec.kind === 'hyd' ? FENCE.stdWidth : spec.width,
-        ...(spec.kind === 'door' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'in' } : spec.kind === 'slide' ? { hinge: spec.hinge ?? 'L' } : {}),
+        ...(spec.kind === 'door' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'in' } : spec.kind === 'slide' ? { hinge: spec.hinge ?? 'L', swing: spec.swing ?? 'out' } : {}),
       };
       drag = { kind: 'insert', ins, from: null, target: null, sx: e.clientX, sy: e.clientY, moved: true, pointer: e.pointerId, isNew: true };
       lastXY = [e.clientX, e.clientY];
