@@ -181,7 +181,7 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
         const warn = fenceNameUnknown(a);
         return `<select class="cell-in zaun-sel${auto && v ? ' auto' : ''}" data-action="zaun-art" data-edit-id="${esc(a.id)}" data-edit-field="zaunArt" aria-label="Zaun-Art"
           title="${auto && v ? 'Aus dem Namen erkannt – auswählen legt es fest' : 'Was der Sicherheitszaun aus diesem Asset baut (leer = kein Zaunteil). Die Breite kommt aus der Zahl im Namen.'}">
-          <option value="none">–</option>${ZAUN_ARTEN.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>${fenceRoleOf(a)?.width ? ` <span class="muted small">${fenceRoleOf(a)!.width}</span>` : ''}${warn ? ' <span class="err small" title="Für eine Tür muss die Breite im Namen stehen, z. B. „Zaun Tür 900 Anschlag links“">⚠ Breite im Namen?</span>' : ''}`;
+          <option value="none">–</option>${ZAUN_ARTEN.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>${warn ? ' <span class="err small" title="Für eine Tür muss die Breite im Namen stehen, z. B. „Zaun Tür 900 Anschlag links“">⚠ Breite im Namen?</span>' : ''}`;
       } },
     !groups && { id: 'ww', label: 'WW-Seite', get: (a) => a.wwSeite ?? '', edit: () => 'wwSeite' },
     !groups && { id: 'cat', label: 'Kategorie', get: (a) => catName.get(a.category) ?? a.category },
