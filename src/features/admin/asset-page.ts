@@ -111,7 +111,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
 
   bindAssetForm(form, form, c, asset, parts);
   bindProcess(form);
-  // 0.269: Planungs-PDF (wirkt sofort, „Speichern“ übernimmt den aktuellen Stand)
+  // 0.271: Planungs-PDF (wirkt sofort, „Speichern“ übernimmt den aktuellen Stand)
   const pdf = bindPlanPdf(form, asset);
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)

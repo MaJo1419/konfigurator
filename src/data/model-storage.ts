@@ -244,11 +244,11 @@ export const modelFilesOf = (assets: Asset[]): Set<string> =>
   new Set(assets.flatMap((a) => [...[a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf),
     ...(a.planPdf ? [a.planPdf.path] : [])]));
 
-/** 0.269: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
+/** 0.271: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 /**
- * 0.269 (Basti): PDF mit Planungs-Infos zum Asset hochladen. Liegt wie die 3D-Modelle kostenlos
+ * 0.271 (Basti): PDF mit Planungs-Infos zum Asset hochladen. Liegt wie die 3D-Modelle kostenlos
  * in Firestore (modelFiles, nur Admin schreibt, Zugang liest) – kein Firebase Storage nötig.
  * Trägt das PDF beim Asset ein (frisch gelesen, damit nichts anderes überschrieben wird); ein vorheriges
  * PDF wird gelöscht (außer eine Kopie des Assets nutzt es noch).
@@ -269,7 +269,7 @@ export async function uploadPlanPdf(asset: Asset, file: File): Promise<PdfRef> {
   return planPdf;
 }
 
-/** 0.269: Planungs-PDF vom Asset entfernen (Datei wird gelöscht, außer eine Kopie nutzt sie noch) */
+/** 0.271: Planungs-PDF vom Asset entfernen (Datei wird gelöscht, außer eine Kopie nutzt sie noch) */
 export async function removePlanPdf(asset: Asset): Promise<void> {
   let old: PdfRef | undefined;
   await patchAsset(asset.id, (a) => { old = a.planPdf; const u = { ...a }; delete u.planPdf; return u; });

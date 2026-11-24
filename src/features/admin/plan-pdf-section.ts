@@ -4,7 +4,7 @@ import type { Asset, PdfRef } from '@/domain/catalog';
 import { esc, toast } from '@/ui/dom';
 
 /**
- * 0.269 (Basti): PDF mit Planungs-Infos je Asset (Asset-Seite, Reiter „Allgemein“).
+ * 0.271 (Basti): PDF mit Planungs-Infos je Asset (Asset-Seite, Reiter „Allgemein“).
  * Hochladen und Entfernen wirken sofort (wie beim 3D-Modell), „Speichern“ ist dafür nicht nötig.
  * Gezeigt wird das PDF im Konfigurator im Fenster „Einstellungen“ unter der 3D-Vorschau.
  */

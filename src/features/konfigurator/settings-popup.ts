@@ -155,7 +155,7 @@ export function openSettingsPopup(opts: {
       ${inner}
     </details>`;
 
-  // 0.269 (Basti): PDF mit Planungs-Infos aus dem Katalog – links unter der 3D-Vorschau
+  // 0.271 (Basti): PDF mit Planungs-Infos aus dem Katalog – links unter der 3D-Vorschau
   const pdf = asset.planPdf;
   const hasLeft = hasGen || !!pdf;
   const body = `
@@ -220,7 +220,7 @@ export function openSettingsPopup(opts: {
     e.preventDefault();
     if (!e.repeat) form.requestSubmit();
   });
-  // 0.269 (Basti): Preis unten in der rechten Spalte, Texte direkt links neben den Beträgen (bleibt beim Blättern sichtbar)
+  // 0.271 (Basti): Preis unten in der rechten Spalte, Texte direkt links neben den Beträgen (bleibt beim Blättern sichtbar)
   const priceEl = dlg.querySelector<HTMLElement>('[data-price]')!;
 
   function readGen(f: HTMLFormElement): GenValues {
@@ -439,7 +439,7 @@ export function openSettingsPopup(opts: {
     if (p || ap) syncAngles();
   });
 
-  // ---------- 0.269 Planungs-PDF (eingebettet; ohne eingebauten PDF-Betrachter, z. B. Handy: Knopf zum Öffnen) ----------
+  // ---------- 0.271 Planungs-PDF (eingebettet; ohne eingebauten PDF-Betrachter, z. B. Handy: Knopf zum Öffnen) ----------
   const pdfView = dlg.querySelector<HTMLElement>('[data-pdf-view]');
   if (pdf && pdfView) {
     void fileUrl(pdf.path).then((url) => {
