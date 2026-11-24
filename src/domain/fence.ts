@@ -323,6 +323,17 @@ export function fenceAssets(assets: Asset[]): FenceAssets {
 }
 
 /** Türbreiten, die es im Katalog gibt (aufsteigend); ohne Katalog-Türen die Standardbreiten 1000/1200 */
+/**
+ * 0.283: Schiebetür-Breiten aus den Katalog-Namen (z. B. „Schiebetür 1500 links“);
+ * Schiebetüren ohne Zahl im Namen gelten für die Standardbreiten 1000/1200.
+ */
+export function slideWidths(fa: FenceAssets): number[] {
+  const keys = [...fa.slides.keys()];
+  const ws = new Set(keys.filter((k) => k.includes('|')).map((k) => Number(k.split('|')[0])));
+  if (!ws.size || keys.some((k) => !k.includes('|'))) { ws.add(1000); ws.add(1200); }
+  return [...ws].sort((a, b) => a - b);
+}
+
 export function doorWidths(fa: FenceAssets): number[] {
   const ws = [...new Set([...fa.doors.keys()].map((k) => Number(k.split('|')[0])))].sort((a, b) => a - b);
   return ws.length ? ws : [1000, 1200];

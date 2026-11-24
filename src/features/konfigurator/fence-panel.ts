@@ -1,5 +1,5 @@
 import {
-  doorWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth,
+  doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth,
   FENCE, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
 } from '@/domain/fence';
 import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
@@ -134,7 +134,7 @@ export function createFencePanel(o: {
       return `<button type="button" class="fence-chip door" data-fence-drag="door" data-w="${w}" data-h="${h}" title="${has ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = drehen">${ICON_DOOR(h)}<span>Tür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`;
     }));
     chips.push(`<button type="button" class="fence-chip hyd" data-fence-drag="hyd" title="${f.hyd ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen (2000 mm, Platte statt Gitter)">${ICON_HYD}<span>Hydraulik</span></button>`);
-    chips.push(...doorWidths(f).flatMap((w) => (['L', 'R'] as const).map((h) => `<button type="button" class="fence-chip door" data-fence-drag="slide" data-w="${w}" data-h="${h}" title="${f.slides.has(`${w}|${h}`) || f.slides.has(h) ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = Richtung wechseln">${ICON_SLIDE(h)}<span>Schiebetür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`)));
+    chips.push(...slideWidths(f).flatMap((w) => (['L', 'R'] as const).map((h) => `<button type="button" class="fence-chip door" data-fence-drag="slide" data-w="${w}" data-h="${h}" title="${f.slides.has(`${w}|${h}`) || f.slides.has(h) ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = Richtung wechseln">${ICON_SLIDE(h)}<span>Schiebetür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`)));
     chips.push(`<span class="fence-chip-wrap"><button type="button" class="fence-chip portal" data-fence-drag="portal" title="${f.portal ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen (Gitter 600 hoch ab 1200, darunter frei)">${ICON_PORTAL}<span>Portal</span></button><label class="fence-plen" title="Länge Pfostenmitte–Pfostenmitte für das nächste Portal"><input type="number" min="${FENCE.portalMin}" max="10000" step="10" data-fence-plen value="${portalLen}" /> mm</label></span>`);
     return `<div class="fence-palette">${chips.join('')}</div>`;
   }
@@ -167,7 +167,7 @@ export function createFencePanel(o: {
       } else if (ins.kind === 'slide') {
         out.push(`<div class="fence-box sel"><div class="fence-sub">Schiebetür · schiebt nach ${ins.hinge === 'R' ? 'rechts' : 'links'}</div>
           <div class="fence-seg">Schiebt nach <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span><span class="muted small">von innen gesehen</span></div>
-          <div class="fence-seg">Breite <span class="pill seg2">${doorWidths(fa()).map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
+          <div class="fence-seg">Breite <span class="pill seg2">${slideWidths(fa()).map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
           <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
           <p class="note">Der Flügel läuft außen vor dem Zaun, der grüne Streifen am Boden zeigt den Schiebeweg. Im 3D anfassen und weiterziehen = verschieben.</p></div>`);
       } else if (ins.kind === 'portal') {
