@@ -2657,20 +2657,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
-    // 0.270 (Basti): Alt + Leertaste startet/stoppt die Animation – immer, auch bei aktivem Asset (bloße Leertaste nie mehr).
+    // 0.275 (Basti): Animation nur noch per Taste S (Start/Stopp im Wechsel) und X (alles zurück auf Anfang) –
+    // die Leertaste steuert die Animation nicht mehr. Nicht in Eingabefeldern/Fenstern/Zeichnung, dann bleibt es ein Buchstabe.
+    else if ((e.code === 'KeyS' || e.code === 'KeyX') && !mod && !e.altKey && animBar && !drawingApi && !document.querySelector('dialog[open]')
+      && !(e.target as HTMLElement).closest('[contenteditable]')) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.code === 'KeyS') animBar.togglePlay(); else animBar.reset();
+    }
     // 0.261: die bloße Leertaste öffnet beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙).
     // Nicht in Eingabefeldern, nicht bei offenem Fenster und nicht in der Zeichnung (dort schiebt die Leertaste das Blatt)
-    else if (e.code === 'Space' && !mod && !drawingApi && !document.querySelector('dialog[open]')
+    else if (e.code === 'Space' && !mod && !e.altKey && !drawingApi && !document.querySelector('dialog[open]')
       && !(e.target as HTMLElement).closest('[contenteditable]')) {
       const active = selected && project?.items.some((x) => x.uid === selected) ? selected : null;
-      const anim = e.altKey ? animBar : null;
-      if (!anim && (e.altKey || !active)) return;
+      if (!active) return;
       e.preventDefault();
       // ein zuletzt geklickter Knopf soll nicht zusätzlich per Leertaste „gedrückt“ werden
       if ((e.target as HTMLElement).closest('button, a, [role="button"]')) (document.activeElement as HTMLElement | null)?.blur?.();
       if (e.repeat) return;
-      if (anim) anim.togglePlay();
-      else if (active) openSettings(active);
+      openSettings(active);
     }
   };
   document.addEventListener('keydown', onKey);
