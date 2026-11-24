@@ -51,7 +51,7 @@ export interface SceneItem {
   locked?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
   off?: boolean;
-  /** 0.272: gläsern (durchsichtig) zeigen, z. B. Schutzzaun – man sieht in der Animation hinein */
+  /** 0.273: gläsern (durchsichtig) zeigen, z. B. Schutzzaun – man sieht in der Animation hinein */
   glass?: boolean;
   /** 0.102: parametrisches Bauteil – Werkzeug „Maße“ anbieten */
   params?: boolean;
@@ -251,7 +251,7 @@ interface Node {
   parentPort?: string;
   locked: boolean;
   /** 0.071: ausgeblendet */
-  /** 0.272: gläsern gezeigt */
+  /** 0.273: gläsern gezeigt */
   glass?: boolean;
   off?: boolean;
   /** 0.102: parametrisches Bauteil */
@@ -289,7 +289,7 @@ function ghostify(obj: THREE.Object3D): THREE.MeshBasicMaterial {
 const GHOST_FREE = 0x3b82f6, GHOST_FIT = 0x16a34a;
 
 /**
- * 0.272 (Basti): Element gläsern zeigen – Farbe bleibt, aber durchsichtig und ohne Tiefe zu verdecken,
+ * 0.273 (Basti): Element gläsern zeigen – Farbe bleibt, aber durchsichtig und ohne Tiefe zu verdecken,
  * so sieht man den Stamm und die Bearbeitung dahinter. Die Materialien der Modelle sind oft geteilt
  * (Zwischenspeicher) → je Original-Material eine gläserne Kopie, das Original merkt sich das Teil.
  */
@@ -569,7 +569,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     solo.add(light);
     const copy = n.obj.clone(true);
     copy.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments && o.userData.toDrawing) o.visible = false; });
-    setGlassObj(copy, false); // 0.272: Bild im Angebot immer normal (nicht gläsern)
+    setGlassObj(copy, false); // 0.273: Bild im Angebot immer normal (nicht gläsern)
     solo.add(copy);
     solo.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(copy, true);
@@ -664,7 +664,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     display.areas = shown;
     hidden.forEach((o) => { o.visible = false; });
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
-    // 0.272: Übersichtsbild (Angebot) immer normal – gläserne Elemente kurz zurückschalten
+    // 0.273: Übersichtsbild (Angebot) immer normal – gläserne Elemente kurz zurückschalten
     const glassy = list.filter((n) => n.glass && n.obj);
     for (const n of glassy) setGlassObj(n.obj!, false);
     renderer.setPixelRatio(1);
@@ -1342,7 +1342,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
-    // 0.272: durchsichtig schalten (dieses, alle dieser Art, alle der Kategorie)
+    // 0.273: durchsichtig schalten (dieses, alle dieser Art, alle der Kategorie)
     { a: 'glass', icon: '◇', text: 'Gläsern' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
     // 0.251: nur bei Maschinen, die als Maschinengruppe eingefügt wurden

@@ -1490,7 +1490,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.251: Menü am Werkzeug „Gruppe“ bzw. ▣ in der Positionsliste */
-  // ---------- 0.272 (Basti): Elemente gläsern (durchsichtig), z. B. ganzer Schutzzaun ----------
+  // ---------- 0.273 (Basti): Elemente gläsern (durchsichtig), z. B. ganzer Schutzzaun ----------
   function setGlassFor(pick: ((it: ProjectItem) => boolean) | null, on: boolean) {
     if (!project) return;
     const items = setGlass(project.items, pick, on);
@@ -2243,7 +2243,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       persist({ ...project, items: project.items.map((x) => (x.groupRun?.run === run ? { ...x, groupRun: undefined } : x)) });
       toast('Gruppe aufgelöst – die Maschinen bleiben als Einzelmaschinen stehen');
     },
-    // 0.272 gläsern
+    // 0.273 gläsern
     'glass-one': (el) => { closePop(); const it = project?.items.find((x) => x.uid === el.dataset.uid); if (it) setGlassFor((x) => x.uid === it.uid, !it.glass); },
     'glass-kind': (el) => { closePop(); glassKind(el.dataset.kind!, el.dataset.on === '1'); },
     'glass-none': () => { closePop(); setGlassFor(null, false); },

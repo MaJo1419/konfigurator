@@ -1,5 +1,5 @@
 /**
- * 0.272 (Basti): Elemente im 3D „gläsern“ (durchsichtig) schalten – z. B. den ganzen Schutzzaun,
+ * 0.273 (Basti): Elemente im 3D „gläsern“ (durchsichtig) schalten – z. B. den ganzen Schutzzaun,
  * damit man in der Animation die Bearbeitung in der Maschine sieht. Gespeichert je Position (ProjectItem.glass).
  *
  * Sammelschalter gibt es je Kategorie (z. B. „Sicherheit“) und je Maschinenart (z. B. „Schutzzaun“).

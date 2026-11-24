@@ -585,7 +585,7 @@ export interface ProjectItem {
   fixed?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – in 3D ausgeblendet, bleibt aber in der Anlage (und im Angebot) */
   off?: boolean;
-  /** 0.272: im 3D gläsern (durchsichtig), z. B. Schutzzaun – damit man in der Animation hineinsieht; siehe domain/glass.ts */
+  /** 0.273: im 3D gläsern (durchsichtig), z. B. Schutzzaun – damit man in der Animation hineinsieht; siehe domain/glass.ts */
   glass?: boolean;
   /** 0.102: parametrisches Bauteil – Kopie der Einstellungen beim Platzieren und die eingestellten Maße */
   gen?: ItemGen;
