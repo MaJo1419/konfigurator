@@ -1164,7 +1164,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <label class="drw-field"><span>Name</span><input type="text" data-drw-symname maxlength="60" placeholder="z. B. Absauganschluss" /></label>
         <label class="drw-field"><span>Gruppe</span><input type="text" data-drw-symgroup maxlength="40" placeholder="z. B. Elektro" list="drw-symgroups" />
           <datalist id="drw-symgroups">${[...new Set(library().map((x) => x.group).filter(Boolean))].map((g) => `<option value="${esc(g!)}"></option>`).join('')}</datalist></label>
-        <div class="drw-actions"><button type="button" class="btn small accent" data-drw="sym-save-go">Speichern</button><button type="button" class="btn small" data-drw="sym-save">Abbrechen</button></div>
+        <div class="drw-actions"><button type="button" class="btn small" data-drw="sym-save">Abbrechen</button><button type="button" class="btn small accent" data-drw="sym-save-go">Speichern</button></div>
       </div>`
     : `<div class="drw-actions drw-pad"><button type="button" class="btn small" data-drw="sym-save" title="Markierte Formen als neues Symbol in die Bibliothek legen (nur Admin)">＋ Als Symbol in die Bibliothek</button></div>`);
   /** 0.265 markierte Formen als Symbol speichern (Größe wie gezeichnet) */
