@@ -242,7 +242,7 @@ describe('Zaun im Angebot als eine Position (0.286)', () => {
     const z = one.positions[1];
     expect(z.pos).toBe('');
     expect(z.asset.name).toBe('Schutzzaun komplett');
-    expect(z.accessories.map((a) => a.text.replace(/\s/g, ' '))).toEqual(['2× Hydraulikschaltwände à 200,00 € = 400,00 €', '2× Zaunelemente à 100,00 € = 200,00 €']);
+    expect(z.accessories.map((a) => a.text.replace(/\s/g, ' '))).toEqual(['2× Zaunelemente (inkl. Passfelder) à 100,00 € = 200,00 €', '2× Hydraulikschaltwände à 200,00 € = 400,00 €']);
     expect(z.total).toBe(2 * 200 + 2 * 100);
     expect(one.total).toBe(1000 + z.total);
     expect(withFences(offer, [f1, f2], fa).positions.map((p) => p.pos)).toEqual(['010', '020', '030']);

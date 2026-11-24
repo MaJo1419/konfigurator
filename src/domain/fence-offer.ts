@@ -74,11 +74,11 @@ export function fenceOfferAsOne(fences: Fence[], fa: FenceAssets): OfferPosition
  */
 export function fenceOfferSummary(fences: Fence[], fa: FenceAssets): { name: string; count: number; each: number; note?: string }[] {
   const groups: [string, (k: string) => boolean][] = [
+    ['Zaunelemente (inkl. Passfelder)', (k) => k === 'std' || k.startsWith('pass|')],
     ['Türen', (k) => k.startsWith('door|')],
     ['Schiebetüren', (k) => k.startsWith('slide|')],
     ['Portale', (k) => k.startsWith('portal|')],
     ['Hydraulikschaltwände', (k) => k === 'hyd'],
-    ['Zaunelemente', (k) => k === 'std' || k.startsWith('pass|')],
   ];
   const bom = fences.flatMap((f) => fenceBom(f, fa));
   const out: { name: string; count: number; each: number; note?: string }[] = [];
