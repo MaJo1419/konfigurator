@@ -2484,7 +2484,10 @@ tr.csv-skip td { color: var(--muted); }
 
 /* 0.273 Gläsern (durchsichtig) */
 .ps-tool.on span { background: var(--accent); color: var(--accent-fg); }
-.pos-glass { color: var(--accent); font-size: 1rem; padding: 0 2px 0 6px; cursor: pointer; flex: none; }
+.pos-glass { color: var(--muted); font-size: 1rem; flex: none; opacity: .55; }
+.pos-glass:hover, .pos-glass.on, .pos-glass.mixed { color: var(--accent); opacity: 1; }
 .area-pop .pop-note { padding: 6px 10px 2px; }
 .glass-box .glass-sub { padding-left: 22px; }
 .glass-box .btn { margin-top: 6px; }
+/* 0.274 Gläsern: Bereiche / Maschinengruppen */
+.glass-box .glass-h { display: block; margin-top: 8px; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

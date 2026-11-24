@@ -258,6 +258,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <input type="checkbox" class="pos-check" data-show-all title="Alle Positionen in 3D zeigen / ausblenden" aria-label="Alle zeigen" />
             <strong>Positionen (<span data-count>0</span>)</strong>
             <span class="spacer"></span>
+            <button type="button" class="icon-btn pos-glass" data-action="glass-all" data-glass-all aria-label="Ganze Linie gläsern">◇</button>
             <button type="button" class="icon-btn" data-action="pos-side" data-pos-side></button>
             <button type="button" class="icon-btn pos-pin" data-action="pos-pin" data-pos-pin></button>
           </div>
@@ -1498,8 +1499,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
     persist({ ...project, items }, { history: false });
   }
   const assetById = (id: string) => maps().byId.get(id);
+  /**
+   * 0.274 (Basti): auch ganze Bereiche (`area:<id>`) und eingefügte Maschinengruppen (`run:<id>`) gläsern;
+   * sonst Kategorie/Maschinenart (siehe domain/glass.ts)
+   */
   function glassKind(key: string, on: boolean) {
-    setGlassFor((it) => inKind(assetById(it.assetId), key), on);
+    const uids = glassSetUids(key);
+    setGlassFor(uids ? (it) => uids.has(it.uid) : (it) => inKind(assetById(it.assetId), key), on);
+  }
+  function glassSetUids(key: string): Set<string> | null {
+    if (key.startsWith('area:')) return new Set(groups().find((g) => g.area.id === key.slice(5))?.uids ?? []);
+    if (key.startsWith('run:')) return new Set(project ? runItems(project.items, key.slice(4)).map((x) => x.uid) : []);
+    return null;
+  }
+  /** Bereiche und Maschinengruppen der Anlage mit Zählern (für Menü und 👁) */
+  function glassSets(): { areas: { key: string; name: string; count: number; glass: number }[]; runs: { key: string; name: string; count: number; glass: number }[] } {
+    if (!project) return { areas: [], runs: [] };
+    const byUid = new Map(project.items.map((x) => [x.uid, x]));
+    const count = (key: string, name: string, uids: string[]) => ({ key, name, count: uids.length, glass: uids.filter((u) => byUid.get(u)?.glass).length });
+    const areas = groups().map((g) => count(`area:${g.area.id}`, g.title, g.uids));
+    const runs = new Map<string, { name: string; uids: string[] }>();
+    for (const it of project.items) if (it.groupRun) {
+      const r = runs.get(it.groupRun.run) ?? { name: it.groupRun.name, uids: [] };
+      r.uids.push(it.uid);
+      runs.set(it.groupRun.run, r);
+    }
+    return { areas, runs: [...runs].map(([run, r]) => count(`run:${run}`, r.name, r.uids)) };
   }
   const glassList = () => (project && catalog ? glassGroups(project.items, assetById, catalog.categories, catalog.types) : []);
   /** Menü am Werkzeug „◇ Gläsern“: dieses Element, alle dieser Maschinenart, alle der Kategorie, alles wieder normal */
@@ -1520,6 +1545,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <button type="button" class="pop-item" data-action="glass-one" data-uid="${esc(uid)}">${it.glass ? '◆ Wieder normal' : '◇ Gläsern'}: nur ${esc(label || displayName(a))}</button>
       ${t && t.count > 1 ? kindBtn(t, 'der Art') : ''}
       ${g && g.count > (t?.count ?? 0) ? kindBtn(g, 'der Kategorie') : ''}
+      ${(() => {
+        const sets = glassSets();
+        const area = areaOf(project.items, project.areas ?? []).get(uid);
+        const ar = area ? sets.areas.find((x) => x.key === `area:${area}`) : undefined;
+        const run = it.groupRun ? sets.runs.find((x) => x.key === `run:${it.groupRun!.run}`) : undefined;
+        return (ar && ar.count > 1 ? kindBtn(ar, 'im Bereich') : '') + (run && run.count > 1 ? kindBtn(run, 'der Maschinengruppe') : '');
+      })()}
       ${any ? `<hr /><button type="button" class="pop-item" data-action="glass-none">Alles wieder normal (${any} gläsern)</button>` : ''}
       <div class="pop-note muted small">Alle Arten auf einmal: 👁 Anzeige → „Gläsern“</div>`, anchor);
   }
@@ -1532,7 +1564,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const check = (k: { key: string; name: string; count: number; glass: number }, sub: boolean) =>
       `<label class="${sub ? 'glass-sub' : ''}"><input type="checkbox" data-glass-kind="${esc(k.key)}"${k.glass === k.count ? ' checked' : ''}${k.glass && k.glass < k.count ? ' data-glass-mixed' : ''}${readOnly ? ' disabled' : ''} />${esc(k.name)} <span class="muted">(${k.glass ? `${k.glass}/` : ''}${k.count})</span></label>`;
     const any = project?.items.filter((x) => x.glass).length ?? 0;
+    const sets = glassSets();
     box.innerHTML = gs.map((g) => check(g, false) + (g.types.length > 1 ? g.types.map((t) => check(t, true)).join('') : '')).join('')
+      + (sets.areas.length ? `<span class="glass-h">Bereiche</span>${sets.areas.map((x) => check(x, false)).join('')}` : '')
+      + (sets.runs.length ? `<span class="glass-h">Maschinengruppen</span>${sets.runs.map((x) => check(x, false)).join('')}` : '')
       + `<span class="note">Haken = durchsichtig im 3D, z. B. alle Schutzzäune. Einzelne Elemente: Element antippen → ⋯ → ◇ Gläsern. Wird in der Anlage gespeichert.</span>`
       + (any ? `<button type="button" class="btn small" data-action="glass-none">Alles wieder normal (${any})</button>` : '');
     box.querySelectorAll<HTMLInputElement>('[data-glass-mixed]').forEach((c) => { c.indeterminate = true; });
@@ -1674,6 +1709,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const fixedNow = isItemFixed(it, (parents.get(it.uid) ?? null) === null);
       const lock = `<button type="button" class="icon-btn pos-lock${fixedNow ? ' on' : ''}" data-action="lock" data-uid="${esc(it.uid)}" aria-pressed="${fixedNow}"
             aria-label="${fixedNow ? 'Fixiert – antippen löst es' : 'Lose – antippen fixiert es'}" title="${fixedNow ? 'Fixiert 🔒 – nicht verschiebbar. Antippen: lösen' : 'Lose 🔓 – frei verschiebbar. Antippen: fixieren'}">${fixedNow ? '🔒' : '🔓'}</button>`;
+      // 0.274 (Basti): gläsern direkt in der Positionsliste umschalten (nur 3D/Animation, Zeichnung bleibt normal)
+      const glassBtn = `<button type="button" class="icon-btn pos-glass${it.glass ? ' on' : ''}" data-action="glass-one" data-uid="${esc(it.uid)}" aria-pressed="${!!it.glass}"
+            title="${it.glass ? 'Gläsern (durchsichtig im 3D) – antippen: wieder normal' : 'Antippen: im 3D gläsern (durchsichtig) zeigen – Zeichnung bleibt normal'}" aria-label="Gläsern">${it.glass ? '◆' : '◇'}</button>`;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
       return `
         <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
@@ -1685,8 +1723,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
-            ${it.glass ? `<span class="pos-glass" role="button" tabindex="0" data-action="glass-one" data-uid="${esc(it.uid)}" title="Gläsern (durchsichtig im 3D) – antippen: wieder normal" aria-label="Gläsern – wieder normal">◇</span>` : ''}
           </button>
+          ${glassBtn}
           ${lock}
           <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Position entfernen">✕</button>
         </div>${optRows(it, a)}`;
@@ -1733,7 +1771,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="area-dot" data-action="area-color" data-area="${id}" title="Farbe wählen" aria-label="Farbe von ${esc(g.title)} wählen"></button>
           <span class="area-name" data-area-name="${id}" title="Doppelklick: umbenennen">${esc(g.title)}</span>
           <span class="area-range" title="Positionen ${esc(range)}">Pos ${esc(range)}${closed ? ` · ${g.uids.length} Masch.` : ''}</span>
-          <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, auflösen" aria-label="Bereich-Menü">⋯</button>
+          ${(() => {
+            // 0.274: ganzen Bereich gläsern / wieder normal
+            const gl = g.uids.filter((u) => byUid.get(u)?.glass).length, all = gl === g.uids.length;
+            return `<button type="button" class="icon-btn pos-glass${all ? ' on' : gl ? ' mixed' : ''}" data-action="glass-kind" data-kind="area:${id}" data-on="${all ? '0' : '1'}" aria-pressed="${all}"
+              title="${all ? 'Ganzer Bereich gläsern – antippen: wieder normal' : 'Antippen: ganzen Bereich im 3D gläsern (durchsichtig) zeigen'}" aria-label="Bereich gläsern">${all ? '◆' : '◇'}</button>`;
+          })()}
+          <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}</div>`;
     }).join('');
@@ -1744,6 +1788,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     all.hidden = !project.items.length;
     all.checked = offAll < project.items.length;
     all.indeterminate = offAll > 0 && offAll < project.items.length;
+    {
+      // 0.274 (Basti): ganze Linie gläsern / wieder normal
+      const gl = project.items.filter((x) => x.glass).length, full = !!project.items.length && gl === project.items.length;
+      const gb = $<HTMLButtonElement>('[data-glass-all]');
+      gb.hidden = !project.items.length;
+      gb.textContent = full ? '◆' : '◇';
+      gb.classList.toggle('on', full);
+      gb.classList.toggle('mixed', !full && gl > 0);
+      gb.setAttribute('aria-pressed', String(full));
+      gb.title = full ? 'Ganze Linie gläsern – antippen: alles wieder normal' : `Antippen: ganze Linie im 3D gläsern (durchsichtig)${gl ? ` – ${gl} schon gläsern` : ''}`;
+    }
     root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length); });
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0;
@@ -1797,6 +1852,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     openPop(`
       <button type="button" class="pop-item" data-action="area-rename" data-area="${esc(id)}">✎ Umbenennen</button>
       <button type="button" class="pop-item" data-action="area-color" data-area="${esc(id)}">● Farbe ändern</button>
+      ${(() => {
+        // 0.274 (Basti): ganzen Bereich gläsern (durchsichtig im 3D) bzw. wieder normal
+        const a = glassSets().areas.find((x) => x.key === `area:${id}`);
+        if (!a) return '';
+        const all = a.glass === a.count;
+        return `<button type="button" class="pop-item" data-action="glass-kind" data-kind="area:${esc(id)}" data-on="${all ? '0' : '1'}">${all ? '◆ Ganzen Bereich wieder normal' : '◇ Ganzen Bereich gläsern'}</button>`;
+      })()}
       <hr />
       <button type="button" class="pop-item" data-action="area-dissolve" data-area="${esc(id)}" title="Die Maschinen kommen in den Bereich davor">✕ Bereich auflösen</button>`, anchor);
   }
@@ -2247,6 +2309,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'glass-one': (el) => { closePop(); const it = project?.items.find((x) => x.uid === el.dataset.uid); if (it) setGlassFor((x) => x.uid === it.uid, !it.glass); },
     'glass-kind': (el) => { closePop(); glassKind(el.dataset.kind!, el.dataset.on === '1'); },
     'glass-none': () => { closePop(); setGlassFor(null, false); },
+    'glass-all': () => { const full = !!project?.items.length && project.items.every((x) => x.glass); setGlassFor(null, !full); },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
