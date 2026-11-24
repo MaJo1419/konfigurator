@@ -2683,3 +2683,8 @@ legend::before, .set-sec > summary strong::before {
 .zaun-col { min-width: 200px; }
 .zaun-sel.auto { color: var(--muted); border-style: dashed; }
 .zaun-col { white-space: nowrap; }
+/* 0.289 (Basti): offenes Fenster Sicherheitszaun / Hintergründe verdeckt den Ansichtswürfel nicht – der Würfel rückt links daneben */
+@media (min-width: 601px) {
+  .plant:has(> .bd-pop:not([hidden])) .plant-host .viewcube { right: calc(min(420px, 100vw - 24px) + 24px); transition: right .15s ease; }
+  .plant:has(> .fence-pop:not([hidden])) .plant-host .viewcube { right: calc(min(440px, 100vw - 24px) + 24px); }
+}

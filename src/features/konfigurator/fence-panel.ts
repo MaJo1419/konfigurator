@@ -161,7 +161,7 @@ export function createFencePanel(o: {
     const ins = sel?.insert ? (f.inserts ?? []).find((x) => x.id === sel!.insert) : undefined;
     const out: string[] = [];
     const it = insTags();
-    const kz = ins ? `<b class="kurz">${esc(it.get(ins.id) ?? '')}</b> · ` : '';
+    const kz = ins && it.get(ins.id) ? `<b class="kurz">${esc(it.get(ins.id)!)}</b> · ` : '';
     if (ins) {
       if (ins.kind === 'door') {
         const ws = doorWidths(fa());
@@ -232,7 +232,7 @@ export function createFencePanel(o: {
         <div class="fence-sub">Ins Zaunfeld ziehen</div>
         ${palette()}
         ${list.length ? `<div class="fence-sub">Zäune</div>${list.map((f) => fenceRow(f, t.get(f.id) ?? '')).join('')}
-          <label class="fence-seg" title="Alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Ende des Angebots, ohne Positionsnummer"><input type="checkbox" data-fence-asone ${o.asOne() ? 'checked' : ''}${o.readOnly() ? ' disabled' : ''} /> Im Angebot als eine Position am Schluss (ohne Pos.-Nr.)</label>` : ''}
+          <div class="fence-seg"><label title="Alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Ende des Angebots, ohne Positionsnummer"><input type="checkbox" data-fence-asone ${o.asOne() ? 'checked' : ''}${o.readOnly() ? ' disabled' : ''} /> Im Angebot als eine Position am Schluss (ohne Pos.-Nr.)</label></div>` : ''}
         ${cur ? details(cur) : ''}
       </div>`;
     o.button.classList.toggle('on', drawingOn || !pop.hidden);
