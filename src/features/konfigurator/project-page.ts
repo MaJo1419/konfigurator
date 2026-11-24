@@ -2532,14 +2532,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
-    // 0.261 (Basti): Leertaste – ist die Animations-Steuerleiste oben ausgeklappt oder kein Asset aktiv, startet/stoppt sie die Animation;
-    // sonst öffnet sie beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙).
+    // 0.270 (Basti): Alt + Leertaste startet/stoppt die Animation – immer, auch bei aktivem Asset (bloße Leertaste nie mehr).
+    // 0.261: die bloße Leertaste öffnet beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙).
     // Nicht in Eingabefeldern, nicht bei offenem Fenster und nicht in der Zeichnung (dort schiebt die Leertaste das Blatt)
-    else if (e.code === 'Space' && !mod && !e.altKey && !drawingApi && !document.querySelector('dialog[open]')
+    else if (e.code === 'Space' && !mod && !drawingApi && !document.querySelector('dialog[open]')
       && !(e.target as HTMLElement).closest('[contenteditable]')) {
       const active = selected && project?.items.some((x) => x.uid === selected) ? selected : null;
-      const anim = animBar && (animBar.ctrlOpen() || !active) ? animBar : null;
-      if (!anim && !active) return;
+      const anim = e.altKey ? animBar : null;
+      if (!anim && (e.altKey || !active)) return;
       e.preventDefault();
       // ein zuletzt geklickter Knopf soll nicht zusätzlich per Leertaste „gedrückt“ werden
       if ((e.target as HTMLElement).closest('button, a, [role="button"]')) (document.activeElement as HTMLElement | null)?.blur?.();
