@@ -2491,3 +2491,103 @@ tr.csv-skip td { color: var(--muted); }
 .glass-box .btn { margin-top: 6px; }
 /* 0.274 Gläsern: Bereiche / Maschinengruppen */
 .glass-box .glass-h { display: block; margin-top: 8px; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+
+/* ==========================================================================
+   0.276 Design-Durchgang (Basti): Felder auf einer Linie, etwas mehr Farbe
+   und Kontrast, Aktives immer farbig, gleiche Knöpfe überall gleich.
+   ========================================================================== */
+:root {
+  --border-strong: #d4d4d8;
+  --accent-strong: #1d4ed8;   /* Text auf hellem Akzent-Hintergrund */
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --accent-soft-2: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-md: 0 4px 14px -4px rgba(16, 24, 40, .14);
+}
+:root[data-theme="dark"] {
+  --border-strong: #3f3f46;
+  --accent-strong: #93c5fd;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --accent-soft-2: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+  --shadow-md: 0 6px 18px -6px rgba(0, 0, 0, .6);
+}
+
+/* ---------- Felder in Rastern: Beschriftung einzeilig, gekürzt mit „…“ ---------- */
+.lbl-grid { align-items: start; column-gap: 16px; }
+.lbl-grid > label { min-width: 0; }
+.lbl-grid > label > .lbl { display: flex; min-width: 0; white-space: nowrap; }
+.lbl-grid > label > .lbl > .lbl-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lbl-grid > label > .lbl > .lbl-u { flex: none; }
+.lbl .lbl-t > * { display: inline; margin: 0; }
+.lbl .lbl-t > .muted { font-weight: 400; }
+.lbl-u { white-space: pre; }
+.lbl-grid > label > .lbl.open { display: block; white-space: normal; }
+.lbl[data-hint] .lbl-t { text-decoration: underline dotted color-mix(in srgb, var(--muted) 60%, transparent); text-underline-offset: 3px; }
+.lbl-tip { position: fixed; z-index: 1000; transform: translateY(-100%); margin: 0; padding: 6px 10px; border-radius: 8px;
+  background: var(--fg); color: var(--surface); font-size: .82rem; font-weight: 500; line-height: 1.35; white-space: pre-line;
+  pointer-events: none; box-shadow: var(--shadow-md); }
+.lbl-tip[hidden] { display: none; }
+
+/* ---------- Eingabefelder: etwas mehr Kontrast, klarer Fokus ---------- */
+input, select, textarea { border-color: var(--border-strong); transition: border-color .15s, box-shadow .15s; }
+input[type=checkbox], input[type=radio] { transition: none; }
+input:focus, select:focus, textarea:focus { box-shadow: var(--focus); outline: none; }
+@media (hover: hover) {
+  input:not(:focus):not(:disabled):hover, select:not(:focus):not(:disabled):hover, textarea:not(:focus):not(:disabled):hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); }
+}
+
+/* ---------- Knöpfe: überall gleich ---------- */
+.btn { border-color: var(--border-strong); box-shadow: var(--shadow-sm); font-weight: 500; transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s; }
+.btn.ghost { box-shadow: none; }
+/* Hauptaktion (Speichern, Übernehmen, + Neu …): immer Akzent gefüllt, gleich hoch, rechts außen */
+.btn.accent, .btn.primary-inline, .btn.primary, button.primary {
+  background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 35%, transparent), 0 4px 10px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.btn.primary { width: auto; }
+/* Löschen & Co.: immer rot umrandet */
+.btn.danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--border)); background: var(--surface); }
+/* Aktiv / eingeschaltet: immer Akzent-Tönung + Akzent-Rand */
+.btn[aria-pressed="true"]:not(.accent):not(.primary-inline):not(.primary),
+.btn.on:not(.edit-lock):not(.accent):not(.primary-inline) {
+  background: var(--accent-soft-2); border-color: var(--accent); color: var(--accent-strong); font-weight: 600;
+}
+@media (hover: hover) {
+  .btn:not(:disabled):hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); background: var(--accent-soft); }
+  .btn.ghost:not(:disabled):hover { border-color: transparent; }
+  .btn.accent:not(:disabled):hover, .btn.primary-inline:not(:disabled):hover, .btn.primary:not(:disabled):hover, button.primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg)); border-color: color-mix(in srgb, var(--accent) 88%, var(--fg)); filter: none; }
+  .btn.danger:not(:disabled):hover { background: color-mix(in srgb, var(--err) 10%, var(--surface)); border-color: var(--err); }
+}
+
+/* ---------- Reiter: aktiver Reiter in Akzentfarbe ---------- */
+.tab { transition: color .15s, border-color .15s, background-color .15s; border-radius: 8px 8px 0 0; }
+.tab[aria-selected="true"] { color: var(--accent-strong); font-weight: 600; background: linear-gradient(to top, var(--accent-soft), transparent); }
+@media (hover: hover) { .tab:not([aria-selected="true"]):hover { color: var(--fg); border-color: transparent; border-bottom-color: var(--border-strong); } }
+
+/* ---------- Kästen & Abschnitte: Überschrift mit Akzent-Strich ---------- */
+fieldset { background: var(--surface); }
+legend::before, .set-sec > summary strong::before {
+  content: ''; display: inline-block; width: 4px; height: .95em; margin-right: 8px; border-radius: 2px;
+  background: var(--accent); vertical-align: -2px;
+}
+.set-sec { background: var(--surface); }
+.set-sec[open] > summary { padding-bottom: 6px; border-bottom: 1px solid var(--border); margin-bottom: 2px; }
+
+/* Ein/Aus-Optionen im Fenster Einstellungen: eingeschaltete farbig hinterlegt */
+.set-gos > .check { padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; transition: background-color .15s, border-color .15s; }
+.set-gos > .check:has(input:checked) { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); font-weight: 600; }
+
+/* ---------- Kopfzeile, Fenster, Kacheln, Listen ---------- */
+.topbar:not(.plain) { box-shadow: var(--shadow-sm); }
+.dlg-head { border-bottom-color: var(--border); }
+.dlg-head h2 { display: flex; align-items: center; gap: 10px; }
+.dlg-head h2::before { content: ''; flex: none; width: 4px; height: 1.1em; border-radius: 2px; background: var(--accent); }
+.dlg-foot { background: var(--surface-2); border-radius: 0 0 16px 16px; }
+.tile { box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s; }
+@media (hover: hover) {
+  .tile:hover { box-shadow: var(--shadow-md); }
+  button.list-row:hover, a.list-row:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-soft); }
+}
+.list-row[aria-selected="true"], .list-row.on { border-color: var(--accent); background: var(--accent-soft); }

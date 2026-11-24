@@ -66,7 +66,7 @@ export function createAlignTool(ctx: {
         <button type="button" class="btn small" data-rot="y" title="90° um die Y-Achse (grün, Förderrichtung)">Y</button>
         <button type="button" class="btn small" data-rot="z" title="90° um die Z-Achse (blau, Hochachse)">Z</button>
         <span class="spacer"></span>
-        <button type="button" class="btn small ghost" data-reset title="Ausrichtung wie in der Datei">Zurücksetzen</button>
+        <button type="button" class="btn small" data-reset title="Ausrichtung wie in der Datei">Zurücksetzen</button>
       </div>
       <span class="muted small">Mit „Speichern“ übernehmen.</span>`;
   }
