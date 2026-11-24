@@ -212,7 +212,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
-      await saveAsset({ ...base, ...data, gen, process, planPdf: pdf.current() });
+      await saveAsset({ ...base, ...data, gen, process, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
@@ -247,7 +247,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   // 0.239 (Basti): Asset kopieren – kopiert den gespeicherten Stand
   form.querySelector('[data-copy]')?.addEventListener('click', () => {
     if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Kopiert wird der zuletzt gespeicherte Stand, die Änderungen hier gehen verloren. Fortfahren?')) return;
-    copyAssetDialog({ ...(model?.latest() ?? asset), planPdf: pdf.current() }, () => setDirty(false));
+    copyAssetDialog({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined }, () => setDirty(false));
   },
   );
   form.querySelector<HTMLButtonElement>('[data-delete]')!.addEventListener('click', async (e) => {
@@ -256,7 +256,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     b.disabled = true;
     msg.textContent = '';
     try {
-      await removeAsset({ ...(model?.latest() ?? asset), planPdf: pdf.current() }, parts.usedIn);
+      await removeAsset({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined }, parts.usedIn);
       setDirty(false);
       toast('Gelöscht');
       if (ownWindow) window.close(); else navigate('/admin');

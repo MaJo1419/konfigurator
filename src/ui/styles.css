@@ -1632,6 +1632,14 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .set-pdf { flex: 1; min-height: 360px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-2); }
 .set-pdf-bar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); min-width: 0; }
 .set-pdf-bar .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-pdf-tabs { display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--surface); }
+.set-pdf-tab { flex: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.set-pdf-tab:hover { border-color: var(--accent); }
+.set-pdf-tab[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pdf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pdf-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.pdf-list li.muted { border-style: dashed; }
+.pdf-list .grow { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
 .set-pdf-view { flex: 1; display: grid; place-items: center; gap: 10px; padding: 0; min-height: 0; }
 .set-pdf-view > p, .set-pdf-view > a { margin: 0 12px; }
 .set-pdf-view iframe { width: 100%; height: 100%; min-height: 340px; border: 0; background: #fff; place-self: stretch; }

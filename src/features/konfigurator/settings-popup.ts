@@ -1,6 +1,7 @@
 import {
   allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
   type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
+  assetPdfs,
 } from '@/domain/catalog';
 import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/domain/generators/pa';
 import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
@@ -156,15 +157,18 @@ export function openSettingsPopup(opts: {
     </details>`;
 
   // 0.271 (Basti): PDF mit Planungs-Infos aus dem Katalog – links unter der 3D-Vorschau
-  const pdf = asset.planPdf;
-  const hasLeft = hasGen || !!pdf;
+  // 0.272 (Basti): mehrere PDFs – eins wird gleich gezeigt, bei mehreren wählt man per Reiter
+  const pdfs = assetPdfs(asset);
+  const pdfName = (n: string) => n.replace(/\.pdf$/i, '');
+  const hasLeft = hasGen || pdfs.length > 0;
   const body = `
-    <div class="set-grid${hasLeft ? '' : ' no-3d'}${pdf ? ' has-pdf' : ''}">
+    <div class="set-grid${hasLeft ? '' : ' no-3d'}${pdfs.length ? ' has-pdf' : ''}">
       ${hasLeft ? `<div class="set-left">
         ${hasGen ? '<div class="viewer set-viewer" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>' : ''}
-        ${pdf ? `<section class="set-pdf" data-pdf>
-          <header class="set-pdf-bar"><strong>Planungs-Infos</strong><span class="muted small grow" title="${esc(pdf.fileName)}">${esc(pdf.fileName)}</span>
+        ${pdfs.length ? `<section class="set-pdf" data-pdf>
+          <header class="set-pdf-bar"><strong>Planungs-Infos</strong><span class="muted small grow" data-pdf-name title="${esc(pdfs[0].fileName)}">${pdfs.length > 1 ? `${pdfs.length} PDFs` : esc(pdfs[0].fileName)}</span>
             <a class="btn small" data-pdf-tab target="_blank" rel="noopener" hidden title="PDF in einem eigenen Browser-Tab öffnen (größer, drucken, speichern)">↗ Groß öffnen</a></header>
+          ${pdfs.length > 1 ? `<nav class="set-pdf-tabs" role="tablist" aria-label="Planungs-PDFs">${pdfs.map((p, i) => `<button type="button" role="tab" class="set-pdf-tab" data-pdf-i="${i}" aria-selected="${i === 0}" title="${esc(p.fileName)}">📄 ${esc(pdfName(p.fileName))}</button>`).join('')}</nav>` : ''}
           <div class="set-pdf-view" data-pdf-view><span class="muted small">PDF wird geladen …</span></div>
         </section>` : ''}
       </div>` : ''}
@@ -439,23 +443,37 @@ export function openSettingsPopup(opts: {
     if (p || ap) syncAngles();
   });
 
-  // ---------- 0.271 Planungs-PDF (eingebettet; ohne eingebauten PDF-Betrachter, z. B. Handy: Knopf zum Öffnen) ----------
+  // ---------- 0.271/0.272 Planungs-PDF (eingebettet; ohne eingebauten PDF-Betrachter, z. B. Handy: Knopf zum Öffnen) ----------
   const pdfView = dlg.querySelector<HTMLElement>('[data-pdf-view]');
-  if (pdf && pdfView) {
-    void fileUrl(pdf.path).then((url) => {
-      if (!dlg.isConnected) return;
-      const tab = dlg.querySelector<HTMLAnchorElement>('[data-pdf-tab]')!;
-      tab.href = url;
-      tab.hidden = false;
-      if (navigator.pdfViewerEnabled === false) {
-        pdfView.innerHTML = `<p class="muted small">Dieser Browser zeigt PDFs nicht im Fenster an.</p><a class="btn" href="${url}" target="_blank" rel="noopener">📄 Planungs-Infos öffnen</a>`;
-        return;
-      }
-      const frame = document.createElement('iframe');
-      frame.title = `Planungs-Infos: ${pdf.fileName}`;
-      frame.src = `${url}#view=FitH&navpanes=0`;
-      pdfView.replaceChildren(frame);
-    }).catch(() => { pdfView.innerHTML = '<p class="muted small">Das PDF konnte nicht geladen werden.</p>'; });
+  if (pdfs.length && pdfView) {
+    const tab = dlg.querySelector<HTMLAnchorElement>('[data-pdf-tab]')!;
+    let shown = -1;
+    const showPdf = (i: number) => {
+      const pdf = pdfs[i];
+      if (!pdf || i === shown) return;
+      shown = i;
+      dlg.querySelectorAll<HTMLButtonElement>('[data-pdf-i]').forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.pdfI) === i)));
+      tab.hidden = true;
+      pdfView.innerHTML = '<span class="muted small">PDF wird geladen …</span>';
+      void fileUrl(pdf.path).then((url) => {
+        if (!dlg.isConnected || shown !== i) return;
+        tab.href = url;
+        tab.hidden = false;
+        if (navigator.pdfViewerEnabled === false) {
+          pdfView.innerHTML = `<p class="muted small">Dieser Browser zeigt PDFs nicht im Fenster an.</p><a class="btn" href="${url}" target="_blank" rel="noopener">📄 ${esc(pdfName(pdf.fileName))} öffnen</a>`;
+          return;
+        }
+        const frame = document.createElement('iframe');
+        frame.title = `Planungs-Infos: ${pdf.fileName}`;
+        frame.src = `${url}#view=FitH&navpanes=0`;
+        pdfView.replaceChildren(frame);
+      }).catch(() => { if (shown === i) pdfView.innerHTML = '<p class="muted small">Das PDF konnte nicht geladen werden.</p>'; });
+    };
+    dlg.querySelector('.set-pdf-tabs')?.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-pdf-i]');
+      if (b) showPdf(Number(b.dataset.pdfI));
+    });
+    showPdf(0);
   }
 
   // ---------- 3D-Vorschau (nur PA), wird bei jeder Änderung neu aufgebaut ----------
