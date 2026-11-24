@@ -28,6 +28,8 @@ export interface BomRow {
   fields: Record<string, string>;
   /** gleicher Schlüssel = gleiche Maschine (zum Zusammenfassen) */
   same: string;
+  /** 0.286: Menge dieser Zeile (fehlt = 1), z. B. Anzahl Zaun-Türen */
+  qty?: number;
 }
 
 /** Infofeld, das als Spalte gewählt werden kann (nur solche mit Wert in der Anlage) */
@@ -139,7 +141,7 @@ export function bomLines(all: BomRow[], cfg: Pick<BomCfg, 'merge' | 'notes'> & {
     const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].join(', ');
     const cells: Record<string, string> = {
       pos: g.length > 1 ? posRange(g.map((x) => x.pos)) : r.pos,
-      qty: String(g.length),
+      qty: String(g.reduce((s, x) => s + (x.qty ?? 1), 0)),
       tag: g.map((x) => x.tag).filter(Boolean).join(', '),
       name: r.name, type: r.type, specs: r.specs, acc: r.acc,
       area: uniq(g.map((x) => x.area)),

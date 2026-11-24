@@ -30,7 +30,8 @@ import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
 import { fenceAssets, fencePoints, insertTags, type Fence } from '@/domain/fence';
-import { withFences } from '@/domain/fence-offer';
+import { fenceDrawingCounts, withFences } from '@/domain/fence-offer';
+import type { BomRow } from '@/domain/drawing-bom';
 import type { Offer } from '@/domain/offer';
 import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from './machine-group-support';
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
@@ -2516,15 +2517,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
         f[l.key] = txt;
       }
     }
-    const bom = {
+    const bom: { fields: { key: string; label: string }[]; rows: BomRow[] } = {
       fields: lists.map((l) => ({ key: l.key, label: l.label })),
-      rows: offer.positions.map((x) => {
+      rows: offer.positions.filter((x) => !x.uid.startsWith('fence:')).map((x) => {
         const acc = x.accessories.map((a) => (a.tag ? `${a.tag} ${firstLine(a.text)}` : firstLine(a.text))).join(', '); // 0.250: mit Kurzzeichen der Option
         const fields = fieldText.get(x.uid) ?? {};
         return { uid: x.uid, pos: x.pos, tag: tagLine(x.label), name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
           area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
       }),
     };
+    // 0.286 (Basti): Zaun in der Stückliste nur als Zählzeilen (Türen, Zaunelemente, Schiebetüren, Hydraulikschaltwände)
+    for (const c of fenceDrawingCounts(worldFences(p), fenceAssets(catalog?.assets ?? []))) {
+      bom.rows.push({ uid: `fencebom:${c.key}`, pos: '', tag: '', name: c.name, type: 'Sicherheit · Schutzzaun', specs: '', acc: '', area: '', price: c.price, fields: {}, same: `fencebom:${c.key}`, qty: c.count });
+    }
     return { marks, bom, procSyms: await procSymData(p) };
   }
   /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Lage mittig über der Maschine */

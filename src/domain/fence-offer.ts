@@ -80,3 +80,22 @@ export function withFences(offer: Offer, fences: Fence[], fa: FenceAssets, asOne
   const pos = asOne ? [fenceOfferAsOne(shown, fa)] : fenceOfferPositions(shown, fa, offer.positions.length);
   return { ...offer, positions: [...offer.positions, ...pos], total: offer.total + pos.reduce((s, p) => s + p.total, 0) };
 }
+
+/**
+ * 0.286 (Basti): Stückliste auf dem Zeichnungsblatt – statt SZ1 nur Zählzeilen über alle Zäune:
+ * Türen (jedes Maß), Zaunelemente (Standard, Portale, Passfelder), Schiebetüren (jedes Maß), Hydraulikschaltwände.
+ * Was nicht vorkommt, bekommt keine Zeile.
+ */
+export function fenceDrawingCounts(fences: Fence[], fa: FenceAssets): { key: string; name: string; count: number; price: number }[] {
+  const groups = [
+    { key: 'door', name: 'Zaun-Türen', of: (k: string) => k.startsWith('door|') },
+    { key: 'std', name: 'Zaunelemente', of: (k: string) => k === 'std' || k.startsWith('pass|') || k.startsWith('portal|') },
+    { key: 'slide', name: 'Schiebetüren', of: (k: string) => k.startsWith('slide|') },
+    { key: 'hyd', name: 'Hydraulikschaltwände', of: (k: string) => k === 'hyd' },
+  ];
+  const lines = fences.filter((f) => f.pts.length >= 2).flatMap((f) => fenceBom(f, fa));
+  return groups.map((g) => {
+    const ls = lines.filter((l) => g.of(l.key));
+    return { key: g.key, name: g.name, count: ls.reduce((s, l) => s + l.count, 0), price: Math.round(ls.reduce((s, l) => s + l.count * l.each, 0) * 100) / 100 };
+  }).filter((x) => x.count > 0);
+}

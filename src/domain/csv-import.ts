@@ -319,7 +319,8 @@ export function planAssetImport(
       }
       continue;
     }
-    if (!k.kurz) { bad('Kurzzeichen fehlt (nur Buchstaben, z. B. ZD)'); continue; }
+    // 0.286 (Basti): Zaun-Teile (Spalte Zaun-Art gesetzt) dürfen ohne Kurzzeichen sein
+    if (!k.kurz && !(zaun && zaun !== 'none')) { bad('Kurzzeichen fehlt (nur Buchstaben, z. B. ZD)'); continue; }
     if (v.kategorie && !category) { bad(`Kategorie „${v.kategorie}“ gibt es nicht`); continue; }
     if (!category) { bad('Keine Kategorie gewählt'); continue; }
     if (v.art && !type) { bad(`Maschinenart „${v.art}“ gibt es in Kategorie ${category} nicht`); continue; }
