@@ -702,7 +702,7 @@ export interface Project {
   /** 0.280 Sicherheitszaun: gezeichnete Zaunverläufe (Felder werden daraus berechnet), siehe domain/fence.ts */
   fences?: import('./fence').Fence[];
   /** 0.286 (Basti): alle Zäune im Angebot als eine Position ganz am Schluss, ohne Positionsnummer */
-  fenceAsOne?: boolean;
+  fenceAsOne?: boolean; // 0.289: fehlt = an (Standard)
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   createdAt: number;

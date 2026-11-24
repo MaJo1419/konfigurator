@@ -233,7 +233,7 @@ function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, 
 
 function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummary: boolean): Content {
   const row = (p: OfferPosition) => [
-    { text: p.pos, bold: true }, p.label, kennung(p.asset),
+    { text: p.pos, bold: true }, p.label, p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), // 0.289: Zaun komplett ohne Kennung
     { text: formatEuro(p.machinePrice), alignment: 'right' },
     { text: formatEuro(p.accessoryPrice), alignment: 'right' },
     { text: formatEuro(p.total), alignment: 'right', bold: true },
@@ -327,7 +327,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
     ...(options.length ? options : [[{ text: 'keine Optionen gewählt', style: 'muted', colSpan: 2 }, '']]),
     ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right', noWrap: true }],
     ['Optionen', { text: formatEuro(p.accessoryPrice), alignment: 'right', noWrap: true }],
-    [{ text: `Gesamtpreis Pos. ${p.pos}`, bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
+    [{ text: p.pos ? `Gesamtpreis Pos. ${p.pos}` : 'Gesamtpreis', bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
   ];
   const firstPrice = 1 + Math.max(options.length, 1);
   const last = rows.length - 1;
@@ -356,7 +356,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
 
   // 0.249 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
   const PIC = 135, GAP = 12, INSET = 2;
-  const badge: Content = { table: { body: [[{ text: `Pos. ${p.pos}`, color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
+  const badge: Content = { table: { body: [[{ text: p.pos ? `Pos. ${p.pos}` : 'Schutzzaun', color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
   return {
     unbreakable: true,
     margin: [0, 0, 0, 12],
@@ -368,7 +368,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
           columns: [
             withPicture ? { width: INSET + PIC + GAP, stack: [badge] } : { width: 'auto', stack: [badge], margin: [0, 0, 6, 0] },
             { width: 'auto', text: p.label, bold: true, margin: [0, 2, 0, 0] },
-            { width: '*', text: kennung(p.asset), margin: [8, 2, 0, 0] },
+            { width: '*', text: p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), margin: [8, 2, 0, 0] },
           ],
           columnGap: 0,
         }],
