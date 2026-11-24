@@ -51,6 +51,8 @@ export interface SceneItem {
   locked?: boolean;
   /** 0.071: in der Positionsliste ausgeschaltet – bleibt in der Anlage, wird aber nicht gezeigt */
   off?: boolean;
+  /** 0.273: gläsern (durchsichtig) zeigen, z. B. Schutzzaun – man sieht in der Animation hinein */
+  glass?: boolean;
   /** 0.102: parametrisches Bauteil – Werkzeug „Maße“ anbieten */
   params?: boolean;
   build(): Promise<THREE.Object3D>;
@@ -69,7 +71,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -249,6 +251,8 @@ interface Node {
   parentPort?: string;
   locked: boolean;
   /** 0.071: ausgeblendet */
+  /** 0.273: gläsern gezeigt */
+  glass?: boolean;
   off?: boolean;
   /** 0.102: parametrisches Bauteil */
   params?: boolean;
@@ -283,6 +287,42 @@ function ghostify(obj: THREE.Object3D): THREE.MeshBasicMaterial {
   return mat;
 }
 const GHOST_FREE = 0x3b82f6, GHOST_FIT = 0x16a34a;
+
+/**
+ * 0.273 (Basti): Element gläsern zeigen – Farbe bleibt, aber durchsichtig und ohne Tiefe zu verdecken,
+ * so sieht man den Stamm und die Bearbeitung dahinter. Die Materialien der Modelle sind oft geteilt
+ * (Zwischenspeicher) → je Original-Material eine gläserne Kopie, das Original merkt sich das Teil.
+ */
+const GLASS_OPACITY = 0.16, GLASS_LINE_OPACITY = 0.3;
+const glassCopies = new WeakMap<THREE.Material, THREE.Material>();
+function glassOf(m: THREE.Material, line: boolean): THREE.Material {
+  let g = glassCopies.get(m);
+  if (!g) {
+    g = m.clone();
+    g.transparent = true;
+    g.opacity = Math.min(m.opacity ?? 1, line ? GLASS_LINE_OPACITY : GLASS_OPACITY);
+    g.depthWrite = false;
+    g.userData.glass = true;
+    glassCopies.set(m, g);
+  }
+  return g;
+}
+/** gläsern an/aus an einem Modell (wiederholt aufrufbar, ändert nur, was nötig ist) */
+function setGlassObj(obj: THREE.Object3D, on: boolean): void {
+  obj.traverse((c) => {
+    const m = c as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
+    if (!m.material || m.userData.glow) return;
+    const orig = m.userData.glassOrig as THREE.Material | THREE.Material[] | undefined;
+    if (on && !orig) {
+      const line = !(m as THREE.Mesh).isMesh;
+      m.userData.glassOrig = m.material;
+      m.material = Array.isArray(m.material) ? m.material.map((x) => glassOf(x, line)) : glassOf(m.material, line);
+    } else if (!on && orig) {
+      m.material = orig;
+      delete m.userData.glassOrig;
+    }
+  });
+}
 
 export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions): PlantScene {
   container.classList.add('plant-scene');
@@ -529,6 +569,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     solo.add(light);
     const copy = n.obj.clone(true);
     copy.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments && o.userData.toDrawing) o.visible = false; });
+    setGlassObj(copy, false); // 0.273: Bild im Angebot immer normal (nicht gläsern)
     solo.add(copy);
     solo.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(copy, true);
@@ -623,6 +664,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     display.areas = shown;
     hidden.forEach((o) => { o.visible = false; });
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
+    // 0.273: Übersichtsbild (Angebot) immer normal – gläserne Elemente kurz zurückschalten
+    const glassy = list.filter((n) => n.glass && n.obj);
+    for (const n of glassy) setGlassObj(n.obj!, false);
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     const out = document.createElement('canvas');
@@ -637,6 +681,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       g.drawImage(renderer.domElement, 0, 0, width, height);
     }
     hidden.forEach((o) => { o.visible = true; });
+    for (const n of glassy) if (n.glass && n.obj) setGlassObj(n.obj, true);
     renderer.setPixelRatio(oldRatio);
     renderer.setSize(old.x, old.y, false);
     resize();
@@ -1011,9 +1056,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     let obj: THREE.Object3D;
     try { obj = await build(); } catch { obj = new THREE.Group(); }
     if (ticket !== n.building || n.group.parent !== world) { disposeTree(obj); return false; }
-    if (n.obj) { n.group.remove(n.obj); disposeTree(n.obj); }
+    if (n.obj) { n.group.remove(n.obj); setGlassObj(n.obj, false); disposeTree(n.obj); }
     n.obj = obj;
     obj.traverse((c) => { c.userData.uid = n.uid; });
+    if (n.glass) setGlassObj(obj, true);
     n.group.add(obj);
     // Maße im eigenen Koordinatensystem messen: Gruppe kurz auf den Nullpunkt, sonst steckt die Lage
     // schon in den Punkten und wird beim Ansetzen ein zweites Mal dazugezählt (Fehler bis 0.073)
@@ -1182,6 +1228,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.locked = !!it.locked;
       n.off = !!it.off;
       n.params = !!it.params;
+      if (n.glass !== !!it.glass) { n.glass = !!it.glass; if (n.obj) setGlassObj(n.obj, n.glass); }
       if (n.off && selected === it.uid) setSelected(null, true);
       if (tagEdit?.n !== n) renderTag(n);
       // erstes Element: Schloss am Kurzzeichen (🔒 fixiert, 🔓 frei beweglich)
@@ -1198,7 +1245,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   function removeNode(n: Node) {
     if (tagEdit?.n === n) tagEdit = null;
     world.remove(n.group);
-    if (n.obj) disposeTree(n.obj);
+    if (n.obj) { setGlassObj(n.obj, false); disposeTree(n.obj); }
     n.tag.remove();
   }
 
@@ -1295,6 +1342,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
+    // 0.273: durchsichtig schalten (dieses, alle dieser Art, alle der Kategorie)
+    { a: 'glass', icon: '◇', text: 'Gläsern' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
     // 0.251: nur bei Maschinen, die als Maschinengruppe eingefügt wurden
     { a: 'group', icon: '▣', text: 'Gruppe' },
@@ -1530,6 +1579,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     tools.hidden = !!drag?.active;
     { const gname = opts.groupOf?.(n.uid) ?? null; const gb = tools.querySelector<HTMLElement>('[data-tool="group"]'); if (gb) { gb.hidden = !gname; gb.title = gname ? `Maschinengruppe „${gname}“: ganze Gruppe tauschen oder löschen` : ''; } }
+    { const gl = tools.querySelector<HTMLElement>('[data-tool="glass"]'); if (gl) { gl.classList.toggle('on', !!n.glass); gl.setAttribute('aria-pressed', String(!!n.glass)); gl.title = n.glass ? 'Gläsern (durchsichtig) – antippen: wieder normal oder alle dieser Art' : 'Gläsern: durchsichtig zeigen – nur dieses, alle dieser Art oder der ganzen Kategorie (z. B. ganzer Schutzzaun)'; } }
     dims.hidden = !!drag?.active;
     // 0.143: „Maße“ steckt jetzt im Fenster „Einstellungen“
     const fmt = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-DE');
