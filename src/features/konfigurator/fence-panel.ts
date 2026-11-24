@@ -37,6 +37,9 @@ export function createFencePanel(o: {
   grid(): number;
   /** 0.282: Höhe Sägeboden (Z), auf der der Zaun steht */
   floorZ(): number;
+  /** 0.286: Zäune im Angebot als eine Position am Schluss ohne Pos.-Nr. */
+  asOne(): boolean;
+  setAsOne(v: boolean): void;
   save(list: Fence[], opt?: { history?: boolean }): void;
   /** Zaun gewählt → Maschinen-Auswahl weg */
   onSelectFence(id: string | null): void;
@@ -107,7 +110,7 @@ export function createFencePanel(o: {
 
   function pushLayer() {
     if (!layer) return;
-    layer.update({ fences: list, world: new Map(list.map((f) => [f.id, worldOf(f)])), center: center(), sel, readOnly: o.readOnly(), grid: o.grid(), z: o.floorZ() });
+    layer.update({ fences: list, world: new Map(list.map((f) => [f.id, worldOf(f)])), center: center(), sel, readOnly: o.readOnly(), grid: o.grid(), z: o.floorZ(), tags: insTags() });
   }
 
   function select(s: FenceSel | null) {
@@ -228,7 +231,8 @@ export function createFencePanel(o: {
         ${anchorNote}
         <div class="fence-sub">Ins Zaunfeld ziehen</div>
         ${palette()}
-        ${list.length ? `<div class="fence-sub">Zäune</div>${list.map((f) => fenceRow(f, t.get(f.id) ?? '')).join('')}` : ''}
+        ${list.length ? `<div class="fence-sub">Zäune</div>${list.map((f) => fenceRow(f, t.get(f.id) ?? '')).join('')}
+          <label class="fence-seg" title="Alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Ende des Angebots, ohne Positionsnummer"><input type="checkbox" data-fence-asone ${o.asOne() ? 'checked' : ''}${o.readOnly() ? ' disabled' : ''} /> Im Angebot als eine Position am Schluss (ohne Pos.-Nr.)</label>` : ''}
         ${cur ? details(cur) : ''}
       </div>`;
     o.button.classList.toggle('on', drawingOn || !pop.hidden);
@@ -293,6 +297,7 @@ export function createFencePanel(o: {
       t.blur();
       return;
     }
+    if (t.matches('[data-fence-asone]')) { o.setAsOne(t.checked); toast(t.checked ? 'Zaun steht im Angebot als eine Position am Schluss (ohne Pos.-Nr.).' : 'Zaun steht im Angebot wieder je Zaun mit Pos.-Nr.', 'ok'); return; }
     if (!sel) return;
     if (t.matches('[data-fence-pw]')) {
       const v = Math.round(Number(t.value));

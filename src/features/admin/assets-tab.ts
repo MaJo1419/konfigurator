@@ -108,8 +108,14 @@ interface ACol {
 /** 0.127: ein Feld aus der Liste speichern (liest frisch und ändert nur dieses Feld) */
 async function saveListField(id: string, field: string, raw: string, el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): Promise<void> {
   let value: unknown;
+  let emptyKurz = false;
   if (field === 'name') { value = raw.trim(); if (!value) { toast('Der Name darf nicht leer sein.', 'err'); return; } }
-  else if (field === 'kurz') { value = normalizeKurz(raw); if (!value) { toast('Kurzzeichen: nur Buchstaben, z. B. ZD.', 'err'); return; } el.value = String(value); }
+  else if (field === 'kurz') {
+    value = normalizeKurz(raw);
+    if (raw.trim() && !value) { toast('Kurzzeichen: nur Buchstaben, z. B. ZD.', 'err'); return; }
+    // 0.286 (Basti): bei Zaun-Teilen darf das Kurzzeichen leer bleiben (dann kein Kurzzeichen im Zaun)
+    if (!value) { value = undefined; emptyKurz = true; } else el.value = String(value);
+  }
   else if (field === 'wwSeite') value = asWwSeite(raw);
   else if (field === 'price') value = Math.max(0, num(raw.replace(',', '.')));
   else if (field === 'description') value = raw.trim();
@@ -118,6 +124,7 @@ async function saveListField(id: string, field: string, raw: string, el: HTMLInp
   el.classList.add('saving');
   try {
     await patchAsset(id, (a) => {
+      if (emptyKurz && !fenceRoleOf(a)) throw new Error('Kurzzeichen darf nur bei Zaun-Teilen leer sein – bitte Buchstaben eingeben, z. B. ZD.');
       const next = { ...a } as Record<string, unknown>;
       if (value === undefined) delete next[field]; else next[field] = value;
       return next as unknown as Asset;
@@ -527,7 +534,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
       <label>${group ? 'Name' : 'Maschinenname'} <input name="name" value="${esc(a?.name ?? '')}" required /></label>
       <div class="grid2">
         <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : 'z. B. ZD'}</span>
-          <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" ${group ? `placeholder="${esc(a?.type ?? '')}"` : 'required'} /></label>
+          <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" ${group ? `placeholder="${esc(a?.type ?? '')}"` : a && fenceRoleOf(a) ? 'placeholder="leer = kein Kurzzeichen"' : 'required'} /></label>
         ${group ? '' : `<label>Werkzeugwechselseite
           <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
       </div>
@@ -577,7 +584,8 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   if (!type) fail('Bitte eine Maschinenart wählen. Maschinenarten legst du im Reiter „Kategorien & Maschinenarten“ an.');
   if (!name) fail('Bitte einen Namen eingeben.');
   const kurz = normalizeKurz(String(d.get('kurz') ?? '')) || undefined;
-  if (!group && !kurz) fail('Bitte ein Kurzzeichen eingeben (nur Buchstaben), z. B. ZD.');
+  // 0.286 (Basti): Zaun-Teile dürfen ohne Kurzzeichen sein
+  if (!group && !kurz && !fenceRoleOf({ name, zaunArt: a?.zaunArt })) fail('Bitte ein Kurzzeichen eingeben (nur Buchstaben), z. B. ZD.');
   const fields: Record<string, string | number> = {};
   for (const f of c.fields) {
     const raw = String(d.get(`f-${f.key}`) ?? '').trim();

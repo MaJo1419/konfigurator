@@ -32,6 +32,8 @@ export interface FenceLayerState {
   grid: number;
   /** 0.282 (Basti): Höhe Sägeboden (Z der Grundplatten-Unterkante) aus den Verkaufs-Infos */
   z?: number;
+  /** 0.286: Kurzzeichen je Einsatz-id (SHy1 …) */
+  tags?: Map<string, string>;
 }
 
 export interface FenceLayer {
@@ -162,11 +164,11 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   // ---------- Aufbauen ----------
   function rebuild(f: Fence, pts: FenceXY[], ghost = false): void {
     const sel = st.sel?.id === f.id;
-    const key = JSON.stringify([pts, f.closed, f.width, f.passStart, f.inserts, f.glass, f.off, sel, st.center, ghost]);
+    const key = JSON.stringify([pts, f.closed, f.width, f.passStart, f.inserts, f.glass, f.off, sel, st.center, ghost, (f.inserts ?? []).map((x) => x.id).map((id) => st.tags?.get(id) ?? '')]);
     const old = built.get(f.id);
     if (old && old.key === key) return;
     if (old) { group.remove(old.obj); disposeFence(old.obj); }
-    const b = buildFence(f, pts, st.center, ghost ? ghostLook : f.glass ? glassLook : look, { showPass: sel });
+    const b = buildFence(f, pts, st.center, ghost ? ghostLook : f.glass ? glassLook : look, { showPass: sel, ...(ghost || !st.tags ? {} : { tags: st.tags }) });
     b.group.visible = !f.off;
     group.add(b.group);
     built.set(f.id, { key, obj: b.group, fields: b.fields });

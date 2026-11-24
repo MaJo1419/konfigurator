@@ -22,7 +22,7 @@ export function fencePartsDialog(c: Catalog): void {
     title: 'Zaun-Standardteile anlegen',
     submitLabel: miss.length ? `${miss.length} Teil${miss.length === 1 ? '' : 'e'} anlegen` : 'Schließen',
     body: `
-      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit passender <b>Zaun-Art</b> und eigenem Kurzzeichen (STü, SSt, SHy, SPo – im Katalog änderbar). Im Zaun werden sie durchnummeriert: SHy1, SHy2 …
+      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit passender <b>Zaun-Art</b> und eigenem Kurzzeichen (STü, SSt, SHy, SPo – im Katalog änderbar, leer = kein Kurzzeichen). Im Zaun werden sie durchnummeriert: SHy1, SHy2 …
         Den <b>Eigenpreis</b> trägst du danach in der Tabelle ein. Ein 3D-Modell brauchen die Teile nicht.</p>
       <ul class="fence-parts">${FENCE_STANDARD_PARTS.map((p) => `<li class="${missNames.has(p.name) ? 'neu' : 'da'}">${missNames.has(p.name) ? '＋' : '✓'} ${esc(p.name)} <span class="muted small">· ${esc(fenceRoleText(p.fence))}${missNames.has(p.name) ? '' : ' · schon da'}</span></li>`).join('')}</ul>
       ${miss.length ? `<div class="grid2">

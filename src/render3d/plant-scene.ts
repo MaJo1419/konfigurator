@@ -14,7 +14,8 @@ import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
-import { appendFlatLines, projectView, type ProjectedView, type ViewSpec } from './view-projection';
+import { addPointAnchors, appendFlatLines, projectView, type ProjectedView, type ViewSpec } from './view-projection';
+import type { FenceTagPt } from './fence-object';
 
 /**
  * Anlage in 3D (0.030 „Neue Platzierung“).
@@ -590,7 +591,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return { uid: f.uid, pos, matrix: f.matrix };
     });
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
-    return appendFlatLines(items0, spec, flat);
+    // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
+    const tagPts: { uid: string; p: THREE.Vector3 }[] = [];
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) if (t.uid.startsWith('fenceins:')) tagPts.push({ uid: t.uid, p: new THREE.Vector3(...t.p).applyMatrix4(c.matrixWorld) });
+    return addPointAnchors(appendFlatLines(items0, spec, flat), spec, tagPts);
   }
 
   function drawing(width: number, height: number): string | null {
@@ -2317,6 +2321,27 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
    * 0.209 (Basti): Kurzzeichen schweben mittig über dem Asset (Fuß des Schilds = Oberkante Mitte).
    * Ohne Runden auf ganze Pixel, sonst springt das Schild beim Drehen pixelweise hin und her (Flackern).
    */
+  /** 0.286 (Basti): Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) als magenta Schild über dem Feld */
+  const fenceTagEls = new Map<string, HTMLElement>();
+  const placeFenceTags = (w: number, h: number, k: number) => {
+    const seen = new Set<string>();
+    if (fenceRoot?.visible) {
+      fenceRoot.updateMatrixWorld();
+      for (const c of fenceRoot.children) {
+        if (!c.visible) continue;
+        for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) {
+          seen.add(t.uid);
+          let el = fenceTagEls.get(t.uid);
+          if (!el) { el = document.createElement('div'); el.className = 'ps-tag fence-tag'; overlay.append(el); fenceTagEls.set(t.uid, el); }
+          if (el.textContent !== t.text) el.textContent = t.text;
+          const s = toScreen(new THREE.Vector3(...t.p).applyMatrix4(c.matrixWorld));
+          el.hidden = !display.labels || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
+          if (!el.hidden) placeTag(el, s.x, s.y, k);
+        }
+      }
+    }
+    for (const [id, el] of fenceTagEls) if (!seen.has(id)) { el.remove(); fenceTagEls.delete(id); }
+  };
   const placeTag = (el: HTMLElement, x: number, y: number, k = 1) => {
     el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)${k < 0.995 ? ` scale(${k.toFixed(3)})` : ''} translate(-50%, calc(-100% - 22px))`;
   };
@@ -2401,6 +2426,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
       if (!n.tag.hidden) placeTag(n.tag, s.x, s.y, kTag);
     }
+    placeFenceTags(w, h, kTag);
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
     if (!originPlus.hidden) { const q = toScreen(new THREE.Vector3(0, 0, 0)); place(originPlus, q.x, q.y, kPlus); }
     // ⊕ und Werkzeuge am gewählten Element – Größe nach dem Zoom (0.083)

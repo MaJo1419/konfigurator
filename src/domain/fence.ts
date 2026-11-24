@@ -489,7 +489,9 @@ export function insertTags(fences: Fence[], fa: FenceAssets): Map<string, string
     for (const x of fenceLayout(f).fields) {
       if (!x.insert) continue;
       const k = insertAsset(fa, x.insert)?.kurz?.trim();
-      const pre = k && k.toUpperCase() !== 'SZ' ? k : INSERT_KURZ[x.insert.kind];
+      // 0.286 (Basti): kein Kurzzeichen im Katalog (oder nur das alte SZ) = Teil bleibt ohne Kurzzeichen
+      if (!k || k.toUpperCase() === 'SZ') continue;
+      const pre = k;
       const i = (n.get(pre) ?? 0) + 1;
       n.set(pre, i);
       out.set(x.insert.id, `${pre}${i}`);
