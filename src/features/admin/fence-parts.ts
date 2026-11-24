@@ -1,7 +1,7 @@
 /**
  * 0.284 (Basti): Knopf „Zaun-Standardteile“ im Katalog – legt die fehlenden Teile des Sicherheitszauns an
  * (Zaunelement, Türen 1000/1200 links/rechts, Hydraulik, Schiebetür links/rechts, Portal), mit Zaun-Art
- * und Kurzzeichen SZ, Preis 0. Was es schon gibt (gleiche Zaun-Art oder gleicher Name), wird übersprungen.
+ * und eigenem Kurzzeichen (STü, SSt, SHy, SPo), Preis 0. Was es schon gibt (gleiche Zaun-Art oder gleicher Name), wird übersprungen.
  */
 import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
@@ -22,7 +22,7 @@ export function fencePartsDialog(c: Catalog): void {
     title: 'Zaun-Standardteile anlegen',
     submitLabel: miss.length ? `${miss.length} Teil${miss.length === 1 ? '' : 'e'} anlegen` : 'Schließen',
     body: `
-      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit passender <b>Zaun-Art</b> und Kurzzeichen <b>SZ</b>.
+      <p class="muted small">Legt die Teile des Sicherheitszauns an, die im Katalog noch fehlen – mit passender <b>Zaun-Art</b> und eigenem Kurzzeichen (STü, SSt, SHy, SPo – im Katalog änderbar). Im Zaun werden sie durchnummeriert: SHy1, SHy2 …
         Den <b>Eigenpreis</b> trägst du danach in der Tabelle ein. Ein 3D-Modell brauchen die Teile nicht.</p>
       <ul class="fence-parts">${FENCE_STANDARD_PARTS.map((p) => `<li class="${missNames.has(p.name) ? 'neu' : 'da'}">${missNames.has(p.name) ? '＋' : '✓'} ${esc(p.name)} <span class="muted small">· ${esc(fenceRoleText(p.fence))}${missNames.has(p.name) ? '' : ' · schon da'}</span></li>`).join('')}</ul>
       ${miss.length ? `<div class="grid2">
@@ -38,7 +38,7 @@ export function fencePartsDialog(c: Catalog): void {
       let done = 0;
       try {
         for (const p of todo) {
-          await createAsset({ category, type, name: p.name, kurz: 'SZ', zaunArt: zaunArtOf(p.fence), description: '', price: 0, fields: {}, ngoIds: [] });
+          await createAsset({ category, type, name: p.name, kurz: p.kurz ?? 'SZ', zaunArt: zaunArtOf(p.fence), description: '', price: 0, fields: {}, ngoIds: [] });
           done++;
         }
       } catch (ex) {

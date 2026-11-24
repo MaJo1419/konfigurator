@@ -35,7 +35,7 @@ export interface FenceInsert {
   width: number;
   /** Tür: Anschlag (DIN: gesehen von der Seite, zu der die Tür aufgeht). Schiebetür: schiebt nach links/rechts (von innen gesehen) */
   hinge?: 'L' | 'R';
-  /** Tür: geht nach innen (zur Anlage) oder nach außen auf */
+  /** Tür: geht nach innen (zur Anlage) oder nach außen auf. Schiebetür (0.285): Flügel innen oder außen (fehlt = außen) */
   swing?: 'in' | 'out';
 }
 
@@ -234,7 +234,7 @@ export interface SlideGeo {
   closed: [FencePt, FencePt];
   /** Flügel ganz offen (vor dem Nachbarfeld) */
   open: [FencePt, FencePt];
-  /** nach außen (Einheitsvektor) */
+  /** Seite, auf der der Flügel läuft (Einheitsvektor) */
   out: FencePt;
 }
 
@@ -246,14 +246,16 @@ export function slideGeo(f: Pick<Fence, 'pts' | 'closed'>, field: FenceField, ce
   const right: FencePt = [out[1], -out[0]];
   const da = field.a[0] * right[0] + field.a[1] * right[1], db = field.b[0] * right[0] + field.b[1] * right[1];
   const leftEnd = da <= db ? field.a : field.b, rightEnd = da <= db ? field.b : field.a;
+  // 0.285 (Basti): Flügel innen oder außen am Zaun (fehlt = außen)
+  const side: FencePt = field.insert?.swing === 'in' ? nin : out;
   const o = FENCE.slideOff;
-  const off = (p: FencePt): FencePt => [p[0] + out[0] * o, p[1] + out[1] * o];
+  const off = (p: FencePt): FencePt => [p[0] + side[0] * o, p[1] + side[1] * o];
   const closed: [FencePt, FencePt] = [off(leftEnd), off(rightEnd)];
   const dir: FencePt = (field.insert?.hinge ?? 'L') === 'L'
     ? [leftEnd[0] - rightEnd[0], leftEnd[1] - rightEnd[1]] : [rightEnd[0] - leftEnd[0], rightEnd[1] - leftEnd[1]];
   const k = 1; // um eine ganze Breite
   const open: [FencePt, FencePt] = [[closed[0][0] + dir[0] * k, closed[0][1] + dir[1] * k], [closed[1][0] + dir[0] * k, closed[1][1] + dir[1] * k]];
-  return { closed, open, out };
+  return { closed, open, out: side };
 }
 
 // ---------- mitwandern mit dem ersten Element ----------
@@ -353,20 +355,20 @@ export function fenceRoleText(r: AssetFence | null): string {
 export const zaunArtOf = (r: AssetFence): string => artOf(r);
 
 /** 0.284: die Zaun-Standardteile (Knopf im Admin legt fehlende an) */
-export const FENCE_STANDARD_PARTS: { name: string; fence: AssetFence }[] = [
+export const FENCE_STANDARD_PARTS: { name: string; fence: AssetFence; kurz?: string }[] = [
   { name: 'Zaunelement Standart', fence: { kind: 'std' } },
-  { name: 'Zaun Tür 1000 Anschlag links', fence: { kind: 'door', width: 1000, hinge: 'L' } },
-  { name: 'Zaun Tür 1000 Anschlag rechts', fence: { kind: 'door', width: 1000, hinge: 'R' } },
-  { name: 'Zaun Tür 1200 Anschlag links', fence: { kind: 'door', width: 1200, hinge: 'L' } },
-  { name: 'Zaun Tür 1200 Anschlag rechts', fence: { kind: 'door', width: 1200, hinge: 'R' } },
-  { name: 'Hydraulikelement Standart', fence: { kind: 'hyd' } },
-  { name: 'Schiebetür links', fence: { kind: 'slide', hinge: 'L' } },
-  { name: 'Schiebetür rechts', fence: { kind: 'slide', hinge: 'R' } },
-  { name: 'Zaun Portal', fence: { kind: 'portal' } },
+  { name: 'Zaun Tür 1000 Anschlag links', fence: { kind: 'door', width: 1000, hinge: 'L' }, kurz: 'STü' },
+  { name: 'Zaun Tür 1000 Anschlag rechts', fence: { kind: 'door', width: 1000, hinge: 'R' }, kurz: 'STü' },
+  { name: 'Zaun Tür 1200 Anschlag links', fence: { kind: 'door', width: 1200, hinge: 'L' }, kurz: 'STü' },
+  { name: 'Zaun Tür 1200 Anschlag rechts', fence: { kind: 'door', width: 1200, hinge: 'R' }, kurz: 'STü' },
+  { name: 'Hydraulikelement Standart', fence: { kind: 'hyd' }, kurz: 'SHy' },
+  { name: 'Schiebetür links', fence: { kind: 'slide', hinge: 'L' }, kurz: 'SSt' },
+  { name: 'Schiebetür rechts', fence: { kind: 'slide', hinge: 'R' }, kurz: 'SSt' },
+  { name: 'Zaun Portal', fence: { kind: 'portal' }, kurz: 'SPo' },
 ];
 
 /** Standardteile, die im Katalog noch fehlen (gleiche Zaun-Art schon da → fehlt nicht) */
-export function missingFenceParts(assets: Pick<Asset, 'name' | 'zaunArt'>[]): { name: string; fence: AssetFence }[] {
+export function missingFenceParts(assets: Pick<Asset, 'name' | 'zaunArt'>[]): typeof FENCE_STANDARD_PARTS {
   const key = (r: AssetFence) => `${r.kind}|${r.width ?? ''}|${r.hinge ?? ''}`;
   const have = new Set(assets.map((a) => fenceRoleOf(a)).filter((r): r is AssetFence => !!r).map(key));
   const names = new Set(assets.map((a) => norm(a.name ?? '').trim()));
@@ -409,21 +411,24 @@ export function doorWidths(fa: FenceAssets): number[] {
   return ws.length ? ws : [1000, 1200];
 }
 
-export interface FenceBomLine { key: string; name: string; count: number; each: number; asset?: Asset; note?: string }
+export interface FenceBomLine { key: string; name: string; count: number; each: number; asset?: Asset; note?: string; /** 0.285: Kurzzeichen der Teile, z. B. SHy1, SHy2 */ tags?: string[] }
 
 const DOOR_NAME = (w: number, h: 'L' | 'R') => `Zaun Tür ${w} Anschlag ${h === 'L' ? 'links' : 'rechts'}`;
 
 /** Stückliste eines Zauns: Standard, Passfelder (Preis wie Standard), Türen, Hydraulik, Endpfosten */
-export function fenceBom(f: Fence, fa: FenceAssets): FenceBomLine[] {
+export function fenceBom(f: Fence, fa: FenceAssets, tags?: Map<string, string>): FenceBomLine[] {
   const lay = fenceLayout(f);
   const lines = new Map<string, FenceBomLine>();
+  let cur: FenceField | null = null;
   const add = (key: string, name: string, asset: Asset | undefined, note?: string) => {
+    const t = cur?.insert ? tags?.get(cur.insert.id) : undefined;
     const l = lines.get(key);
-    if (l) { l.count++; return; }
-    lines.set(key, { key, name: asset?.name ?? name, count: 1, each: asset?.price ?? 0, ...(asset ? { asset } : {}), ...(note ? { note } : {}) });
+    if (l) { l.count++; if (t) (l.tags ??= []).push(t); return; }
+    lines.set(key, { key, name: asset?.name ?? name, count: 1, each: asset?.price ?? 0, ...(asset ? { asset } : {}), ...(note ? { note } : {}), ...(t ? { tags: [t] } : {}) });
   };
   const missing = 'nicht im Katalog';
   for (const x of lay.fields) {
+    cur = x;
     if (x.kind === 'std') add('std', 'Zaunelement Standard', fa.std, fa.std ? undefined : missing);
     else if (x.kind === 'hyd') add('hyd', 'Hydraulikelement Standard', fa.hyd, fa.hyd ? undefined : missing);
     else if (x.kind === 'portal') {
@@ -458,6 +463,40 @@ export function fenceBom(f: Fence, fa: FenceAssets): FenceBomLine[] {
 }
 
 export const fencePrice = (bom: FenceBomLine[]): number => Math.round(bom.reduce((s, l) => s + l.count * l.each, 0) * 100) / 100;
+
+/** Katalog-Asset zu einem Einsatz (Tür, Schiebetür, Hydraulik, Portal) */
+export function insertAsset(fa: FenceAssets, ins: Pick<FenceInsert, 'kind' | 'width' | 'hinge'>): Asset | undefined {
+  const h = ins.hinge ?? 'L', w = Math.round(ins.width);
+  if (ins.kind === 'door') return fa.doors.get(doorKey(w, h));
+  if (ins.kind === 'slide') return fa.slides.get(doorKey(w, h)) ?? fa.slides.get(h);
+  if (ins.kind === 'hyd') return fa.hyd;
+  if (ins.kind === 'portal') return fa.portal;
+  return undefined;
+}
+
+/** 0.285: Vorsilbe, wenn im Katalog kein eigenes Kurzzeichen steht (oder nur das des ganzen Zauns, SZ) */
+export const INSERT_KURZ: Record<FenceInsert['kind'], string> = { door: 'STü', slide: 'SSt', hyd: 'SHy', portal: 'SPo' };
+
+/**
+ * 0.285 (Basti): Kurzzeichen je Tür/Schiebetür/Hydraulik/Portal, z. B. SHy1, SHy2 – Vorsilbe = Kurzzeichen des Assets
+ * im Katalog, durchnummeriert über alle Zäune der Anlage in Zaun- und Feld-Reihenfolge (rückt beim Löschen nach).
+ * Schlüssel = Einsatz-id.
+ */
+export function insertTags(fences: Fence[], fa: FenceAssets): Map<string, string> {
+  const out = new Map<string, string>();
+  const n = new Map<string, number>();
+  for (const f of fences) {
+    for (const x of fenceLayout(f).fields) {
+      if (!x.insert) continue;
+      const k = insertAsset(fa, x.insert)?.kurz?.trim();
+      const pre = k && k.toUpperCase() !== 'SZ' ? k : INSERT_KURZ[x.insert.kind];
+      const i = (n.get(pre) ?? 0) + 1;
+      n.set(pre, i);
+      out.set(x.insert.id, `${pre}${i}`);
+    }
+  }
+  return out;
+}
 
 /** Kurzzeichen SZ1, SZ2 … (von Hand überschreibbar) */
 export function fenceTags(fences: Fence[]): Map<string, string> {

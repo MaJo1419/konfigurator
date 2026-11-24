@@ -1,5 +1,5 @@
 import {
-  doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth,
+  doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth, insertTags,
   FENCE, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
 } from '@/domain/fence';
 import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
@@ -76,6 +76,8 @@ export function createFencePanel(o: {
   };
   const withWorld = (f: Fence): Fence => ({ ...f, pts: worldOf(f) });
   const tags = () => fenceTags(list);
+  /** 0.285: Kurzzeichen je Tür/Schiebetür/Hydraulik/Portal (SHy1 …) */
+  const insTags = () => insertTags(list.map(withWorld), fa());
   const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
 
   function newId() { return `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; }
@@ -134,7 +136,7 @@ export function createFencePanel(o: {
       return `<button type="button" class="fence-chip door" data-fence-drag="door" data-w="${w}" data-h="${h}" title="${has ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = drehen">${ICON_DOOR(h)}<span>Tür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`;
     }));
     chips.push(`<button type="button" class="fence-chip hyd" data-fence-drag="hyd" title="${f.hyd ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen (2000 mm, Platte statt Gitter)">${ICON_HYD}<span>Hydraulik</span></button>`);
-    chips.push(...slideWidths(f).flatMap((w) => (['L', 'R'] as const).map((h) => `<button type="button" class="fence-chip door" data-fence-drag="slide" data-w="${w}" data-h="${h}" title="${f.slides.has(`${w}|${h}`) || f.slides.has(h) ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = Richtung wechseln">${ICON_SLIDE(h)}<span>Schiebetür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`)));
+    chips.push(...slideWidths(f).flatMap((w) => (['L', 'R'] as const).map((h) => `<button type="button" class="fence-chip door" data-fence-drag="slide" data-w="${w}" data-h="${h}" title="${f.slides.has(`${w}|${h}`) || f.slides.has(h) ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen. Beim Ziehen R oder Mausrad = Richtung/Seite wechseln">${ICON_SLIDE(h)}<span>Schiebetür ${w} ${h === 'L' ? 'links' : 'rechts'}</span></button>`)));
     chips.push(`<span class="fence-chip-wrap"><button type="button" class="fence-chip portal" data-fence-drag="portal" title="${f.portal ? '' : 'Im Katalog nicht gefunden – Preis 0 · '}Auf ein Zaunfeld ziehen (Gitter 600 hoch ab 1200, darunter frei)">${ICON_PORTAL}<span>Portal</span></button><label class="fence-plen" title="Länge Pfostenmitte–Pfostenmitte für das nächste Portal"><input type="number" min="${FENCE.portalMin}" max="10000" step="10" data-fence-plen value="${portalLen}" /> mm</label></span>`);
     return `<div class="fence-palette">${chips.join('')}</div>`;
   }
@@ -155,28 +157,31 @@ export function createFencePanel(o: {
     const ro = o.readOnly() ? ' disabled' : '';
     const ins = sel?.insert ? (f.inserts ?? []).find((x) => x.id === sel!.insert) : undefined;
     const out: string[] = [];
+    const it = insTags();
+    const kz = ins ? `<b class="kurz">${esc(it.get(ins.id) ?? '')}</b> · ` : '';
     if (ins) {
       if (ins.kind === 'door') {
         const ws = doorWidths(fa());
-        out.push(`<div class="fence-box sel"><div class="fence-sub">Tür ${ins.width} · Anschlag ${ins.hinge === 'R' ? 'rechts' : 'links'}</div>
+        out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Tür ${ins.width} · Anschlag ${ins.hinge === 'R' ? 'rechts' : 'links'}</div>
           <div class="fence-seg">Geht auf <span class="pill seg2"><button type="button" data-fence-swing="in" class="${ins.swing !== 'out' ? 'on' : ''}"${ro}>nach innen</button><button type="button" data-fence-swing="out" class="${ins.swing === 'out' ? 'on' : ''}"${ro}>nach außen</button></span></div>
           <div class="fence-seg">Anschlag <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span></div>
           <div class="fence-seg">Breite <span class="pill seg2">${ws.map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
           <div class="fence-actions"><button type="button" class="btn" data-fence-turn${ro}>↻ Drehen</button><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
           <p class="note">Anschlag wie DIN: von der Seite gesehen, zu der die Tür aufgeht. Tür im 3D anfassen und weiterziehen = verschieben, aus dem Zaun ziehen = entfernen.</p></div>`);
       } else if (ins.kind === 'slide') {
-        out.push(`<div class="fence-box sel"><div class="fence-sub">Schiebetür · schiebt nach ${ins.hinge === 'R' ? 'rechts' : 'links'}</div>
+        out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Schiebetür · schiebt nach ${ins.hinge === 'R' ? 'rechts' : 'links'} · Flügel ${ins.swing === 'in' ? 'innen' : 'außen'}</div>
           <div class="fence-seg">Schiebt nach <span class="pill seg2"><button type="button" data-fence-hinge="L" class="${ins.hinge !== 'R' ? 'on' : ''}"${ro}>links</button><button type="button" data-fence-hinge="R" class="${ins.hinge === 'R' ? 'on' : ''}"${ro}>rechts</button></span><span class="muted small">von innen gesehen</span></div>
+          <div class="fence-seg">Flügel <span class="pill seg2"><button type="button" data-fence-swing="in" class="${ins.swing === 'in' ? 'on' : ''}"${ro}>innen</button><button type="button" data-fence-swing="out" class="${ins.swing !== 'in' ? 'on' : ''}"${ro}>außen</button></span><span class="muted small">am Zaun</span></div>
           <div class="fence-seg">Breite <span class="pill seg2">${slideWidths(fa()).map((w) => `<button type="button" data-fence-dw="${w}" class="${ins.width === w ? 'on' : ''}"${ro}>${w}</button>`).join('')}</span></div>
           <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
-          <p class="note">Der Flügel läuft außen vor dem Zaun, der grüne Streifen am Boden zeigt den Schiebeweg. Im 3D anfassen und weiterziehen = verschieben.</p></div>`);
+          <p class="note">Der Flügel läuft vor dem Zaun (innen oder außen), der grüne Streifen am Boden zeigt den Schiebeweg. Im 3D anfassen und weiterziehen = verschieben.</p></div>`);
       } else if (ins.kind === 'portal') {
-        out.push(`<div class="fence-box sel"><div class="fence-sub">Portal · Gitter 600 hoch ab 1200 mm</div>
+        out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Portal · Gitter 600 hoch ab 1200 mm</div>
           <div class="fence-seg">Länge <label class="fence-w"><input type="number" min="${FENCE.portalMin}" max="10000" step="10" data-fence-pw value="${Math.round(ins.width)}"${ro} /> mm</label><span class="muted small">Pfostenmitte–Pfostenmitte</span></div>
           <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div>
           <p class="note">Die Felder daneben rücken nach, das Passfeld gleicht den Rest aus. Portal im 3D anfassen und weiterziehen = verschieben.</p></div>`);
       } else {
-        out.push(`<div class="fence-box sel"><div class="fence-sub">Hydraulikelement · 2000 mm</div>
+        out.push(`<div class="fence-box sel"><div class="fence-sub">${kz}Hydraulikelement · 2000 mm</div>
           <div class="fence-actions"><button type="button" class="btn" data-fence-unins${ro}>Aus dem Zaun nehmen</button></div></div>`);
       }
     }
@@ -193,8 +198,8 @@ export function createFencePanel(o: {
       return `<div class="fence-segrow"><span><b>Strecke ${i + 1}</b> · ${fmt(s.len)} mm${pass.length ? ` · <span class="pass">Passfeld ${pass.map((x) => fmt(x.width)).join(' + ')}</span>` : ' · geht auf'}</span>
         ${pass.length ? `<span class="pill seg2 small"><button type="button" data-fence-pass="${i}" data-v="start" class="${start ? 'on' : ''}"${ro}>Anfang</button><button type="button" data-fence-pass="${i}" data-v="end" class="${start ? '' : 'on'}"${ro}>Ende</button></span>` : ''}</div>`;
     }).join('');
-    const bom = fenceBom(wf, fa());
-    const bomRows = bom.map((l) => `<tr><td>${l.count}×</td><td>${esc(l.name)}${l.note ? ` <span class="muted small">(${esc(l.note)})</span>` : ''}</td><td class="r">${l.each ? formatEuro(l.count * l.each) : '–'}</td></tr>`).join('');
+    const bom = fenceBom(wf, fa(), it);
+    const bomRows = bom.map((l) => `<tr><td>${l.count}×</td><td>${l.tags?.length ? `<b class="kurz">${esc(l.tags.join(', '))}</b> ` : ''}${esc(l.name)}${l.note ? ` <span class="muted small">(${esc(l.note)})</span>` : ''}</td><td class="r">${l.each ? formatEuro(l.count * l.each) : '–'}</td></tr>`).join('');
     out.push(`<div class="fence-box">
       <div class="fence-sub">${esc(tags().get(f.id) ?? '')} · ${esc(fenceSummary(wf))}</div>
       <div class="fence-seg">Standardelement <label class="fence-w"><input type="number" min="300" step="10" data-fence-width value="${fenceWidth(f)}"${ro} /> mm</label><span class="muted small">Pfostenmitte–Pfostenmitte</span></div>
@@ -319,7 +324,7 @@ export function createFencePanel(o: {
     if (!c || e.button !== 0 || !layer) return;
     e.preventDefault();
     const k = c.dataset.fenceDrag;
-    const spec: InsertSpec = k === 'hyd' ? { kind: 'hyd', width: FENCE.stdWidth } : k === 'portal' ? { kind: 'portal', width: portalLen } : k === 'slide' ? { kind: 'slide', width: Number(c.dataset.w), hinge: c.dataset.h as 'L' | 'R' } : { kind: 'door', width: Number(c.dataset.w), hinge: c.dataset.h as 'L' | 'R', swing: 'in' };
+    const spec: InsertSpec = k === 'hyd' ? { kind: 'hyd', width: FENCE.stdWidth } : k === 'portal' ? { kind: 'portal', width: portalLen } : k === 'slide' ? { kind: 'slide', width: Number(c.dataset.w), hinge: c.dataset.h as 'L' | 'R', swing: 'out' } : { kind: 'door', width: Number(c.dataset.w), hinge: c.dataset.h as 'L' | 'R', swing: 'in' };
     if (!list.length) { toast('Erst einen Zaun zeichnen – dann Türen hineinziehen.'); return; }
     layer.dragNew(spec, e);
   };

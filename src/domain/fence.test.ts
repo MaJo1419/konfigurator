@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, zaunArtValue, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, slideWidths, doorWidths, fenceRoleOf, fenceNameUnknown, missingFenceParts, zaunArtValue, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -203,5 +203,29 @@ describe('Zaun-Art je Asset (0.284)', () => {
     expect(missingFenceParts([]).length).toBe(9);
     expect(missingFenceParts(cat.filter((a) => !/schiebe/i.test(a.name))).map((p) => p.name)).toEqual(['Schiebetür links', 'Schiebetür rechts']);
     expect(missingFenceParts(cat)).toEqual([]);
+  });
+});
+
+describe('Schiebetür innen/außen + Kurzzeichen je Teil (0.285)', () => {
+  const sq = (inserts: Fence['inserts']): Fence => ({ id: 'f', pts: [{ x: 0, y: 0 }, { x: 8000, y: 0 }, { x: 8000, y: 4000 }, { x: 0, y: 4000 }], closed: true, inserts });
+  it('Flügel innen läuft auf der Innenseite', () => {
+    const f = sq([{ id: 's', seg: 0, slot: 0, kind: 'slide', width: 1200, hinge: 'L', swing: 'in' }]);
+    const g = slideGeo(f, fenceLayout(f).fields[0]);
+    expect(g.closed[0][1]).toBeCloseTo(70);
+  });
+  it('SHy1, SHy2 … durchnummeriert, Katalog-Kurzzeichen gewinnt, SZ zählt nicht', () => {
+    const fa = fenceAssets(cat.map((a) => (a.id === '6' ? { ...a, kurz: 'SZ' } : a.id === '8' ? { ...a, kurz: 'Po' } : a) as Asset));
+    const f = sq([
+      { id: 'h1', seg: 0, slot: 0, kind: 'hyd', width: 2000 },
+      { id: 'd1', seg: 0, slot: 2, kind: 'door', width: 1000, hinge: 'L' },
+      { id: 'h2', seg: 1, slot: 0, kind: 'hyd', width: 2000 },
+      { id: 'p1', seg: 2, slot: 0, kind: 'portal', width: 1500 },
+    ]);
+    const t = insertTags([f], fa);
+    expect(t.get('h1')).toBe('SHy1');
+    expect(t.get('h2')).toBe('SHy2');
+    expect(t.get('d1')).toBe('STü1');
+    expect(t.get('p1')).toBe('Po1');
+    expect(fenceBom(f, fa, t).find((l) => l.key === 'hyd')?.tags).toEqual(['SHy1', 'SHy2']);
   });
 });
