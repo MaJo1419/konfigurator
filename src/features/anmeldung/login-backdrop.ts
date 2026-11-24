@@ -465,7 +465,8 @@ export async function startLoginBackdrop(host: HTMLElement): Promise<void> {
       }
     }
     heads.forEach((h) => { h.rotation.y += dt * 7; });
-    blades.forEach((b) => { b.rotation.y += dt * 9; });
+    // 0.279: Blätter drehen um ihre eigene Mitte (Achse = Blattnormale, lokal Z)
+    blades.forEach((b) => { b.rotation.z += dt * 9; });
     // Kamera gleitet zur Station, an der gerade gearbeitet wird
     camX += (camTarget(phase) - camX) * (1 - Math.exp(-dt * 3));
     placeCamera();
