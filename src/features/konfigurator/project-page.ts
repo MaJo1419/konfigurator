@@ -297,7 +297,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     anchor: chainRoot,
     grid: () => grid,
     floorZ: () => sawFloorZ(project?.line),
-    asOne: () => !!project?.fenceAsOne,
+    asOne: () => project?.fenceAsOne !== false, // 0.289: Standard = eine Position am Schluss
     setAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); },
     save: (list, o) => { if (project && !readOnly) persist({ ...project, fences: list }, o); },
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
@@ -308,7 +308,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const a = p === project ? chainRoot() : null;
     return (p.fences ?? []).map((f) => ({ ...f, pts: fencePoints(f, f.anchor && a && f.anchor.uid === a.uid ? a.place : undefined) }));
   };
-  const addFences = (offer: Offer, p: Project): Offer => withFences(offer, worldFences(p), fenceAssets(catalog?.assets ?? []), !!p.fenceAsOne);
+  const addFences = (offer: Offer, p: Project): Offer => withFences(offer, worldFences(p), fenceAssets(catalog?.assets ?? []), p.fenceAsOne !== false);
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
   // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
   const syncStripSpace = () => {
@@ -1782,7 +1782,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     // 0.280: Zäune nach den Maschinen (eigene Überschrift), Nummern laufen weiter
     sum += fences.total();
-    const fenceRows = () => fences.listHtml((f, i) => f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0'));
+    const fenceRows = () => fences.listHtml((f, i) => (project?.fenceAsOne !== false ? '' : f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0')));
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
     const gs = groups();

@@ -2,8 +2,8 @@
  * 0.280 Sicherheitszaun im Angebot: je Zaun eine Position „Schutzzaun“ (Kurzzeichen SZ1 …) nach den Maschinen.
  * Die Teile stehen als Zeilen mit Stückzahl und Preis darunter; Passfelder kosten wie ein Standardelement (Basti).
  */
-import type { Asset } from './catalog';
-import { fenceBom, fenceLayout, fencePrice, fenceSummary, fenceTags, insertTags, type Fence, type FenceAssets, type FenceBomLine } from './fence';
+import { formatEuro, type Asset } from './catalog';
+import { fenceBom, fenceLayout, fencePrice, fenceSummary, fenceTags, insertTags, type Fence, type FenceAssets } from './fence';
 import { posNumber, type Offer, type OfferPosition } from './offer';
 
 const fenceAsset = (std: Asset | undefined): Asset => ({
@@ -50,15 +50,8 @@ export function fenceOfferPositions(fences: Fence[], fa: FenceAssets, start: num
  * Gleiche Teile aller Zäune stehen zusammengezählt darunter.
  */
 export function fenceOfferAsOne(fences: Fence[], fa: FenceAssets): OfferPosition {
-  const it = insertTags(fences, fa);
-  const lines = new Map<string, FenceBomLine>();
-  for (const f of fences) for (const l of fenceBom(f, fa, it)) {
-    const k = `${l.key}|${l.name}`;
-    const m = lines.get(k);
-    if (m) { m.count += l.count; if (l.tags) m.tags = [...(m.tags ?? []), ...l.tags]; } else lines.set(k, { ...l, ...(l.tags ? { tags: [...l.tags] } : {}) });
-  }
-  const bom = [...lines.values()];
-  const total = fencePrice(bom);
+  const lines = fenceOfferSummary(fences, fa);
+  const total = Math.round(lines.reduce((s, l) => s + l.count * l.each, 0) * 100) / 100;
   return {
     uid: 'fence:all',
     pos: '',
@@ -66,11 +59,42 @@ export function fenceOfferAsOne(fences: Fence[], fa: FenceAssets): OfferPosition
     asset: { ...fenceAsset(fa.std), name: 'Schutzzaun komplett' } as Asset,
     subtitle: 'Sicherheit · Schutzzaun',
     info: `${fences.map((f) => fenceSummary(f)).join('\n')}\n${FENCE_INFO}${fences.some((f) => fenceLayout(f).fields.some((x) => x.kind === 'portal')) ? ' · Portal: Gitter 600 mm hoch ab 1200 mm, darunter frei' : ''}`,
-    accessories: bom.map((l) => ({ art: 'Zaun', text: `${l.count}× ${l.tags?.length ? `${l.tags.join(', ')} ` : ''}${l.name}${l.note ? ` (${l.note})` : ''}`, price: Math.round(l.count * l.each * 100) / 100 })),
+    accessories: lines.map((l) => ({ art: 'Zaun', text: `${l.count}× ${l.name} à ${formatEuro(l.each)} = ${formatEuro(l.count * l.each)}${l.note ? ` (${l.note})` : ''}`, price: Math.round(l.count * l.each * 100) / 100 })),
     machinePrice: 0,
     accessoryPrice: total,
     total,
   };
+}
+
+/**
+ * 0.289 (Basti): Sammelposition aufgeschlüsselt „Anzahl × Einzelpreis = Gesamt“ je Art, egal welches Maß:
+ * Türen, Schiebetüren, Portale, Hydraulikschaltwände, Zaunelemente (Standard + Passfelder).
+ * Kosten gleiche Arten je Maß verschieden (z. B. Tür 1000 / 1200), bekommt jeder Preis eine eigene Zeile.
+ * Arten ohne Teile bekommen keine Zeile.
+ */
+export function fenceOfferSummary(fences: Fence[], fa: FenceAssets): { name: string; count: number; each: number; note?: string }[] {
+  const groups: [string, (k: string) => boolean][] = [
+    ['Zaunelemente (inkl. Passfelder)', (k) => k === 'std' || k.startsWith('pass|')],
+    ['Türen', (k) => k.startsWith('door|')],
+    ['Schiebetüren', (k) => k.startsWith('slide|')],
+    ['Portale', (k) => k.startsWith('portal|')],
+    ['Hydraulikschaltwände', (k) => k === 'hyd'],
+  ];
+  const bom = fences.flatMap((f) => fenceBom(f, fa));
+  const out: { name: string; count: number; each: number; note?: string }[] = [];
+  for (const [name, of] of groups) {
+    const by = new Map<number, { count: number; note?: string }>();
+    for (const l of bom) {
+      if (!of(l.key)) continue;
+      const e = Math.round(l.each * 100) / 100;
+      const m = by.get(e) ?? { count: 0 };
+      m.count += l.count;
+      if (l.note) m.note = l.note;
+      by.set(e, m);
+    }
+    for (const [each, m] of [...by].sort((x, y) => x[0] - y[0])) out.push({ name, count: m.count, each, ...(m.note ? { note: m.note } : {}) });
+  }
+  return out;
 }
 
 /** Angebot um die Zäune ergänzen (Zäune mit Punkten wie heute); `asOne` = eine Position am Schluss ohne Pos.-Nr. */

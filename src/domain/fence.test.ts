@@ -242,7 +242,7 @@ describe('Zaun im Angebot als eine Position (0.286)', () => {
     const z = one.positions[1];
     expect(z.pos).toBe('');
     expect(z.asset.name).toBe('Schutzzaun komplett');
-    expect(z.accessories.find((a) => a.text.includes('Hydraulik'))?.text).toBe('2× SHy1, SHy2 Hydraulikelement Standart');
+    expect(z.accessories.map((a) => a.text.replace(/\s/g, ' '))).toEqual(['2× Zaunelemente (inkl. Passfelder) à 100,00 € = 200,00 €', '2× Hydraulikschaltwände à 200,00 € = 400,00 €']);
     expect(z.total).toBe(2 * 200 + 2 * 100);
     expect(one.total).toBe(1000 + z.total);
     expect(withFences(offer, [f1, f2], fa).positions.map((p) => p.pos)).toEqual(['010', '020', '030']);
@@ -260,5 +260,19 @@ describe('Zaun in der Stückliste der Zeichnung (0.286)', () => {
     const c = fenceDrawingCounts([f], fa);
     expect(c.map((x) => x.name)).toEqual(['Zaun-Türen', 'Zaunelemente']);
     expect(c[0].count).toBe(2);
+  });
+});
+
+describe('Zaun-Sammelposition aufgeschlüsselt (0.289)', () => {
+  it('Türen je Preis eine Zeile, egal welches Maß', async () => {
+    const { fenceOfferSummary } = await import('./fence-offer');
+    const fa = fenceAssets(cat);
+    const f: Fence = { id: 'a', pts: [{ x: 0, y: 0 }, { x: 12000, y: 0 }], inserts: [
+      { id: 'd1', seg: 0, slot: 0, kind: 'door', width: 1000, hinge: 'L' },
+      { id: 'd2', seg: 0, slot: 2, kind: 'door', width: 1200, hinge: 'L' },
+      { id: 'd3', seg: 0, slot: 4, kind: 'door', width: 1200, hinge: 'L' },
+    ] };
+    const s = fenceOfferSummary([f], fa).filter((x) => x.name === 'Türen');
+    expect(s).toEqual([{ name: 'Türen', count: 1, each: 300 }, { name: 'Türen', count: 2, each: 400 }]);
   });
 });
