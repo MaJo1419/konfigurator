@@ -7,7 +7,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
@@ -295,6 +295,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     assets: () => catalog?.assets ?? [],
     anchor: chainRoot,
     grid: () => grid,
+    floorZ: () => sawFloorZ(project?.line),
     save: (list, o) => { if (project && !readOnly) persist({ ...project, fences: list }, o); },
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
     onReadOnlyTry: () => readOnlyHint(),

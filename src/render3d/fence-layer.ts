@@ -30,6 +30,8 @@ export interface FenceLayerState {
   sel: FenceSel | null;
   readOnly: boolean;
   grid: number;
+  /** 0.282 (Basti): Höhe Sägeboden (Z der Grundplatten-Unterkante) aus den Verkaufs-Infos */
+  z?: number;
 }
 
 export interface FenceLayer {
@@ -127,7 +129,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   // ---------- Hilfen ----------
   const floorOf = (ray: THREE.Ray): FencePt | null => {
     const hit = new THREE.Vector3();
-    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit) ? [hit.x, hit.y] : null;
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(st.z ?? 0)), hit) ? [hit.x, hit.y] : null;
   };
   /** mm je Bildschirmpunkt an dieser Stelle */
   const mmPerPx = (x: number, y: number) => {
@@ -416,7 +418,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     if (h) return { fence: h.object.userData.fence as string, field: h.object.userData.field as number | undefined, dist: h.distance };
     // Gitter ist nur aus Linien: Treffer über die Fläche des Felds (Boden-Projektion des Strahls auf Höhe 1 m)
     const p = new THREE.Vector3();
-    if (!ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -1000), p)) return null;
+    if (!ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -((st.z ?? 0) + 1000)), p)) return null;
     let best: { fence: string; field: number; dist: number } | null = null;
     for (const f of st.fences) {
       if (f.off) continue;
@@ -520,6 +522,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     input,
     update(next) {
       st = next;
+      group.position.z = st.z ?? 0;
+      group.updateMatrixWorld(true);
       if (drag?.kind === 'corner' && !fenceById(drag.id)) cancelDrag();
       refresh();
     },
