@@ -1658,6 +1658,8 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .pdf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .pdf-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .pdf-list li.muted { border-style: dashed; }
+.photo-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
+.photo-thumb { width: 150px; height: 120px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
 .pdf-list .grow { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
 .set-pdf-view { flex: 1; display: grid; place-items: center; gap: 10px; padding: 0; min-height: 0; }
 .set-pdf-view > p, .set-pdf-view > a { margin: 0 12px; }
@@ -2617,6 +2619,8 @@ legend::before, .set-sec > summary strong::before {
 .fence-pop .fence-draw { width: 100%; min-height: 46px; font-weight: 600; }
 .fence-sub { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .fence-box .fence-sub { text-transform: none; letter-spacing: 0; font-size: .9rem; color: var(--fg); margin: 0 0 4px; }
+.fence-photo { display: grid; gap: 6px; justify-items: start; }
+.fence-photo .photo-thumb { width: 120px; height: 120px; }
 .fence-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
 .fence-chip { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border);
   background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; cursor: grab; touch-action: none; user-select: none; }

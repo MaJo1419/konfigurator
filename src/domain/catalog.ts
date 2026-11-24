@@ -198,6 +198,9 @@ export interface PdfRef {
 }
 
 /** 0.272: alle Planungs-PDFs eines Assets (auch das einzelne aus 0.271) */
+/** 0.293 (Basti): Bild fürs Angebot (z. B. aus dem Prospekt), verkleinertes JPEG in der Dateiablage */
+export interface PhotoRef { path: string; fileName: string; sizeBytes: number; uploadedAt: number }
+
 export const assetPdfs = (a: Pick<Asset, 'planPdf' | 'planPdfs'>): PdfRef[] => a.planPdfs ?? (a.planPdf ? [a.planPdf] : []);
 
 export interface ModelRef {
@@ -287,6 +290,8 @@ export interface Asset {
   planPdf?: PdfRef;
   /** 0.272 (Basti): mehrere PDFs mit Planungs-Infos (ersetzt planPdf; das alte Feld wird beim nächsten Ändern übernommen) */
   planPdfs?: PdfRef[];
+  /** 0.293 (Basti): Bild fürs Angebot (Prospekt) – im Angebot statt des 3D-Bildes; fehlt = 3D-Bild */
+  photo?: PhotoRef;
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   createdAt: number;
@@ -703,6 +708,8 @@ export interface Project {
   fences?: import('./fence').Fence[];
   /** 0.286 (Basti): alle Zäune im Angebot als eine Position ganz am Schluss, ohne Positionsnummer */
   fenceAsOne?: boolean; // 0.289: fehlt = an (Standard)
+  /** 0.293 (Basti): Bild fürs Angebot für die Zaun-Position (Prospekt); fehlt = 3D-Bild aller Zäune */
+  fencePhoto?: PhotoRef;
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   createdAt: number;

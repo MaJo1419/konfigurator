@@ -5,7 +5,7 @@ import { newId, patchAsset, saveDrawSymbol, watchCatalog, type Catalog } from '@
 import type { DrawSymbol } from '@/domain/draw-symbols';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
-import { fileUrl } from '@/data/model-storage';
+import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
@@ -299,6 +299,28 @@ export function renderProjectPage(root: HTMLElement): () => void {
     floorZ: () => sawFloorZ(project?.line),
     asOne: () => project?.fenceAsOne !== false, // 0.289: Standard = eine Position am Schluss
     setAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); },
+    // 0.293 (Basti): eigenes Bild fürs Angebot (Zaun) – verkleinert, bei den Anlagen-Dateien gespeichert
+    photo: () => project?.fencePhoto,
+    photoUrl: (ph) => projectPhotoUrl(ph),
+    setPhoto: async (file) => {
+      if (!project || readOnly) return;
+      const old = project.fencePhoto;
+      try {
+        if (file) {
+          toast('Bild wird verkleinert und hochgeladen …');
+          const { shrinkImage } = await import('@/ui/shrink-image');
+          const ph = await uploadProjectPhoto(project.id, await shrinkImage(file), file.name);
+          persist({ ...project, fencePhoto: ph });
+          toast('Bild fürs Angebot gespeichert', 'ok');
+        } else {
+          const next = { ...project };
+          delete next.fencePhoto;
+          persist(next);
+          toast('Bild entfernt – im Angebot kommt das 3D-Bild aller Zäune.', 'ok');
+        }
+        if (old) void deleteProjectPhoto(old);
+      } catch (e) { toast(errorText(e), 'err'); }
+    },
     save: (list, o) => { if (project && !readOnly) persist({ ...project, fences: list }, o); },
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
     onReadOnlyTry: () => readOnlyHint(),
@@ -2634,7 +2656,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     let picsOn = false;
     try { picsOn = localStorage.getItem(OFFER_PICS_KEY) === '1'; } catch { /* egal */ }
     const rows = offer.positions.map((p) => {
-      const has = !!p.asset.model?.previewPath;
+      const has = !!p.asset.model?.previewPath || !!p.asset.photo || p.uid.startsWith('fence:');
       return `<label class="offer-pic"><input type="checkbox" data-offer-pic="${esc(p.uid)}" checked />
         <span><b>${esc(p.pos)}</b> ${esc(p.label)} <span class="muted small">${esc(displayName(p.asset))}</span>${has ? '' : '<br /><span class="muted small">kein 3D-Modell · Platzhalter</span>'}</span></label>`;
     }).join('');
@@ -2713,7 +2735,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const images = new Map<string, string>();
       if (o.parts.details) await Promise.all(offer.positions.filter((p) => o.pics.has(p.uid)).map(async (p) => {
         // 0.249 (Basti): nur die Maschine, freigestellt ohne Hintergrund/Punkte/Raster; ohne geladenes Modell das gespeicherte Vorschaubild
-        const solo = scene?.itemPicture(p.uid, 900, 720) ?? null;
+        // 0.293 (Basti): Bild fürs Angebot (Prospekt) vor dem 3D-Bild – Zaun: eigenes Bild im Zaun-Fenster, sonst 3D aller Zäune
+        const isFence = p.uid.startsWith('fence:');
+        const photo = isFence ? project?.fencePhoto : p.asset.photo;
+        if (photo) {
+          const ph = await (isFence ? projectPhotoUrl(photo) : fileUrl(photo.path)).then(imageData).catch(() => null);
+          if (ph) { images.set(p.uid, ph); return; }
+        }
+        const solo = scene?.itemPicture(p.uid, 900, 900) ?? null;
         if (solo) { images.set(p.uid, solo); return; }
         const url = await previewOf(p.asset);
         const data = url ? await imageData(url) : null;

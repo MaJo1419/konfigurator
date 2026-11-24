@@ -348,14 +348,14 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
   } as Content;
 
   const picture: Content = image
-    ? { image, fit: [130, 110], alignment: 'center' }
+    ? { image, fit: [142, 142], alignment: 'center' } // 0.293 (Basti): quadratisch 5 × 5 cm
     : {
-      table: { widths: [126], heights: [96], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 36, 0, 0] }]] },
+      table: { widths: [138], heights: [138], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 58, 0, 0] }]] },
       layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => SOFT, hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
     } as Content;
 
   // 0.249 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
-  const PIC = 135, GAP = 12, INSET = 2;
+  const PIC = 142, GAP = 12, INSET = 2;
   const badge: Content = { table: { body: [[{ text: p.pos ? `Pos. ${p.pos}` : 'Schutzzaun', color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
   return {
     unbreakable: true,

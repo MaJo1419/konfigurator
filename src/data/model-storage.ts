@@ -2,7 +2,7 @@ import {
   collection, doc, Bytes,
 } from 'firebase/firestore';
 import { getDoc, getDocs, writeBatch } from './fs';
-import { assetPdfs, type Asset, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
+import { assetPdfs, type Asset, type PhotoRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
@@ -104,9 +104,9 @@ async function getFileFromDb(id: string, col: string): Promise<Blob> {
 const urlCache = new Map<string, Promise<string>>();
 
 /** Lokale Adresse (blob:) einer gespeicherten Datei, z. B. für den 3D-Lader (zwischengespeichert). */
-export function fileUrl(id: string): Promise<string> {
+export function fileUrl(id: string, col: string = COLLECTIONS.modelFiles): Promise<string> {
   if (!urlCache.has(id)) {
-    const p = getFile(id).then((b) => URL.createObjectURL(b));
+    const p = getFile(id, col).then((b) => URL.createObjectURL(b));
     p.catch(() => urlCache.delete(id));
     urlCache.set(id, p);
   }
@@ -242,7 +242,7 @@ export async function deleteFile(id: string, col: string = COLLECTIONS.modelFile
 /** Alle Modell-Dateien, auf die diese Assets zeigen (aktuelles Modell und Versionen) */
 export const modelFilesOf = (assets: Asset[]): Set<string> =>
   new Set(assets.flatMap((a) => [...[a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf),
-    ...assetPdfs(a).map((p) => p.path)]));
+    ...assetPdfs(a).map((p) => p.path), ...(a.photo ? [a.photo.path] : [])]));
 
 /** 0.271: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -362,3 +362,44 @@ export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Pr
 
 /** Kostenloser Firestore-Speicher (Spark-Tarif) */
 export const FREE_BYTES = 1024 ** 3;
+
+/**
+ * 0.293 (Basti): Bild fürs Angebot (Prospekt) je Asset. Das Bild kommt schon verkleinert (JPEG, ca. 1200 px)
+ * und liegt wie die Modelle kostenlos in Firestore (modelFiles). Ein vorheriges Bild wird ersetzt.
+ */
+export async function uploadAssetPhoto(asset: Asset, jpeg: Blob, fileName: string): Promise<PhotoRef> {
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+  const path = fileId(asset.id, `${version}${Math.random().toString(36).slice(2, 6)}`, 'angebot.jpg');
+  await putFile(path, jpeg, 'image/jpeg');
+  const photo: PhotoRef = { path, fileName, sizeBytes: jpeg.size, uploadedAt: Date.now() };
+  let old: PhotoRef | undefined;
+  await patchAsset(asset.id, (a) => { old = a.photo; return { ...a, photo }; });
+  if (old && old.path !== path) await dropAssetFile(asset.id, old.path);
+  return photo;
+}
+
+/** 0.293: Bild fürs Angebot vom Asset entfernen (Datei wird gelöscht, außer eine Kopie des Assets nutzt sie noch) */
+export async function removeAssetPhoto(asset: Asset): Promise<void> {
+  let old: PhotoRef | undefined;
+  await patchAsset(asset.id, (a) => { old = a.photo; const u = { ...a }; delete u.photo; return u; });
+  if (old) await dropAssetFile(asset.id, old.path);
+}
+
+async function dropAssetFile(assetId: string, path: string): Promise<void> {
+  const keep = await filesUsedByOthers([assetId]);
+  if (!keep.has(path)) await deleteFile(path).catch(() => {});
+}
+
+/** 0.293: Bild fürs Angebot einer Anlage (Zaun-Position) – liegt bei den Anlagen-Dateien (backdropFiles, Zugang darf schreiben) */
+export async function uploadProjectPhoto(projectId: string, jpeg: Blob, fileName: string): Promise<PhotoRef> {
+  const version = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+  const path = `${projectId}_${version}${Math.random().toString(36).slice(2, 6)}_angebot.jpg`;
+  await putFile(path, jpeg, 'image/jpeg', jpeg.size, COLLECTIONS.backdropFiles);
+  return { path, fileName, sizeBytes: jpeg.size, uploadedAt: Date.now() };
+}
+export const projectPhotoUrl = (p: PhotoRef) => fileUrl(p.path, COLLECTIONS.backdropFiles);
+export const deleteProjectPhoto = (p: PhotoRef) => deleteFile(p.path, COLLECTIONS.backdropFiles).catch(() => {});
+/** 0.293: beim Kopieren einer Anlage eigenes Bild mitkopieren (jede Anlage hat ihre eigene Datei) */
+export async function copyProjectPhoto(p: PhotoRef, projectId: string): Promise<PhotoRef | null> {
+  try { return { ...(await uploadProjectPhoto(projectId, await getFile(p.path, COLLECTIONS.backdropFiles), p.fileName)), uploadedAt: p.uploadedAt }; } catch { return null; }
+}
