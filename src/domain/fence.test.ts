@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset } from './catalog';
-import { doorGeo, slideGeo, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
+import { doorGeo, slideGeo, slideWidths, doorWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceTags, insertCorner, nearestField, rebaseFence, removeCorner, slotAt, snapNext, type Fence } from './fence';
 
 const A = (id: string, name: string, price: number) => ({ id, name, price } as unknown as Asset);
 const cat = [
@@ -165,6 +165,17 @@ describe('Sicherheitszaun', () => {
     const p = snapNext([0, 0], [3010, 140], 100);
     expect(p[0]).toBeCloseTo(3000);
     expect(p[1]).toBeCloseTo(0);
+  });
+});
+
+describe('weitere Maße aus dem Katalog (0.283)', () => {
+  it('Tür 900 und Schiebetür 1500 erscheinen als eigene Breiten', () => {
+    const fa = fenceAssets([...cat, A('11', 'Zaun Tür 900 Anschlag links', 280), A('12', 'Schiebetür 1500 rechts', 900)]);
+    expect(doorWidths(fa)).toEqual([900, 1000, 1200]);
+    expect(slideWidths(fa)).toEqual([1000, 1200, 1500]);
+    expect(fa.slides.get('1500|R')?.id).toBe('12');
+    const f: Fence = { id: 'f', pts: [{ x: 0, y: 0 }, { x: 4000, y: 0 }], inserts: [{ id: 's', seg: 0, slot: 0, kind: 'slide', width: 1500, hinge: 'R' }] };
+    expect(fenceBom(f, fa)[0]).toMatchObject({ name: 'Schiebetür 1500 rechts', each: 900 });
   });
 });
 
