@@ -7,7 +7,7 @@ export function renderLoginPage(root: HTMLElement): void {
   main.classList.add('login-main');
   // 0.277: oben zwei Drittel Willkommen-Animation (Stamm wird profiliert), Anmeldefeld im unteren Drittel
   main.insertAdjacentHTML('beforebegin', `
-      <div class="login-stage" aria-hidden="true"><span class="login-step"></span></div>`);
+      <div class="login-stage" aria-hidden="true"></div>`);
   main.innerHTML = `
       <form class="card login-card" novalidate>
         <h1>Anlagen-Konfigurator</h1>
@@ -22,7 +22,7 @@ export function renderLoginPage(root: HTMLElement): void {
   const stage = root.querySelector<HTMLElement>('.login-stage')!;
   // erst nach dem Passwortfeld nachladen, damit die Seite sofort bedienbar ist
   setTimeout(() => {
-    void import('./login-backdrop').then((m) => m.startLoginBackdrop(stage, stage.querySelector<HTMLElement>('.login-step')!)).catch(() => {});
+    void import('./login-backdrop').then((m) => m.startLoginBackdrop(stage)).catch(() => {});
   }, 50);
 
   const form = main.querySelector('form')!;

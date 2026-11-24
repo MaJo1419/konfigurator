@@ -1,9 +1,9 @@
 /**
  * 0.277 (Basti): Willkommen – auf der Passwortseite wird oben (zwei Drittel der Seite) ein Stamm in Perspektive
- * bearbeitet, in Dauerschleife:
- *   Rundholz → Spanen (Hackschnitzel) → Drehen 90° → Spanen + 2 Seitenbretter → Drehen 90°
- *   → Spanen + 2 Seitenbretter → Hauptware auftrennen → fertige Bretter laufen ab.
- * Vereinfacht wie in der Animation: der Querschnitt wechselt an der Werkzeugebene, die hier am Stamm entlangfährt.
+ * bearbeitet, in Dauerschleife. 0.278 (Basti): Werkzeuge stehen, der Stamm fährt durch; Frässcheiben statt Walzen; kein Text:
+ *   Rundholz → Spanen → Drehen 90° → Spanen → 2 Seitenbretter profilieren → 2 Seitenbretter abtrennen → Drehen 90°
+ *   → 2 Seitenbretter profilieren → 2 Seitenbretter abtrennen → Hauptware auftrennen → fertige Bretter laufen ab.
+ * Vereinfacht wie in der Animation: der Querschnitt wechselt an der Werkzeugebene.
  *
  * Sparsam: three.js wird erst nach dem Passwortfeld nachgeladen, höchstens 30 Bilder/s, Pixeldichte begrenzt,
  * Stillbild bei „Bewegung reduzieren“, steht im Hintergrund-Tab. Ohne WebGL bleibt nur der Verlauf.
@@ -13,18 +13,24 @@ import type * as T from 'three';
 /** Querschnitt (Y waagrecht, Z oben) als konvexes Vieleck; bark[i] = Kante i → i+1 ist Rinde */
 interface Piece { pts: [number, number][]; bark: boolean[] }
 
-type Op = { chip?: number; saw?: number[]; side?: number };
-interface Phase { k: 'in' | 'sweep' | 'turn' | 'spread' | 'hold' | 'out'; d: number; cap: string; op?: Op }
+/** chip = Spanen bis ±chip (Frässcheiben); profile = Seitenbretter ab ±c auf Höhe ±h profilieren;
+ *  sep = Seitenbretter an ±… abtrennen (nur Werkzeug, Stücke sind schon getrennt); side = danach fallen Stücke außerhalb ±side ab;
+ *  saw = Hauptware auftrennen */
+type Op = { chip?: number; profile?: { c: number; h: number }; sep?: number[]; saw?: number[]; side?: number };
+interface Phase { k: 'in' | 'sweep' | 'turn' | 'spread' | 'hold' | 'out'; d: number; /** nur zur Orientierung im Code */ cap: string; op?: Op }
 
 const LEN = 10;                     // Stammlänge
 const PHASES: Phase[] = [
   { k: 'in', d: 2.4, cap: 'Rundholz' },
-  { k: 'sweep', d: 3.4, cap: 'Spanen', op: { chip: 0.8 } },
-  { k: 'turn', d: 1.5, cap: 'Drehen 90°' },
-  { k: 'sweep', d: 3.6, cap: 'Spanen + 2 Seitenbretter', op: { chip: 0.8, saw: [-0.52, 0.52], side: 0.52 } },
-  { k: 'turn', d: 1.5, cap: 'Drehen 90°' },
-  { k: 'sweep', d: 3.6, cap: 'Spanen + 2 Seitenbretter', op: { chip: 0.7, saw: [-0.44, 0.44], side: 0.44 } },
-  { k: 'sweep', d: 3.4, cap: 'Hauptware auftrennen', op: { saw: [-0.147, 0.147] } },
+  { k: 'sweep', d: 3.0, cap: 'Spanen', op: { chip: 0.8 } },
+  { k: 'turn', d: 1.4, cap: 'Drehen 90°' },
+  { k: 'sweep', d: 3.0, cap: 'Spanen', op: { chip: 0.8 } },
+  { k: 'sweep', d: 3.0, cap: '2 Seitenbretter profilieren', op: { profile: { c: 0.52, h: 0.55 } } },
+  { k: 'sweep', d: 2.8, cap: '2 Seitenbretter abtrennen', op: { sep: [-0.52, 0.52], side: 0.52 } },
+  { k: 'turn', d: 1.4, cap: 'Drehen 90°' },
+  { k: 'sweep', d: 3.0, cap: '2 Seitenbretter profilieren', op: { profile: { c: 0.44, h: 0.4 } } },
+  { k: 'sweep', d: 2.8, cap: '2 Seitenbretter abtrennen', op: { sep: [-0.44, 0.44], side: 0.44 } },
+  { k: 'sweep', d: 3.0, cap: 'Hauptware auftrennen', op: { saw: [-0.147, 0.147] } },
   { k: 'spread', d: 1.2, cap: 'Hauptware' },
   { k: 'hold', d: 1.6, cap: 'Hauptware' },
   { k: 'out', d: 2.4, cap: '' },
@@ -40,16 +46,21 @@ function circle(r: number, n = 72): Piece {
   return { pts, bark: pts.map(() => true) };
 }
 /** Vieleck an der Geraden y = c abschneiden; keep = +1 behält y ≥ c, −1 behält y ≤ c. Neue Kante = Holz. */
-function clipY(p: Piece, c: number, keep: 1 | -1): Piece | null {
-  const inside = (q: [number, number]) => (q[0] - c) * keep >= -1e-9;
+const clipY = (p: Piece, c: number, keep: 1 | -1) => clipAx(p, 0, c, keep);
+/** wie clipY, aber an Achse ax (0 = Y, 1 = Z) */
+function clipAx(p: Piece, ax: 0 | 1, c: number, keep: 1 | -1): Piece | null {
+  const o = 1 - ax;
+  const inside = (q: [number, number]) => (q[ax] - c) * keep >= -1e-9;
   const out: [number, number][] = [], bark: boolean[] = [];
   const n = p.pts.length;
   for (let i = 0; i < n; i++) {
     const a = p.pts[i], b = p.pts[(i + 1) % n], ia = inside(a), ib = inside(b);
     if (ia) { out.push(a); bark.push(ib ? p.bark[i] : p.bark[i]); }
     if (ia !== ib) {
-      const t = (c - a[0]) / (b[0] - a[0]);
-      out.push([c, a[1] + t * (b[1] - a[1])]);
+      const t = (c - a[ax]) / (b[ax] - a[ax]);
+      const q: [number, number] = [0, 0];
+      q[ax] = c; q[o] = a[o] + t * (b[o] - a[o]);
+      out.push(q);
       // ab dem Schnittpunkt: hinein → Rest der alten Kante, hinaus → Schnittkante (Holz)
       bark.push(ib ? p.bark[i] : false);
     }
@@ -61,6 +72,21 @@ function applyOp(pieces: Piece[], op: Op): Piece[] {
   if (op.chip != null) {
     const a = op.chip;
     res = res.map((p) => clipY(p, -a, 1)).filter(Boolean).map((p) => clipY(p!, a, -1)).filter(Boolean) as Piece[];
+  }
+  if (op.profile) {
+    // an ±c trennen (Fuge unsichtbar, die Stücke liegen noch aneinander), außen oben/unten auf ±h fräsen
+    const { c, h } = op.profile;
+    const next: Piece[] = [];
+    for (const p of res) {
+      const parts = [clipY(p, -c, -1), clipY(p, -c, 1)].filter(Boolean).flatMap((q) => [clipY(q!, c, -1), clipY(q!, c, 1)]);
+      for (const q of parts) {
+        if (!q) continue;
+        if (Math.abs(centerY(q)) <= c) { next.push(q); continue; }
+        const r = clipAx(q, 1, -h, 1), r2 = r && clipAx(r, 1, h, -1);
+        if (r2) next.push(r2);
+      }
+    }
+    res = next;
   }
   for (const c of op.saw ?? []) {
     const next: Piece[] = [];
@@ -78,7 +104,7 @@ const centerY = (p: Piece) => p.pts.reduce((s, q) => s + q[0], 0) / p.pts.length
 const centerZ = (p: Piece) => p.pts.reduce((s, q) => s + q[1], 0) / p.pts.length;
 
 /** Startet den Hintergrund in `host`. Räumt sich selbst auf, sobald `host` aus der Seite verschwindet. */
-export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElement): Promise<void> {
+export async function startLoginBackdrop(host: HTMLElement): Promise<void> {
   let THREE: typeof T;
   try { THREE = await import('three'); } catch { return; }
   if (!host.isConnected) return;
@@ -233,7 +259,7 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
     for (const p of boards) {
       const pivot = new THREE.Group();
       const cy = centerY(p), cz = centerZ(p);
-      pivot.position.set(0, cy, cz);
+      pivot.position.set(log.position.x, cy, cz);
       const inner = new THREE.Group();
       inner.position.set(0, -cy, -cz);
       meshFor(p, 'none', inner);
@@ -244,34 +270,72 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
   };
   const disposeObj = (o: T.Object3D) => o.traverse((c) => (c as T.Mesh).geometry?.dispose());
 
-  // ---------- Werkzeuge ----------
+  // ---------- Werkzeuge: stehen fest an ihren Stationen, der Stamm fährt hindurch ----------
   const accentMat = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.6, depthWrite: false });
   const toolMat = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
-  const tool = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.32, 0.016, 8, 96), accentMat);
-  ring.rotation.y = Math.PI / 2;
-  tool.add(ring);
+  const ringGeo = new THREE.TorusGeometry(1.32, 0.016, 8, 96);
   const bladeGeo = new THREE.CircleGeometry(1.05, 48);
-  const chipperGeo = new THREE.CylinderGeometry(0.32, 0.32, 1.5, 32, 1, true);
-  const toolParts = new THREE.Group();
-  tool.add(toolParts);
-  scene.add(tool);
-  const setTool = (op?: Op) => {
-    toolParts.clear();
-    if (!op) { tool.visible = false; return; }
-    tool.visible = true;
-    if (op.chip != null) for (const s of [1, -1]) {
-      const c = new THREE.Mesh(chipperGeo, toolMat);
-      c.rotation.x = Math.PI / 2; // Achse senkrecht
-      c.position.set(0, s * (op.chip + 0.34), 0);
-      toolParts.add(c);
+  /** Frässcheibe / Fräskopf: Scheibe mit Messern, Achse entlang Y (axis 'y') oder senkrecht (axis 'z') */
+  const discGeo = new THREE.CylinderGeometry(1, 1, 0.07, 48);
+  const knifeGeo = new THREE.BoxGeometry(0.06, 0.05, 0.34);
+  const heads: T.Object3D[] = [];
+  const blades: T.Object3D[] = [];
+  const head = (r: number, axis: 'y' | 'z', inward: number) => {
+    const g = new THREE.Group();
+    const d = new THREE.Mesh(discGeo, toolMat);
+    d.scale.set(r, 1, r);
+    g.add(d);
+    const spin = new THREE.Group();
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      const m = new THREE.Mesh(knifeGeo, accentMat);
+      m.position.set(Math.cos(a) * r * 0.72, inward * 0.06, Math.sin(a) * r * 0.72);
+      m.rotation.y = -a + 0.5;
+      m.scale.setScalar(r);
+      spin.add(m);
     }
-    for (const y of op.saw ?? []) {
-      const b = new THREE.Mesh(bladeGeo, toolMat);
+    g.add(spin);
+    heads.push(spin);
+    if (axis === 'z') g.rotation.x = Math.PI / 2;
+    return g;
+  };
+  const station = (op: Op, x: number) => {
+    const g = new THREE.Group();
+    g.position.x = x;
+    const ring = new THREE.Mesh(ringGeo, accentMat);
+    ring.rotation.y = Math.PI / 2;
+    g.add(ring);
+    // Spanen: zwei große Frässcheiben links und rechts, Messer zum Stamm hin
+    if (op.chip != null) for (const s of [1, -1]) {
+      const h = head(1.15, 'y', -s);
+      h.position.set(0, s * (op.chip + 0.05), 0);
+      g.add(h);
+    }
+    // Profilieren: vier kleine Fräsköpfe oben/unten an den Seitenbrettern
+    if (op.profile) for (const s of [1, -1]) for (const u of [1, -1]) {
+      const h = head(0.36, 'z', u); // nach rotation.x zeigt lokales +Y nach +Z
+      h.position.set(0, s * (op.profile.c + 0.3), u * (op.profile.h + 0.04));
+      g.add(h);
+    }
+    // Abtrennen / Auftrennen: Kreissägeblätter
+    for (const y of [...(op.sep ?? []), ...(op.saw ?? [])]) {
+      const b = new THREE.Group();
+      const disc = new THREE.Mesh(bladeGeo, toolMat);
+      b.add(disc);
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const tooth = new THREE.Mesh(knifeGeo, accentMat);
+        tooth.scale.set(0.5, 0.4, 0.35);
+        tooth.position.set(Math.cos(a) * 1.05, Math.sin(a) * 1.05, 0);
+        tooth.rotation.z = a;
+        b.add(tooth);
+      }
       b.rotation.x = Math.PI / 2; // Blatt in der X/Z-Ebene
       b.position.set(0, y, -0.15);
-      toolParts.add(b);
+      blades.push(b);
+      g.add(b);
     }
+    scene.add(g);
   };
 
   // ---------- Späne / Hackschnitzel ----------
@@ -300,32 +364,49 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
       },
     };
   };
-  const chips = mkPoints(400, 0.11, 0xc99b5c);  // Hackschnitzel
+  const chips = mkPoints(500, 0.11, 0xc99b5c);  // Hackschnitzel
   const dust = mkPoints(300, 0.05, 0xe2c79a);   // Sägespäne
 
   // ---------- Ablauf ----------
+  // Stationen hintereinander; zwischen zwei Stationen passt genau ein Stamm (+ Lücke)
+  const GAP = 1.2;
+  const STEP = LEN + 2 * GAP;
+  const stationX: number[] = [];  // je Phase: Station (nur bei „sweep“)
+  {
+    let k = 0;
+    PHASES.forEach((ph, i) => { if (ph.k === 'sweep') { stationX[i] = k * STEP; station(ph.op!, k * STEP); k++; } });
+  }
+  const firstS = stationX.find((x) => x != null)!;
+  const lastS = Math.max(...stationX.filter((x) => x != null));
+  const startX = firstS - LEN / 2 - GAP;          // Stamm-Mitte vor der ersten Station
+  const endX = lastS + LEN / 2 + GAP;             // nach der letzten Station
+  /** wohin die Kamera schaut (X) je Phase */
+  const camTarget = (i: number): number => {
+    const ph = PHASES[i];
+    if (ph.k === 'sweep') return stationX[i];
+    if (ph.k === 'in') return firstS;
+    if (ph.k === 'turn') { const n = PHASES.findIndex((q, j) => j > i && q.k === 'sweep'); return n >= 0 ? stationX[n] : endX; }
+    return endX;
+  };
+
   let pieces: Piece[] = [circle(1)];
   let afterPieces: Piece[] = [];
-  let phase = 0, tIn = 0;
+  let phase = 0, tIn = 0, camX = firstS;
   const ease = (t: number) => t * t * (3 - 2 * t);
-  const sweepX = (t: number) => LEN / 2 + 0.3 - t * (LEN + 0.6); // Werkzeug fährt vom Kopf zum Ende
 
   const enter = (i: number) => {
     phase = i; tIn = 0;
     const ph = PHASES[i];
-    if (caption) caption.textContent = ph.cap;
-    if (i === 0) { pieces = [circle(1)]; }
+    if (i === 0) { pieces = [circle(1)]; camX = camTarget(0); }
     clearLog();
     log.rotation.x = 0;
-    log.position.set(0, 0, 0);
     if (ph.k === 'sweep') {
       afterPieces = applyOp(pieces, ph.op!);
       pieces.forEach((p) => meshFor(p, 'before', log));
       afterPieces.forEach((p) => meshFor(p, 'after', log));
-      setTool(ph.op);
+      before.constant = stationX[i]; after.constant = -stationX[i];
     } else {
       pieces.forEach((p) => meshFor(p, 'none', log));
-      setTool();
     }
   };
   const finish = () => {
@@ -349,27 +430,45 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
     const ph = PHASES[phase];
     tIn += dt;
     const t = Math.min(tIn / ph.d, 1);
-    if (ph.k === 'in') log.position.x = -(1 - ease(t)) * 22;
-    if (ph.k === 'out') log.position.x = ease(t) * 24;
+    canvas.style.opacity = '';
+    if (ph.k === 'in') {
+      log.position.x = startX - (1 - ease(t)) * 14;
+      if (t < 0.25) canvas.style.opacity = String(t / 0.25);
+    }
+    if (ph.k === 'out') {
+      log.position.x = endX + t * t * 14;
+      if (t > 0.7) canvas.style.opacity = String(Math.max(0, (1 - t) / 0.3));
+    }
     if (ph.k === 'turn') log.rotation.x = ease(t) * Math.PI / 2;
     if (ph.k === 'spread') log.children.forEach((c, i) => {
       const p = pieces[i]; if (p) c.position.y = Math.sign(centerY(p)) * 0.12 * ease(t);
     });
     if (ph.k === 'sweep') {
-      const x = sweepX(t);
-      before.constant = x; after.constant = -x;
-      tool.position.x = x;
-      if (x < LEN / 2 && x > -LEN / 2) {
+      // Werkzeug steht, der Stamm fährt mit gleichmäßigem Vorschub hindurch
+      const S = stationX[phase];
+      log.position.x = S - LEN / 2 - GAP + t * STEP;
+      const x = S;
+      const lx = log.position.x;
+      if (x > lx - LEN / 2 && x < lx + LEN / 2) {
         const op = ph.op!;
         if (op.chip != null && rnd() < dt * 120) for (const s of [1, -1]) {
           const y = s * (op.chip + rnd() * 0.15);
-          chips.spawn(x, y, (rnd() - 0.4) * 1.0, 0.6 + rnd() * 0.8, s * (1.2 + rnd() * 1.6), 1.2 + rnd() * 1.8);
+          chips.spawn(x, y, (rnd() - 0.4) * 1.0, -0.6 - rnd() * 0.8, s * (1.2 + rnd() * 1.6), 1.2 + rnd() * 1.8);
         }
-        for (const y of op.saw ?? []) if (rnd() < dt * 50) {
-          dust.spawn(x, y, -0.6 - rnd() * 0.3, 0.8 + rnd(), (rnd() - 0.5) * 0.8, -0.5 - rnd());
+        if (op.profile && rnd() < dt * 120) {
+          const s = rnd() < 0.5 ? 1 : -1, u = rnd() < 0.5 ? 1 : -1;
+          chips.spawn(x, s * (op.profile.c + 0.1 + rnd() * 0.25), u * (op.profile.h + 0.05), -0.5 - rnd() * 0.6, s * (0.8 + rnd()), u > 0 ? 1.2 + rnd() * 1.5 : -0.5);
+        }
+        for (const y of [...(op.sep ?? []), ...(op.saw ?? [])]) if (rnd() < dt * 50) {
+          dust.spawn(x, y, -0.6 - rnd() * 0.3, -0.8 - rnd(), (rnd() - 0.5) * 0.8, -0.5 - rnd());
         }
       }
     }
+    heads.forEach((h) => { h.rotation.y += dt * 7; });
+    blades.forEach((b) => { b.rotation.y += dt * 9; });
+    // Kamera gleitet zur Station, an der gerade gearbeitet wird
+    camX += (camTarget(phase) - camX) * (1 - Math.exp(-dt * 3));
+    placeCamera();
     for (let i = flying.length - 1; i >= 0; i--) {
       const f = flying[i];
       f.age += dt;
@@ -389,17 +488,15 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
   const centerYOf = (f: Fly) => { if (!startPos.has(f.obj)) startPos.set(f.obj, [f.obj.position.y, f.obj.position.z]); return startPos.get(f.obj)![0]; };
   const centerZOf = (f: Fly) => { centerYOf(f); return startPos.get(f.obj)![1]; };
 
-  /** Stillbild: mitten im zweiten Spanen (Rundholz und gespanter Stamm mit Seitenbrettern in einem Bild) */
+  /** Stillbild: mitten im ersten Profilieren (gespanter Stamm, vorn mit profilierten Seitenbrettern) */
   const showStill = () => {
-    pieces = [circle(1)];
     enter(0);
-    for (const i of [1, 2]) { enter(i); tIn = PHASES[i].d; finish(); }
-    // jetzt in Phase 3: hinten Rundholz mit Rinde, vorn gespant mit Seitenbrettern
-    tIn = PHASES[3].d * 0.55;
+    for (const i of [1, 2, 3]) { enter(i); tIn = PHASES[i].d; finish(); }
     flying.splice(0).forEach((f) => { scene.remove(f.obj); disposeObj(f.obj); });
+    tIn = PHASES[4].d * 0.55;
+    camX = camTarget(4);
     update(0);
-    if (caption) caption.textContent = '';
-    tool.visible = true;
+    canvas.style.opacity = '';
     renderer.render(scene, camera);
   };
 
@@ -420,21 +517,21 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
   themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   // ---------- Kamera + Größe ----------
+  // Schräg von vorn-rechts oben (Querschnitt am Kopf sichtbar); Hochformat: mehr von vorn, damit der Stamm hineinpasst
+  let camOff = new THREE.Vector3(14.5, -14.5, 9), lookOff = new THREE.Vector3(1.5, 0, -0.5);
+  const placeCamera = () => {
+    camera.position.set(camX + camOff.x, camOff.y, camOff.z);
+    camera.lookAt(camX + lookOff.x, lookOff.y, lookOff.z);
+  };
   const resize = () => {
     const w = host.clientWidth || innerWidth, h = host.clientHeight || innerHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     const portrait = w / h < 1.1;
-    // Schräg von vorn-rechts oben auf den Kopf (Querschnitt sichtbar); Hochformat: mehr von vorn, damit der Stamm hineinpasst
-    if (portrait) {
-      camera.fov = 36;
-      camera.position.set(19, -10, 10);
-      camera.lookAt(-0.4, 0, -0.6);
-    } else {
-      camera.fov = 26;
-      camera.position.set(14, -13.5, 8.5);
-      camera.lookAt(0.2, 0, -0.5);
-    }
+    camera.fov = portrait ? 36 : 26;
+    camOff = portrait ? new THREE.Vector3(17, -9.5, 9.5) : new THREE.Vector3(14.5, -14.5, 9);
+    lookOff = portrait ? new THREE.Vector3(1.6, 0, 0.5) : new THREE.Vector3(1.5, 0, -0.5);
+    placeCamera();
     camera.updateProjectionMatrix();
     if (still) renderer.render(scene, camera);
   };
@@ -485,7 +582,9 @@ export async function startLoginBackdrop(host: HTMLElement, caption?: HTMLElemen
   resize();
   onMotion();
   requestAnimationFrame(() => canvas.classList.add('on'));
+  // nach dem ersten Einblenden steuert die Schleife die Deckkraft selbst (Neustart der Linie)
+  setTimeout(() => { canvas.style.transition = 'none'; }, 1300);
 }
 
 /** nur für Tests */
-export const _test = { circle, clipY, applyOp, turn };
+export const _test = { circle, clipY, clipAx, applyOp, turn };
