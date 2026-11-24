@@ -16,6 +16,7 @@ import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
 import { bindProcess, processTabHtml, readProcess, showProcessTab } from './process-section';
 import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
+import { bindPhoto, photoHtml } from './photo-section';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
@@ -52,7 +53,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const group = isGroup(asset);
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
-    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${planPdfHtml()}${parts.used}` },
+    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${photoHtml()}${planPdfHtml()}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
@@ -113,6 +114,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   bindProcess(form);
   // 0.271: Planungs-PDF (wirkt sofort, „Speichern“ übernimmt den aktuellen Stand)
   const pdf = bindPlanPdf(form, asset);
+  const photo = bindPhoto(form, asset); // 0.293
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
   const genNow = () => {
@@ -212,7 +214,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
-      await saveAsset({ ...base, ...data, gen, process, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined });
+      await saveAsset({ ...base, ...data, gen, process, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current() });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
@@ -247,7 +249,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   // 0.239 (Basti): Asset kopieren – kopiert den gespeicherten Stand
   form.querySelector('[data-copy]')?.addEventListener('click', () => {
     if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Kopiert wird der zuletzt gespeicherte Stand, die Änderungen hier gehen verloren. Fortfahren?')) return;
-    copyAssetDialog({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined }, () => setDirty(false));
+    copyAssetDialog({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current() }, () => setDirty(false));
   },
   );
   form.querySelector<HTMLButtonElement>('[data-delete]')!.addEventListener('click', async (e) => {
@@ -256,7 +258,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     b.disabled = true;
     msg.textContent = '';
     try {
-      await removeAsset({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined }, parts.usedIn);
+      await removeAsset({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current() }, parts.usedIn);
       setDirty(false);
       toast('Gelöscht');
       if (ownWindow) window.close(); else navigate('/admin');

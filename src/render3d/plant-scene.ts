@@ -603,9 +603,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function itemPicture(uid: string, width: number, height: number): string | null {
     const n = nodes.get(uid);
-    const fenceObj = uid.startsWith('fence:') ? fenceRoot?.children.find((c) => c.userData.uid === uid) ?? null : null;
-    if (!n?.obj && !fenceObj) return null;
     fenceRoot?.userData.normal?.(true);
+    // 0.293 (Basti): 'fence:all' = Sammelposition Zaun – Bild aller sichtbaren Zäune zusammen
+    let fenceObj: THREE.Object3D | null = null;
+    if (uid === 'fence:all' && fenceRoot) {
+      const all = new THREE.Group();
+      for (const c of fenceRoot.children) if (c.visible && c.userData.uid) all.add(c.clone(true));
+      fenceObj = all.children.length ? all : null;
+    } else if (uid.startsWith('fence:')) fenceObj = fenceRoot?.children.find((c) => c.userData.uid === uid) ?? null;
+    if (!n?.obj && !fenceObj) { fenceRoot?.userData.normal?.(false); return null; }
     // Kopie des Modells (teilt Geometrie und Material) in einer eigenen, leeren Szene – nur Licht, sonst nichts
     const solo = new THREE.Scene();
     solo.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
