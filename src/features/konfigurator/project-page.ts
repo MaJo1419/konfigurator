@@ -1526,20 +1526,28 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   /** 0.251: Menü am Werkzeug „Gruppe“ bzw. ▣ in der Positionsliste */
   // ---------- 0.273 (Basti): Elemente gläsern (durchsichtig), z. B. ganzer Schutzzaun ----------
-  function setGlassFor(pick: ((it: ProjectItem) => boolean) | null, on: boolean) {
+  function setGlassFor(pick: ((it: ProjectItem) => boolean) | null, on: boolean, fencePick?: (f: Fence) => boolean) {
     if (!project) return;
     const items = setGlass(project.items, pick, on);
-    if (items.every((x, i) => x === project!.items[i])) return;
-    persist({ ...project, items }, { history: false });
+    // 0.291 (Basti): Zäune, die in einem Bereich stehen, schalten mit dem Bereich bzw. der Linie mit
+    const fs = project.fences?.map((f) => (fencePick?.(f) && !!f.glass !== on ? (on ? { ...f, glass: true } : (({ glass: _g, ...r }) => r)(f)) : f));
+    const fencesChanged = !!fs && fs.some((f, i) => f !== project!.fences![i]);
+    if (items.every((x, i) => x === project!.items[i]) && !fencesChanged) return;
+    persist({ ...project, items, ...(fencesChanged ? { fences: fs } : {}) }, { history: false });
   }
+  /** 0.291: Zaun ist in einen (noch vorhandenen) Bereich einsortiert */
+  const fenceArea = (f: Fence): string | null => (f.area && groups().some((g) => g.area.id === f.area) ? f.area : null);
   const assetById = (id: string) => maps().byId.get(id);
   /**
    * 0.274 (Basti): auch ganze Bereiche (`area:<id>`) und eingefügte Maschinengruppen (`run:<id>`) gläsern;
    * sonst Kategorie/Maschinenart (siehe domain/glass.ts)
    */
   function glassKind(key: string, on: boolean) {
+    // 0.291 (Basti): alle Zäune ohne Bereich (Knopf an der Überschrift „Sicherheitszaun“)
+    if (key === 'fence:free') { setGlassFor(() => false, on, (f) => !fenceArea(f)); return; }
     const uids = glassSetUids(key);
-    setGlassFor(uids ? (it) => uids.has(it.uid) : (it) => inKind(assetById(it.assetId), key), on);
+    const fp = key.startsWith('area:') ? (f: Fence) => fenceArea(f) === key.slice(5) : undefined;
+    setGlassFor(uids ? (it) => uids.has(it.uid) : (it) => inKind(assetById(it.assetId), key), on, fp);
   }
   function glassSetUids(key: string): Set<string> | null {
     if (key.startsWith('area:')) return new Set(groups().find((g) => g.area.id === key.slice(5))?.uids ?? []);
@@ -1787,7 +1795,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const fencePos = (f: Fence, i: number) => (project?.fenceAsOne !== false ? '' : f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0'));
     // 0.290 (Basti): Zäune lassen sich per ⠿ in einen Bereich ziehen – dort stehen sie unter dessen Maschinen, die übrigen im Block „Sicherheitszaun“
     const inArea = (f: Fence) => !!f.area && gs.some((g) => g.area.id === f.area);
-    const fenceRows = () => { const r = fences.listHtml(fencePos, (f) => !inArea(f)); return r ? `<div class="area-head fence-head" data-area-head="fence" style="--c:#64748b"><span class="area-name">Sicherheitszaun</span></div>${r}` : ''; };
+    const fenceRows = () => {
+      const r = fences.listHtml(fencePos, (f) => !inArea(f));
+      if (!r) return '';
+      // 0.291 (Basti): ein Knopf schaltet alle Zäune ohne Bereich gläsern / wieder normal
+      const free = (project!.fences ?? []).filter((f) => !inArea(f)), gl = free.filter((f) => f.glass).length, all = gl === free.length;
+      const glass = `<button type="button" class="icon-btn pos-glass${all ? ' on' : gl ? ' mixed' : ''}" data-action="glass-kind" data-kind="fence:free" data-on="${all ? '0' : '1'}" aria-pressed="${all}"
+        title="${all ? 'Alle Zäune ohne Bereich gläsern – antippen: wieder normal' : 'Antippen: alle Zäune ohne Bereich im 3D gläsern (durchsichtig) zeigen'}" aria-label="Zäune gläsern">${all ? '◆' : '◇'}</button>`;
+      return `<div class="area-head fence-head" data-area-head="fence" style="--c:#64748b"><span class="area-name">Sicherheitszaun</span><span class="spacer"></span>${glass}</div>${r}`;
+    };
     const areaFenceRows = (id: string) => fences.listHtml(fencePos, (f) => f.area === id);
     const cut = (uid: string) => `<div class="pos-cut"><button type="button" data-action="area-split" data-uid="${esc(uid)}" title="Ab dieser Maschine beginnt ein neuer Bereich">＋ Neuer Bereich ab hier</button></div>`;
     const rows = (list: ProjectItem[]) => list.map((it, i) => (i ? cut(it.uid) : '') + row(it)).join('');
@@ -1815,7 +1831,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <span class="area-range" title="Positionen ${esc(range)}">Pos ${esc(range)}${closed ? ` · ${g.uids.length} Masch.` : ''}</span>
           ${(() => {
             // 0.274: ganzen Bereich gläsern / wieder normal
-            const gl = g.uids.filter((u) => byUid.get(u)?.glass).length, all = gl === g.uids.length;
+            const af = (project!.fences ?? []).filter((f) => f.area === g.area.id);
+            const gl = g.uids.filter((u) => byUid.get(u)?.glass).length + af.filter((f) => f.glass).length, all = gl === g.uids.length + af.length;
             return `<button type="button" class="icon-btn pos-glass${all ? ' on' : gl ? ' mixed' : ''}" data-action="glass-kind" data-kind="area:${id}" data-on="${all ? '0' : '1'}" aria-pressed="${all}"
               title="${all ? 'Ganzer Bereich gläsern – antippen: wieder normal' : 'Antippen: ganzen Bereich im 3D gläsern (durchsichtig) zeigen'}" aria-label="Bereich gläsern">${all ? '◆' : '◇'}</button>`;
           })()}
@@ -2364,7 +2381,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'glass-one': (el) => { closePop(); const it = project?.items.find((x) => x.uid === el.dataset.uid); if (it) setGlassFor((x) => x.uid === it.uid, !it.glass); },
     'glass-kind': (el) => { closePop(); glassKind(el.dataset.kind!, el.dataset.on === '1'); },
     'glass-none': () => { closePop(); setGlassFor(null, false); },
-    'glass-all': () => { const full = !!project?.items.length && project.items.every((x) => x.glass); setGlassFor(null, !full); },
+    'glass-all': () => { const full = !!project?.items.length && project.items.every((x) => x.glass) && (project.fences ?? []).filter((f) => fenceArea(f)).every((f) => f.glass); setGlassFor(null, !full, (f) => !!fenceArea(f)); },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
