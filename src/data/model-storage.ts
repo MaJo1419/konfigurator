@@ -2,7 +2,7 @@ import {
   collection, doc, Bytes,
 } from 'firebase/firestore';
 import { getDoc, getDocs, writeBatch } from './fs';
-import { assetPdfs, type Asset, type PhotoRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
+import { assetPdfs, type Asset, type PhotoRef, type SheetRef, type ClipRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
@@ -242,7 +242,8 @@ export async function deleteFile(id: string, col: string = COLLECTIONS.modelFile
 /** Alle Modell-Dateien, auf die diese Assets zeigen (aktuelles Modell und Versionen) */
 export const modelFilesOf = (assets: Asset[]): Set<string> =>
   new Set(assets.flatMap((a) => [...[a.model, ...(a.modelHistory ?? [])].filter((m): m is ModelRef => !!m).flatMap(filesOf),
-    ...assetPdfs(a).map((p) => p.path), ...(a.photo ? [a.photo.path] : [])]));
+    ...assetPdfs(a).map((p) => p.path), ...(a.photo ? [a.photo.path] : []),
+    ...(a.sheets ?? []).map((x) => x.path), ...(a.clips ?? []).flatMap((x) => (x.path ? [x.path] : []))]));
 
 /** 0.271: Höchstgröße eines Planungs-PDFs (Speicher sparen – Gratis-Tarif 1 GB gesamt) */
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -402,4 +403,101 @@ export const deleteProjectPhoto = (p: PhotoRef) => deleteFile(p.path, COLLECTION
 /** 0.293: beim Kopieren einer Anlage eigenes Bild mitkopieren (jede Anlage hat ihre eigene Datei) */
 export async function copyProjectPhoto(p: PhotoRef, projectId: string): Promise<PhotoRef | null> {
   try { return { ...(await uploadProjectPhoto(projectId, await getFile(p.path, COLLECTIONS.backdropFiles), p.fileName)), uploadedAt: p.uploadedAt }; } catch { return null; }
+}
+
+// ---------- 0.304 (Basti): Produktdatenblatt + Animations-Clip je Asset (ⓘ-Bubble im Konfigurator) ----------
+
+/** Höchstgröße je Datenblatt (PDF oder Bild) */
+export const MAX_SHEET_BYTES = 10 * 1024 * 1024;
+/** Höchstgröße je Video – Videos lassen sich kaum komprimieren, darum knapp unter der Dateigrenze (Gratis-Speicher 1 GB gesamt) */
+export const MAX_CLIP_BYTES = 14 * 1024 * 1024;
+const SHEET_TYPES: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const CLIP_TYPES: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
+const extOf = (n: string) => (/\.([a-z0-9]+)$/i.exec(n)?.[1] ?? '').toLowerCase();
+const mbText = (b: number) => (b / 1e6).toFixed(1).replace('.', ',');
+const newVersion = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '')}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Datenblatt (PDF/JPG/PNG/WebP, max. 10 MB) hochladen – kommt hinten an die Liste, wirkt sofort */
+export async function uploadSheet(asset: Asset, file: File): Promise<SheetRef[]> {
+  const ext = extOf(file.name);
+  const mime = Object.values(SHEET_TYPES).includes(file.type) ? file.type : SHEET_TYPES[ext];
+  if (!mime) throw new Error(`„${file.name}“ geht nicht – erlaubt sind PDF, JPG, PNG und WebP.`);
+  if (file.size > MAX_SHEET_BYTES) throw new Error(`„${file.name}“ ist zu groß (${mbText(file.size)} MB, erlaubt sind ${MAX_SHEET_BYTES / 1024 / 1024} MB).`);
+  const path = fileId(asset.id, newVersion(), `datenblatt.${mime === 'application/pdf' ? 'pdf' : ext || 'jpg'}`);
+  const stored = await putFile(path, file, mime);
+  const sheet: SheetRef = { path, fileName: file.name, mime, sizeBytes: file.size, storedBytes: stored, uploadedAt: Date.now() };
+  let list: SheetRef[] = [];
+  await patchAsset(asset.id, (a) => { list = [...(a.sheets ?? []), sheet]; return withList(a, 'sheets', list); });
+  return list;
+}
+
+/** Video (MP4/WebM/MOV, max. 14 MB) als Clip hochladen */
+export async function uploadClip(asset: Asset, file: File): Promise<ClipRef[]> {
+  const ext = extOf(file.name);
+  const mime = file.type.startsWith('video/') && Object.values(CLIP_TYPES).includes(file.type) ? file.type : CLIP_TYPES[ext];
+  if (!mime) throw new Error(`„${file.name}“ geht nicht – erlaubt sind Videos als MP4, WebM oder MOV.`);
+  if (file.size > MAX_CLIP_BYTES) {
+    throw new Error(`„${file.name}“ ist zu groß (${mbText(file.size)} MB, erlaubt sind ${MAX_CLIP_BYTES / 1024 / 1024} MB). Tipp: Video kürzer oder kleiner exportieren (z. B. 720p) – oder den Clip auf YouTube legen und hier nur den Link eintragen.`);
+  }
+  const path = fileId(asset.id, newVersion(), `clip.${ext || 'mp4'}`);
+  const stored = await putFile(path, file, mime);
+  const clip: ClipRef = { title: file.name.replace(/\.[a-z0-9]+$/i, ''), path, mime, sizeBytes: file.size, storedBytes: stored, uploadedAt: Date.now() };
+  let list: ClipRef[] = [];
+  await patchAsset(asset.id, (a) => { list = [...(a.clips ?? []), clip]; return withList(a, 'clips', list); });
+  return list;
+}
+
+/** Clip als Link (YouTube, Vimeo, eigene Webseite …) – braucht keinen Speicher */
+export async function addClipLink(asset: Asset, url: string, title: string): Promise<ClipRef[]> {
+  const u = url.trim();
+  if (!/^https?:\/\/\S+$/i.test(u)) throw new Error('Bitte einen vollständigen Link eingeben, der mit https:// beginnt.');
+  const clip: ClipRef = { title: title.trim() || 'Clip', url: u, uploadedAt: Date.now() };
+  let list: ClipRef[] = [];
+  await patchAsset(asset.id, (a) => { list = [...(a.clips ?? []), clip]; return withList(a, 'clips', list); });
+  return list;
+}
+
+/** Eintrag entfernen (Datei wird gelöscht, außer eine Kopie des Assets nutzt sie noch). `key` = path bzw. url */
+export async function removeInfoEntry(asset: Asset, kind: 'sheets' | 'clips', key: string): Promise<{ sheets: SheetRef[]; clips: ClipRef[] }> {
+  let out = { sheets: [] as SheetRef[], clips: [] as ClipRef[] };
+  let gone: string | undefined;
+  await patchAsset(asset.id, (a) => {
+    const all = (a[kind] ?? []) as (SheetRef | ClipRef)[];
+    const hit = all.find((x) => (x.path ?? (x as ClipRef).url) === key);
+    gone = hit?.path;
+    const u = withList(a, kind, all.filter((x) => x !== hit) as SheetRef[] & ClipRef[]);
+    out = { sheets: u.sheets ?? [], clips: u.clips ?? [] };
+    return u;
+  });
+  if (gone) await dropAssetFile(asset.id, gone);
+  return out;
+}
+
+/** Reihenfolge ändern (Eintrag i mit j tauschen) */
+export async function swapInfoEntries(asset: Asset, kind: 'sheets' | 'clips', i: number, j: number): Promise<{ sheets: SheetRef[]; clips: ClipRef[] }> {
+  let out = { sheets: [] as SheetRef[], clips: [] as ClipRef[] };
+  await patchAsset(asset.id, (a) => {
+    const all = [...((a[kind] ?? []) as (SheetRef | ClipRef)[])];
+    if (all[i] && all[j]) [all[i], all[j]] = [all[j], all[i]];
+    const u = withList(a, kind, all as SheetRef[] & ClipRef[]);
+    out = { sheets: u.sheets ?? [], clips: u.clips ?? [] };
+    return u;
+  });
+  return out;
+}
+
+/** Titel eines Clips ändern */
+export async function renameClip(asset: Asset, key: string, title: string): Promise<ClipRef[]> {
+  let list: ClipRef[] = [];
+  await patchAsset(asset.id, (a) => {
+    list = (a.clips ?? []).map((c) => ((c.path ?? c.url) === key ? { ...c, title: title.trim() || c.title } : c));
+    return withList(a, 'clips', list);
+  });
+  return list;
+}
+
+function withList<K extends 'sheets' | 'clips'>(a: Asset, kind: K, list: NonNullable<Asset[K]>): Asset {
+  const u: Asset = { ...a, [kind]: list };
+  if (!list.length) delete u[kind];
+  return u;
 }

@@ -63,6 +63,8 @@ export interface SceneItem {
   glass?: boolean;
   /** 0.102: parametrisches Bauteil – Werkzeug „Maße“ anbieten */
   params?: boolean;
+  /** 0.304 (Basti): Maschine hat Datenblatt/Clip im Katalog – ⓘ-Bubble neben dem Kurzzeichen */
+  info?: boolean;
   build(): Promise<THREE.Object3D>;
 }
 
@@ -107,8 +109,10 @@ export interface SceneDisplay {
   gridLabels: boolean;
   /** 0.223 Rasterfläche: helle Bodenfläche und Rasterlinien (unabhängig von den Maßzahlen) */
   gridArea: boolean;
+  /** 0.304 ⓘ-Bubble (Datenblatt/Clip) über Maschinen mit Infos; fehlt = an */
+  infos?: boolean;
 }
-export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true };
+export const DEFAULT_DISPLAY: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true, infos: true };
 
 /** Ein zusammenhängendes Stück eines Bereichs (0.046): farbige Fläche unter diesen Maschinen + Schild */
 export interface SceneArea { key: string; color: string; title: string; uids: string[] }
@@ -155,6 +159,8 @@ export interface PlantSceneOptions {
   onTagEdit?(uid: string, value: string): void;
   /** 0.228: im Lesemodus etwas ändern wollen (Hinweis zeigen) */
   onReadOnlyTry?(): void;
+  /** 0.304: ⓘ-Bubble über der Maschine angeklickt – Karte mit Datenblatt/Clip öffnen */
+  onInfo?(uid: string, anchor: DOMRect): void;
   /** 0.102: Nachfolger sind nachgerückt, weil ein parametrisches Bauteil länger/kürzer wurde (siehe resizing) */
   onResize?(moves: SceneMove[]): void;
   panels?: ScenePanels;
@@ -308,6 +314,8 @@ interface Node {
   tag: HTMLElement;
   /** 0.250: Kurzzeichen der Optionen (neben dem Schild) */
   opts?: SceneOptTag[];
+  /** 0.304: ⓘ-Bubble (nur bei Maschinen mit Datenblatt/Clip) */
+  info?: HTMLElement;
   building: number;
 }
 
@@ -1315,6 +1323,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.locked = !!it.locked;
       n.off = !!it.off;
       n.params = !!it.params;
+      setInfo(n, !!it.info && it.uid !== '__new');
       if (n.glass !== !!it.glass) { n.glass = !!it.glass; if (n.obj) setGlassObj(n.obj, n.glass); }
       if (n.off && selected === it.uid) setSelected(null, true);
       if (tagEdit?.n !== n) renderTag(n);
@@ -1335,6 +1344,25 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     world.remove(n.group);
     if (n.obj) { setGlassObj(n.obj, false); disposeTree(n.obj); }
     n.tag.remove();
+    n.info?.remove();
+  }
+  /** 0.304 (Basti): ⓘ-Bubble an/aus – eigene kleine Schaltfläche neben dem Kurzzeichen */
+  function setInfo(n: Node, on: boolean) {
+    if (!on) { n.info?.remove(); n.info = undefined; return; }
+    if (n.info) return;
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ps-info';
+    el.textContent = 'i';
+    el.title = 'Infos zur Maschine: Datenblatt und Clip';
+    el.setAttribute('aria-label', 'Infos zur Maschine (Datenblatt, Clip)');
+    el.hidden = true;
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('click', (e) => { e.stopPropagation(); opts.onInfo?.(n.uid, el.getBoundingClientRect()); });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); dom.dispatchEvent(new WheelEvent('wheel', e)); }, { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    overlay.append(el);
+    n.info = el;
   }
 
   // ---------- Auswahl: Rahmen, ⊕, Werkzeuge, Maße ----------
@@ -2328,6 +2356,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.254: in einer Lücke des Modells (zwischen Rollen) zählt der Außenkasten, zuerst der des aktiven Elements
     const tag = t.closest?.('.ps-tag');
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
+    const info = t.closest?.('.ps-info');
+    if (info) return [...nodes.values()].find((n) => n.info === info)?.uid;
     const plus = t.closest?.<HTMLElement>('[data-plus]');
     if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
     if (t.closest?.('.ps-tools')) return selected ?? undefined;
@@ -2732,12 +2762,26 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         n.group.updateMatrixWorld(true);
       } else if (to) n.group.position.copy(to);
       const b = wbox(n);
-      if (!n.obj || !b || n.off) { n.tag.hidden = true; continue; }
+      if (!n.obj || !b || n.off) { n.tag.hidden = true; if (n.info) n.info.hidden = true; continue; }
       const s = toScreen(new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2]));
       // 0.209: über dem höchsten sichtbaren Eck des Assets schweben (stetig beim Drehen, kein Springen)
       for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) s.y = Math.min(s.y, toScreen(new THREE.Vector3(x, y, b.max[2])).y);
       n.tag.hidden = (!display.labels && n.uid !== '__new') || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
       if (!n.tag.hidden) placeTag(n.tag, s.x, s.y, kTag);
+      // 0.304: ⓘ links neben dem Kurzzeichen (rechts stehen die Options-Kurzzeichen); ohne Kurzzeichen selbst am Stiel
+      if (n.info) {
+        const off = display.infos === false || s.x < -40 || s.y < -20 || s.x > w + 40 || s.y > h + 20;
+        n.info.hidden = off;
+        if (!off) {
+          const solo = n.tag.hidden;
+          n.info.classList.toggle('solo', solo);
+          if (solo) placeTag(n.info, s.x, s.y, kTag);
+          else {
+            const x = s.x - (n.tag.offsetWidth / 2 + 5) * kTag;
+            n.info.style.transform = `translate3d(${x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0)${kTag < 0.995 ? ` scale(${kTag.toFixed(3)})` : ''} translate(-100%, calc(-100% - 22px + ${((n.tag.offsetHeight - 22) / -2).toFixed(1)}px))`;
+          }
+        }
+      }
     }
     placeFenceTags(w, h, kTag);
     originPlus.hidden = !opts.onOriginPlus || nodes.size > 0 || !!drag?.active;
