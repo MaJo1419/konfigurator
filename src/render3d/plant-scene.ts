@@ -167,6 +167,11 @@ export interface PlantSceneOptions {
   onMarked?(uids: string[]): void;
   /** 0.298 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
   onMulti?(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect): void;
+  /**
+   * 0.303 (Basti): echter Linksklick ins 3D (leerer Grund oder Element, ohne Ziehen/Drehen) im normalen Modus –
+   * nicht beim Messen, Rahmen, Zaun zeichnen/Zaun anklicken, Hintergrund schieben oder Setzen eines neuen Elements.
+   */
+  onCanvasClick?(): void;
 }
 
 export interface PlantScene {
@@ -2232,6 +2237,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     // 0.298 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
     if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
+    // zweiter Finger (Zoomen mit zwei Fingern) = kein Klick
+    clickDown = clickDown && clickDown.id !== e.pointerId && performance.now() - clickDown.t < 2000 ? null
+      : { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), touch: e.pointerType !== 'mouse' };
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
@@ -2249,6 +2257,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       cands: [], rels: [], snap: null, cx: e.clientX, cy: e.clientY, follow: [] };
     listenDoc();
   };
+  /** 0.303: Linksklick im normalen Modus – beim Loslassen ohne Ziehen meldet onCanvasClick */
+  let clickDown: { x: number; y: number; id: number; t: number; touch: boolean } | null = null;
+  const onClickUp = (e: PointerEvent) => {
+    const c = clickDown;
+    if (!c || e.pointerId !== c.id) return;
+    clickDown = null;
+    if (Math.hypot(e.clientX - c.x, e.clientY - c.y) >= 5) return; // gedreht/geschoben/verschoben
+    if (c.touch && performance.now() - c.t > 500) return; // lange gedrückt (Radialmenü)
+    if (meter.active || boxOn) return;
+    opts.onCanvasClick?.();
+  };
+  const onClickCancel = () => { clickDown = null; };
   const onCanvasUp = (e: PointerEvent) => {
     lockedDown = null;
     if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) { setSelected(null); setMulti([]); }
@@ -2377,6 +2397,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   document.addEventListener('contextmenu', onContext, { capture: true });
   dom.addEventListener('pointerdown', onDown, { capture: true });
   dom.addEventListener('pointerup', onCanvasUp);
+  window.addEventListener('pointerup', onClickUp);
+  window.addEventListener('pointercancel', onClickCancel);
   const onDbl = (e: MouseEvent) => { if (fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
   dom.addEventListener('dblclick', onDbl, { capture: true });
   dom.addEventListener('pointermove', onHover);
@@ -2876,6 +2898,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       stopPress(); stopHold();
       window.removeEventListener('pointermove', onRightMove, { capture: true });
       window.removeEventListener('pointerup', onPressEnd);
+      window.removeEventListener('pointerup', onClickUp);
+      window.removeEventListener('pointercancel', onClickCancel);
       window.removeEventListener('pointercancel', onPressEnd);
       frameCb = null;
       if (layer) scene.remove(layer);

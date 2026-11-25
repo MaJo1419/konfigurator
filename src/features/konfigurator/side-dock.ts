@@ -39,6 +39,11 @@ export interface SideDock {
   close(id: string): void;
   /** zuletzt geöffnete Karte einklappen (Esc); false = keine offen */
   closeLast(): boolean;
+  /**
+   * 0.303 (Basti): Klick ins 3D – alle angedockten Karten zu, außer beschäftigten (Menü offen, Ziehen) und der,
+   * in der gerade getippt wurde (`typingIn`). Abgedockte Karten (eigenes Fenster) bleiben offen.
+   */
+  closeIdle(typingIn?: Element | null): void;
   /** wie Antippen des Icons */
   toggle(id: string): void;
   /** zuletzt geöffnete, sichtbare Karte (angedockt) */
@@ -449,6 +454,19 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   layout();
   return {
     add, remove, open, close, toggle, flip, setPos, undock, redock,
+    closeIdle(typingIn) {
+      clearTimeout(openTimer);
+      const keep = (id: string) => {
+        const it = items.get(id);
+        return !!it && (!!it.busy?.() || (!!typingIn && it.el.contains(typingIn)));
+      };
+      const vis = shown();
+      if (!vis.length) return;
+      stay = stay.filter((id) => out.has(id) || keep(id));
+      if (peek && !keep(peek)) peek = null;
+      remember();
+      paint();
+    },
     closeLast() {
       const vis = shown();
       const last = peek && vis.includes(peek) ? peek : vis[vis.length - 1];
