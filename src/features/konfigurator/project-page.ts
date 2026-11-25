@@ -395,6 +395,28 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     return false;
   });
+  // 0.303 (Basti): echter Klick ins 3D (ohne Ziehen) schließt offene Fenster – Seitenleisten-Karten, Sicherheitszaun,
+  // Hintergründe, Steuerleiste der Animation. Bleiben offen: abgedockte Karten (eigenes Fenster), das Fenster, in dem
+  // gerade getippt wurde, und alles, wo der Klick ins 3D zur Funktion gehört (Zaun zeichnen, Punkt auf Basis, Messen,
+  // Rahmenauswahl, Setzen – das meldet die 3D-Ansicht gar nicht erst als Klick).
+  /** Eingabefeld, in dem beim Drücken ins 3D gerade getippt wurde (beim Loslassen ist der Fokus schon weg) */
+  let typingAtDown: Element | null = null;
+  host.addEventListener('pointerdown', () => {
+    const a = document.activeElement;
+    typingAtDown = a && a.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), textarea, select, [contenteditable="true"]') ? a : null;
+  }, true);
+  const closeFloating = () => {
+    const typing = typingAtDown;
+    typingAtDown = null;
+    dock.closeIdle(typing);
+    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop)']] as const) {
+      const b = root.querySelector<HTMLButtonElement>(q);
+      if (b?.getAttribute('aria-expanded') !== 'true') continue;
+      if (typing?.closest(popSel)) continue;
+      b.click();
+    }
+    animBar?.fold();
+  };
   /** wo die Maus zuletzt über dem 3D war (für Taste Q) */
   let lastXY: { x: number; y: number } | null = null;
   host.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') lastXY = { x: e.clientX, y: e.clientY }; });
@@ -2126,6 +2148,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene = createPlantScene(host, {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
       onSelect: (uid) => { selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
+      onCanvasClick: () => closeFloating(),
       onMove: (moves, link) => applyMoves(moves, link),
       // 0.102: Nachrücken nach geänderten Maßen gehört zum selben Rückgängig-Schritt wie die Maße
       onResize: (moves) => {

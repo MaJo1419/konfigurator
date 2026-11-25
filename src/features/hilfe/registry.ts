@@ -271,6 +271,7 @@ export const SHORTCUTS: HelpShortcut[] = [
   { keys: ['Tab'], what: 'Beim Ziehen: anderen eigenen Anschlusspunkt nehmen', place: 'anlage', feature: 'maschine-setzen' },
   { keys: ['Entf'], what: 'Gewählte Maschine bzw. alle markierten löschen', place: 'anlage', feature: 'loeschen' },
   { keys: ['Esc'], what: 'Auswahl aufheben, Ziehen abbrechen, offene Karte einklappen', place: 'anlage' },
+  { keys: ['Klick ins 3D'], what: 'Offene Fenster schließen (Positionen, Kapa, Zaun, Hintergründe) – abgedockte und solche mit Eingabe bleiben', place: 'anlage' },
   { keys: ['↑', '↓', 'Enter', 'Esc'], what: 'Schnell-Einfüger am Punkt: wählen, einsetzen, schließen', place: 'anlage', feature: 'maschine-setzen' },
   { keys: ['Esc'], what: 'Messen: letzten Punkt zurück bzw. Messen beenden', place: 'anlage', feature: 'messen' },
   { keys: ['Enter'], what: 'Zaun zeichnen: fertig', place: 'anlage', feature: 'zaun' },

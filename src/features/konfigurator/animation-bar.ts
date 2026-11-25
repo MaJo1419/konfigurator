@@ -49,6 +49,8 @@ export interface AnimationBar {
   capa(): CapaReport | null;
   /** 0.261: Steuerleiste oben in der Mitte ausgeklappt? */
   ctrlOpen(): boolean;
+  /** 0.303 (Basti): Steuerleiste einklappen (Klick ins 3D) – Animation läuft weiter */
+  fold(): void;
   /** 0.261: Abspielen/Anhalten umschalten (0.275: Taste S, gesteuert von der Anlagen-Seite) */
   togglePlay(): void;
   /** 0.275: Taste X – anhalten und zurück auf Anfang */
@@ -645,6 +647,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     o.onClose();
   }
   return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
-    ctrlOpen: () => !ctrl.classList.contains('folded'), togglePlay: () => setPlay(!playing),
+    ctrlOpen: () => !ctrl.classList.contains('folded'),
+    fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
     reset: () => { setPlay(false); t = 0; followN = -1; } };
 }
