@@ -1,0 +1,125 @@
+/**
+ * 0.297 (Basti): Radialmenü in der Anlage – Ring mit wenigen großen Knöpfen rund um den Zeiger.
+ * Öffnen: Taste Q, Rechtsklick auf den leeren 3D-Hintergrund, am Touch lange drücken.
+ * Wählen: Knopf anklicken/antippen – oder die Maus in Richtung des Knopfs bewegen und klicken.
+ * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen.
+ */
+import { esc } from '@/ui/dom';
+
+export interface RadialItem {
+  id: string;
+  label: string;
+  icon: string;
+  /** Modus/Fenster gerade an */
+  on?(): boolean;
+  disabled?(): boolean;
+  run(): void;
+}
+
+export interface RadialMenu {
+  open(x: number, y: number): void;
+  close(): void;
+  isOpen(): boolean;
+  dispose(): void;
+}
+
+/** Abstand der Knöpfe von der Mitte */
+const R = 92;
+/** Knopfgröße */
+const B = 58;
+
+export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
+  let root: HTMLElement | null = null, list: RadialItem[] = [], cx = 0, cy = 0, hi = -1, openedAt = 0;
+
+  function close() {
+    if (!root) return;
+    const r = root;
+    root = null; hi = -1;
+    r.classList.remove('show');
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', close);
+    setTimeout(() => r.remove(), 160);
+  }
+  function choose(i: number) {
+    const it = list[i];
+    if (!it || it.disabled?.()) return;
+    close();
+    // erst nach dem Schließen, damit der Klick nicht auch das neue Fenster trifft
+    setTimeout(() => it.run(), 0);
+  }
+  function highlight(i: number) {
+    hi = i;
+    root?.querySelectorAll<HTMLElement>('[data-rad]').forEach((b) => b.classList.toggle('hi', Number(b.dataset.rad) === i));
+  }
+  /** Knopf in Richtung des Zeigers (ab etwas Abstand zur Mitte) */
+  function sectorAt(x: number, y: number): number {
+    const dx = x - cx, dy = y - cy;
+    const d = Math.hypot(dx, dy);
+    if (d < 30 || d > R + B * 1.6) return -1;
+    const n = list.length;
+    // 0 = oben, im Uhrzeigersinn
+    const a = (Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2);
+    return Math.round(a / (Math.PI * 2 / n)) % n;
+  }
+  function onKey(e: KeyboardEvent) {
+    if (!root) return;
+    const n = list.length;
+    if (e.key === 'Escape' || (e.code === 'KeyQ' && !e.repeat && performance.now() - openedAt > 150)) { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+    const num = Number(e.key);
+    if (num >= 1 && num <= n) { e.preventDefault(); e.stopImmediatePropagation(); choose(num - 1); return; }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); e.stopImmediatePropagation(); highlight((hi + 1 + n) % n); root.querySelector<HTMLElement>(`[data-rad="${hi}"]`)?.focus(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); highlight((hi - 1 + n) % n); root.querySelector<HTMLElement>(`[data-rad="${hi}"]`)?.focus(); }
+    else if ((e.key === 'Enter' || e.key === ' ') && hi >= 0) { e.preventDefault(); e.stopImmediatePropagation(); choose(hi); }
+  }
+
+  function open(x: number, y: number) {
+    // zweites Auslösen (z. B. Loslassen + „contextmenu“) nicht doppelt
+    if (root && performance.now() - openedAt < 600) return;
+    close();
+    list = items();
+    const n = list.length;
+    // schmaler Bildschirm: Beschriftung unter die Knöpfe, damit nichts über den Rand ragt
+    const narrow = window.innerWidth < 560;
+    const pad = R + B / 2 + 26, padX = narrow ? R + B / 2 + 30 : R + B / 2 + 120;
+    cx = Math.min(Math.max(x, padX), window.innerWidth - padX);
+    cy = Math.min(Math.max(y, pad), window.innerHeight - pad);
+    openedAt = performance.now();
+    const r = document.createElement('div');
+    r.className = 'radial';
+    r.setAttribute('role', 'menu');
+    r.setAttribute('aria-label', 'Schnellmenü');
+    r.innerHTML = `<div class="radial-ring" style="left:${cx}px;top:${cy}px">
+      <span class="radial-disc" aria-hidden="true"></span>
+      <button type="button" class="radial-center" data-rad-close title="Schließen (Esc oder Q)" aria-label="Schließen">✕</button>
+      ${list.map((it, i) => {
+        const a = (i / n) * Math.PI * 2;
+        const bx = Math.sin(a) * R, by = -Math.cos(a) * R;
+        // Beschriftung außen am Knopf, je nach Lage links/rechts/oben/unten
+        const pos = narrow ? (Math.abs(bx) < 20 && by < 0 ? 'top' : 'bottom') : Math.abs(bx) < 20 ? (by < 0 ? 'top' : 'bottom') : bx > 0 ? 'right' : 'left';
+        return `<button type="button" role="menuitem" class="radial-btn${it.on?.() ? ' on' : ''}" data-rad="${i}" style="--x:${bx.toFixed(1)}px;--y:${by.toFixed(1)}px;--d:${i * 18}ms"
+          ${it.disabled?.() ? 'disabled' : ''} title="${esc(it.label)} (Taste ${i + 1})" aria-label="${esc(it.label)}">${it.icon}<span class="radial-lbl ${pos}">${esc(it.label)}</span><kbd>${i + 1}</kbd></button>`;
+      }).join('')}
+    </div>`;
+    document.body.append(r);
+    root = r;
+    r.addEventListener('contextmenu', (e) => e.preventDefault());
+    r.addEventListener('pointermove', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rad]');
+      highlight(b ? Number(b.dataset.rad) : sectorAt(e.clientX, e.clientY));
+    });
+    r.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('[data-rad-close]')) { close(); return; }
+      const b = t.closest<HTMLElement>('[data-rad]');
+      if (b) { choose(Number(b.dataset.rad)); return; }
+      // daneben: in Richtung eines Knopfs = diesen wählen, sonst schließen
+      const i = sectorAt(e.clientX, e.clientY);
+      if (i >= 0) choose(i); else close();
+    });
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    requestAnimationFrame(() => r.classList.add('show'));
+  }
+
+  return { open, close, isOpen: () => !!root, dispose: close };
+}

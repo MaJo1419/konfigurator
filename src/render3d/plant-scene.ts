@@ -12,6 +12,9 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
+
+/** 0.297: so lange drücken (Touch) öffnet das Radialmenü */
+const LONG_PRESS_MS = 550;
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
@@ -126,6 +129,8 @@ export interface PlantSceneOptions {
   /** 0.054: Symbol „N Punkte ▾“ eines Elements angetippt (Punkte egal wie sie heißen) – Liste zeigen */
   onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
+  /** 0.297: Rechtsklick (oder lange drücken am Touch) auf den leeren 3D-Hintergrund – Radialmenü an dieser Stelle */
+  onBackgroundMenu?(x: number, y: number): void;
   /** 0.061: leere Anlage – ⊕ am Nullpunkt (0,0,0) angetippt: erste Maschine wählen */
   onOriginPlus?(): void;
   /** neues Element wurde in der Anlage losgelassen */
@@ -2056,63 +2061,85 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     e.stopImmediatePropagation();
     cycleOwn();
   };
-  // 0.209/0.213 (Basti): Rechtsklick auf ein Element = wählen und Einstellungen öffnen (wie ⚙).
-  // Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
+  // 0.209/0.213 waren: Rechtsklick auf ein Element = Einstellungen. 0.297 (Basti): rausgenommen (dafür Leertaste oder ⚙),
+  // Rechtsklick auf den leeren Hintergrund öffnet das Radialmenü. Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
   let rightDown: { x: number; y: number } | null = null;
-  /** 0.259: Zeitpunkt, zu dem der Rechtsklick schon die Einstellungen geöffnet hat (nicht doppelt öffnen) */
+  /** 0.259: Zeitpunkt, zu dem der Rechtsklick schon beim Loslassen ausgewertet wurde (nicht doppelt) */
   let openedAt = 0;
   const onRightDown = (e: PointerEvent) => { if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY }; };
   /**
-   * 0.229 (Basti): Rechtsklick ging am aktiven Element oft ins Leere – über der Maschine liegen ihre ⊕-Punkte,
-   * das Kurzzeichen (seit 0.228 anklickbar) und ⋯/⚙. Diese gehören jetzt zur Maschine; sonst zählt, was unter dem Zeiger liegt.
+   * 0.229: über der Maschine liegen ihre ⊕-Punkte, das Kurzzeichen und ⋯/⚙ – sie gehören zur Maschine;
+   * sonst zählt, was unter dem Zeiger liegt.
    */
   const ownerAt = (t: HTMLElement, x: number, y: number): string | undefined => {
     // 0.254: in einer Lücke des Modells (zwischen Rollen) zählt der Außenkasten, zuerst der des aktiven Elements
-    // 0.259: alles, was nicht zu den Symbolen gehört (Leinwand, Hülle), zählt wie die Leinwand
     const tag = t.closest?.('.ps-tag');
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
     const plus = t.closest?.<HTMLElement>('[data-plus]');
     if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
     if (t.closest?.('.ps-tools')) return selected ?? undefined;
-    if (t !== dom && t !== container && t !== overlay) return undefined;
+    if (!isBackdrop(t)) return undefined;
     return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
       [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
   };
-  /** Rechtsklick auswerten; true = Einstellungen geöffnet bzw. Browser-Menü unterdrücken */
-  const rightClick = (t: HTMLElement, x: number, y: number): 'open' | 'block' | 'browser' => {
+  /** Leinwand und Hülle (nicht die Symbole/Fenster darüber) */
+  const isBackdrop = (t: HTMLElement) => t === dom || t === container || t === overlay;
+  /** Rechtsklick auswerten: Radialmenü, nichts oder Browser-Menü */
+  const rightClick = (t: HTMLElement, x: number, y: number, moved?: number): 'menu' | 'block' | 'browser' => {
     const r = rightDown;
     const inInput = !!t.closest?.('input, textarea, select');
-    const moved = r ? Math.hypot(x - r.x, y - r.y) : 0;
-    const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, x, y);
-    const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved, placed: !!uid && uid !== '__new' && !!nodes.get(uid)?.place });
-    if (what !== 'open' || !uid) return what === 'open' ? 'browser' : what;
-    if (selected !== uid) setSelected(uid);
-    // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)
-    openedAt = performance.now();
-    opts.onTool(uid, 'options');
-    return 'open';
+    const mv = moved ?? (r ? Math.hypot(x - r.x, y - r.y) : 0);
+    const uid = inInput ? undefined : ownerAt(t, x, y);
+    const onElement = !!t.closest?.('.ps-tag, [data-plus], .ps-tools') || (!!uid && uid !== '__new');
+    const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved: mv, onElement, background: isBackdrop(t) });
+    if (what === 'menu') {
+      openedAt = performance.now();
+      opts.onBackgroundMenu?.(x, y);
+    }
+    return what;
   };
   /**
-   * 0.259 (Basti): Der Rechtsklick hing allein am Browser-Ereignis „contextmenu“ – je nach Browser, Maus/Touchpad
-   * und Fenster kommt das vor oder nach dem Loslassen, an einem anderen Element oder gar nicht. Jetzt öffnet schon
-   * das Loslassen der rechten Taste; „contextmenu“ bleibt als Ersatz (z. B. lange drücken am Touch) und unterdrückt das Browser-Menü.
+   * 0.259 (Basti): „contextmenu“ kommt je nach Browser vor oder nach dem Loslassen, an einem anderen Element oder gar nicht.
+   * Darum zählt schon das Loslassen der rechten Taste; „contextmenu“ bleibt als Ersatz und unterdrückt das Browser-Menü.
    */
   const onRightUp = (e: PointerEvent) => {
     if (e.button !== 2 || !rightDown) return;
     const t = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null) ?? (e.target as HTMLElement);
     if (!container.contains(t)) { rightDown = null; return; }
-    rightClick(t, e.clientX, e.clientY);
+    const what = rightClick(t, e.clientX, e.clientY);
+    if (what !== 'browser') openedAt = performance.now();
     rightDown = null;
   };
   const onContext = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
-    // eben schon beim Loslassen geöffnet → nur das Browser-Menü unterdrücken (es käme sonst über dem neuen Fenster)
+    // eben schon beim Loslassen ausgewertet → nur das Browser-Menü unterdrücken
     if (performance.now() - openedAt < 800) { e.preventDefault(); rightDown = null; return; }
     if (!container.contains(t) || t.closest?.('input, textarea, select')) return;
     const what = rightClick(t, e.clientX, e.clientY);
     rightDown = null;
     if (what !== 'browser') e.preventDefault();
   };
+  // 0.297: Touch – lange drücken (ohne Bewegung) auf den leeren Hintergrund öffnet das Radialmenü
+  let press: { id: number; x: number; y: number; timer: number } | null = null;
+  const stopPress = () => { if (press) clearTimeout(press.timer); press = null; };
+  const onPressDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') return;
+    if (press) { stopPress(); return; } // zweiter Finger = Zoomen/Drehen
+    const t = e.target as HTMLElement;
+    const x = e.clientX, y = e.clientY;
+    press = { id: e.pointerId, x, y, timer: window.setTimeout(() => {
+      press = null;
+      if (drag?.active) return;
+      const el = (document.elementFromPoint(x, y) as HTMLElement | null) ?? t;
+      rightClick(el, x, y, 0);
+    }, LONG_PRESS_MS) };
+  };
+  const onPressMove = (e: PointerEvent) => { if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > RIGHT_CLICK_PX) stopPress(); };
+  const onPressEnd = (e: PointerEvent) => { if (press && e.pointerId === press.id) stopPress(); };
+  dom.addEventListener('pointerdown', onPressDown);
+  dom.addEventListener('pointermove', onPressMove);
+  window.addEventListener('pointerup', onPressEnd);
+  window.addEventListener('pointercancel', onPressEnd);
   container.addEventListener('pointerdown', onRightDown, { capture: true });
   // auf dem Dokument: auch wenn die Leinwand den Zeiger festhält oder ein anderes Element das Loslassen bekommt
   document.addEventListener('pointerup', onRightUp, { capture: true });
@@ -2587,6 +2614,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       meter.dispose();
       document.removeEventListener('pointerup', onRightUp, { capture: true });
       document.removeEventListener('contextmenu', onContext, { capture: true });
+      stopPress();
+      window.removeEventListener('pointerup', onPressEnd);
+      window.removeEventListener('pointercancel', onPressEnd);
       frameCb = null;
       if (layer) scene.remove(layer);
       if (fenceRoot) scene.remove(fenceRoot);

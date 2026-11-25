@@ -38,16 +38,11 @@ import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from '.
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
+import { createSideDock, dockHeadButtons } from './side-dock';
+import { createRadialMenu, type RadialItem } from './radial-menu';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
-/** alt (bis 0.048): Positionsliste auf-/zugeklappt – „zu“ wird zu „ausklappbar“ */
-const POS_KEY = 'konfigurator.positionen-offen';
-/** 0.049: Positionsfenster links/rechts angedockt, angeheftet oder ausklappbar (je Browser) */
-const POS_SIDE_KEY = 'konfigurator.positionen-seite';
-const POS_PIN_KEY = 'konfigurator.positionen-angeheftet';
-/** unter dieser Breite ist das Fenster immer ausklappbar (sonst bliebe zu wenig 3D übrig) */
-const POS_PIN_MIN = 900;
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
 const WWS_KEY = 'konfigurator.wws';
@@ -154,13 +149,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let goAuto = true;
   try { goAuto = localStorage.getItem(GO_AUTO_KEY) !== '0'; } catch { /* egal */ }
-  let posSide: 'left' | 'right' = 'right';
-  let posPinned = true;
-  try {
-    posSide = localStorage.getItem(POS_SIDE_KEY) === 'left' ? 'left' : 'right';
-    const pin = localStorage.getItem(POS_PIN_KEY);
-    posPinned = pin === null ? localStorage.getItem(POS_KEY) !== '0' : pin === '1';
-  } catch { /* egal */ }
 
   root.innerHTML = `
     <div class="plant">
@@ -258,16 +246,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </div>
 
       <section class="plant-pos" data-pos aria-label="Positionen">
-        <button type="button" class="pos-tab" data-pos-tab aria-label="Positionen zeigen" title="Positionen – mit der Maus darüberfahren oder antippen">
-          <span aria-hidden="true">☰</span><span class="pos-tab-txt">Positionen</span><b data-count>0</b></button>
         <div class="pos-panel" data-pos-panel>
           <div class="pos-head">
             <input type="checkbox" class="pos-check" data-show-all title="Alle Positionen in 3D zeigen / ausblenden" aria-label="Alle zeigen" />
             <strong>Positionen (<span data-count>0</span>)</strong>
             <span class="spacer"></span>
             <button type="button" class="icon-btn pos-glass" data-action="glass-all" data-glass-all aria-label="Ganze Linie gläsern">◇</button>
-            <button type="button" class="icon-btn" data-action="pos-side" data-pos-side></button>
-            <button type="button" class="icon-btn pos-pin" data-action="pos-pin" data-pos-pin></button>
+            ${dockHeadButtons()}
           </div>
           <div class="pos-list" data-items></div>
         </div>
@@ -342,64 +327,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
   new MutationObserver(syncStripSpace).observe(stripEl, { attributes: true, attributeFilter: ['hidden'] });
   window.addEventListener('resize', syncStripSpace);
 
-  // ---------- Positionsfenster (0.049): links/rechts, angeheftet oder ausklappbar ----------
-  const posEl = $('[data-pos]'), posTab = $('[data-pos-tab]'), posPanel = $('[data-pos-panel]');
-  const wideMq = window.matchMedia(`(min-width: ${POS_PIN_MIN + 1}px)`);
-  let posOver = false, posTimer = 0, lastPointer = 'mouse';
-  const pinnedNow = () => posPinned && wideMq.matches;
-  function layoutPos() {
-    const pin = pinnedNow();
-    posEl.classList.toggle('left', posSide === 'left');
-    posEl.classList.toggle('pinned', pin);
-    plant.classList.toggle('pos-pin-left', pin && posSide === 'left');
-    plant.classList.toggle('pos-pin-right', pin && posSide === 'right');
-    const sideBtn = $('[data-pos-side]'), pinBtn = $('[data-pos-pin]');
-    sideBtn.textContent = posSide === 'right' ? '⇤' : '⇥';
-    sideBtn.title = posSide === 'right' ? 'Links andocken' : 'Rechts andocken';
-    sideBtn.setAttribute('aria-label', sideBtn.title);
-    pinBtn.textContent = '📌';
-    pinBtn.hidden = !wideMq.matches;
-    pinBtn.setAttribute('aria-pressed', String(posPinned));
-    pinBtn.title = posPinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
-    pinBtn.setAttribute('aria-label', pinBtn.title);
-    posTab.hidden = pin;
+  // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
+  const posEl = $('[data-pos]');
+  // ein Fenster zur Zeit: Karte auf → Zaun-/Hintergrund-Fenster zu; Zaun/Hintergründe auf → Karte zu
+  const closePops = () => { for (const q of ['[data-fence]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
+  const dock = createSideDock(plant, closePops);
+  for (const q of ['[data-fence]', '[data-backdrops]']) {
+    root.querySelector(q)?.addEventListener('click', () => { if (root.querySelector(q)?.getAttribute('aria-expanded') === 'true') dock.open(null); });
   }
-  /** ausklappbar: ein- oder ausfahren */
-  function posShow(open: boolean) {
-    clearTimeout(posTimer);
-    posEl.classList.toggle('open', open);
-    posTab.setAttribute('aria-expanded', String(open));
-  }
-  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe, kein Menü, kein Ziehen) */
-  function posCloseLater(ms = 450) {
-    clearTimeout(posTimer);
-    posTimer = window.setTimeout(() => {
-      if (pinnedNow() || !posEl.classList.contains('open')) return;
-      const typing = document.activeElement?.matches('input, textarea, select') && posPanel.contains(document.activeElement);
-      const busy = posOver || grip || typing || !popEl.hidden;
-      if (busy) posCloseLater(400); else posShow(false);
-    }, ms);
-  }
-  posEl.addEventListener('pointerenter', (e) => {
-    posOver = e.pointerType === 'mouse';
-    if (posOver && !pinnedNow()) posShow(true);
-  });
-  posEl.addEventListener('pointerleave', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    posOver = false;
-    if (!pinnedNow()) posCloseLater();
-  });
-  posTab.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
-  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
-  posTab.addEventListener('pointerup', (e) => {
-    if (e.pointerType !== 'mouse') posShow(!posEl.classList.contains('open'));
-  });
-  posTab.addEventListener('click', () => { if (lastPointer === 'mouse') posShow(true); }); // auch Tastatur (Enter)
-  posTab.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
-  posEl.addEventListener('focusout', () => { if (!pinnedNow()) posCloseLater(); });
-  const onWide = () => layoutPos();
-  wideMq.addEventListener('change', onWide);
-  layoutPos();
+  dock.add({ id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden });
+  const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else if (dock.current() === 'pos') dock.open(null); };
+  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. Bewusst nur diese sechs.
+  const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
+  const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
+  const radial = createRadialMenu((): RadialItem[] => [
+    { id: 'pos', label: 'Positionen', icon: UI_ICONS.list, on: () => dock.current() === 'pos', run: () => dock.toggle('pos') },
+    { id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, on: () => dock.current() === 'anim',
+      run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
+    { id: 'measure', label: 'Messen', icon: UI_ICONS.measure, on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
+    { id: 'view', label: 'Anzeige', icon: UI_ICONS.eye, on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
+    { id: 'backdrops', label: 'Hintergründe', icon: UI_ICONS.backdrop, on: () => isOn('[data-backdrops]'), run: () => pressBtn('[data-backdrops]') },
+    { id: 'fence', label: 'Sicherheitszaun', icon: UI_ICONS.fence, on: () => isOn('[data-fence]'), run: () => pressBtn('[data-fence]') },
+  ]);
+  /** wo die Maus zuletzt über dem 3D war (für Taste Q) */
+  let lastXY: { x: number; y: number } | null = null;
+  host.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') lastXY = { x: e.clientX, y: e.clientY }; });
+  host.addEventListener('pointerleave', () => { lastXY = null; });
 
   // ---------- Anzeige-Einstellungen ----------
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
@@ -474,9 +427,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setDisplay(display);
   });
   const onDocDown = (e: PointerEvent) => {
-    // ausklappbares Positionsfenster: Tippen daneben schließt es
-    const t = e.target as HTMLElement;
-    if (posEl.classList.contains('open') && !pinnedNow() && !t.closest('[data-pos]') && !t.closest('[data-area-pop]')) posShow(false);
     if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
     if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
@@ -1885,6 +1835,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       gb.title = full ? 'Ganze Linie gläsern – antippen: alles wieder normal' : `Antippen: ganze Linie im 3D gläsern (durchsichtig)${gl ? ` – ${gl} schon gläsern` : ''}`;
     }
     root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length + (project!.fences?.length ?? 0)); });
+    dock.setBadge('pos', String(project!.items.length + (project!.fences?.length ?? 0)));
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0 || !!project.fences?.length;
     if (!viewPop.hidden) drawGlassBox();
@@ -2137,6 +2088,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         });
       },
       onTool: (uid, action) => tool(uid, action),
+      onBackgroundMenu: (x, y) => radial.open(x, y),
       onOriginPlus: () => { openStrip({ kind: 'add', cat: null }); drawProject(); },
       onDrop: (src, place, link) => { const g = maps().groups.get(src.id); if (g) void addGroup(g, place, link); else { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); } },
       relate,
@@ -2323,18 +2275,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
         });
       });
     },
-    'pos-side': () => {
-      posSide = posSide === 'right' ? 'left' : 'right';
-      try { localStorage.setItem(POS_SIDE_KEY, posSide); } catch { /* egal */ }
-      layoutPos();
-    },
-    'pos-pin': () => {
-      posPinned = !posPinned;
-      try { localStorage.setItem(POS_PIN_KEY, posPinned ? '1' : '0'); } catch { /* egal */ }
-      // nach dem Lösen bleibt es offen, bis die Maus es verlässt
-      posShow(!posPinned);
-      layoutPos();
-    },
     undo: () => undo(),
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
@@ -2441,6 +2381,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
         save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },
         capaPdf: (rep) => void capaPdf(rep),
+        dock,
         onClose: () => { animBar = null; },
       });
     } finally { animOpening = false; }
@@ -2773,6 +2714,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (e.key === 'Escape' && !popEl.hidden) closePop();
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
+    // 0.297: Esc klappt die offene Karte (Positionen, Kapa/Animation) ein – nicht beim Messen (dort Esc = Messen zurück)
+    else if (e.key === 'Escape' && dock.current() && !isOn('[data-action="measure"]', 'aria-pressed')) dock.open(null);
+    // 0.297 (Basti): Taste Q öffnet das Radialmenü an der Maus (sonst in der Mitte des 3D)
+    else if (e.code === 'KeyQ' && !mod && !e.altKey && !e.repeat && !drawingApi && !document.querySelector('dialog[open]')
+      && !(e.target as HTMLElement).closest('[contenteditable]')) {
+      e.preventDefault();
+      const r = host.getBoundingClientRect();
+      const p = lastXY ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      radial.open(p.x, p.y);
+    }
     // 0.275 (Basti): Animation nur noch per Taste S (Start/Stopp im Wechsel) und X (alles zurück auf Anfang) –
     // die Leertaste steuert die Animation nicht mehr. Nicht in Eingabefeldern/Fenstern/Zeichnung, dann bleibt es ein Buchstabe.
     else if ((e.code === 'KeyS' || e.code === 'KeyX') && !mod && !e.altKey && animBar && !drawingApi && !document.querySelector('dialog[open]')
@@ -2965,8 +2916,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     offSm();
-    wideMq.removeEventListener('change', onWide);
-    clearTimeout(posTimer);
+    dock.dispose();
+    radial.dispose();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
     stopCatalog(); stopProject(); stopOthers(); setLineVars(null);
