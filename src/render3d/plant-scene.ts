@@ -288,6 +288,11 @@ export interface PlantScene {
   boxMode(): boolean;
   /** 0.298: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
   marked(): string[];
+  /**
+   * 0.305 STEP/IFC-Export: alle sichtbaren Maschinen und Zäune. `frame` = Bezug (Lage in der Anlage, matrixWorld),
+   * `content` = 3D-Inhalt darin; `key` = gleiche 3D-Form (gleiches Asset/Maße) → nur einmal exportieren.
+   */
+  exportObjects(): Promise<{ uid: string; key: string; frame: THREE.Object3D; content: THREE.Object3D }[]>;
   dispose(): void;
 }
 
@@ -633,6 +638,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const tagPts: { uid: string; p: THREE.Vector3 }[] = [];
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) if (t.uid.startsWith('fenceins:')) tagPts.push({ uid: t.uid, p: new THREE.Vector3(...t.p).applyMatrix4(c.matrixWorld) });
     return addPointAnchors(appendFlatLines(items0, spec, flat), spec, tagPts);
+  }
+
+  /** 0.305 STEP/IFC-Export (siehe PlantScene.exportObjects) */
+  async function exportObjects() {
+    for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
+    scene.updateMatrixWorld(true);
+    const out = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new')
+      .map((n) => ({ uid: n.uid, key: `asset:${n.key}`, frame: n.group as THREE.Object3D, content: n.obj! }));
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
+    return out;
   }
 
   function drawing(width: number, height: number): string | null {
@@ -2882,6 +2900,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     itemPicture,
     drawing,
     projectView: viewOf,
+    exportObjects,
     async whenBuilt() {
       for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) await new Promise((r) => setTimeout(r, 250));
     },
