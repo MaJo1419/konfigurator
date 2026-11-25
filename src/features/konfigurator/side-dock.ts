@@ -7,6 +7,10 @@
  *
  * 0.299 (Basti): mehrere Karten gleichzeitig offen (liegen nebeneinander) und jede Karte lässt sich mit ⧉
  * auf ein eigenes Fenster abdocken – z. B. auf den zweiten Bildschirm. Fenster zu = Karte dockt wieder an.
+ *
+ * 0.300 (Basti): die Leiste kann an 6 Stellen stehen – in allen vier Ecken des 3D und jeweils mittig links/rechts.
+ * Am Griff ⠿ ziehen (rastet an der nächsten Stelle ein, Zielmarken werden gezeigt) oder Griff antippen → Stelle wählen.
+ * Karten öffnen immer auf der Seite der Leiste. Gemerkt je Browser.
  */
 import { UI_ICONS } from '@/ui/icons';
 import { esc, toast } from '@/ui/dom';
@@ -46,12 +50,19 @@ export interface SideDock {
   undock(id: string): void;
   redock(id: string): void;
   setBadge(id: string, text: string): void;
-  /** Leiste auf die andere Seite */
+  /** Leiste auf die andere Seite (gleiche Höhe) */
   flip(): void;
+  /** 0.300: Leiste an eine der 6 Stellen setzen */
+  setPos(p: RailPos): void;
   dispose(): void;
 }
 
-const SIDE_KEY = 'konfigurator.seitenleiste-seite', OPEN_KEY = 'konfigurator.seitenleiste-offen';
+const SIDE_KEY = 'konfigurator.seitenleiste-seite', OPEN_KEY = 'konfigurator.seitenleiste-offen', POS_KEY = 'konfigurator.seitenleiste-stelle';
+/** 0.300: Stelle der Leiste – t/m/b = oben/Mitte/unten, l/r = links/rechts */
+export type RailPos = 'tl' | 'ml' | 'bl' | 'tr' | 'mr' | 'br';
+const RAIL_POS: RailPos[] = ['tl', 'tr', 'ml', 'mr', 'bl', 'br'];
+const POS_NAME: Record<RailPos, string> = { tl: 'oben links', ml: 'Mitte links', bl: 'unten links', tr: 'oben rechts', mr: 'Mitte rechts', br: 'unten rechts' };
+const isPos = (v: unknown): v is RailPos => RAIL_POS.includes(v as RailPos);
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
 /** schmaler Bildschirm (Handy): Fenster deckt fast alles ab – nur eine Karte zur Zeit, Tippen daneben klappt ein */
@@ -64,8 +75,20 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   rail.setAttribute('aria-label', 'Seitenfenster');
   host.append(rail);
   const items = new Map<string, DockItem>();
-  // Seite: neu gemerkt, sonst wie früher die Positionen
-  let side: 'left' | 'right' = (lsGet(SIDE_KEY) ?? lsGet('konfigurator.positionen-seite')) === 'left' ? 'left' : 'right';
+  // Stelle: neu gemerkt (0.300), sonst Seite wie 0.297–0.299 bzw. wie früher die Positionen – mittig
+  const savedPos = lsGet(POS_KEY);
+  let pos: RailPos = isPos(savedPos) ? savedPos
+    : (lsGet(SIDE_KEY) ?? lsGet('konfigurator.positionen-seite')) === 'left' ? 'ml' : 'mr';
+  let side: 'left' | 'right' = pos[1] === 'l' ? 'left' : 'right';
+  // Griff zum Versetzen + Auswahl der Stelle
+  const grip = document.createElement('button');
+  grip.type = 'button';
+  grip.className = 'rail-grip';
+  grip.innerHTML = `<svg viewBox="0 0 24 12" aria-hidden="true"><g fill="currentColor"><circle cx="6" cy="3" r="1.6"/><circle cx="12" cy="3" r="1.6"/><circle cx="18" cy="3" r="1.6"/><circle cx="6" cy="9" r="1.6"/><circle cx="12" cy="9" r="1.6"/><circle cx="18" cy="9" r="1.6"/></g></svg>`;
+  grip.title = 'Leiste versetzen – ziehen oder antippen';
+  grip.setAttribute('aria-label', 'Leiste versetzen');
+  grip.setAttribute('aria-haspopup', 'true');
+  rail.append(grip);
   /** fest offene Karten in der Reihenfolge des Öffnens (die erste sitzt an der Leiste) */
   let stay: string[] = [];
   /** per Maus kurz gezeigte Karte */
@@ -85,6 +108,9 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   const btnOf = (id: string) => rail.querySelector<HTMLButtonElement>(`[data-rail="${CSS.escape(id)}"]`);
   const remember = () => lsSet(OPEN_KEY, [...stay, ...out.keys()].join(','));
   function layout() {
+    side = pos[1] === 'l' ? 'left' : 'right';
+    rail.dataset.pos = pos;
+    host.dataset.railPos = pos;
     rail.classList.toggle('left', side === 'left');
     for (const it of items.values()) it.el.classList.toggle('left', side === 'left' && !out.has(it.id));
     host.classList.toggle('rail-left', side === 'left');
@@ -233,7 +259,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       b.type = 'button';
       b.className = 'rail-btn';
       b.dataset.rail = it.id;
-      rail.append(b);
+      rail.insertBefore(b, grip);
       const id = it.id;
       b.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
       b.addEventListener('pointerenter', (e) => {
@@ -287,16 +313,131 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     stay = stay.filter((x) => x !== id);
     paint();
   }
-  function flip() {
-    side = side === 'right' ? 'left' : 'right';
-    lsSet(SIDE_KEY, side);
+  function setPos(p: RailPos) {
+    pos = p;
+    lsSet(POS_KEY, p);
+    lsSet(SIDE_KEY, p[1] === 'l' ? 'left' : 'right');
     layout();
   }
+  /** Seite wechseln, Höhe bleibt */
+  function flip() { setPos(`${pos[0]}${pos[1] === 'l' ? 'r' : 'l'}` as RailPos); }
+
+  // ── 0.300: Leiste versetzen (Ziehen mit Einrasten, oder Antippen → Auswahl) ──
+  let picker: HTMLElement | null = null;
+  function closePicker() {
+    picker?.remove(); picker = null;
+    grip.setAttribute('aria-expanded', 'false');
+  }
+  function openPicker() {
+    closePicker();
+    picker = document.createElement('div');
+    picker.className = 'rail-picker';
+    picker.setAttribute('role', 'dialog');
+    picker.setAttribute('aria-label', 'Stelle der Leiste');
+    picker.innerHTML = `<b>Leiste an …</b><div class="rail-picker-map">${RAIL_POS.map((p) =>
+      `<button type="button" data-rail-pos="${p}" class="${p === pos ? 'on' : ''}" title="${POS_NAME[p]}" aria-label="${POS_NAME[p]}" aria-pressed="${p === pos}"><i></i></button>`).join('')}</div>
+      <small>Tipp: am Griff ziehen geht auch</small>`;
+    host.append(picker);
+    grip.setAttribute('aria-expanded', 'true');
+    // neben die Leiste, Richtung Bildmitte
+    const hr = host.getBoundingClientRect(), r = rail.getBoundingClientRect(), pr = picker.getBoundingClientRect();
+    let x = side === 'right' ? r.left - hr.left - pr.width - 10 : r.right - hr.left + 10;
+    let y = grip.getBoundingClientRect().top - hr.top + 22 - pr.height / 2;
+    x = Math.max(8, Math.min(hr.width - pr.width - 8, x));
+    y = Math.max(8, Math.min(hr.height - pr.height - 8, y));
+    picker.style.left = `${x}px`;
+    picker.style.top = `${y}px`;
+    picker.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rail-pos]');
+      if (!b) return;
+      setPos(b.dataset.railPos as RailPos);
+      closePicker();
+      grip.focus();
+    });
+    picker.querySelector<HTMLElement>('.on')?.focus();
+  }
+  let drag: { id: number; x: number; y: number; moved: boolean; targets: HTMLElement[]; best: RailPos } | null = null;
+  function nearest(): RailPos {
+    const r = rail.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let best = pos, d = Infinity;
+    for (const t of drag?.targets ?? []) {
+      const tr = t.getBoundingClientRect();
+      const dd = (tr.left + tr.width / 2 - cx) ** 2 + (tr.top + tr.height / 2 - cy) ** 2;
+      if (dd < d) { d = dd; best = t.dataset.pos as RailPos; }
+    }
+    return best;
+  }
+  function startDrag() {
+    if (!drag) return;
+    drag.moved = true;
+    closePicker();
+    clearTimeout(openTimer);
+    if (peek) close(peek);
+    const w = rail.offsetWidth, h = rail.offsetHeight;
+    drag.targets = RAIL_POS.map((p) => {
+      const t = document.createElement('div');
+      t.className = 'rail-target';
+      t.dataset.pos = p;
+      t.style.width = `${w}px`;
+      t.style.height = `${h}px`;
+      t.innerHTML = `<span>${POS_NAME[p]}</span>`;
+      host.append(t);
+      return t;
+    });
+    host.classList.add('rail-dragging');
+    rail.classList.add('dragging');
+  }
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, targets: [], best: pos };
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    if (!drag.moved) startDrag();
+    rail.style.translate = `${dx}px ${dy}px`;
+    drag.best = nearest();
+    for (const t of drag.targets) t.classList.toggle('hot', t.dataset.pos === drag.best);
+  });
+  const endDrag = (e: PointerEvent, cancel = false) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!d.moved) { if (!cancel) { if (picker) closePicker(); else openPicker(); } return; }
+    d.targets.forEach((t) => t.remove());
+    host.classList.remove('rail-dragging');
+    rail.classList.remove('dragging');
+    rail.style.translate = '';
+    if (!cancel && d.best !== pos) {
+      setPos(d.best);
+      toast(`Leiste steht jetzt ${POS_NAME[d.best]}`);
+    }
+  };
+  grip.addEventListener('pointerup', (e) => endDrag(e));
+  grip.addEventListener('pointercancel', (e) => endDrag(e, true));
+  // Tastatur: Enter/Leertaste öffnet die Auswahl (Klick ohne Zeiger)
+  grip.addEventListener('click', (e) => { if (e.detail === 0) { if (picker) closePicker(); else openPicker(); } });
+  const onPickerDown = (e: PointerEvent) => {
+    if (!picker) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('.rail-picker, .rail-grip')) return;
+    closePicker();
+  };
+  const onPickerKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && picker) { e.stopPropagation(); e.preventDefault(); closePicker(); grip.focus(); }
+  };
+  document.addEventListener('pointerdown', onPickerDown, true);
+  document.addEventListener('keydown', onPickerKey, true);
   /** Tippen daneben: kurz gezeigte Karte (Maus) oder auf dem Handy klappt ein */
   const onDocDown = (e: PointerEvent) => {
     if (!peek && !(narrowMq() && stay.length)) return;
     const t = e.target as HTMLElement;
-    if (t.closest('.side-rail, .plant-pos.docked, .anim-ctrl, [data-area-pop], dialog, .radial')) return;
+    if (t.closest('.side-rail, .plant-pos.docked, .anim-ctrl, [data-area-pop], dialog, .radial, .rail-picker')) return;
     if (narrowMq()) open(null);
     else if (peek) close(peek);
   };
@@ -307,7 +448,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   let disposed = false;
   layout();
   return {
-    add, remove, open, close, toggle, flip, undock, redock,
+    add, remove, open, close, toggle, flip, setPos, undock, redock,
     closeLast() {
       const vis = shown();
       const last = peek && vis.includes(peek) ? peek : vis[vis.length - 1];
@@ -329,7 +470,10 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       clearTimeout(openTimer); clearTimeout(closeTimer);
       for (const { p } of [...out.values()]) p.close();
       document.removeEventListener('pointerdown', onDocDown, true);
+      document.removeEventListener('pointerdown', onPickerDown, true);
+      document.removeEventListener('keydown', onPickerKey, true);
       window.removeEventListener('resize', onResize);
+      closePicker();
       rail.remove();
     },
   };
