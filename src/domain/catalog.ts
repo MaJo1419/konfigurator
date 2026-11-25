@@ -201,6 +201,16 @@ export interface PdfRef {
 /** 0.293 (Basti): Bild fürs Angebot (z. B. aus dem Prospekt), verkleinertes JPEG in der Dateiablage */
 export interface PhotoRef { path: string; fileName: string; sizeBytes: number; uploadedAt: number }
 
+/** 0.304 (Basti): Produktdatenblatt je Asset – PDF oder Bild (JPG/PNG/WebP), Datei in modelFiles */
+export interface SheetRef { path: string; fileName: string; mime: string; sizeBytes: number; storedBytes: number; uploadedAt: number }
+/**
+ * 0.304 (Basti): Animations-Clip je Asset – entweder hochgeladenes Video (MP4/WebM, Datei in modelFiles)
+ * oder ein Link (z. B. YouTube), der nichts vom Gratis-Speicher braucht.
+ */
+export interface ClipRef { title: string; uploadedAt: number; path?: string; mime?: string; sizeBytes?: number; storedBytes?: number; url?: string }
+/** 0.304: hat das Asset Infos für die ⓘ-Bubble (Datenblatt oder Clip)? */
+export const hasAssetInfo = (a: Pick<Asset, 'sheets' | 'clips'>): boolean => !!(a.sheets?.length || a.clips?.length);
+
 export const assetPdfs = (a: Pick<Asset, 'planPdf' | 'planPdfs'>): PdfRef[] => a.planPdfs ?? (a.planPdf ? [a.planPdf] : []);
 
 export interface ModelRef {
@@ -292,6 +302,10 @@ export interface Asset {
   planPdfs?: PdfRef[];
   /** 0.293 (Basti): Bild fürs Angebot (Prospekt) – im Angebot statt des 3D-Bildes; fehlt = 3D-Bild */
   photo?: PhotoRef;
+  /** 0.304 (Basti): Produktdatenblätter (PDF/Bild) – im Konfigurator über die ⓘ-Bubble über der Maschine abrufbar */
+  sheets?: SheetRef[];
+  /** 0.304 (Basti): Animations-Clips (Video oder Link) – ebenfalls über die ⓘ-Bubble */
+  clips?: ClipRef[];
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   createdAt: number;

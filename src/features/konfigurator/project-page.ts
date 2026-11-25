@@ -7,7 +7,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
@@ -60,7 +60,7 @@ const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 const GO_AUTO_KEY = 'konfigurator.go-auto';
 /** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
 const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
-const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true };
+const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true, infos: true };
 /** zugeklappte Bereiche in der Positionsliste (je Browser) */
 const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 /** Angebot: Vorschaubilder zuletzt ein/aus (je Browser) */
@@ -182,6 +182,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="ins" ${display.ports.ins ? 'checked' : ''} /><span class="dot" style="background:#f97316"></span>orange · Einfügepunkt YE</label>
             <h4>Beschriftung</h4>
             <label><input type="checkbox" data-show="labels" ${display.labels ? 'checked' : ''} />Kurzzeichen an den Maschinen</label>
+            <label><input type="checkbox" data-show="infos" ${display.infos !== false ? 'checked' : ''} /><span class="ps-info-mini" aria-hidden="true">i</span>Info-Bubble (Datenblatt, Clip) an Maschinen mit Infos</label>
             <h4>Bereiche</h4>
             <label><input type="checkbox" data-show="areas" ${display.areas ? 'checked' : ''} />Bereiche farbig unter den Maschinen</label>
             <h4>Gläsern (durchsichtig)</h4>
@@ -492,7 +493,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     const k = el.dataset.show;
     if (!k) return;
-    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' || k === 'gridArea' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
+    display = k === 'labels' || k === 'areas' || k === 'axes' || k === 'coords' || k === 'gridLabels' || k === 'gridArea' || k === 'infos' ? { ...display, [k]: el.checked } : { ...display, ports: { ...display.ports, [k]: el.checked } };
     saveJson(DISPLAY_KEY, display);
     scene?.setDisplay(display);
   });
@@ -2121,6 +2122,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         asset: a,
         place: it.place,
         params: !!genOf(a, it),
+        info: hasAssetInfo(a),
         parent: parents.get(it.uid) ?? null,
         parentPort: it.parentPort,
         // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
@@ -2189,6 +2191,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
       onTagEdit: (uid, value) => setTag(uid, value),
+      // 0.304 (Basti): ⓘ-Bubble – Karte mit Datenblatt und Clip der Maschine
+      onInfo: (uid) => {
+        const it = project?.items.find((x) => x.uid === uid);
+        const a = it && maps().byId.get(it.assetId);
+        if (!it || !a || !project) return;
+        const label = itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) ?? '';
+        void import('./info-card').then(({ openInfoCard }) => openInfoCard(a, label));
+      },
       onReadOnlyTry: () => readOnlyHint(),
       isReadOnly: () => readOnly,
       groupOf: (uid) => project?.items.find((x) => x.uid === uid)?.groupRun?.name ?? null,
