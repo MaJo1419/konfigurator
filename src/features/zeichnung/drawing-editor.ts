@@ -2401,7 +2401,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   let pinch: { dist: number; w: number } | null = null;
   /** 0.137 Leertaste gedrückt = Blatt schieben (wie Hand) */
   let spaceDown = false;
-  /** 0.296 (Basti): Rahmenauswahl-Modus (Knopf/Taste B) – vor allem für Touch: Ziehen zieht immer einen Rahmen auf */
+  /** 0.297 (Basti): Rahmenauswahl-Modus (Knopf/Taste B) – vor allem für Touch: Ziehen zieht immer einen Rahmen auf */
   let boxMode = false;
   function setBoxMode(on: boolean) {
     boxMode = on;
@@ -2431,7 +2431,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (dimTool) { drag = null; dimClick(e.clientX, e.clientY); return; }
     // 0.263 Zeichnen/Ändern: Klicks gehen ans Werkzeug
     if (shapeTool.active()) { drag = null; shapeTool.click(e.clientX, e.clientY, (e.target as Element).closest('[data-shape]')?.getAttribute('data-shape') ?? null); return; }
-    // 0.296 Rahmenauswahl-Modus: überall Rahmen statt Verschieben/Schieben
+    // 0.297 Rahmenauswahl-Modus: überall Rahmen statt Verschieben/Schieben
     if (boxMode) { drag = { kind: 'box', start: toSheet(e.clientX, e.clientY), cur: toSheet(e.clientX, e.clientY), add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, el: null }; return; }
     const target = e.target as Element;
     const colEl = target.closest('[data-bom-col]');

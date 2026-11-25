@@ -621,7 +621,7 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tag.on, .ps-tag.new { background: var(--tag-on); border-color: var(--tag-on);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-bg) 35%, transparent), 0 3px 12px rgba(0,0,0,.28); }
 .ps-tag.on::before, .ps-tag.new::before { background: var(--tag-on); }
-/* 0.296 Rahmenauswahl (wie AutoCAD): links → rechts blau durchgezogen = ganz drin, rechts → links grün gestrichelt = berührt */
+/* 0.297 Rahmenauswahl (wie AutoCAD): links → rechts blau durchgezogen = ganz drin, rechts → links grün gestrichelt = berührt */
 .ps-tag.marked { background: var(--tag-on); border-color: var(--tag-on); }
 .ps-tag.marked::before { background: var(--tag-on); }
 .plant-scene .ps-box { position: absolute; z-index: 4; pointer-events: none; border: 1.5px solid #2563eb; background: rgba(37, 99, 235, 0.10); border-radius: 2px; }

@@ -2787,7 +2787,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (e.repeat) return;
       if (e.code === 'KeyS') animBar.togglePlay(); else animBar.reset();
     }
-    // 0.296 (Basti): Taste B = Rahmenauswahl ein/aus (in der Zeichnung hat die Zeichnung ihre eigene Taste B)
+    // 0.297 (Basti): Taste B = Rahmenauswahl ein/aus (in der Zeichnung hat die Zeichnung ihre eigene Taste B)
     else if (e.code === 'KeyB' && !mod && !e.altKey && scene && !drawingApi && !document.querySelector('dialog[open]')
       && !(e.target as HTMLElement).closest('[contenteditable]')) {
       e.preventDefault();

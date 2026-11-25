@@ -26,7 +26,7 @@ export const ICONS: Record<string, string> = {
   title: svg('<rect x="3" y="4" width="18" height="16" rx="1"/><rect x="10" y="12" width="11" height="8" fill="currentColor" stroke="none" opacity=".2"/><path d="M10 12h11M10 12v8M10 16h11M15 16v4"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   unlink: svg('<path d="M15.7 14l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M8.3 10l-3 3a4 4 0 0 0 5.7 5.7l1-1"/><path d="M4 4l16 16"/>'),
-  /** 0.296 Rahmenauswahl */
+  /** 0.297 Rahmenauswahl */
   boxsel: svg('<rect x="3" y="3" width="15" height="13" rx="1" stroke-dasharray="3 2.5"/><path d="M13 12l7 3-3 1.2L15.8 19z"/>'),
   all: svg('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><rect x="7" y="7" width="5" height="4"/><rect x="13" y="12" width="4" height="5"/>'),
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),

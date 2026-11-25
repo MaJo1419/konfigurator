@@ -149,9 +149,9 @@ export interface PlantSceneOptions {
   display?: SceneDisplay;
   /** 0.227 Messen wurde ein- oder ausgeschaltet (auch per Esc / ✕ im Messfenster) */
   onMeasure?(on: boolean): void;
-  /** 0.296 Rahmenauswahl ein/aus (Knopf) */
+  /** 0.297 Rahmenauswahl ein/aus (Knopf) */
   onBoxMode?(on: boolean): void;
-  /** 0.296 Markierung per Rahmen geändert (Anzahl) */
+  /** 0.297 Markierung per Rahmen geändert (Anzahl) */
   onMarked?(uids: string[]): void;
 }
 
@@ -258,10 +258,10 @@ export interface PlantScene {
   /** 0.227 Messen in der Anlage ein/aus (Punkte an Maschinen und Hintergründen) */
   setMeasure(on: boolean): void;
   measuring(): boolean;
-  /** 0.296 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
+  /** 0.297 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
   setBoxMode(on: boolean): void;
   boxMode(): boolean;
-  /** 0.296: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
+  /** 0.297: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
   marked(): string[];
   dispose(): void;
 }
@@ -2017,7 +2017,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     document.addEventListener('pointercancel', onDocCancel);
   };
 
-  // ---------- 0.296 Rahmenauswahl (wie AutoCAD) ----------
+  // ---------- 0.297 Rahmenauswahl (wie AutoCAD) ----------
   // links → rechts (durchgezogen) = nur ganz im Rahmen; rechts → links (gestrichelt) = alles, was der Rahmen berührt
   let boxOn = false;
   let multi: string[] = [];
@@ -2143,7 +2143,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
       if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
-    // 0.296 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
+    // 0.297 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
     if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
