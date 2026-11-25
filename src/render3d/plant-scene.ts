@@ -924,12 +924,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     grid = new THREE.Group();
     grid.userData.k = key;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0),
-      new THREE.MeshBasicMaterial({ color: css('--surface', '#fff'), side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+      new THREE.MeshBasicMaterial({ color: css('--scene-floor', css('--surface', '#fff')), side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
     floor.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1);
     floor.renderOrder = -1;
     floor.raycast = () => {};
     gridArea = new THREE.Group();
-    gridArea.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--border', '#ccc'), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--muted', '#999'), 0.35, 0.5));
+    gridArea.add(floor, gridLines(x0, x1, y0, y1, 1000, css('--scene-grid', css('--border', '#ccc')), 1, 0), gridLines(x0, x1, y0, y1, 5000, css('--scene-grid-major', css('--muted', '#999')), 0.35, 0.5));
     gridArea.visible = display.gridArea;
     grid.add(gridArea);
     gridLabels = new THREE.Group();

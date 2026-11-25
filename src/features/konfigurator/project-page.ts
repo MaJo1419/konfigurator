@@ -18,6 +18,7 @@ import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
 import { esc, onAction, toast } from '@/ui/dom';
+import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
 import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
@@ -215,6 +216,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
         ${versionHtml()}
       </header>
+      ${statusBarHtml()}
 
       <div class="plant-empty" data-empty hidden>
         <p><strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.</p>
@@ -266,6 +268,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const plant = root.querySelector<HTMLElement>('.plant')!;
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const host = $('[data-host]'), stripEl = $('[data-strip]'), cardsEl = $('[data-cards]');
+  // 0.302 (Basti): Statusleiste unten (CAD-Look) – Auswahl, Ansicht, Raster, Elemente, Hinweise, Version
+  const status = bindStatusBar(root);
+  const gridText = (g: number) => `${g.toLocaleString('de-DE')} mm`;
+  status.set('view', '3D');
+  status.set('grid', gridText(grid));
+  status.set('hint', 'Q Radialmenü · B Rahmen · Leertaste Einstellungen · Strg+K Hilfe');
   // 0.219 Hintergründe (DWG/DXF)
   const backdrops = createBackdropPanel({
     button: $<HTMLButtonElement>('[data-backdrops]'), host: plant, view: host, projectId: id,
@@ -323,7 +331,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
   // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
   const syncStripSpace = () => {
-    const sb = stripEl.hidden ? 0 : Math.max(0, plant.getBoundingClientRect().bottom - stripEl.getBoundingClientRect().top);
+    // 0.302: ohne Auswahlleiste mindestens die Höhe der Statusleiste freihalten
+    const stb = status.el.offsetHeight;
+    const sb = stripEl.hidden ? stb : Math.max(stb, plant.getBoundingClientRect().bottom - stripEl.getBoundingClientRect().top);
     plant.style.setProperty('--sb', `${Math.round(sb)}px`);
   };
   new ResizeObserver(syncStripSpace).observe(stripEl);
@@ -475,10 +485,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     grid = Number((e.target as HTMLSelectElement).value);
     try { localStorage.setItem(GRID_KEY, String(grid)); } catch { /* egal */ }
     scene?.setGrid(grid);
+    status.set('grid', gridText(grid));
   });
   root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => {
     root.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     scene?.setView(b.dataset.view as '3d' | 'plan');
+    status.set('view', b.dataset.view === 'plan' ? 'Grundriss' : '3D');
   }));
   $<HTMLInputElement>('[data-only-input]').addEventListener('change', (e) => {
     const on = (e.target as HTMLInputElement).checked;
@@ -1736,6 +1748,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     const parents = chainParents(project.items);
+    // 0.302: Statusleiste
+    const selIt = selected ? project.items.find((x) => x.uid === selected) : undefined;
+    const selA = selIt ? byId.get(selIt.assetId) : undefined;
+    status.set('sel', selIt ? `${labels.get(selIt.uid) ?? ''} ${selA?.name ?? ''}`.trim() : 'nichts ausgewählt');
+    status.set('count', String(project.items.length));
+    status.set('mode', readOnly ? 'Nur lesen' : '');
     // 0.101: oben steht die Layoutnummer (Verkaufs-Infos); fehlt sie, der Name der Anlage
     const layoutNr = project.line?.layout?.trim();
     const nameEl = $('[data-name]');
