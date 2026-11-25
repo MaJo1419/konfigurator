@@ -106,6 +106,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     r.setAttribute('role', 'menu');
     r.setAttribute('aria-label', 'Schnellmenü');
     r.innerHTML = `<div class="radial-ring" style="left:${cx}px;top:${cy}px">
+      <span class="radial-shadow" aria-hidden="true"></span>
       <span class="radial-disc" aria-hidden="true"></span>
       <button type="button" class="radial-center" data-rad-close title="Schließen (Esc oder Q)" aria-label="Schließen">✕</button>
       ${list.map((it, i) => {
@@ -114,7 +115,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
         // Beschriftung außen am Knopf, je nach Lage links/rechts/oben/unten
         const pos = narrow ? (Math.abs(bx) < 20 && by < 0 ? 'top' : 'bottom') : Math.abs(bx) < 20 ? (by < 0 ? 'top' : 'bottom') : bx > 0 ? 'right' : 'left';
         return `<button type="button" role="menuitem" class="radial-btn${it.on?.() ? ' on' : ''}" data-rad="${i}" style="--x:${bx.toFixed(1)}px;--y:${by.toFixed(1)}px;--d:${i * 18}ms"
-          ${it.disabled?.() ? 'disabled' : ''} title="${esc(it.label)} (Taste ${i + 1})" aria-label="${esc(it.label)}">${it.icon}<span class="radial-lbl ${pos}">${esc(it.label)}</span><kbd>${i + 1}</kbd></button>`;
+          ${it.disabled?.() ? 'disabled' : ''} aria-label="${esc(it.label)}">${it.icon}<span class="radial-lbl ${pos}">${esc(it.label)}</span></button>`;
       }).join('')}
     </div>`;
     document.body.append(r);

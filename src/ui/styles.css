@@ -2950,3 +2950,43 @@ h3 { color: var(--accent-strong); }
   .plant .plant-pos.docked, .plant .plant-pos.docked.anim-side, .plant .plant-pos.docked:not(.anim-side) { left: 10px; right: 10px; width: auto; top: 10px; bottom: calc(var(--sb, 0px) + 86px); z-index: 11; }
   .rail-tip { display: none; }
 }
+/* 0.297 (Basti): Radialmenü ganz clean (keine Nummern, Name nur beim Darüberfahren) und schwebend mit 3D-Wirkung */
+.radial-btn kbd { display: none; }
+.radial-lbl { opacity: 0; transition: opacity .12s, transform .12s; }
+.radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { opacity: 1; }
+@media (hover: none) { .radial-lbl { opacity: 1; } }
+/* sanftes Schweben des ganzen Rings */
+.radial.show .radial-ring { animation: radial-float 3.2s ease-in-out .3s infinite; }
+@keyframes radial-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
+/* Schatten auf dem „Boden“ – wird kleiner, wenn der Ring steigt */
+.radial-shadow { position: absolute; left: -120px; top: 118px; width: 240px; height: 46px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0,0,0,.32), rgba(0,0,0,.12) 55%, transparent); filter: blur(6px); opacity: 0; transition: opacity .25s; }
+.radial.show .radial-shadow { opacity: 1; animation: radial-shadow 3.2s ease-in-out .3s infinite; }
+@keyframes radial-shadow { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .75; } }
+/* Scheibe: Glas mit Licht von oben, Kante und Tiefe */
+.radial-disc { background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--surface) 55%, transparent) 0 30%, transparent 31%),
+    linear-gradient(160deg, color-mix(in srgb, #fff 55%, var(--surface)) 0%, color-mix(in srgb, var(--surface) 80%, transparent) 45%, color-mix(in srgb, var(--accent) 10%, var(--surface)) 100%);
+  border: 1px solid color-mix(in srgb, #fff 60%, transparent);
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.7), inset 0 -10px 24px -10px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 2px 4px rgba(0,0,0,.08), 0 18px 40px -12px rgba(0,0,0,.35), 0 40px 80px -30px color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-theme="dark"] .radial-disc { background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--surface) 60%, transparent) 0 30%, transparent 31%),
+    linear-gradient(160deg, color-mix(in srgb, #fff 14%, var(--surface)) 0%, color-mix(in srgb, var(--surface) 85%, transparent) 50%, color-mix(in srgb, var(--accent) 18%, var(--surface)) 100%);
+  border-color: color-mix(in srgb, #fff 16%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 -10px 24px -10px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 18px 40px -10px rgba(0,0,0,.7), 0 40px 80px -30px color-mix(in srgb, var(--accent) 55%, transparent); }
+:root[data-theme="dark"] .radial-shadow { background: radial-gradient(closest-side, rgba(0,0,0,.6), rgba(0,0,0,.25) 55%, transparent); }
+/* Knöpfe wie kleine Kuppeln: Licht oben, Schatten unten; gewählter Knopf hebt sich */
+.radial-btn { border: 1px solid color-mix(in srgb, #fff 50%, var(--border));
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 70%, var(--surface)), var(--surface) 55%, color-mix(in srgb, var(--fg) 6%, var(--surface)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), inset 0 -3px 6px -2px rgba(0,0,0,.08), 0 2px 3px rgba(0,0,0,.12), 0 10px 20px -8px rgba(0,0,0,.35); }
+:root[data-theme="dark"] .radial-btn { border-color: color-mix(in srgb, #fff 14%, var(--border));
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 12%, var(--surface)), var(--surface) 60%, color-mix(in srgb, #000 25%, var(--surface)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 2px 3px rgba(0,0,0,.4), 0 12px 22px -8px rgba(0,0,0,.7); }
+.radial.show .radial-btn.hi, .radial.show .radial-btn:focus-visible { transform: translate(var(--x), calc(var(--y) - 5px)) scale(1.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 0 0 4px color-mix(in srgb, var(--accent) 28%, transparent), 0 16px 28px -8px rgba(0,0,0,.45), 0 0 26px -4px color-mix(in srgb, var(--accent) 55%, transparent); }
+.radial-btn.on { background: var(--grad, var(--accent)); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 10px 22px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+.radial-center { background: linear-gradient(180deg, color-mix(in srgb, #fff 60%, var(--surface)), var(--surface)); box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 4px 10px -4px rgba(0,0,0,.3); }
+:root[data-theme="dark"] .radial-center { background: linear-gradient(180deg, color-mix(in srgb, #fff 10%, var(--surface)), var(--surface)); box-shadow: 0 4px 10px -4px rgba(0,0,0,.6); }
+@media (prefers-reduced-motion: reduce) { .radial.show .radial-ring, .radial.show .radial-shadow { animation: none; } }
