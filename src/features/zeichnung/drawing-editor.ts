@@ -1411,6 +1411,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         .replace('class="drw-grp"', 'class="drw-grp drw-ctx"')] : []),
       group('Bearbeiten', btn('data-drw="undo"', 'undo', 'Zurück', 'Rückgängig (Strg+Z)', { off: !undoStack.length })
         + btn('data-drw="redo"', 'redo', 'Vor', 'Wiederholen (Strg+Y)', { off: !redoStack.length })
+        + btn('data-drw="box-mode"', 'boxsel', 'Rahmen', 'Rahmenauswahl (Taste B, vor allem für Touch): nach rechts aufziehen = nur was ganz drin liegt, nach links = alles, was der Rahmen berührt. Mit der Maus geht das auch ohne Knopf auf leerem Blatt.', { on: boxMode, edit: false })
         + btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
         + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length, cls: 'drw-rb-del' })),
     ].join('');
@@ -1886,6 +1887,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'undo': undo(); break;
       case 'redo': redo(); break;
       case 'pick-all': pick(items().map((x) => x.it)); break;
+      case 'box-mode': setBoxMode(!boxMode); break;
       case 'pick-none': pick([]); break;
       case 'pick-remove': removePicked(); break;
       case 'bom-add': pinCenters(); pg().bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
@@ -2399,6 +2401,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   let pinch: { dist: number; w: number } | null = null;
   /** 0.137 Leertaste gedrückt = Blatt schieben (wie Hand) */
   let spaceDown = false;
+  /** 0.296 (Basti): Rahmenauswahl-Modus (Knopf/Taste B) – vor allem für Touch: Ziehen zieht immer einen Rahmen auf */
+  let boxMode = false;
+  function setBoxMode(on: boolean) {
+    boxMode = on;
+    canvas.classList.toggle('box-mode', on);
+    if (on) note('Rahmenauswahl an: nach rechts aufziehen = nur was ganz drin liegt, nach links = alles, was der Rahmen berührt. Nochmal B = aus.', 'ok');
+    drawRibbon();
+  }
   canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // kein Auto-Scroll mit dem Mausrad
   canvas.addEventListener('pointerdown', (e) => {
     if (!svg || e.button > 1) return;
@@ -2421,6 +2431,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (dimTool) { drag = null; dimClick(e.clientX, e.clientY); return; }
     // 0.263 Zeichnen/Ändern: Klicks gehen ans Werkzeug
     if (shapeTool.active()) { drag = null; shapeTool.click(e.clientX, e.clientY, (e.target as Element).closest('[data-shape]')?.getAttribute('data-shape') ?? null); return; }
+    // 0.296 Rahmenauswahl-Modus: überall Rahmen statt Verschieben/Schieben
+    if (boxMode) { drag = { kind: 'box', start: toSheet(e.clientX, e.clientY), cur: toSheet(e.clientX, e.clientY), add: e.shiftKey || e.ctrlKey || e.metaKey, moved: false, el: null }; return; }
     const target = e.target as Element;
     const colEl = target.closest('[data-bom-col]');
     if (colEl && !o.readOnly) {
@@ -2846,6 +2858,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (e.key === 'Escape') { e.stopPropagation(); if (picked.length) pick([]); else if (panel) { panel = null; drawSide(); } else if (Date.now() - toolEscAt > 1500) close(); }
     // 0.137 Entf löscht alles Markierte
     else if ((e.key === 'Delete' || e.key === 'Backspace') && !o.readOnly && picked.length) { e.preventDefault(); removePicked(); }
+    else if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest('[contenteditable]')) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) setBoxMode(!boxMode); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); pick(items().map((x) => x.it)); }
     else if (e.key.startsWith('Arrow') && picked.length && !o.readOnly) {
       e.preventDefault();

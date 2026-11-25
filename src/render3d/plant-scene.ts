@@ -11,6 +11,7 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
+import { boxHits, isCrossing, rectFrom } from './box-select';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
@@ -147,6 +148,10 @@ export interface PlantSceneOptions {
   display?: SceneDisplay;
   /** 0.227 Messen wurde ein- oder ausgeschaltet (auch per Esc / ✕ im Messfenster) */
   onMeasure?(on: boolean): void;
+  /** 0.296 Rahmenauswahl ein/aus (Knopf) */
+  onBoxMode?(on: boolean): void;
+  /** 0.296 Markierung per Rahmen geändert (Anzahl) */
+  onMarked?(uids: string[]): void;
 }
 
 export interface PlantScene {
@@ -252,6 +257,11 @@ export interface PlantScene {
   /** 0.227 Messen in der Anlage ein/aus (Punkte an Maschinen und Hintergründen) */
   setMeasure(on: boolean): void;
   measuring(): boolean;
+  /** 0.296 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
+  setBoxMode(on: boolean): void;
+  boxMode(): boolean;
+  /** 0.296: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
+  marked(): string[];
   dispose(): void;
 }
 
@@ -1270,6 +1280,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       nodes.delete(uid);
       if (selected === uid) setSelected(null, true);
     }
+    if (multi.some((u) => !keep.has(u) || nodes.get(u)?.off)) setMulti(multi.filter((u) => keep.has(u) && !nodes.get(u)?.off));
     for (const it of items) {
       let n = nodes.get(it.uid);
       if (!n) { n = newNode(it.uid, it.assetId, it.label, it.asset); nodes.set(it.uid, n); }
@@ -1294,6 +1305,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     autoPlace();
     drawPlus();
     updateSelection();
+    if (multi.length) drawMulti();
     drawAxes();
   }
   function removeNode(n: Node) {
@@ -1611,6 +1623,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dims.addEventListener('submit', (e) => { e.preventDefault(); (document.activeElement as HTMLElement)?.blur(); commitDims(); });
 
   function setSelected(uid: string | null, silent = false) {
+    if (uid && multi.length) setMulti([]);
     if (uid === selected) return;
     selected = uid;
     updateSelection();
@@ -2001,6 +2014,117 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     document.addEventListener('pointercancel', onDocCancel);
   };
 
+  // ---------- 0.296 Rahmenauswahl (wie AutoCAD) ----------
+  // links → rechts (durchgezogen) = nur ganz im Rahmen; rechts → links (gestrichelt) = alles, was der Rahmen berührt
+  let boxOn = false;
+  let multi: string[] = [];
+  let multiGlow: THREE.Mesh[] = [];
+  let boxDrag: { pointer: number; sx: number; sy: number; x: number; y: number; moved: boolean; el: HTMLDivElement } | null = null;
+  const markChip = document.createElement('div');
+  markChip.className = 'ps-marked';
+  markChip.hidden = true;
+  markChip.addEventListener('pointerdown', (e) => e.stopPropagation());
+  markChip.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-unmark]')) setMulti([]); });
+  container.append(markChip);
+  function setBoxMode(on: boolean) {
+    if (on === boxOn) return;
+    boxOn = on;
+    if (on && meter.active) meter.setActive(false);
+    container.classList.toggle('box-mode', on);
+    if (!on && boxDrag) endBox(null);
+    opts.onBoxMode?.(on);
+  }
+  function drawMulti() {
+    for (const g of multiGlow) g.parent?.remove(g);
+    multiGlow = [];
+    const set = new Set(multi);
+    for (const x of nodes.values()) x.tag.classList.toggle('marked', set.has(x.uid));
+    const list: THREE.Mesh[] = [];
+    for (const uid of multi) nodes.get(uid)?.obj?.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh && !m.userData.glow && m.geometry) list.push(m); });
+    // erst nach dem Durchlaufen anhängen (sonst laufen die neuen Kinder mit)
+    for (const m of list) {
+      const g = new THREE.Mesh(m.geometry, glowMat);
+      g.userData.glow = true;
+      g.userData.shared = true; // Geometrie gehört dem Modell
+      g.raycast = () => {};
+      g.renderOrder = 2;
+      m.add(g);
+      multiGlow.push(g);
+    }
+    markChip.hidden = multi.length < 2;
+    markChip.innerHTML = multi.length < 2 ? '' : `<b>${multi.length}</b> Elemente markiert <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>`;
+  }
+  function setMulti(list: string[]) {
+    const same = list.length === multi.length && list.every((u, i) => u === multi[i]);
+    multi = list;
+    if (!same) { drawMulti(); opts.onMarked?.([...multi]); }
+  }
+  /** Ergebnis eines Rahmens: ein Element = normale Auswahl, mehrere = markiert */
+  function applyBox(hits: string[], add: boolean) {
+    const base = add ? (multi.length ? multi : selected ? [selected] : []) : [];
+    const list = [...new Set([...base, ...hits])];
+    if (list.length === 1) { setMulti([]); setSelected(list[0]); return; }
+    if (selected) setSelected(null);
+    setMulti(list);
+  }
+  const boxItems = () => [...nodes.values()].filter((n) => n.uid !== '__new' && n.obj && n.place && n.local && n.group.visible && !n.off)
+    .map((n) => ({ uid: n.uid, box: n.local!, matrixWorld: n.group.matrixWorld }));
+  function startBox(e: PointerEvent) {
+    e.stopImmediatePropagation(); // Kamera nicht drehen
+    e.preventDefault();
+    const r = dom.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.className = 'ps-box';
+    el.hidden = true;
+    container.append(el);
+    boxDrag = { pointer: e.pointerId, sx: e.clientX - r.left, sy: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, moved: false, el };
+    document.addEventListener('pointermove', onBoxMove);
+    document.addEventListener('pointerup', onBoxUp);
+    document.addEventListener('pointercancel', onBoxCancel);
+  }
+  const onBoxMove = (e: PointerEvent) => {
+    if (!boxDrag || e.pointerId !== boxDrag.pointer) return;
+    const r = dom.getBoundingClientRect();
+    boxDrag.x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+    boxDrag.y = Math.max(0, Math.min(r.height, e.clientY - r.top));
+    if (!boxDrag.moved && Math.hypot(boxDrag.x - boxDrag.sx, boxDrag.y - boxDrag.sy) < 5) return;
+    boxDrag.moved = true;
+    const q = rectFrom({ x: boxDrag.sx, y: boxDrag.sy }, boxDrag);
+    const c = container.getBoundingClientRect();
+    const el = boxDrag.el;
+    el.hidden = false;
+    el.classList.toggle('cross', isCrossing({ x: boxDrag.sx }, boxDrag));
+    Object.assign(el.style, { left: `${q.x0 + r.left - c.left}px`, top: `${q.y0 + r.top - c.top}px`, width: `${q.x1 - q.x0}px`, height: `${q.y1 - q.y0}px` });
+  };
+  const onBoxUp = (e: PointerEvent) => { if (boxDrag && e.pointerId === boxDrag.pointer) endBox(e); };
+  const onBoxCancel = (e: PointerEvent) => { if (boxDrag && e.pointerId === boxDrag.pointer) endBox(null); };
+  function endBox(e: PointerEvent | null) {
+    const d = boxDrag;
+    if (!d) return;
+    boxDrag = null;
+    d.el.remove();
+    document.removeEventListener('pointermove', onBoxMove);
+    document.removeEventListener('pointerup', onBoxUp);
+    document.removeEventListener('pointercancel', onBoxCancel);
+    if (!e) return;
+    const add = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (d.moved) {
+      const r = dom.getBoundingClientRect();
+      camera.updateMatrixWorld();
+      world.updateMatrixWorld(true);
+      applyBox(boxHits(boxItems(), rectFrom({ x: d.sx, y: d.sy }, d), isCrossing({ x: d.sx }, d), camera, r.width, r.height), boxOn && add);
+      return;
+    }
+    // Klick ohne Ziehen: Element dazu bzw. wieder weg; ins Leere = Markierung aufheben
+    const uid = pick(e.clientX, e.clientY);
+    if (!uid || !nodes.get(uid)?.place) { setMulti([]); setSelected(null); return; }
+    const cur = multi.length ? multi : selected ? [selected] : [];
+    const list = cur.includes(uid) ? cur.filter((u) => u !== uid) : [...cur, uid];
+    if (list.length <= 1) { setMulti([]); setSelected(list[0] ?? null); return; }
+    if (selected) setSelected(null);
+    setMulti(list);
+  }
+
   const onDown = (e: PointerEvent) => {
     if (drag) {
       // zweiter Finger während des Ziehens: eigenen Punkt wechseln
@@ -2016,6 +2140,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
       if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
+    // 0.296 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
+    if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
@@ -2033,7 +2159,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   };
   const onCanvasUp = (e: PointerEvent) => {
     lockedDown = null;
-    if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) setSelected(null);
+    if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) { setSelected(null); setMulti([]); }
     downEmpty = null;
   };
   const onHover = (e: PointerEvent) => {
@@ -2042,7 +2168,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       opts.onLockedTry?.(lockedDown.uid);
     }
     if (!drag && e.pointerType === 'mouse') {
-      if (meter.active) { dom.style.cursor = 'crosshair'; return; }
+      if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
       const fc = fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
       dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
@@ -2237,6 +2363,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return;
     }
     const t = e.target as HTMLElement;
+    if (e.key === 'Escape' && boxDrag) { endBox(null); return; }
+    if (e.key === 'Escape' && multi.length && !t.closest('input, select, textarea, [contenteditable], dialog')) { setMulti([]); return; }
     if (!selected || t.closest('input, select, textarea, [contenteditable], dialog')) return;
     const n = nodes.get(selected);
     if (!n?.place) return;
@@ -2382,7 +2510,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       });
       return pts.length ? new Float32Array(pts) : null;
     },
-    onActive: (on) => { if (on) setSelected(null); opts.onMeasure?.(on); },
+    onActive: (on) => { if (on) { setSelected(null); setMulti([]); setBoxMode(false); } opts.onMeasure?.(on); },
   });
 
   const loop = () => {
@@ -2576,12 +2704,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     onFrame(cb) { frameCb = cb; },
     setLayerInput(h) { layerInput = h; },
     setMeasure(on) { meter.setActive(on); },
+    setBoxMode,
+    boxMode: () => boxOn,
+    marked: () => [...multi],
     measuring: () => meter.active,
     rayAt(x, y) { return rayAt(x, y).ray.clone(); },
     // 0.195: beim Folgen zoomt das Mausrad zur Bildmitte (sonst zieht die Kamera den Blickpunkt ständig zurück = Springen)
     follow(p) { followAt = p ? p.clone() : null; controls.zoomToCursor = !followAt; },
     dispose() {
       meter.dispose();
+      if (boxDrag) endBox(null);
       document.removeEventListener('pointerup', onRightUp, { capture: true });
       document.removeEventListener('contextmenu', onContext, { capture: true });
       frameCb = null;

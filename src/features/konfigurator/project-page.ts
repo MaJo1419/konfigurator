@@ -215,6 +215,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
+        <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
         <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
@@ -2140,6 +2141,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       panels,
       onPanels: (p) => Object.assign(panels, p),
       onMeasure: (on) => { $<HTMLButtonElement>('[data-action=measure]').setAttribute('aria-pressed', String(on)); },
+      onBoxMode: (on) => {
+        $<HTMLButtonElement>('[data-action=boxsel]').setAttribute('aria-pressed', String(on));
+        if (on) toast('Rahmenauswahl an: Rahmen aufziehen – nach rechts = nur ganz drin, nach links = alles, was er berührt. Nochmal B = aus.', 'ok');
+      },
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
       onTagEdit: (uid, value) => setTag(uid, value),
@@ -2335,6 +2340,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     measure: () => { if (scene) scene.setMeasure(!scene.measuring()); },
+    boxsel: () => { if (scene) scene.setBoxMode(!scene.boxMode()); },
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },
@@ -2776,6 +2782,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       e.preventDefault();
       if (e.repeat) return;
       if (e.code === 'KeyS') animBar.togglePlay(); else animBar.reset();
+    }
+    // 0.296 (Basti): Taste B = Rahmenauswahl ein/aus (in der Zeichnung hat die Zeichnung ihre eigene Taste B)
+    else if (e.code === 'KeyB' && !mod && !e.altKey && scene && !drawingApi && !document.querySelector('dialog[open]')
+      && !(e.target as HTMLElement).closest('[contenteditable]')) {
+      e.preventDefault();
+      if (!e.repeat) scene.setBoxMode(!scene.boxMode());
     }
     // 0.261: die bloße Leertaste öffnet beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙).
     // Nicht in Eingabefeldern, nicht bei offenem Fenster und nicht in der Zeichnung (dort schiebt die Leertaste das Blatt)

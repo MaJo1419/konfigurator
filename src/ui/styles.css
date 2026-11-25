@@ -621,6 +621,19 @@ button.measure-val:hover { border-color: currentColor; }
 .ps-tag.on, .ps-tag.new { background: var(--tag-on); border-color: var(--tag-on);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--tag-bg) 35%, transparent), 0 3px 12px rgba(0,0,0,.28); }
 .ps-tag.on::before, .ps-tag.new::before { background: var(--tag-on); }
+/* 0.296 Rahmenauswahl (wie AutoCAD): links → rechts blau durchgezogen = ganz drin, rechts → links grün gestrichelt = berührt */
+.ps-tag.marked { background: var(--tag-on); border-color: var(--tag-on); }
+.ps-tag.marked::before { background: var(--tag-on); }
+.plant-scene .ps-box { position: absolute; z-index: 4; pointer-events: none; border: 1.5px solid #2563eb; background: rgba(37, 99, 235, 0.10); border-radius: 2px; }
+.plant-scene .ps-box.cross { border: 1.5px dashed #16a34a; background: rgba(22, 163, 74, 0.10); }
+.plant-scene.box-mode canvas { cursor: crosshair; touch-action: none; }
+.plant-scene .ps-marked { position: absolute; z-index: 5; left: 50%; top: 84px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px 6px 14px; border-radius: 999px; background: var(--surface, #fff); color: var(--fg); border: 1px solid var(--border, #d4d4d8);
+  box-shadow: 0 4px 16px rgba(0,0,0,.18); font-size: 14px; pointer-events: auto; white-space: nowrap; }
+.plant-scene .ps-marked[hidden] { display: none; }
+.plant-scene .ps-marked b { color: var(--accent, #2563eb); }
+.plant-scene .ps-marked button { border: 0; background: transparent; color: inherit; font-size: 15px; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
+.plant-scene .ps-marked button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 /* 0.228 (Basti): Kurzzeichen am Schild anklicken und umbenennen */
 .ps-tag.edit-able { pointer-events: auto; cursor: pointer; }
 .ps-tag.edit-able:hover { filter: brightness(1.12); }
@@ -1513,6 +1526,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .drw-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; touch-action: none; cursor: grab;
   background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
 .drw-canvas:active { cursor: grabbing; }
+.drw-canvas.box-mode, .drw-canvas.box-mode:active { cursor: crosshair; }
 .drw-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; filter: drop-shadow(0 2px 10px rgb(0 0 0 / 0.18)); }
 .drw-svg [data-view] { cursor: move; }
 .drw-canvas.moving [data-view] path { stroke: var(--accent); }
@@ -2191,6 +2205,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .pm-chip button { border: 0; background: transparent; min-height: 26px; padding: 0 8px; font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--fg); cursor: pointer; }
 .pm-chip button + button { padding: 0 6px; color: var(--muted); border-left: 1px solid var(--border); }
 .pm-chip.on { border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 16%, transparent); }
+.pill-btn[data-action="boxsel"][aria-pressed="true"],
 .pill-btn[data-action="measure"][aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 
 /* ---------- 0.227 Zeichnung: Bemaßung ---------- */
