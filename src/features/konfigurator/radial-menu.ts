@@ -1,7 +1,8 @@
 /**
  * 0.297 (Basti): Radialmenü in der Anlage – Ring mit wenigen großen Knöpfen rund um den Zeiger.
- * Öffnen: Taste Q, Rechtsklick auf den leeren 3D-Hintergrund, am Touch lange drücken.
- * Wählen: Knopf anklicken/antippen – oder die Maus in Richtung des Knopfs bewegen und klicken.
+ * Öffnen: rechte Maustaste auf dem leeren 3D-Hintergrund halten, Taste Q, am Touch lange drücken.
+ * Wählen (Basti): bei gehaltener rechter Taste in Richtung des Knopfs ziehen und loslassen = ausführen.
+ * Sonst Knopf anklicken/antippen, Zifferntaste – oder die Maus in Richtung des Knopfs bewegen und klicken.
  * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen.
  */
 import { esc } from '@/ui/dom';
@@ -17,7 +18,10 @@ export interface RadialItem {
 }
 
 export interface RadialMenu {
-  open(x: number, y: number): void;
+  /** `hold` = rechte Maustaste wird gehalten: Zeiger-Richtung wählt, release() führt aus */
+  open(x: number, y: number, hold?: boolean): void;
+  /** rechte Taste losgelassen: gewählten Knopf ausführen; ohne Wahl bleibt das Menü zum Anklicken offen */
+  release(x: number, y: number): void;
   close(): void;
   isOpen(): boolean;
   dispose(): void;
@@ -37,7 +41,9 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     root = null; hi = -1;
     r.classList.remove('show');
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('pointermove', onHoldMove, true);
     window.removeEventListener('resize', close);
+    holdMode = false;
     setTimeout(() => r.remove(), 160);
   }
   function choose(i: number) {
@@ -72,7 +78,18 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     else if ((e.key === 'Enter' || e.key === ' ') && hi >= 0) { e.preventDefault(); e.stopImmediatePropagation(); choose(hi); }
   }
 
-  function open(x: number, y: number) {
+  let holdMode = false;
+  /** gehaltene Taste: die Leinwand hält den Zeiger fest, darum am Fenster mitlesen */
+  function onHoldMove(e: PointerEvent) { if (root && holdMode) highlight(sectorAt(e.clientX, e.clientY)); }
+  function release(x: number, y: number) {
+    if (!root || !holdMode) return;
+    holdMode = false;
+    window.removeEventListener('pointermove', onHoldMove, true);
+    root.classList.remove('holding');
+    const i = hi >= 0 ? hi : sectorAt(x, y);
+    if (i >= 0) choose(i);
+  }
+  function open(x: number, y: number, hold = false) {
     // zweites Auslösen (z. B. Loslassen + „contextmenu“) nicht doppelt
     if (root && performance.now() - openedAt < 600) return;
     close();
@@ -118,8 +135,10 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     });
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', close);
+    holdMode = hold;
+    if (hold) { r.classList.add('holding'); window.addEventListener('pointermove', onHoldMove, true); }
     requestAnimationFrame(() => r.classList.add('show'));
   }
 
-  return { open, close, isOpen: () => !!root, dispose: close };
+  return { open, release, close, isOpen: () => !!root, dispose: close };
 }

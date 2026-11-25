@@ -2088,7 +2088,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         });
       },
       onTool: (uid, action) => tool(uid, action),
-      onBackgroundMenu: (x, y) => radial.open(x, y),
+      onBackgroundMenu: (x, y, hold) => radial.open(x, y, hold),
+      onBackgroundRelease: (x, y) => radial.release(x, y),
       onOriginPlus: () => { openStrip({ kind: 'add', cat: null }); drawProject(); },
       onDrop: (src, place, link) => { const g = maps().groups.get(src.id); if (g) void addGroup(g, place, link); else { const a = maps().byId.get(src.id); if (a) addItem(a, place, link); } },
       relate,
