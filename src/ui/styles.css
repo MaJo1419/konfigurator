@@ -2692,3 +2692,21 @@ legend::before, .set-sec > summary strong::before {
   .plant:has(> .bd-pop:not([hidden])) .plant-host .viewcube { right: calc(min(420px, 100vw - 24px) + 24px); transition: right .15s ease; }
   .plant:has(> .fence-pop:not([hidden])) .plant-host .viewcube { right: calc(min(440px, 100vw - 24px) + 24px); }
 }
+
+/* 0.294 Zeichnung drucken: kleines Fenster unter dem Knopf */
+.drw-print-pop { position: absolute; z-index: 20; width: min(340px, calc(100vw - 16px)); padding: 14px; border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-md, 0 10px 30px -8px rgba(0,0,0,.35)); display: flex; flex-direction: column; gap: 10px; }
+.drw-print-head { display: flex; align-items: center; gap: 8px; font-size: .95rem; }
+.drw-print-head .drw-ic { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 8px; background: var(--accent-soft, var(--surface-2)); color: var(--accent); }
+.drw-print-head .drw-ic svg { width: 18px; height: 18px; }
+.drw-print-pop fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 4px; }
+.drw-print-pop legend { padding: 0 0 4px; font-size: .62rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.drw-print-opt { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.drw-print-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft, var(--surface-2)); }
+.drw-print-opt input { margin: 2px 0 0; width: auto; min-height: 0; accent-color: var(--accent); }
+.drw-print-opt span { display: flex; flex-direction: column; gap: 1px; }
+.drw-print-opt b { font-size: .85rem; font-weight: 600; }
+.drw-print-opt small { font-size: .74rem; color: var(--muted); }
+.drw-print-tip { margin: 0; font-size: .74rem; color: var(--muted); }
+.drw-print-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.drw-print-btns .btn { display: inline-flex; align-items: center; gap: 6px; }
+.drw-print-btns .btn svg { width: 16px; height: 16px; }
