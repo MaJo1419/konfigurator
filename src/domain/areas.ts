@@ -145,7 +145,7 @@ export function moveToArea(s: AreaState, uid: string, to: string | null, newId: 
   return normalizeAreas({ items: s.items.map((it) => ({ ...it, area: it.uid === uid ? target! : of2.get(it.uid) })), areas });
 }
 
-/** 0.297 (Basti): mehrere Positionen auf einmal in einen Bereich (to = null: neuer Bereich nur für diese) */
+/** 0.298 (Basti): mehrere Positionen auf einmal in einen Bereich (to = null: neuer Bereich nur für diese) */
 export function moveManyToArea(s: AreaState, uids: string[], to: string | null, newId: () => string): AreaState {
   const set = new Set(uids);
   let areas = s.areas;

@@ -13,7 +13,7 @@ export const UI_ICONS = {
   undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
   redo: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
   eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
-  /** 0.297 Rahmenauswahl: gestrichelter Rahmen mit Zeiger */
+  /** 0.298 Rahmenauswahl: gestrichelter Rahmen mit Zeiger */
   boxsel: svg('<rect x="3" y="3" width="15" height="13" rx="1" stroke-dasharray="3 2.5"/><path d="M13 12l7 3-3 1.2L15.8 19z"/>'),
   measure: svg('<path d="M3 16l13-13 5 5-13 13z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>'),
   backdrop: svg('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5" opacity=".55"/>'),
@@ -22,4 +22,8 @@ export const UI_ICONS = {
   /** 0.280 Sicherheitszaun: Pfosten mit Gitter */
   fence: svg('<path d="M4 3v18M12 3v18M20 3v18"/><path d="M4 7h16M4 17h16"/><path d="M4 12h16" opacity=".5"/><path d="M8 7v10M16 7v10" opacity=".5"/><path d="M2.5 21h3M10.5 21h3M18.5 21h3"/>'),
   film: svg('<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M3 9l1.6-4.6 16 1.6L21 9"/><path d="M8 4.9L7 9M13 5.4L12 9M18 5.9L17 9"/>'),
+  /** 0.296 Seitenleiste/Radialmenü: Positionsliste, Kapa/Animation (Stamm mit Pfeil), Schließen */
+  list: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.1"/><circle cx="4.5" cy="12" r="1.1"/><circle cx="4.5" cy="18" r="1.1"/>'),
+  capa: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="M16 9l3-3 3 3" opacity=".6"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
 } as const;

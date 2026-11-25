@@ -14,7 +14,7 @@ const box = new THREE.Box3(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(5
 // a liegt bei 400–500 px (x), b bei 600–700 px
 const items = [{ uid: 'a', box, matrixWorld: at(-500, 0) }, { uid: 'b', box, matrixWorld: at(1500, 0) }];
 
-describe('Rahmenauswahl (0.297, wie AutoCAD)', () => {
+describe('Rahmenauswahl (0.298, wie AutoCAD)', () => {
   it('links nach rechts = nur was ganz drin liegt', () => {
     const r = rectFrom({ x: 380, y: 380 }, { x: 650, y: 620 });
     expect(isCrossing({ x: 380 }, { x: 650 })).toBe(false);

@@ -13,6 +13,11 @@ import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { boxHits, isCrossing, rectFrom } from './box-select';
+
+/** 0.297: so lange drücken (Touch) öffnet das Radialmenü */
+const LONG_PRESS_MS = 550;
+/** 0.297 (Basti): so lange die rechte Maustaste halten (ohne Bewegung) öffnet das Radialmenü */
+const RIGHT_HOLD_MS = 250;
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
@@ -127,6 +132,13 @@ export interface PlantSceneOptions {
   /** 0.054: Symbol „N Punkte ▾“ eines Elements angetippt (Punkte egal wie sie heißen) – Liste zeigen */
   onPlusGroup?(members: PortRef[], anchor: DOMRect): void;
   onTool(uid: string, action: ToolAction): void;
+  /**
+   * 0.297: rechte Maustaste auf dem leeren 3D-Hintergrund gedrückt halten (oder lange drücken am Touch) – Radialmenü an dieser Stelle.
+   * `hold` = rechte Taste wird noch gehalten: Ziehen wählt, Loslassen führt aus (onBackgroundRelease).
+   */
+  onBackgroundMenu?(x: number, y: number, hold?: boolean): void;
+  /** 0.297: rechte Taste nach dem Halten losgelassen */
+  onBackgroundRelease?(x: number, y: number): void;
   /** 0.061: leere Anlage – ⊕ am Nullpunkt (0,0,0) angetippt: erste Maschine wählen */
   onOriginPlus?(): void;
   /** neues Element wurde in der Anlage losgelassen */
@@ -149,11 +161,11 @@ export interface PlantSceneOptions {
   display?: SceneDisplay;
   /** 0.227 Messen wurde ein- oder ausgeschaltet (auch per Esc / ✕ im Messfenster) */
   onMeasure?(on: boolean): void;
-  /** 0.297 Rahmenauswahl ein/aus (Knopf) */
+  /** 0.298 Rahmenauswahl ein/aus (Knopf) */
   onBoxMode?(on: boolean): void;
-  /** 0.297 Markierung per Rahmen geändert (Anzahl) */
+  /** 0.298 Markierung per Rahmen geändert (Anzahl) */
   onMarked?(uids: string[]): void;
-  /** 0.297 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
+  /** 0.298 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
   onMulti?(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect): void;
 }
 
@@ -260,10 +272,10 @@ export interface PlantScene {
   /** 0.227 Messen in der Anlage ein/aus (Punkte an Maschinen und Hintergründen) */
   setMeasure(on: boolean): void;
   measuring(): boolean;
-  /** 0.297 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
+  /** 0.298 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
   setBoxMode(on: boolean): void;
   boxMode(): boolean;
-  /** 0.297: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
+  /** 0.298: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
   marked(): string[];
   dispose(): void;
 }
@@ -2019,7 +2031,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     document.addEventListener('pointercancel', onDocCancel);
   };
 
-  // ---------- 0.297 Rahmenauswahl (wie AutoCAD) ----------
+  // ---------- 0.298 Rahmenauswahl (wie AutoCAD) ----------
   // links → rechts (durchgezogen) = nur ganz im Rahmen; rechts → links (gestrichelt) = alles, was der Rahmen berührt
   let boxOn = false;
   let multi: string[] = [];
@@ -2075,21 +2087,21 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     multi = list;
     if (!same) { drawMulti(); opts.onMarked?.([...multi]); }
   }
-  /** 0.297: markierte Elemente samt ihren Nachfolgern (die wandern wie beim einzelnen Verschieben mit) */
+  /** 0.298: markierte Elemente samt ihren Nachfolgern (die wandern wie beim einzelnen Verschieben mit) */
   function multiGroup(): Node[] {
     const pm = parentMap();
     const set = new Set(multi);
     for (const u of multi) for (const f of followers(u, pm)) set.add(f);
     return [...set].map((u) => nodes.get(u)).filter((n): n is Node => !!n?.place);
   }
-  /** 0.297: fixierte unter den markierten? Dann nicht verschieben (wie beim einzelnen Element) */
+  /** 0.298: fixierte unter den markierten? Dann nicht verschieben (wie beim einzelnen Element) */
   function multiLocked(): boolean {
     if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return true; }
     const l = multi.map((u) => nodes.get(u)).find((n) => n?.locked);
     if (l) { opts.onLockedTry?.(l.uid); return true; }
     return false;
   }
-  /** 0.297: alle markierten (samt Nachfolgern) um d verschieben – live; commit = speichern */
+  /** 0.298: alle markierten (samt Nachfolgern) um d verschieben – live; commit = speichern */
   function shiftMulti(list: Node[], from: Map<string, Placement>, d: { x: number; y: number; z: number }, commit: boolean) {
     const moves: SceneMove[] = [];
     for (const n of list) {
@@ -2218,13 +2230,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
       if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
-    // 0.297 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
+    // 0.298 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
     if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
     if (!n?.place) return;
-    // 0.297 (Basti): ein markiertes Element ziehen = alle markierten zusammen verschieben
+    // 0.298 (Basti): ein markiertes Element ziehen = alle markierten zusammen verschieben
     if (multi.includes(uid)) { startGroupDrag(e, n); return; }
     // fixiertes erstes Element: nur wählen, die Kamera dreht weiter wie sonst
     if (opts.isReadOnly?.()) { setSelected(uid); return; }
@@ -2260,64 +2272,106 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     e.stopImmediatePropagation();
     cycleOwn();
   };
-  // 0.209/0.213 (Basti): Rechtsklick auf ein Element = wählen und Einstellungen öffnen (wie ⚙).
-  // Nur ohne Bewegung – Ziehen mit rechts bleibt Kamera-Verschieben.
-  let rightDown: { x: number; y: number } | null = null;
-  /** 0.259: Zeitpunkt, zu dem der Rechtsklick schon die Einstellungen geöffnet hat (nicht doppelt öffnen) */
+  // 0.209/0.213 waren: Rechtsklick auf ein Element = Einstellungen. 0.297 (Basti): rausgenommen (dafür Leertaste oder ⚙).
+  // 0.297 (Basti): rechte Maustaste auf dem leeren Hintergrund HALTEN öffnet das Radialmenü, Ziehen wählt, Loslassen führt aus.
+  // Kurzer Rechtsklick tut nichts; wer mit rechts gleich zieht, verschiebt wie bisher die Ansicht.
+  let rightDown: { x: number; y: number; timer: number } | null = null;
+  /** Radialmenü wird gerade mit gehaltener rechter Taste bedient */
+  let holding: { ctrl: boolean } | null = null;
+  /** 0.259: Zeitpunkt, zu dem die rechte Taste schon ausgewertet wurde (Browser-Menü danach unterdrücken) */
   let openedAt = 0;
-  const onRightDown = (e: PointerEvent) => { if (e.button === 2) rightDown = { x: e.clientX, y: e.clientY }; };
+  const stopHold = () => { if (rightDown) clearTimeout(rightDown.timer); };
+  const onRightDown = (e: PointerEvent) => {
+    if (e.button !== 2 || e.pointerType !== 'mouse') return;
+    stopHold();
+    const x = e.clientX, y = e.clientY;
+    rightDown = { x, y, timer: window.setTimeout(() => {
+      if (!rightDown) return;
+      const t = (document.elementFromPoint(x, y) as HTMLElement | null) ?? dom;
+      if (rightClick(t, x, y, 0) !== 'menu') return;
+      // Kamera steht still, solange das Menü mit gehaltener Taste bedient wird
+      holding = { ctrl: controls.enabled };
+      controls.enabled = false;
+      openedAt = performance.now();
+      opts.onBackgroundMenu?.(x, y, true);
+    }, RIGHT_HOLD_MS) };
+  };
+  const onRightMove = (e: PointerEvent) => {
+    // vor dem Öffnen bewegt = Ansicht verschieben, kein Menü
+    if (rightDown && !holding && Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) > RIGHT_CLICK_PX) { stopHold(); rightDown = null; }
+  };
   /**
-   * 0.229 (Basti): Rechtsklick ging am aktiven Element oft ins Leere – über der Maschine liegen ihre ⊕-Punkte,
-   * das Kurzzeichen (seit 0.228 anklickbar) und ⋯/⚙. Diese gehören jetzt zur Maschine; sonst zählt, was unter dem Zeiger liegt.
+   * 0.229: über der Maschine liegen ihre ⊕-Punkte, das Kurzzeichen und ⋯/⚙ – sie gehören zur Maschine;
+   * sonst zählt, was unter dem Zeiger liegt.
    */
   const ownerAt = (t: HTMLElement, x: number, y: number): string | undefined => {
     // 0.254: in einer Lücke des Modells (zwischen Rollen) zählt der Außenkasten, zuerst der des aktiven Elements
-    // 0.259: alles, was nicht zu den Symbolen gehört (Leinwand, Hülle), zählt wie die Leinwand
     const tag = t.closest?.('.ps-tag');
     if (tag) return [...nodes.values()].find((n) => n.tag === tag)?.uid;
     const plus = t.closest?.<HTMLElement>('[data-plus]');
     if (plus) return plusItems[Number(plus.dataset.plus)]?.t.uid;
     if (t.closest?.('.ps-tools')) return selected ?? undefined;
-    if (t !== dom && t !== container && t !== overlay) return undefined;
+    if (!isBackdrop(t)) return undefined;
     return pick(x, y) ?? pickByBox(rayAt(x, y).ray,
       [...nodes.values()].filter((n) => n.group.visible && n.place).map((n) => ({ uid: n.uid, box: n.local, matrixWorld: n.group.matrixWorld })), selected);
   };
-  /** Rechtsklick auswerten; true = Einstellungen geöffnet bzw. Browser-Menü unterdrücken */
-  const rightClick = (t: HTMLElement, x: number, y: number): 'open' | 'block' | 'browser' => {
+  /** Leinwand und Hülle (nicht die Symbole/Fenster darüber) */
+  const isBackdrop = (t: HTMLElement) => t === dom || t === container || t === overlay;
+  /** Rechte Taste / langes Drücken auswerten: 'menu' = hier dürfte das Radialmenü auf, sonst nichts bzw. Browser-Menü */
+  const rightClick = (t: HTMLElement, x: number, y: number, moved?: number): 'menu' | 'block' | 'browser' => {
     const r = rightDown;
     const inInput = !!t.closest?.('input, textarea, select');
-    const moved = r ? Math.hypot(x - r.x, y - r.y) : 0;
-    const uid = inInput || drag?.active || meter.active || moved > RIGHT_CLICK_PX ? undefined : ownerAt(t, x, y);
-    const what = contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved, placed: !!uid && uid !== '__new' && !!nodes.get(uid)?.place });
-    if (what !== 'open' || !uid) return what === 'open' ? 'browser' : what;
-    if (selected !== uid) setSelected(uid);
-    // 0.213 (Basti): Rechtsklick öffnet direkt das Fenster „Einstellungen“ (Maße, GO, NGO)
-    openedAt = performance.now();
-    opts.onTool(uid, 'options');
-    return 'open';
+    const mv = moved ?? (r ? Math.hypot(x - r.x, y - r.y) : 0);
+    const uid = inInput ? undefined : ownerAt(t, x, y);
+    const onElement = !!t.closest?.('.ps-tag, [data-plus], .ps-tools') || (!!uid && uid !== '__new');
+    return contextAction({ inInput, dragging: !!drag?.active, measuring: meter.active, moved: mv, onElement, background: isBackdrop(t) });
   };
-  /**
-   * 0.259 (Basti): Der Rechtsklick hing allein am Browser-Ereignis „contextmenu“ – je nach Browser, Maus/Touchpad
-   * und Fenster kommt das vor oder nach dem Loslassen, an einem anderen Element oder gar nicht. Jetzt öffnet schon
-   * das Loslassen der rechten Taste; „contextmenu“ bleibt als Ersatz (z. B. lange drücken am Touch) und unterdrückt das Browser-Menü.
-   */
+  /** 0.259: das Loslassen kommt auf dem Dokument an, auch wenn die Leinwand den Zeiger festhält */
   const onRightUp = (e: PointerEvent) => {
-    if (e.button !== 2 || !rightDown) return;
+    if (e.button !== 2) return;
+    const wasDown = !!rightDown;
+    stopHold(); rightDown = null;
+    if (holding) {
+      controls.enabled = holding.ctrl;
+      holding = null;
+      openedAt = performance.now();
+      opts.onBackgroundRelease?.(e.clientX, e.clientY);
+      return;
+    }
+    if (!wasDown) return;
     const t = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null) ?? (e.target as HTMLElement);
-    if (!container.contains(t)) { rightDown = null; return; }
-    rightClick(t, e.clientX, e.clientY);
-    rightDown = null;
+    if (container.contains(t) && rightClick(t, e.clientX, e.clientY) !== 'browser') openedAt = performance.now();
   };
   const onContext = (e: MouseEvent) => {
     const t = e.target as HTMLElement;
-    // eben schon beim Loslassen geöffnet → nur das Browser-Menü unterdrücken (es käme sonst über dem neuen Fenster)
-    if (performance.now() - openedAt < 800) { e.preventDefault(); rightDown = null; return; }
+    // gerade gehalten oder eben ausgewertet → nur das Browser-Menü unterdrücken
+    if (holding || rightDown || performance.now() - openedAt < 800) { e.preventDefault(); return; }
     if (!container.contains(t) || t.closest?.('input, textarea, select')) return;
-    const what = rightClick(t, e.clientX, e.clientY);
-    rightDown = null;
-    if (what !== 'browser') e.preventDefault();
+    if (rightClick(t, e.clientX, e.clientY) !== 'browser') e.preventDefault();
   };
+  // 0.297: Touch – lange drücken (ohne Bewegung) auf den leeren Hintergrund öffnet das Radialmenü
+  let press: { id: number; x: number; y: number; timer: number } | null = null;
+  const stopPress = () => { if (press) clearTimeout(press.timer); press = null; };
+  const onPressDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') return;
+    if (press) { stopPress(); return; } // zweiter Finger = Zoomen/Drehen
+    const t = e.target as HTMLElement;
+    const x = e.clientX, y = e.clientY;
+    press = { id: e.pointerId, x, y, timer: window.setTimeout(() => {
+      press = null;
+      if (drag?.active) return;
+      const el = (document.elementFromPoint(x, y) as HTMLElement | null) ?? t;
+      if (rightClick(el, x, y, 0) === 'menu') { openedAt = performance.now(); opts.onBackgroundMenu?.(x, y); }
+    }, LONG_PRESS_MS) };
+  };
+  const onPressMove = (e: PointerEvent) => { if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > RIGHT_CLICK_PX) stopPress(); };
+  const onPressEnd = (e: PointerEvent) => { if (press && e.pointerId === press.id) stopPress(); };
+  dom.addEventListener('pointerdown', onPressDown);
+  dom.addEventListener('pointermove', onPressMove);
+  window.addEventListener('pointerup', onPressEnd);
+  window.addEventListener('pointercancel', onPressEnd);
   container.addEventListener('pointerdown', onRightDown, { capture: true });
+  window.addEventListener('pointermove', onRightMove, { capture: true });
   // auf dem Dokument: auch wenn die Leinwand den Zeiger festhält oder ein anderes Element das Loslassen bekommt
   document.addEventListener('pointerup', onRightUp, { capture: true });
   document.addEventListener('contextmenu', onContext, { capture: true });
@@ -2819,6 +2873,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (boxDrag) endBox(null);
       document.removeEventListener('pointerup', onRightUp, { capture: true });
       document.removeEventListener('contextmenu', onContext, { capture: true });
+      stopPress(); stopHold();
+      window.removeEventListener('pointermove', onRightMove, { capture: true });
+      window.removeEventListener('pointerup', onPressEnd);
+      window.removeEventListener('pointercancel', onPressEnd);
       frameCb = null;
       if (layer) scene.remove(layer);
       if (fenceRoot) scene.remove(fenceRoot);

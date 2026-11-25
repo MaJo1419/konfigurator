@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * 0.297 (Basti): Rahmenauswahl wie in AutoCAD.
+ * 0.298 (Basti): Rahmenauswahl wie in AutoCAD.
  * Rahmen von links nach rechts (durchgezogen) = nur, was ganz im Rahmen liegt („Fenster“);
  * von rechts nach links (gestrichelt) = alles, was den Rahmen berührt („Kreuzen“).
  * Im 3D zählt der Außenkasten jedes Elements, so wie er auf dem Bildschirm erscheint.

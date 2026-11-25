@@ -30,7 +30,7 @@ describe('Bereiche', () => {
     expect(s.items.map((x) => x.uid)).toEqual(items(10).map((x) => x.uid));
     expect(view(s)).toEqual(['Bereich 1:010–030', 'Bereich 2:040–080, 100', 'Bereich 3:090']);
   });
-  it('0.297 mehrere markierte auf einmal in einen neuen Bereich', () => {
+  it('0.298 mehrere markierte auf einmal in einen neuen Bereich', () => {
     const id = ids();
     let s: AreaState = { items: items(6), areas: [] };
     s = moveManyToArea(s, ['p3', 'p4'], null, id);

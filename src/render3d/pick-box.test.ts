@@ -29,15 +29,18 @@ describe('pickByBox (0.254 Rechtsklick in eine Lücke des Modells)', () => {
   });
 });
 
-describe('contextAction (0.258 Rechtsklick = Einstellungen)', () => {
-  const base = { inInput: false, dragging: false, measuring: false, moved: 0, placed: true };
-  it('Rechtsklick auf ein Element öffnet die Einstellungen', () => expect(contextAction(base)).toBe('open'));
-  it('leichtes Zittern der Maus (bis 10 px) zählt noch als Klick', () => expect(contextAction({ ...base, moved: 8 })).toBe('open'));
+describe('contextAction (0.296 Rechtsklick ins Leere = Radialmenü)', () => {
+  const base = { inInput: false, dragging: false, measuring: false, moved: 0, onElement: false, background: true };
+  it('Rechtsklick auf den leeren Hintergrund öffnet das Radialmenü', () => expect(contextAction(base)).toBe('menu'));
+  it('leichtes Zittern der Maus (bis 10 px) zählt noch als Klick', () => expect(contextAction({ ...base, moved: 8 })).toBe('menu'));
+  it('Rechtsklick auf ein Element: nichts (keine Einstellungen mehr)', () => expect(contextAction({ ...base, onElement: true })).toBe('block'));
   it('Ziehen mit rechts verschiebt nur die Ansicht', () => expect(contextAction({ ...base, moved: 30 })).toBe('block'));
-  it('ins Leere, in Eingabefelder und beim Messen: Browser-Menü', () => {
-    expect(contextAction({ ...base, placed: false })).toBe('browser');
-    expect(contextAction({ ...base, inInput: true })).toBe('browser');
-    expect(contextAction({ ...base, measuring: true })).toBe('browser');
+  it('beim Messen und beim Ziehen eines Elements: nichts', () => {
+    expect(contextAction({ ...base, measuring: true })).toBe('block');
+    expect(contextAction({ ...base, dragging: true })).toBe('block');
   });
-  it('während ein Element gezogen wird: nichts', () => expect(contextAction({ ...base, dragging: true })).toBe('block'));
+  it('Eingabefelder und andere Fenster: Browser-Menü', () => {
+    expect(contextAction({ ...base, inInput: true })).toBe('browser');
+    expect(contextAction({ ...base, background: false })).toBe('browser');
+  });
 });
