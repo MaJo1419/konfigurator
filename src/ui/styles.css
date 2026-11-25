@@ -634,6 +634,13 @@ button.measure-val:hover { border-color: currentColor; }
 .plant-scene .ps-marked b { color: var(--accent, #2563eb); }
 .plant-scene .ps-marked button { border: 0; background: transparent; color: inherit; font-size: 15px; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
 .plant-scene .ps-marked button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.plant-scene .ps-marked { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 32px); white-space: normal; border-radius: 18px; padding: 6px 8px 6px 14px; }
+.plant-scene .ps-marked .pm-count { white-space: nowrap; }
+.plant-scene .ps-marked button.pm-act { width: auto; height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--border); background: var(--surface-2); }
+.plant-scene .ps-marked button.pm-act[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.plant-scene .ps-marked button.pm-del:hover { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+.plant-scene .ps-marked .pm-hint { flex-basis: 100%; text-align: center; font-size: 12px; opacity: .65; padding: 0 6px 2px; }
 /* 0.228 (Basti): Kurzzeichen am Schild anklicken und umbenennen */
 .ps-tag.edit-able { pointer-events: auto; cursor: pointer; }
 .ps-tag.edit-able:hover { filter: brightness(1.12); }

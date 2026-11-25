@@ -153,6 +153,8 @@ export interface PlantSceneOptions {
   onBoxMode?(on: boolean): void;
   /** 0.297 Markierung per Rahmen geändert (Anzahl) */
   onMarked?(uids: string[]): void;
+  /** 0.297 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
+  onMulti?(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect): void;
 }
 
 export interface PlantScene {
@@ -2027,7 +2029,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   markChip.className = 'ps-marked';
   markChip.hidden = true;
   markChip.addEventListener('pointerdown', (e) => e.stopPropagation());
-  markChip.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-unmark]')) setMulti([]); });
+  markChip.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-unmark]')) { setMulti([]); return; }
+    const b = t.closest<HTMLElement>('[data-multi]');
+    if (b && multi.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area', [...multi], b.getBoundingClientRect());
+  });
   container.append(markChip);
   function setBoxMode(on: boolean) {
     if (on === boxOn) return;
@@ -2055,13 +2062,81 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       multiGlow.push(g);
     }
     markChip.hidden = multi.length < 2;
-    markChip.innerHTML = multi.length < 2 ? '' : `<b>${multi.length}</b> Elemente markiert <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>`;
+    const allGlass = multi.every((u) => nodes.get(u)?.glass);
+    markChip.innerHTML = multi.length < 2 ? '' : `<span class="pm-count"><b>${multi.length}</b> markiert</span>
+      <button type="button" class="pm-act" data-multi="glass" aria-pressed="${allGlass}" title="${allGlass ? 'Alle markierten wieder normal zeigen' : 'Alle markierten gläsern (durchsichtig) zeigen'}">◇ Gläsern</button>
+      <button type="button" class="pm-act" data-multi="area" title="Alle markierten in einen Bereich legen">▦ Bereich</button>
+      <button type="button" class="pm-act pm-del" data-multi="delete" title="Alle markierten löschen (Entf) – Strg+Z holt sie zurück">🗑 Löschen</button>
+      <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>
+      <span class="pm-hint">Ziehen an einem markierten Element oder Pfeiltasten = alle zusammen verschieben</span>`;
   }
   function setMulti(list: string[]) {
     const same = list.length === multi.length && list.every((u, i) => u === multi[i]);
     multi = list;
     if (!same) { drawMulti(); opts.onMarked?.([...multi]); }
   }
+  /** 0.297: markierte Elemente samt ihren Nachfolgern (die wandern wie beim einzelnen Verschieben mit) */
+  function multiGroup(): Node[] {
+    const pm = parentMap();
+    const set = new Set(multi);
+    for (const u of multi) for (const f of followers(u, pm)) set.add(f);
+    return [...set].map((u) => nodes.get(u)).filter((n): n is Node => !!n?.place);
+  }
+  /** 0.297: fixierte unter den markierten? Dann nicht verschieben (wie beim einzelnen Element) */
+  function multiLocked(): boolean {
+    if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return true; }
+    const l = multi.map((u) => nodes.get(u)).find((n) => n?.locked);
+    if (l) { opts.onLockedTry?.(l.uid); return true; }
+    return false;
+  }
+  /** 0.297: alle markierten (samt Nachfolgern) um d verschieben – live; commit = speichern */
+  function shiftMulti(list: Node[], from: Map<string, Placement>, d: { x: number; y: number; z: number }, commit: boolean) {
+    const moves: SceneMove[] = [];
+    for (const n of list) {
+      const f = from.get(n.uid)!;
+      n.place = { ...f, x: f.x + d.x, y: f.y + d.y, z: f.z + d.z };
+      applyPlace(n);
+      moves.push({ uid: n.uid, place: { ...n.place } });
+    }
+    drawAxes();
+    if (commit && moves.length) opts.onMove(moves);
+  }
+  let groupDrag: { pointer: number; z: number; start: THREE.Vector3; list: Node[]; from: Map<string, Placement>; moved: boolean; d: { x: number; y: number; z: number } } | null = null;
+  function startGroupDrag(e: PointerEvent, n: Node) {
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (multiLocked()) return;
+    const start = floorAt(e.clientX, e.clientY, n.place!.z);
+    if (!start) return;
+    const list = multiGroup();
+    groupDrag = { pointer: e.pointerId, z: n.place!.z, start, list, from: new Map(list.map((x) => [x.uid, { ...x.place! }])), moved: false, d: { x: 0, y: 0, z: 0 } };
+    document.addEventListener('pointermove', onGroupMove);
+    document.addEventListener('pointerup', onGroupUp);
+    document.addEventListener('pointercancel', onGroupUp);
+  }
+  const onGroupMove = (e: PointerEvent) => {
+    const g = groupDrag;
+    if (!g || e.pointerId !== g.pointer) return;
+    const f = floorAt(e.clientX, e.clientY, g.z);
+    if (!f) return;
+    const d = { x: snapTo(f.x - g.start.x, gridStep), y: snapTo(f.y - g.start.y, gridStep), z: 0 };
+    if (d.x === g.d.x && d.y === g.d.y) return;
+    g.d = d;
+    g.moved = true;
+    dom.style.cursor = 'grabbing';
+    shiftMulti(g.list, g.from, d, false);
+  };
+  const onGroupUp = (e: PointerEvent) => {
+    const g = groupDrag;
+    if (!g || e.pointerId !== g.pointer) return;
+    groupDrag = null;
+    document.removeEventListener('pointermove', onGroupMove);
+    document.removeEventListener('pointerup', onGroupUp);
+    document.removeEventListener('pointercancel', onGroupUp);
+    dom.style.cursor = '';
+    if (e.type === 'pointercancel') { shiftMulti(g.list, g.from, { x: 0, y: 0, z: 0 }, false); return; }
+    if (g.moved) shiftMulti(g.list, g.from, g.d, true);
+  };
   /** Ergebnis eines Rahmens: ein Element = normale Auswahl, mehrere = markiert */
   function applyBox(hits: string[], add: boolean) {
     const base = add ? (multi.length ? multi : selected ? [selected] : []) : [];
@@ -2149,6 +2224,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
     if (!n?.place) return;
+    // 0.297 (Basti): ein markiertes Element ziehen = alle markierten zusammen verschieben
+    if (multi.includes(uid)) { startGroupDrag(e, n); return; }
     // fixiertes erstes Element: nur wählen, die Kamera dreht weiter wie sonst
     if (opts.isReadOnly?.()) { setSelected(uid); return; }
     if (n.locked) { setSelected(uid); lockedDown = { x: e.clientX, y: e.clientY, uid, told: false }; return; }
@@ -2172,6 +2249,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     if (!drag && e.pointerType === 'mouse') {
       if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
+      if (groupDrag) return;
       const fc = fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
       dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
@@ -2367,7 +2445,29 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     const t = e.target as HTMLElement;
     if (e.key === 'Escape' && boxDrag) { endBox(null); return; }
-    if (e.key === 'Escape' && multi.length && !t.closest('input, select, textarea, [contenteditable], dialog')) { setMulti([]); return; }
+    if (multi.length && !t.closest('input, select, textarea, [contenteditable], dialog')) {
+      if (e.key === 'Escape') { setMulti([]); return; }
+      if (e.key === 'Delete') { e.preventDefault(); opts.onMulti?.('delete', [...multi], markChip.getBoundingClientRect()); return; }
+      const dir = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] } as Record<string, [number, number]>)[e.key];
+      if (dir) {
+        e.preventDefault();
+        if (multiLocked()) return;
+        const [sx, sy] = dir;
+        const d = { x: 0, y: 0, z: 0 };
+        if (e.shiftKey && sy) d.z = sy * gridStep;
+        else {
+          camera.updateMatrixWorld();
+          const v = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(sx)
+            .add(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(sy));
+          const c = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+          const i = c[2] >= c[0] && c[2] >= c[1] ? 2 : c[1] >= c[0] ? 1 : 0;
+          d[(['x', 'y', 'z'] as const)[i]] = (Math.sign([v.x, v.y, v.z][i]) || 1) * gridStep;
+        }
+        const list = multiGroup();
+        shiftMulti(list, new Map(list.map((x) => [x.uid, { ...x.place! }])), d, true);
+        return;
+      }
+    }
     if (!selected || t.closest('input, select, textarea, [contenteditable], dialog')) return;
     const n = nodes.get(selected);
     if (!n?.place) return;

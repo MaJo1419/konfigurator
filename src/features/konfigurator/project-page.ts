@@ -13,7 +13,7 @@ import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
-import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
+import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
@@ -2145,6 +2145,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       panels,
       onPanels: (p) => Object.assign(panels, p),
       onMeasure: (on) => { $<HTMLButtonElement>('[data-action=measure]').setAttribute('aria-pressed', String(on)); },
+      onMulti: (action, uids, anchor) => multiAction(action, uids, anchor),
       onBoxMode: (on) => {
         $<HTMLButtonElement>('[data-action=boxsel]').setAttribute('aria-pressed', String(on));
         if (on) toast('Rahmenauswahl an: Rahmen aufziehen – nach rechts = nur ganz drin, nach links = alles, was er berührt. Nochmal B = aus.', 'ok');
@@ -2253,6 +2254,49 @@ export function renderProjectPage(root: HTMLElement): () => void {
     updateItem(uid, first ? { free: fix ? undefined : true } : { fixed: fix ? true : undefined });
     const what = first ? 'Erstes Element' : itemLabels(project!.items, maps().byId, catalog ?? undefined).get(uid) || 'Element';
     toast(fix ? `${what} fixiert 🔒` : `${what} gelöst 🔓 – jetzt ziehen oder Werte eingeben.`, fix ? 'ok' : undefined);
+  }
+
+  // ---------- 0.297 (Basti): Aktionen für mehrere per Rahmen markierte Elemente ----------
+  let multiUids: string[] = [];
+  function multiAction(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect) {
+    if (!project) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const set = new Set(uids.filter((u) => project!.items.some((x) => x.uid === u)));
+    if (!set.size) return;
+    if (action === 'glass') {
+      const all = project.items.filter((x) => set.has(x.uid)).every((x) => x.glass);
+      setGlassFor((it) => set.has(it.uid), !all);
+    } else if (action === 'area') {
+      multiUids = [...set];
+      const gs = groups();
+      openPop(`
+        <div class="pop-title">${set.size} markierte in Bereich …</div>
+        ${gs.map((g) => `<button type="button" class="pop-item" data-action="area-move-many" data-area="${esc(g.area.id)}" style="--c:${esc(g.area.color)}"><span class="dot"></span>${esc(g.title)}</button>`).join('')}
+        ${gs.length ? '<hr />' : ''}
+        <button type="button" class="pop-item" data-action="area-move-many" data-area="">＋ Neuer Bereich (nur die markierten)</button>`, anchor);
+    } else {
+      // wie einzelnes Löschen (0.042): Nachfolger bleiben stehen und hängen sich an den nächsten nicht gelöschten Vorgänger
+      const parents = chainParents(project.items);
+      const byUid = new Map(project.items.map((x) => [x.uid, x]));
+      const up = (u: string): { parent: string | null; port?: string } => {
+        let cur = u;
+        let port = byUid.get(u)?.parentPort;
+        let p = parents.get(cur) ?? null;
+        while (p && set.has(p)) { port = byUid.get(p)?.parentPort; cur = p; p = parents.get(cur) ?? null; }
+        return { parent: p, port };
+      };
+      const items = project.items.filter((x) => !set.has(x.uid)).map((x) => {
+        const p = parents.get(x.uid) ?? null;
+        if (!p || !set.has(p)) return x;
+        const u = up(p);
+        return { ...x, parent: u.parent, parentPort: u.port };
+      });
+      if (strip && strip.kind !== 'add') openStrip(null);
+      selected = null;
+      persist({ ...project, items });
+      scene?.select(null);
+      toast(`${set.size} Elemente gelöscht – Strg+Z holt sie zurück.`, 'ok');
+    }
   }
 
   function tool(uid: string, action: ToolAction) {
@@ -2415,6 +2459,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'glass-none': () => { closePop(); setGlassFor(null, false); },
     'glass-all': () => { const full = !!project?.items.length && project.items.every((x) => x.glass) && (project.fences ?? []).filter((f) => fenceArea(f)).every((f) => f.glass); setGlassFor(null, !full, (f) => !!fenceArea(f)); },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
+    'area-move-many': (el) => { closePop(); if (multiUids.length) setAreas(moveManyToArea(areaState(), multiUids, el.dataset.area || null, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 

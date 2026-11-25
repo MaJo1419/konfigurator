@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectItem } from './catalog';
-import { areaGroups, dissolveArea, editArea, moveToArea, normalizeAreas, rangeText, splitAt, type AreaState } from './areas';
+import { areaGroups, dissolveArea, editArea, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type AreaState } from './areas';
 
 const items = (n: number): ProjectItem[] => Array.from({ length: n }, (_, i) => ({ uid: `p${i + 1}`, assetId: 'a', selections: {} }));
 const ids = () => { let k = 0; return () => `b${++k}`; };
@@ -29,6 +29,14 @@ describe('Bereiche', () => {
     s = moveToArea(s, 'p10', b2, id);
     expect(s.items.map((x) => x.uid)).toEqual(items(10).map((x) => x.uid));
     expect(view(s)).toEqual(['Bereich 1:010–030', 'Bereich 2:040–080, 100', 'Bereich 3:090']);
+  });
+  it('0.297 mehrere markierte auf einmal in einen neuen Bereich', () => {
+    const id = ids();
+    let s: AreaState = { items: items(6), areas: [] };
+    s = moveManyToArea(s, ['p3', 'p4'], null, id);
+    expect(view(s)).toEqual(['Bereich 1:010–020, 050–060', 'Bereich 2:030–040']);
+    s = moveManyToArea(s, ['p5', 'p6'], s.areas[1].id, id);
+    expect(view(s)).toEqual(['Bereich 1:010–020', 'Bereich 2:030–060']);
   });
   it('leerer Bereich verschwindet, Nummerierung rückt nach', () => {
     const id = ids();
