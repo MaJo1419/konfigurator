@@ -145,6 +145,21 @@ export function moveToArea(s: AreaState, uid: string, to: string | null, newId: 
   return normalizeAreas({ items: s.items.map((it) => ({ ...it, area: it.uid === uid ? target! : of2.get(it.uid) })), areas });
 }
 
+/** 0.298 (Basti): mehrere Positionen auf einmal in einen Bereich (to = null: neuer Bereich nur für diese) */
+export function moveManyToArea(s: AreaState, uids: string[], to: string | null, newId: () => string): AreaState {
+  const set = new Set(uids);
+  let areas = s.areas;
+  let target = to;
+  if (!target) {
+    if (!areas.length) areas = [{ id: newId(), color: nextColor([]) }];
+    const fresh: Area = { id: newId(), color: nextColor(areas) };
+    areas = [...areas, fresh];
+    target = fresh.id;
+  }
+  const of = areaOf(s.items, areas);
+  return normalizeAreas({ items: s.items.map((it) => ({ ...it, area: set.has(it.uid) ? target! : of.get(it.uid) })), areas });
+}
+
 /** Bereich auflösen: seine Positionen kommen in den Bereich davor (beim ersten: in den danach) */
 export function dissolveArea(s: AreaState, id: string): AreaState {
   const groups = areaGroups(s.items, s.areas);

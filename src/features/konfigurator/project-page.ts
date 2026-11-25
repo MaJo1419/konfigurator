@@ -13,7 +13,7 @@ import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
-import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
+import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
@@ -204,6 +204,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
+        <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
         <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
@@ -2097,6 +2098,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       panels,
       onPanels: (p) => Object.assign(panels, p),
       onMeasure: (on) => { $<HTMLButtonElement>('[data-action=measure]').setAttribute('aria-pressed', String(on)); },
+      onMulti: (action, uids, anchor) => multiAction(action, uids, anchor),
+      onBoxMode: (on) => {
+        $<HTMLButtonElement>('[data-action=boxsel]').setAttribute('aria-pressed', String(on));
+        if (on) toast('Rahmenauswahl an: Rahmen aufziehen – nach rechts = nur ganz drin, nach links = alles, was er berührt. Nochmal B = aus.', 'ok');
+      },
       onLock: (uid, locked) => setFixed(uid, locked),
       onLockedTry: () => lockedHint(),
       onTagEdit: (uid, value) => setTag(uid, value),
@@ -2203,6 +2209,49 @@ export function renderProjectPage(root: HTMLElement): () => void {
     toast(fix ? `${what} fixiert 🔒` : `${what} gelöst 🔓 – jetzt ziehen oder Werte eingeben.`, fix ? 'ok' : undefined);
   }
 
+  // ---------- 0.298 (Basti): Aktionen für mehrere per Rahmen markierte Elemente ----------
+  let multiUids: string[] = [];
+  function multiAction(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect) {
+    if (!project) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const set = new Set(uids.filter((u) => project!.items.some((x) => x.uid === u)));
+    if (!set.size) return;
+    if (action === 'glass') {
+      const all = project.items.filter((x) => set.has(x.uid)).every((x) => x.glass);
+      setGlassFor((it) => set.has(it.uid), !all);
+    } else if (action === 'area') {
+      multiUids = [...set];
+      const gs = groups();
+      openPop(`
+        <div class="pop-title">${set.size} markierte in Bereich …</div>
+        ${gs.map((g) => `<button type="button" class="pop-item" data-action="area-move-many" data-area="${esc(g.area.id)}" style="--c:${esc(g.area.color)}"><span class="dot"></span>${esc(g.title)}</button>`).join('')}
+        ${gs.length ? '<hr />' : ''}
+        <button type="button" class="pop-item" data-action="area-move-many" data-area="">＋ Neuer Bereich (nur die markierten)</button>`, anchor);
+    } else {
+      // wie einzelnes Löschen (0.042): Nachfolger bleiben stehen und hängen sich an den nächsten nicht gelöschten Vorgänger
+      const parents = chainParents(project.items);
+      const byUid = new Map(project.items.map((x) => [x.uid, x]));
+      const up = (u: string): { parent: string | null; port?: string } => {
+        let cur = u;
+        let port = byUid.get(u)?.parentPort;
+        let p = parents.get(cur) ?? null;
+        while (p && set.has(p)) { port = byUid.get(p)?.parentPort; cur = p; p = parents.get(cur) ?? null; }
+        return { parent: p, port };
+      };
+      const items = project.items.filter((x) => !set.has(x.uid)).map((x) => {
+        const p = parents.get(x.uid) ?? null;
+        if (!p || !set.has(p)) return x;
+        const u = up(p);
+        return { ...x, parent: u.parent, parentPort: u.port };
+      });
+      if (strip && strip.kind !== 'add') openStrip(null);
+      selected = null;
+      persist({ ...project, items });
+      scene?.select(null);
+      toast(`${set.size} Elemente gelöscht – Strg+Z holt sie zurück.`, 'ok');
+    }
+  }
+
   function tool(uid: string, action: ToolAction) {
     if (!project) return;
     const it = project.items.find((x) => x.uid === uid);
@@ -2280,6 +2329,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     measure: () => { if (scene) scene.setMeasure(!scene.measuring()); },
+    boxsel: () => { if (scene) scene.setBoxMode(!scene.boxMode()); },
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },
@@ -2350,6 +2400,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'glass-none': () => { closePop(); setGlassFor(null, false); },
     'glass-all': () => { const full = !!project?.items.length && project.items.every((x) => x.glass) && (project.fences ?? []).filter((f) => fenceArea(f)).every((f) => f.glass); setGlassFor(null, !full, (f) => !!fenceArea(f)); },
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
+    'area-move-many': (el) => { closePop(); if (multiUids.length) setAreas(moveManyToArea(areaState(), multiUids, el.dataset.area || null, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
   });
 
@@ -2732,6 +2783,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       e.preventDefault();
       if (e.repeat) return;
       if (e.code === 'KeyS') animBar.togglePlay(); else animBar.reset();
+    }
+    // 0.298 (Basti): Taste B = Rahmenauswahl ein/aus (in der Zeichnung hat die Zeichnung ihre eigene Taste B)
+    else if (e.code === 'KeyB' && !mod && !e.altKey && scene && !drawingApi && !document.querySelector('dialog[open]')
+      && !(e.target as HTMLElement).closest('[contenteditable]')) {
+      e.preventDefault();
+      if (!e.repeat) scene.setBoxMode(!scene.boxMode());
     }
     // 0.261: die bloße Leertaste öffnet beim aktiven Asset das Fenster „Einstellungen“ (wie Rechtsklick / ⚙).
     // Nicht in Eingabefeldern, nicht bei offenem Fenster und nicht in der Zeichnung (dort schiebt die Leertaste das Blatt)

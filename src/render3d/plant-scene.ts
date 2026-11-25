@@ -12,6 +12,7 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { createViewCube } from './view-cube';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
+import { boxHits, isCrossing, rectFrom } from './box-select';
 
 /** 0.297: so lange drücken (Touch) öffnet das Radialmenü */
 const LONG_PRESS_MS = 550;
@@ -160,6 +161,12 @@ export interface PlantSceneOptions {
   display?: SceneDisplay;
   /** 0.227 Messen wurde ein- oder ausgeschaltet (auch per Esc / ✕ im Messfenster) */
   onMeasure?(on: boolean): void;
+  /** 0.298 Rahmenauswahl ein/aus (Knopf) */
+  onBoxMode?(on: boolean): void;
+  /** 0.298 Markierung per Rahmen geändert (Anzahl) */
+  onMarked?(uids: string[]): void;
+  /** 0.298 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
+  onMulti?(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect): void;
 }
 
 export interface PlantScene {
@@ -265,6 +272,11 @@ export interface PlantScene {
   /** 0.227 Messen in der Anlage ein/aus (Punkte an Maschinen und Hintergründen) */
   setMeasure(on: boolean): void;
   measuring(): boolean;
+  /** 0.298 Rahmenauswahl (wie AutoCAD) ein/aus – dreht die linke Maustaste dann nicht mehr */
+  setBoxMode(on: boolean): void;
+  boxMode(): boolean;
+  /** 0.298: per Rahmen markierte Elemente (mehr als eins; eins = normale Auswahl) */
+  marked(): string[];
   dispose(): void;
 }
 
@@ -1285,6 +1297,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       nodes.delete(uid);
       if (selected === uid) setSelected(null, true);
     }
+    if (multi.some((u) => !keep.has(u) || nodes.get(u)?.off)) setMulti(multi.filter((u) => keep.has(u) && !nodes.get(u)?.off));
     for (const it of items) {
       let n = nodes.get(it.uid);
       if (!n) { n = newNode(it.uid, it.assetId, it.label, it.asset); nodes.set(it.uid, n); }
@@ -1309,6 +1322,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     autoPlace();
     drawPlus();
     updateSelection();
+    if (multi.length) drawMulti();
     drawAxes();
   }
   function removeNode(n: Node) {
@@ -1626,6 +1640,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dims.addEventListener('submit', (e) => { e.preventDefault(); (document.activeElement as HTMLElement)?.blur(); commitDims(); });
 
   function setSelected(uid: string | null, silent = false) {
+    if (uid && multi.length) setMulti([]);
     if (uid === selected) return;
     selected = uid;
     updateSelection();
@@ -2016,6 +2031,190 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     document.addEventListener('pointercancel', onDocCancel);
   };
 
+  // ---------- 0.298 Rahmenauswahl (wie AutoCAD) ----------
+  // links → rechts (durchgezogen) = nur ganz im Rahmen; rechts → links (gestrichelt) = alles, was der Rahmen berührt
+  let boxOn = false;
+  let multi: string[] = [];
+  let multiGlow: THREE.Mesh[] = [];
+  let boxDrag: { pointer: number; sx: number; sy: number; x: number; y: number; moved: boolean; el: HTMLDivElement } | null = null;
+  const markChip = document.createElement('div');
+  markChip.className = 'ps-marked';
+  markChip.hidden = true;
+  markChip.addEventListener('pointerdown', (e) => e.stopPropagation());
+  markChip.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-unmark]')) { setMulti([]); return; }
+    const b = t.closest<HTMLElement>('[data-multi]');
+    if (b && multi.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area', [...multi], b.getBoundingClientRect());
+  });
+  container.append(markChip);
+  function setBoxMode(on: boolean) {
+    if (on === boxOn) return;
+    boxOn = on;
+    if (on && meter.active) meter.setActive(false);
+    container.classList.toggle('box-mode', on);
+    if (!on && boxDrag) endBox(null);
+    opts.onBoxMode?.(on);
+  }
+  function drawMulti() {
+    for (const g of multiGlow) g.parent?.remove(g);
+    multiGlow = [];
+    const set = new Set(multi);
+    for (const x of nodes.values()) x.tag.classList.toggle('marked', set.has(x.uid));
+    const list: THREE.Mesh[] = [];
+    for (const uid of multi) nodes.get(uid)?.obj?.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh && !m.userData.glow && m.geometry) list.push(m); });
+    // erst nach dem Durchlaufen anhängen (sonst laufen die neuen Kinder mit)
+    for (const m of list) {
+      const g = new THREE.Mesh(m.geometry, glowMat);
+      g.userData.glow = true;
+      g.userData.shared = true; // Geometrie gehört dem Modell
+      g.raycast = () => {};
+      g.renderOrder = 2;
+      m.add(g);
+      multiGlow.push(g);
+    }
+    markChip.hidden = multi.length < 2;
+    const allGlass = multi.every((u) => nodes.get(u)?.glass);
+    markChip.innerHTML = multi.length < 2 ? '' : `<span class="pm-count"><b>${multi.length}</b> markiert</span>
+      <button type="button" class="pm-act" data-multi="glass" aria-pressed="${allGlass}" title="${allGlass ? 'Alle markierten wieder normal zeigen' : 'Alle markierten gläsern (durchsichtig) zeigen'}">◇ Gläsern</button>
+      <button type="button" class="pm-act" data-multi="area" title="Alle markierten in einen Bereich legen">▦ Bereich</button>
+      <button type="button" class="pm-act pm-del" data-multi="delete" title="Alle markierten löschen (Entf) – Strg+Z holt sie zurück">🗑 Löschen</button>
+      <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>
+      <span class="pm-hint">Ziehen an einem markierten Element oder Pfeiltasten = alle zusammen verschieben</span>`;
+  }
+  function setMulti(list: string[]) {
+    const same = list.length === multi.length && list.every((u, i) => u === multi[i]);
+    multi = list;
+    if (!same) { drawMulti(); opts.onMarked?.([...multi]); }
+  }
+  /** 0.298: markierte Elemente samt ihren Nachfolgern (die wandern wie beim einzelnen Verschieben mit) */
+  function multiGroup(): Node[] {
+    const pm = parentMap();
+    const set = new Set(multi);
+    for (const u of multi) for (const f of followers(u, pm)) set.add(f);
+    return [...set].map((u) => nodes.get(u)).filter((n): n is Node => !!n?.place);
+  }
+  /** 0.298: fixierte unter den markierten? Dann nicht verschieben (wie beim einzelnen Element) */
+  function multiLocked(): boolean {
+    if (opts.isReadOnly?.()) { opts.onReadOnlyTry?.(); return true; }
+    const l = multi.map((u) => nodes.get(u)).find((n) => n?.locked);
+    if (l) { opts.onLockedTry?.(l.uid); return true; }
+    return false;
+  }
+  /** 0.298: alle markierten (samt Nachfolgern) um d verschieben – live; commit = speichern */
+  function shiftMulti(list: Node[], from: Map<string, Placement>, d: { x: number; y: number; z: number }, commit: boolean) {
+    const moves: SceneMove[] = [];
+    for (const n of list) {
+      const f = from.get(n.uid)!;
+      n.place = { ...f, x: f.x + d.x, y: f.y + d.y, z: f.z + d.z };
+      applyPlace(n);
+      moves.push({ uid: n.uid, place: { ...n.place } });
+    }
+    drawAxes();
+    if (commit && moves.length) opts.onMove(moves);
+  }
+  let groupDrag: { pointer: number; z: number; start: THREE.Vector3; list: Node[]; from: Map<string, Placement>; moved: boolean; d: { x: number; y: number; z: number } } | null = null;
+  function startGroupDrag(e: PointerEvent, n: Node) {
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (multiLocked()) return;
+    const start = floorAt(e.clientX, e.clientY, n.place!.z);
+    if (!start) return;
+    const list = multiGroup();
+    groupDrag = { pointer: e.pointerId, z: n.place!.z, start, list, from: new Map(list.map((x) => [x.uid, { ...x.place! }])), moved: false, d: { x: 0, y: 0, z: 0 } };
+    document.addEventListener('pointermove', onGroupMove);
+    document.addEventListener('pointerup', onGroupUp);
+    document.addEventListener('pointercancel', onGroupUp);
+  }
+  const onGroupMove = (e: PointerEvent) => {
+    const g = groupDrag;
+    if (!g || e.pointerId !== g.pointer) return;
+    const f = floorAt(e.clientX, e.clientY, g.z);
+    if (!f) return;
+    const d = { x: snapTo(f.x - g.start.x, gridStep), y: snapTo(f.y - g.start.y, gridStep), z: 0 };
+    if (d.x === g.d.x && d.y === g.d.y) return;
+    g.d = d;
+    g.moved = true;
+    dom.style.cursor = 'grabbing';
+    shiftMulti(g.list, g.from, d, false);
+  };
+  const onGroupUp = (e: PointerEvent) => {
+    const g = groupDrag;
+    if (!g || e.pointerId !== g.pointer) return;
+    groupDrag = null;
+    document.removeEventListener('pointermove', onGroupMove);
+    document.removeEventListener('pointerup', onGroupUp);
+    document.removeEventListener('pointercancel', onGroupUp);
+    dom.style.cursor = '';
+    if (e.type === 'pointercancel') { shiftMulti(g.list, g.from, { x: 0, y: 0, z: 0 }, false); return; }
+    if (g.moved) shiftMulti(g.list, g.from, g.d, true);
+  };
+  /** Ergebnis eines Rahmens: ein Element = normale Auswahl, mehrere = markiert */
+  function applyBox(hits: string[], add: boolean) {
+    const base = add ? (multi.length ? multi : selected ? [selected] : []) : [];
+    const list = [...new Set([...base, ...hits])];
+    if (list.length === 1) { setMulti([]); setSelected(list[0]); return; }
+    if (selected) setSelected(null);
+    setMulti(list);
+  }
+  const boxItems = () => [...nodes.values()].filter((n) => n.uid !== '__new' && n.obj && n.place && n.local && n.group.visible && !n.off)
+    .map((n) => ({ uid: n.uid, box: n.local!, matrixWorld: n.group.matrixWorld }));
+  function startBox(e: PointerEvent) {
+    e.stopImmediatePropagation(); // Kamera nicht drehen
+    e.preventDefault();
+    const r = dom.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.className = 'ps-box';
+    el.hidden = true;
+    container.append(el);
+    boxDrag = { pointer: e.pointerId, sx: e.clientX - r.left, sy: e.clientY - r.top, x: e.clientX - r.left, y: e.clientY - r.top, moved: false, el };
+    document.addEventListener('pointermove', onBoxMove);
+    document.addEventListener('pointerup', onBoxUp);
+    document.addEventListener('pointercancel', onBoxCancel);
+  }
+  const onBoxMove = (e: PointerEvent) => {
+    if (!boxDrag || e.pointerId !== boxDrag.pointer) return;
+    const r = dom.getBoundingClientRect();
+    boxDrag.x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+    boxDrag.y = Math.max(0, Math.min(r.height, e.clientY - r.top));
+    if (!boxDrag.moved && Math.hypot(boxDrag.x - boxDrag.sx, boxDrag.y - boxDrag.sy) < 5) return;
+    boxDrag.moved = true;
+    const q = rectFrom({ x: boxDrag.sx, y: boxDrag.sy }, boxDrag);
+    const c = container.getBoundingClientRect();
+    const el = boxDrag.el;
+    el.hidden = false;
+    el.classList.toggle('cross', isCrossing({ x: boxDrag.sx }, boxDrag));
+    Object.assign(el.style, { left: `${q.x0 + r.left - c.left}px`, top: `${q.y0 + r.top - c.top}px`, width: `${q.x1 - q.x0}px`, height: `${q.y1 - q.y0}px` });
+  };
+  const onBoxUp = (e: PointerEvent) => { if (boxDrag && e.pointerId === boxDrag.pointer) endBox(e); };
+  const onBoxCancel = (e: PointerEvent) => { if (boxDrag && e.pointerId === boxDrag.pointer) endBox(null); };
+  function endBox(e: PointerEvent | null) {
+    const d = boxDrag;
+    if (!d) return;
+    boxDrag = null;
+    d.el.remove();
+    document.removeEventListener('pointermove', onBoxMove);
+    document.removeEventListener('pointerup', onBoxUp);
+    document.removeEventListener('pointercancel', onBoxCancel);
+    if (!e) return;
+    const add = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (d.moved) {
+      const r = dom.getBoundingClientRect();
+      camera.updateMatrixWorld();
+      world.updateMatrixWorld(true);
+      applyBox(boxHits(boxItems(), rectFrom({ x: d.sx, y: d.sy }, d), isCrossing({ x: d.sx }, d), camera, r.width, r.height), boxOn && add);
+      return;
+    }
+    // Klick ohne Ziehen: Element dazu bzw. wieder weg; ins Leere = Markierung aufheben
+    const uid = pick(e.clientX, e.clientY);
+    if (!uid || !nodes.get(uid)?.place) { setMulti([]); setSelected(null); return; }
+    const cur = multi.length ? multi : selected ? [selected] : [];
+    const list = cur.includes(uid) ? cur.filter((u) => u !== uid) : [...cur, uid];
+    if (list.length <= 1) { setMulti([]); setSelected(list[0] ?? null); return; }
+    if (selected) setSelected(null);
+    setMulti(list);
+  }
+
   const onDown = (e: PointerEvent) => {
     if (drag) {
       // zweiter Finger während des Ziehens: eigenen Punkt wechseln
@@ -2031,10 +2230,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
       if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
+    // 0.298 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
+    if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
     const uid = pick(e.clientX, e.clientY);
     if (!uid) { downEmpty = { x: e.clientX, y: e.clientY }; return; }
     const n = nodes.get(uid);
     if (!n?.place) return;
+    // 0.298 (Basti): ein markiertes Element ziehen = alle markierten zusammen verschieben
+    if (multi.includes(uid)) { startGroupDrag(e, n); return; }
     // fixiertes erstes Element: nur wählen, die Kamera dreht weiter wie sonst
     if (opts.isReadOnly?.()) { setSelected(uid); return; }
     if (n.locked) { setSelected(uid); lockedDown = { x: e.clientX, y: e.clientY, uid, told: false }; return; }
@@ -2048,7 +2251,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   };
   const onCanvasUp = (e: PointerEvent) => {
     lockedDown = null;
-    if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) setSelected(null);
+    if (downEmpty && Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5) { setSelected(null); setMulti([]); }
     downEmpty = null;
   };
   const onHover = (e: PointerEvent) => {
@@ -2057,7 +2260,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       opts.onLockedTry?.(lockedDown.uid);
     }
     if (!drag && e.pointerType === 'mouse') {
-      if (meter.active) { dom.style.cursor = 'crosshair'; return; }
+      if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
+      if (groupDrag) return;
       const fc = fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
       dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
@@ -2294,6 +2498,30 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return;
     }
     const t = e.target as HTMLElement;
+    if (e.key === 'Escape' && boxDrag) { endBox(null); return; }
+    if (multi.length && !t.closest('input, select, textarea, [contenteditable], dialog')) {
+      if (e.key === 'Escape') { setMulti([]); return; }
+      if (e.key === 'Delete') { e.preventDefault(); opts.onMulti?.('delete', [...multi], markChip.getBoundingClientRect()); return; }
+      const dir = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] } as Record<string, [number, number]>)[e.key];
+      if (dir) {
+        e.preventDefault();
+        if (multiLocked()) return;
+        const [sx, sy] = dir;
+        const d = { x: 0, y: 0, z: 0 };
+        if (e.shiftKey && sy) d.z = sy * gridStep;
+        else {
+          camera.updateMatrixWorld();
+          const v = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(sx)
+            .add(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(sy));
+          const c = [Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)];
+          const i = c[2] >= c[0] && c[2] >= c[1] ? 2 : c[1] >= c[0] ? 1 : 0;
+          d[(['x', 'y', 'z'] as const)[i]] = (Math.sign([v.x, v.y, v.z][i]) || 1) * gridStep;
+        }
+        const list = multiGroup();
+        shiftMulti(list, new Map(list.map((x) => [x.uid, { ...x.place! }])), d, true);
+        return;
+      }
+    }
     if (!selected || t.closest('input, select, textarea, [contenteditable], dialog')) return;
     const n = nodes.get(selected);
     if (!n?.place) return;
@@ -2439,7 +2667,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       });
       return pts.length ? new Float32Array(pts) : null;
     },
-    onActive: (on) => { if (on) setSelected(null); opts.onMeasure?.(on); },
+    onActive: (on) => { if (on) { setSelected(null); setMulti([]); setBoxMode(false); } opts.onMeasure?.(on); },
   });
 
   const loop = () => {
@@ -2633,12 +2861,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     onFrame(cb) { frameCb = cb; },
     setLayerInput(h) { layerInput = h; },
     setMeasure(on) { meter.setActive(on); },
+    setBoxMode,
+    boxMode: () => boxOn,
+    marked: () => [...multi],
     measuring: () => meter.active,
     rayAt(x, y) { return rayAt(x, y).ray.clone(); },
     // 0.195: beim Folgen zoomt das Mausrad zur Bildmitte (sonst zieht die Kamera den Blickpunkt ständig zurück = Springen)
     follow(p) { followAt = p ? p.clone() : null; controls.zoomToCursor = !followAt; },
     dispose() {
       meter.dispose();
+      if (boxDrag) endBox(null);
       document.removeEventListener('pointerup', onRightUp, { capture: true });
       document.removeEventListener('contextmenu', onContext, { capture: true });
       stopPress(); stopHold();
