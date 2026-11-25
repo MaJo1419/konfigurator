@@ -231,9 +231,12 @@ function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, 
 
 // ---------- Positionsübersicht ----------
 
+/** 0.296 (Basti): mehrzeiliges Kurzzeichen („Zv4“ / „VS“) mittig */
+const tagCell = (t: string): Content => (t.includes('\n') ? { text: t, alignment: 'center' } : t);
+
 function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummary: boolean): Content {
   const row = (p: OfferPosition) => [
-    { text: p.pos, bold: true }, p.label, p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), // 0.289: Zaun komplett ohne Kennung
+    { text: p.pos, bold: true }, tagCell(p.label), p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), // 0.289: Zaun komplett ohne Kennung
     { text: formatEuro(p.machinePrice), alignment: 'right' },
     { text: formatEuro(p.accessoryPrice), alignment: 'right' },
     { text: formatEuro(p.total), alignment: 'right', bold: true },
@@ -367,7 +370,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
           fillColor: HEAD_BG,
           columns: [
             withPicture ? { width: INSET + PIC + GAP, stack: [badge] } : { width: 'auto', stack: [badge], margin: [0, 0, 6, 0] },
-            { width: 'auto', text: p.label, bold: true, margin: [0, 2, 0, 0] },
+            { width: 'auto', text: p.label, bold: true, margin: [0, 2, 0, 0], ...(p.label.includes('\n') ? { alignment: 'center' as const } : {}) },
             { width: '*', text: p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), margin: [8, 2, 0, 0] },
           ],
           columnGap: 0,
@@ -408,7 +411,7 @@ function infoListContent(l: InfoList): Content[] {
   const n = per ? 7 : 5;
   const pad = (k: number) => Array.from({ length: k }, () => '');
   const line = (r: InfoListRow) => [
-    { text: r.pos, bold: true }, r.label,
+    { text: r.pos, bold: true }, tagCell(r.label),
     r.option ? { stack: [{ text: r.machine, color: MUTED, fontSize: 7.5 }, { text: r.option }] } : r.machine,
     { text: r.option ? 'Option' : 'Maschine', color: r.option ? ACCENT : MUTED, fontSize: 7.5 },
     ...(per ? [{ text: fmt(r.qty ?? 1), alignment: 'right' }, { text: fmt(r.each ?? Number(r.value)), alignment: 'right' }] : []),

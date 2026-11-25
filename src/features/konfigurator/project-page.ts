@@ -8,6 +8,7 @@ import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
@@ -501,20 +502,23 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawCards();
   });
   // Positionsnummer und Kurzzeichen (0.120) von Hand: Enter oder Verlassen übernimmt, Esc verwirft, leer = wieder automatisch
-  /** 0.262 Zeilen eines Kurzzeichen-Felds */
-  const tagRows = (t: string | undefined) => Math.min(3, (t ?? '').split('\n').length);
   const handField = (e: Event) => (e.target as HTMLElement).closest<HTMLInputElement>('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
   itemsEl.addEventListener('keydown', (e) => {
     const el = handField(e);
     if (!el) return;
     // 0.262 (Basti): Shift+Enter im Kurzzeichen = neue Zeile („Zv4“ / „VS“)
-    if (e.key === 'Enter' && e.shiftKey && el.dataset.posKurz) { requestAnimationFrame(() => { (el as unknown as HTMLTextAreaElement).rows = tagRows(el.value); }); return; }
+    // 0.296: auch Alt+Enter (wie Excel) und Strg+Enter, auch beim Zaun
+    if ((el.dataset.posKurz || el.dataset.fenceKurz) && tagNewlineKey(e as KeyboardEvent, el)) return;
     if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
     else if (e.key === 'Escape') { e.stopPropagation(); el.dataset.cancel = '1'; el.blur(); }
   });
+  itemsEl.addEventListener('input', (e) => {
+    const el = e.target as HTMLElement;
+    if (el instanceof HTMLTextAreaElement && (el.dataset.posKurz || el.dataset.fenceKurz)) el.rows = tagRows(el.value);
+  });
   itemsEl.addEventListener('focusin', (e) => {
     const el = handField(e);
-    if (el) el.select();
+    if (el) { el.select(); if (el.dataset.posKurz || el.dataset.fenceKurz) showTagHint(el); }
   });
   itemsEl.addEventListener('focusout', (e) => {
     const el = handField(e);
@@ -1785,7 +1789,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
             aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
           <textarea class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" rows="${tagRows(labels.get(it.uid))}" maxlength="24" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · Shift+Enter = neue Zeile">${esc(labels.get(it.uid))}</textarea>
+            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · ${TAG_NEWLINE_HINT}">${esc(labels.get(it.uid))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
@@ -1802,7 +1806,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return `<div class="pos-row pos-opt${it.off ? ' off' : ''}" data-opt-row="${esc(id)}">
           <span class="pos-opt-ind" aria-hidden="true">↳</span>
           <textarea class="kurz pos-kurz${own ? ' manual' : ''}" data-pos-kurz="${esc(id)}" rows="${tagRows(labels.get(id))}" maxlength="24" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen ${esc(o.name)}" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : `Kurzzeichen der Option (automatisch, „${esc(o.kurz)}“ aus dem Katalog) – zum Ändern hineinklicken`} · Shift+Enter = neue Zeile">${esc(labels.get(id))}</textarea>
+            aria-label="Kurzzeichen ${esc(o.name)}" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : `Kurzzeichen der Option (automatisch, „${esc(o.kurz)}“ aus dem Katalog) – zum Ändern hineinklicken`} · ${TAG_NEWLINE_HINT}">${esc(labels.get(id))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc(`${o.go ? 'GO' : 'NGO'} an ${labels.get(it.uid) ?? ''}: ${o.name}`)}">
             <span class="grow one-line muted">${esc(o.name)}</span>
           </button>

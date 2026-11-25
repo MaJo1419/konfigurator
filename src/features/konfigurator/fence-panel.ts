@@ -1,3 +1,5 @@
+import { normalizeTag } from '@/domain/placement';
+import { tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import {
   doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth, insertTags,
   FENCE, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
@@ -475,8 +477,8 @@ export function createFencePanel(o: {
           <input type="checkbox" class="pos-check" data-fence-show="${esc(f.id)}"${f.off ? '' : ' checked'} title="In 3D zeigen / ausblenden" aria-label="In 3D zeigen" />
           <span class="pos-grip" data-grip="fence:${esc(f.id)}" role="button" tabindex="0" title="Ziehen: in einen Bereich einsortieren (zurück: auf „Sicherheitszaun“ ziehen)" aria-label="Bereich wählen">⠿</span>
           <span class="pos-nr fence-nr">${esc(posOf(f, i))}</span>
-          <input class="kurz pos-kurz fence-kurz${own ? ' manual' : ''}" data-fence-kurz="${esc(f.id)}" value="${esc(t.get(f.id) ?? '')}" maxlength="24" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen Zaun" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen des Zauns (automatisch) – zum Ändern hineinklicken'}" />
+          <textarea class="kurz pos-kurz fence-kurz${own ? ' manual' : ''}" data-fence-kurz="${esc(f.id)}" rows="${tagRows(t.get(f.id))}" maxlength="24" autocomplete="off" spellcheck="false"
+            aria-label="Kurzzeichen Zaun" title="${own ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen des Zauns (automatisch) – zum Ändern hineinklicken'} · ${TAG_NEWLINE_HINT}">${esc(t.get(f.id) ?? '')}</textarea>
           <button type="button" class="pos-main" data-fence-pick="${esc(f.id)}" title="${esc(`${fenceSummary(withWorld(f))} · ${formatEuro(price)}`)}"><span class="grow one-line">Schutzzaun <span class="muted small">${esc(fenceSummary(withWorld(f)))}</span></span></button>
           <button type="button" class="icon-btn pos-glass${f.glass ? ' on' : ''}" data-fence-glass="${esc(f.id)}" aria-pressed="${!!f.glass}" title="${f.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="Gläsern">${f.glass ? '◆' : '◇'}</button>
           <span class="icon-btn pos-lock" aria-hidden="true"></span>
@@ -487,7 +489,7 @@ export function createFencePanel(o: {
     setTag(id, raw) {
       const f = list.find((x) => x.id === id);
       if (!f) return;
-      const v = raw.replace(/\s+/g, '').slice(0, 24);
+      const v = normalizeTag(raw); // 0.296: Leerzeichen und Zeilenumbruch wie bei Maschinen
       const auto = fenceTags(list.map((x) => (x.id === id ? { ...x, tag: undefined } : x))).get(id);
       change(id, (x) => { const n = { ...x }; if (!v || v === auto) delete n.tag; else n.tag = v; return n; });
     },
