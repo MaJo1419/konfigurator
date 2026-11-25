@@ -1,3 +1,4 @@
+import { showTagHint, tagNewlineKey } from '@/ui/tag-input';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { applySpaceMouse, spaceMouse } from './space-mouse';
@@ -1061,13 +1062,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     input.addEventListener('input', fit);
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); input.blur(); }
+      if (tagNewlineKey(e, input)) return; // 0.296: Shift/Alt/Strg+Enter = neue Zeile
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancel = true; input.blur(); }
     });
     input.addEventListener('blur', finish);
     input.addEventListener('pointerdown', (e) => e.stopPropagation());
     input.focus();
     input.select();
+    showTagHint(input);
   }
 
   // ---------- Elemente ----------
