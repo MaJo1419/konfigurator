@@ -175,6 +175,9 @@ export const FEATURES: HelpFeature[] = [
   { id: 'maschinengruppe-tauschen', title: 'Maschinengruppe einfügen / tauschen', place: 'anlage', keywords: ['maschinengruppe', 'tauschen', 'ersetzen', 'gruppe'],
     text: 'Gruppen aus dem Katalog einsetzen, in der Anlage tauschen oder lösen.', steps: ['Leiste unten → Kategorie „MG“.', 'An einer eingefügten Gruppe in den Positionen ⋯ → Tauschen.'] },
 
+  { id: 'cad-export', title: '3D-Export (STEP / IFC)', place: 'anlage', keywords: ['step', 'stp', 'ifc', 'export', 'solid edge', 'tekla', 'bim', 'cad', 'kollision', '3d-datei'],
+    text: 'Ganze Linie als 3D-Datei: STEP für Solid Edge, IFC für Tekla. mm, Nullpunkt Basis, Y = Förderrichtung, Z oben, Teile heißen wie ihr Kurzzeichen.',
+    steps: ['Oben auf „3D-Export“ klicken.', 'Format (STEP oder IFC) und Detailstufe (Quader oder 3D-Modell) wählen.', '„Datei herunterladen“.'], target: '[data-action="cad-export"]', press: true },
   // ---------- Zeichnung ----------
   { id: 'drucken', title: 'Zeichnung drucken', place: 'zeichnung', keywords: ['drucken', 'drucker', 'print', 'papier', 'a4', 'a3'],
     text: 'In Originalgröße oder auf A4/A3 drucken.', steps: ['Zeichnung öffnen.', 'Oben links „Drucken“ – oder Strg+P.'], target: '[data-drw="print"]', press: true, keys: ['Strg+P'] },

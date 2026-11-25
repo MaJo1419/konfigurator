@@ -31,7 +31,7 @@ import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
-import { fenceAssets, fencePoints, insertTags, type Fence } from '@/domain/fence';
+import { fenceAssets, fencePoints, fenceTags, insertTags, type Fence } from '@/domain/fence';
 import { fenceDrawingCounts, withFences } from '@/domain/fence-offer';
 import type { BomRow } from '@/domain/drawing-bom';
 import type { Offer } from '@/domain/offer';
@@ -160,6 +160,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
         <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}<span class="hide-sm">Angebot (PDF)</span></button>
         <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}<span class="hide-sm">Zeichnung</span></button>
+        <button type="button" class="pill-btn" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge) oder IFC (Tekla) – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC">${UI_ICONS.cadExport}<span class="hide-sm">3D-Export</span></button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
         <span class="spacer"></span>
@@ -2426,6 +2427,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
     offer: (el) => { void offerMenu(el); },
     drawing: () => { void openDrawing(); },
+    'cad-export': () => { void cadExport(); },
     'offer-pics-all': (el) => {
       const on = el.dataset.on === '1';
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { c.checked = on; });
@@ -2587,6 +2589,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
         },
         onClose: () => { if (!done) resolve(false); },
       });
+    });
+  }
+
+  /** 0.305 (Basti): ganze Linie als STEP (Solid Edge) oder IFC (Tekla) */
+  async function cadExport() {
+    if (!project || !scene) return;
+    const p = project;
+    const { byId } = maps();
+    const labels = itemLabels(p.items, byId, catalog ?? undefined);
+    const items = new Map(p.items.map((it) => [it.uid, it]));
+    const fTags = fenceTags(p.fences ?? []);
+    const { openCadExport } = await import('./cad-export-dialog');
+    openCadExport({
+      scene, projectId: p.id, plantName: p.name || 'Anlage',
+      labelOf: (uid) => {
+        if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
+        const it = items.get(uid);
+        const a = it ? byId.get(it.assetId) : undefined;
+        return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
+      },
     });
   }
 
