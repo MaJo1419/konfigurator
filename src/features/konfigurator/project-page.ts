@@ -40,6 +40,7 @@ import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { createRadialMenu, type RadialItem } from './radial-menu';
+import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -210,6 +211,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
+        ${helpButtonHtml('pill-btn round')}
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
         ${versionHtml()}
       </header>
@@ -373,6 +375,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     { id: 'backdrops', label: 'Hintergründe', icon: UI_ICONS.backdrop, on: () => isOn('[data-backdrops]'), run: () => pressBtn('[data-backdrops]') },
     { id: 'fence', label: 'Sicherheitszaun', icon: UI_ICONS.fence, on: () => isOn('[data-fence]'), run: () => pressBtn('[data-fence]') },
   ]);
+  // 0.301 Hilfe: Funktionen, die die Seite selbst öffnet (Seitenleiste, Radialmenü)
+  const offHelp = setHelpRunner((fid) => {
+    if (fid === 'radial') { const r = host.getBoundingClientRect(); radial.open(r.left + r.width / 2, r.top + r.height / 2); return true; }
+    if (fid === 'pos') { dock.open('pos', 'stay'); return true; }
+    if (fid === 'anim') {
+      if (animBar) dock.open('anim', 'stay'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); });
+      return true;
+    }
+    return false;
+  });
   /** wo die Maus zuletzt über dem 3D war (für Taste Q) */
   let lastXY: { x: number; y: number } | null = null;
   host.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') lastXY = { x: e.clientX, y: e.clientY }; });
@@ -3007,6 +3019,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     offSm();
     dock.dispose();
     radial.dispose();
+    offHelp();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
     stopCatalog(); stopProject(); stopOthers(); setLineVars(null);

@@ -1,5 +1,6 @@
 import { isAdmin, logout } from '@/data/auth';
 import { bindThemeButton, themeButtonHtml } from './theme';
+import { helpButtonHtml } from '@/features/hilfe/help';
 
 /** 0.085: Versionsnummer – immer oben rechts in der Kopfzeile, auf jeder Seite. */
 export function versionHtml(): string {
@@ -18,6 +19,7 @@ export function renderLayout(root: HTMLElement, opts: { title?: string; back?: b
         <strong class="title">${opts.title ?? 'Anlagen-Konfigurator'}</strong>
         <span class="spacer"></span>
         ${isAdmin() ? '<span class="badge">Admin</span>' : ''}
+        ${helpButtonHtml()}
         ${themeButtonHtml()}
         <button type="button" class="btn" data-logout>Abmelden</button>
         ${versionHtml()}
