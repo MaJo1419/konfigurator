@@ -11,10 +11,13 @@ import { renderAdminPage } from '@/features/admin/admin-page';
 import { renderAssetPage } from '@/features/admin/asset-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
 import { renderProjectPage } from '@/features/konfigurator/project-page';
+import { installHelp, setHelpEnabled } from '@/features/hilfe/help';
 
 applyTheme();
 startLabelFit();
 registerSW({ immediate: true });
+// 0.301 Hilfe: Strg+K / ? / F1 überall
+installHelp();
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -35,6 +38,7 @@ if (!isConfigured && !useEmulators) {
   watchUser((user) => {
     stopRouter?.();
     stopRouter = undefined;
+    setHelpEnabled(!!user);
     if (user) stopRouter = startRouter(root, routes);
     else renderLoginPage(root);
   });

@@ -1,4 +1,5 @@
 import { errorText } from '@/core/errors';
+import { helpButtonHtml } from '@/features/hilfe/help';
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
@@ -125,6 +126,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       ${o.readOnly ? '<span class="drw-ro">Lesemodus</span>' : ''}
       <button type="button" class="drw-undock" data-drw="undock" title="Zeichnung in eigenem Fenster öffnen (z. B. auf den zweiten Bildschirm ziehen)" aria-label="In eigenem Fenster öffnen">${ICONS.undock}<span>Eigenes Fenster</span></button>
       <button type="button" class="drw-undock drw-dock" data-drw="dock" title="Zeichnung wieder ins Hauptfenster holen" aria-label="Andocken">${ICONS.dock}<span>Andocken</span></button>
+      ${helpButtonHtml('drw-collapse drw-help')}
       <button type="button" class="drw-collapse" data-drw="ribbon-toggle" title="Menüleiste kleiner / größer" aria-label="Menüleiste kleiner oder größer">${ICONS.chevron}</button>
     </header>
     <nav class="drw-ribbon" data-drw-ribbon aria-label="Werkzeuge"></nav>
