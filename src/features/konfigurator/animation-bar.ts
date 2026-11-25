@@ -151,7 +151,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
   // ---------- 0.297: Seitenfenster über die Leiste am Rand (ersetzt Lasche + Anheften von 0.172) ----------
-  o.dock.add({ id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, el: bar });
+  o.dock.add({ id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, el: bar, popWidth: 960 });
   /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
   // 0.178: Stämme immer zeigen – die Steuerung ist jetzt oben, unabhängig vom Seitenfenster
   const visibleNow = () => true;

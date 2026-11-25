@@ -2910,9 +2910,10 @@ h3 { color: var(--accent-strong); }
 @media (hover: hover) { .rail-btn:hover .rail-tip { opacity: 1; transform: translate(0, -50%); } }
 .plant.dock-open .rail-tip { display: none; }
 /* Karten: neben der Leiste, über dem 3D, gleiten weich herein */
-.plant .plant-pos.docked { right: calc(12px + var(--rail) + 10px); left: auto; width: min(var(--pw), calc(100vw - 34px - var(--rail) - 10px)); z-index: 7; }
-.plant .plant-pos.docked.anim-side { width: min(var(--aw), calc(100vw - 34px - var(--rail) - 10px)); }
-.plant .plant-pos.docked.left { right: auto; left: calc(12px + var(--rail) + 10px); }
+/* 0.299: mehrere Karten offen → jede weitere rückt um --dock-shift (Breite der vorigen) weiter ins Bild */
+.plant .plant-pos.docked { right: calc(12px + var(--rail) + 10px + var(--dock-shift, 0px)); left: auto; width: min(var(--pw), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); z-index: 7; }
+.plant .plant-pos.docked.anim-side { width: min(var(--aw), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); }
+.plant .plant-pos.docked.left { right: auto; left: calc(12px + var(--rail) + 10px + var(--dock-shift, 0px)); }
 .plant .plant-pos.docked .pos-panel { border-radius: 22px; box-shadow: 0 24px 60px -18px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
   transition: transform .32s cubic-bezier(.2,.9,.25,1.05), opacity .2s ease; transform-origin: right center; }
 .plant .plant-pos.docked.left .pos-panel { transform-origin: left center; }
@@ -2959,18 +2960,20 @@ h3 { color: var(--accent-strong); }
 .plant-host .viewcube { transition: right .3s cubic-bezier(.2,.9,.25,1); }
 @media (min-width: 701px) {
   .plant.rail-right .plant-host .viewcube { right: calc(var(--rail) + 18px); }
-  .plant.rail-right:has(> .plant-pos.docked.open:not(.anim-side)) .plant-host .viewcube { right: calc(min(var(--pw) + 60px, 100vw - 102px) + var(--rail) + 30px); }
-  .plant.rail-right:has(> .anim-side.docked.open) .plant-host .viewcube { right: calc(min(var(--aw), 100vw - 102px) + var(--rail) + 30px); }
+  /* 0.299: --dock-used = Breite aller offenen Karten nebeneinander */
+  .plant.rail-right.dock-open .plant-host .viewcube { right: calc(min(var(--dock-used, 0px), 100vw - 102px) + var(--rail) + 30px); }
   .plant.rail-right > .bd-pop, .plant.rail-right > .fence-pop { right: calc(12px + var(--rail) + 10px); }
   .plant.rail-right:has(> .bd-pop:not([hidden])) .plant-host .viewcube { right: calc(min(420px, 100vw - 24px) + var(--rail) + 34px); }
   .plant.rail-right:has(> .fence-pop:not([hidden])) .plant-host .viewcube { right: calc(min(440px, 100vw - 24px) + var(--rail) + 34px); }
 }
 /* 0.297: Positionen-Karte etwas breiter (Namen bleiben lesbar); Handy: Leiste waagrecht über der Auswahlleiste */
-.plant .plant-pos.docked:not(.anim-side) { width: min(calc(var(--pw) + 60px), calc(100vw - 34px - var(--rail) - 10px)); }
+.plant .plant-pos.docked:not(.anim-side) { width: min(calc(var(--pw) + 60px), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); }
 @media (max-width: 700px) {
   .side-rail { top: auto; bottom: calc(var(--sb, 0px) + 22px); transform: none; flex-direction: row; }
   .plant .plant-pos.docked, .plant .plant-pos.docked.anim-side, .plant .plant-pos.docked:not(.anim-side) { left: 10px; right: 10px; width: auto; top: 10px; bottom: calc(var(--sb, 0px) + 86px); z-index: 11; }
   .rail-tip { display: none; }
+  /* Handy: kein eigenes Fenster (öffnet dort nur einen Tab) */
+  .plant:not(.plant-undocked) .pos-head .dock-undock { display: none; }
 }
 /* 0.297 (Basti): Radialmenü ganz clean (keine Nummern, Name nur beim Darüberfahren) und schwebend mit 3D-Wirkung */
 .radial-btn kbd { display: none; }
@@ -3012,3 +3015,19 @@ h3 { color: var(--accent-strong); }
 .radial-center { background: linear-gradient(180deg, color-mix(in srgb, #fff 60%, var(--surface)), var(--surface)); box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 4px 10px -4px rgba(0,0,0,.3); }
 :root[data-theme="dark"] .radial-center { background: linear-gradient(180deg, color-mix(in srgb, #fff 10%, var(--surface)), var(--surface)); box-shadow: 0 4px 10px -4px rgba(0,0,0,.6); }
 @media (prefers-reduced-motion: reduce) { .radial.show .radial-ring, .radial.show .radial-shadow { animation: none; } }
+
+/* 0.299 (Basti): Karten auf eigenes Fenster abdocken (z. B. zweiter Bildschirm) */
+.pos-head .dock-undock .ui-ic { width: 18px; height: 18px; }
+.pos-head .dock-undock[aria-pressed="true"] .ui-ic { transform: rotate(180deg); }
+.rail-out { position: absolute; bottom: -4px; right: -4px; width: 20px; height: 20px; border-radius: 99px; display: none; place-items: center;
+  background: var(--surface); color: var(--accent-strong, var(--accent)); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border); pointer-events: none; }
+.rail-out .ui-ic { width: 12px; height: 12px; }
+.rail-btn.out .rail-out { display: grid; }
+.rail-btn.out[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent-strong, var(--accent)); box-shadow: inset 0 0 0 2px var(--accent); }
+/* im eigenen Fenster: Karte füllt das ganze Fenster */
+.plant.plant-undocked { position: fixed; inset: 0; overflow: hidden; background: var(--bg); }
+.plant.plant-undocked > .plant-pos.undocked { position: absolute; inset: 0; width: auto; right: 0; left: 0; top: 0; bottom: 0; z-index: 1; pointer-events: auto; }
+.plant.plant-undocked > .plant-pos.undocked .pos-panel { transform: none; opacity: 1; pointer-events: auto; border-radius: 0; border: 0; box-shadow: none; backdrop-filter: none; background: var(--surface); }
+.plant.plant-undocked .dock-flip { display: none; }
+.plant.plant-undocked .pos-head { padding-left: 18px; }
+.plant.plant-undocked .area-pop { z-index: 50; }

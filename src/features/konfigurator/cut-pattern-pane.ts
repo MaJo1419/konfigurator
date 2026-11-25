@@ -290,7 +290,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       const id = t.closest<HTMLElement>('[data-entry]')?.dataset.entry;
       const list = entries();
       const e = list.find((x) => x.id === id);
-      if (!e || list.length <= 1 || !confirmRemove(e.name)) return;
+      if (!e || list.length <= 1 || !confirmRemove(e.name, o.el)) return;
       const rest = list.filter((x) => x.id !== id);
       o.setList(rest, o.get().s.shown === id ? rest[0].id : o.get().s.shown ?? rest[0].id);
     }
@@ -325,7 +325,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
 }
 
 /** Löschen nur nach Rückfrage (Schnittbild mit seinen Maschinen-Einstellungen ist weg) */
-const confirmRemove = (name: string) => window.confirm(`Schnittbild „${name}“ löschen?`);
+/** 0.299: im Fenster fragen, in dem die Karte gerade liegt (auch abgedockt) */
+const confirmRemove = (name: string, el: HTMLElement) => (el.ownerDocument.defaultView ?? window).confirm(`Schnittbild „${name}“ löschen?`);
 
 /** Kurzbeschreibung der eingestellten Werte */
 function detail(st: ProcessStep): string {
