@@ -138,6 +138,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   document.body.append(el);
   /** 0.226 Fenster, in dem die Zeichnung gerade liegt (Hauptfenster oder eigenes Fenster) */
   let host: Window = window;
+  /** 0.294 offenes Druckfenster (Auswahl Blätter/Papier) */
+  let printPop: HTMLDivElement | null = null;
   let popup: Window | null = null;
   const raf = (f: FrameRequestCallback) => host.requestAnimationFrame(f);
   const note = (t: string, k?: 'ok' | 'err') => toast(t, k, host.document);
@@ -1364,6 +1366,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const group = (label: string, inner: string) => `<div class="drw-grp" data-tone="${tone(label)}" role="group" aria-label="${esc(label)}"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
     ribbon.innerHTML = [
       group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false, cls: 'drw-primary' })
+        + btn('data-drw="print"', 'print', 'Drucken', 'Zeichnung drucken (Strg + P)', { edit: false, on: !!printPop })
         + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false })),
       group('Blatt', `<div class="drw-grp-col">
           <div class="drw-pages" role="tablist" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}" title="Blatt ${i + 1} zeigen">${i + 1}</button>`).join('')}
@@ -1803,6 +1806,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'fit': fitCam(); break;
       case 'ribbon-toggle': setCompact(!el.classList.contains('compact')); break;
       case 'pdf': void pdf(b); break;
+      case 'print': togglePrintPop(); break;
       case 'best': if (box) { pg().scale = bestScale(fmt(), box); changed(); } break;
       case 'suggest': if (box) { Object.assign(pg(), suggestSheet(box)); pg().views.forEach((x) => { x.x = x.y = null; }); changed(); fitCam(); } break;
       case 'crop-reset': if (v) { setCrop(v, undefined); changed(); } break;
@@ -1990,6 +1994,105 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     ta?.focus(); ta?.select();
   }
 
+  /** Alle (oder nur die genannten) Blätter fertig berechnen und als Druckblatt holen */
+  async function collectPages(only?: number[]) {
+    const idx = only ?? doc.pages.map((_, i) => i);
+    const missing = allViews().filter((v) => !proj.has(viewKey(v)));
+    if (missing.length) await computeViews(missing);
+    const keep = pageIdx;
+    const pages = idx.map((i) => { pageIdx = i; return { format: fmt(), sheet: sheet() }; });
+    pageIdx = keep;
+    return pages;
+  }
+
+  // ---------- 0.294 Drucken ----------
+  type PrintChoice = { pages: 'all' | 'one'; paper: 'sheet' | 'A4' | 'A3' };
+  const loadPrintChoice = (): PrintChoice => {
+    try {
+      const r = JSON.parse(localStorage.getItem('drw-print') ?? '{}') as Partial<PrintChoice>;
+      return { pages: r.pages === 'one' ? 'one' : 'all', paper: r.paper === 'A4' || r.paper === 'A3' ? r.paper : 'sheet' };
+    } catch { return { pages: 'all', paper: 'sheet' }; }
+  };
+  const markPrintBtn = () => {
+    const k = ribbon.querySelector<HTMLElement>('[data-drw="print"]');
+    k?.classList.toggle('on', !!printPop);
+    if (printPop) k?.setAttribute('aria-pressed', 'true'); else k?.removeAttribute('aria-pressed');
+  };
+  function closePrintPop() {
+    if (!printPop) return;
+    printPop.remove(); printPop = null;
+    markPrintBtn();
+  }
+  function togglePrintPop() {
+    if (printPop) { closePrintPop(); return; }
+    const c = loadPrintChoice();
+    const multi = doc.pages.length > 1;
+    // größtes Blatt entscheidet, ob Einpassen auf A4/A3 Sinn hat
+    const big = doc.pages.reduce((m, p) => { const f = sheetFormat(p.format); return Math.max(m, f.w * f.h); }, 0);
+    const fits = (['A4', 'A3'] as const).filter((x) => (x === 'A4' ? 210 * 297 : 420 * 297) < big - 1);
+    if (!fits.includes(c.paper as 'A4' | 'A3')) c.paper = 'sheet';
+    const fmtNames = [...new Set(doc.pages.map((p) => p.format))].join(' / ');
+    const radio = (name: string, value: string, on: boolean, label: string, hint: string) =>
+      `<label class="drw-print-opt"><input type="radio" name="${name}" value="${value}"${on ? ' checked' : ''}/><span><b>${esc(label)}</b><small>${esc(hint)}</small></span></label>`;
+    const p = host.document.createElement('div');
+    p.className = 'drw-print-pop';
+    p.setAttribute('role', 'dialog');
+    p.setAttribute('aria-label', 'Zeichnung drucken');
+    p.innerHTML = `<div class="drw-print-head"><span class="drw-ic">${ICONS.print}</span><b>Zeichnung drucken</b></div>
+      ${multi ? `<fieldset><legend>Blätter</legend>
+        ${radio('drw-pp', 'all', c.pages === 'all', `Alle Blätter (${doc.pages.length})`, 'Jedes Blatt auf eine eigene Seite')}
+        ${radio('drw-pp', 'one', c.pages === 'one', `Nur Blatt ${pageIdx + 1}`, 'Das Blatt, das gerade offen ist')}</fieldset>` : ''}
+      <fieldset><legend>Papier</legend>
+        ${radio('drw-pa', 'sheet', c.paper === 'sheet', `Originalgröße (${fmtNames})`, 'Maßstab stimmt – Drucker/Plotter braucht dieses Papier')}
+        ${fits.map((x) => radio('drw-pa', x, c.paper === x, `Auf ${x} verkleinern`, 'Passt aufs Papier, Maßstab stimmt dann nicht mehr')).join('')}</fieldset>
+      <p class="drw-print-tip">Tipp: Im Druckfenster „Skalierung 100 %“ bzw. „Tatsächliche Größe“ lassen, sonst verändert der Browser die Größe.</p>
+      <div class="drw-print-btns"><button type="button" class="btn" data-pp="cancel">Abbrechen</button><button type="button" class="btn accent" data-pp="go">${ICONS.print}<span>Drucken</span></button></div>`;
+    p.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-pp]');
+      if (!b) return;
+      if (b.dataset.pp === 'cancel') { closePrintPop(); return; }
+      const choice: PrintChoice = {
+        pages: (p.querySelector<HTMLInputElement>('input[name="drw-pp"]:checked')?.value === 'one' ? 'one' : 'all'),
+        paper: (p.querySelector<HTMLInputElement>('input[name="drw-pa"]:checked')?.value as PrintChoice['paper']) ?? 'sheet',
+      };
+      try { localStorage.setItem('drw-print', JSON.stringify(choice)); } catch { /* egal */ }
+      void doPrint(b, choice);
+    });
+    p.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.appendChild(p);
+    printPop = p;
+    // unter den Knopf setzen
+    const k = ribbon.querySelector<HTMLElement>('[data-drw="print"]');
+    if (k) {
+      const r = k.getBoundingClientRect(), er = el.getBoundingClientRect();
+      p.style.left = `${Math.max(8, r.left - er.left)}px`;
+      p.style.top = `${r.bottom - er.top + 6}px`;
+    }
+    markPrintBtn();
+    p.querySelector<HTMLButtonElement>('[data-pp="go"]')?.focus();
+  }
+  async function doPrint(b: HTMLButtonElement, c: PrintChoice) {
+    b.disabled = true;
+    note('Druck wird vorbereitet …');
+    try {
+      const { printDrawing } = await import('./drawing-print');
+      const multi = doc.pages.length > 1;
+      const pages = await collectPages(multi && c.pages === 'one' ? [pageIdx] : undefined);
+      const t = titleValues(o.autoTitle, doc.title);
+      const title = `Zeichnung ${[t.layout, o.plantName].filter(Boolean).join(' ')}`.trim();
+      closePrintPop();
+      await printDrawing(host.document, pages, c.paper, title);
+    } catch (e) {
+      note(`Drucken fehlgeschlagen: ${errorText(e)}`, 'err');
+      b.disabled = false;
+    }
+  }
+  // Klick außerhalb schließt das Druckfenster
+  el.addEventListener('pointerdown', (e) => {
+    if (printPop && !(e.target as HTMLElement).closest('[data-drw="print"]')) closePrintPop();
+  });
+
   async function pdf(b: HTMLButtonElement) {
     b.disabled = true;
     note('PDF wird erstellt …');
@@ -1999,11 +2102,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const name = `Zeichnung ${[t.layout, o.plantName].filter(Boolean).join(' ')}${doc.pages.length > 1 ? ` ${doc.pages.length} Blatt` : ` ${pg().format} ${scaleText(pg().scale).replace(':', '-')}`}`
         .replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
       // 0.136 alle Blätter in ein PDF (fehlende Ansichten vorher berechnen)
-      const missing = allViews().filter((v) => !proj.has(viewKey(v)));
-      if (missing.length) await computeViews(missing);
-      const keep = pageIdx;
-      const pages = doc.pages.map((_, i) => { pageIdx = i; return { format: fmt(), sheet: sheet() }; });
-      pageIdx = keep;
+      const pages = await collectPages();
       await downloadDrawingPdf(pages, `${name}.pdf`);
       note('Zeichnung heruntergeladen.', 'ok');
     } catch (e) {
@@ -2726,6 +2825,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   let toolEscAt = 0;
   const onKey = (e: KeyboardEvent) => {
     const inField = !!(e.target as HTMLElement).closest('input, select, textarea');
+    // 0.294 Strg + P = Zeichnung drucken (statt die ganze Seite)
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); e.stopPropagation(); if (!printPop) togglePrintPop(); return; }
+    if (e.key === 'Escape' && printPop) { e.stopPropagation(); closePrintPop(); return; }
     if (inField) return;
     // 0.263 Werkzeug für Formen: Esc/Enter/Ziffern
     if (shapeTool.active() && shapeTool.key(e)) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') toolEscAt = Date.now(); return; }
