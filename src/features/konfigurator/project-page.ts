@@ -336,14 +336,37 @@ export function renderProjectPage(root: HTMLElement): () => void {
   for (const q of ['[data-fence]', '[data-backdrops]']) {
     root.querySelector(q)?.addEventListener('click', () => { if (root.querySelector(q)?.getAttribute('aria-expanded') === 'true') dock.open(null); });
   }
-  dock.add({ id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden });
-  const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else if (dock.current() === 'pos') dock.open(null); };
+  dock.add({
+    id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
+    // 0.299 (Basti): Positionen auf eigenem Fenster – Klicks/Haken, die sonst die Seite abhört, dort ebenfalls anbinden
+    bridge: (doc) => {
+      const offAct = onAction(doc.body, actionHandlers);
+      const onDown = (e: PointerEvent) => { uiDoc = doc; onDocDown(e); };
+      const onKeyIn = () => { uiDoc = doc; };
+      const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !popEl.hidden) closePop(); };
+      doc.body.addEventListener('change', onShowChange);
+      doc.addEventListener('pointerdown', onDown, true);
+      doc.addEventListener('keydown', onKeyIn, true);
+      doc.addEventListener('keydown', onEsc);
+      return () => {
+        offAct();
+        doc.body.removeEventListener('change', onShowChange);
+        doc.removeEventListener('pointerdown', onDown, true);
+        doc.removeEventListener('keydown', onKeyIn, true);
+        doc.removeEventListener('keydown', onEsc);
+        // Menü (Bereich, Gläsern …) wieder ins Hauptfenster holen
+        if (popEl.ownerDocument === doc) { closePop(); plant.append(popEl); }
+        uiDoc = document;
+      };
+    },
+  });
+  const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
   // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. Bewusst nur diese sechs.
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
   const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
   const radial = createRadialMenu((): RadialItem[] => [
-    { id: 'pos', label: 'Positionen', icon: UI_ICONS.list, on: () => dock.current() === 'pos', run: () => dock.toggle('pos') },
-    { id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, on: () => dock.current() === 'anim',
+    { id: 'pos', label: 'Positionen', icon: UI_ICONS.list, on: () => dock.isOpen('pos'), run: () => dock.toggle('pos') },
+    { id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, on: () => dock.isOpen('anim'),
       run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
     { id: 'measure', label: 'Messen', icon: UI_ICONS.measure, on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
     { id: 'view', label: 'Anzeige', icon: UI_ICONS.eye, on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
@@ -359,6 +382,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const viewPop = $('[data-view-pop]'), viewBtn = $('[data-action=view-menu]');
   foldViewSections(viewPop);
   const popEl = $('[data-area-pop]');
+  /** 0.299: Fenster, in dem zuletzt geklickt/getippt wurde (für das Bereich-Menü bei abgedockten Positionen) */
+  let uiDoc: Document = document;
   const showMenu = (open: boolean) => { viewPop.hidden = !open; viewBtn.setAttribute('aria-expanded', String(open)); if (open) drawGlassBox(); };
   // 0.081: 3D-Maus verbinden (WebHID in Chrome/Edge, 0.083 zusätzlich Gamepad-Weg)
   const smBox = viewPop.querySelector<HTMLElement>('[data-sm]');
@@ -428,6 +453,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setDisplay(display);
   });
   const onDocDown = (e: PointerEvent) => {
+    if (e.currentTarget === document) uiDoc = document;
     if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
     if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
@@ -1820,14 +1846,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
-    const all = $<HTMLInputElement>('[data-show-all]');
+    const all = posEl.querySelector<HTMLInputElement>('[data-show-all]')!; // 0.299: posEl kann abgedockt sein
     all.hidden = !project.items.length;
     all.checked = offAll < project.items.length;
     all.indeterminate = offAll > 0 && offAll < project.items.length;
     {
       // 0.274 (Basti): ganze Linie gläsern / wieder normal
       const gl = project.items.filter((x) => x.glass).length, full = !!project.items.length && gl === project.items.length;
-      const gb = $<HTMLButtonElement>('[data-glass-all]');
+      const gb = posEl.querySelector<HTMLButtonElement>('[data-glass-all]')!;
       gb.hidden = !project.items.length;
       gb.textContent = full ? '◆' : '◇';
       gb.classList.toggle('on', full);
@@ -1835,7 +1861,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       gb.setAttribute('aria-pressed', String(full));
       gb.title = full ? 'Ganze Linie gläsern – antippen: alles wieder normal' : `Antippen: ganze Linie im 3D gläsern (durchsichtig)${gl ? ` – ${gl} schon gläsern` : ''}`;
     }
-    root.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(project!.items.length + (project!.fences?.length ?? 0)); });
+    [...root.querySelectorAll('[data-count]'), ...(posEl.isConnected && !root.contains(posEl) ? posEl.querySelectorAll('[data-count]') : [])].forEach((el) => { el.textContent = String(project!.items.length + (project!.fences?.length ?? 0)); });
     dock.setBadge('pos', String(project!.items.length + (project!.fences?.length ?? 0)));
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0 || !!project.fences?.length;
@@ -1846,6 +1872,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- Bereiche: Menü, Farbe, Umbenennen, Ziehen ----------
   function openPop(html: string, anchor: DOMRect) {
+    // 0.299: Menü dort zeigen, wo zuletzt geklickt wurde (Hauptfenster oder abgedockte Positionen)
+    const d = uiDoc.defaultView && !uiDoc.defaultView.closed ? uiDoc : document;
+    if (popEl.ownerDocument !== d) (d === document ? plant : d.querySelector('.plant-undocked') ?? d.body).append(popEl);
+    const { innerWidth, innerHeight } = d.defaultView ?? window;
     popEl.innerHTML = html;
     popEl.hidden = false;
     const w = popEl.offsetWidth, h = popEl.offsetHeight;
@@ -1952,7 +1982,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // Griff ⠿: ziehen = in einen anderen Bereich hängen (Lage in der Anlage bleibt), antippen = Menü
   let grip: { uid: string; x: number; y: number; pid: number; moved: boolean; over: string | null } | null = null;
   const areaUnder = (x: number, y: number): string | null => {
-    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const el = itemsEl.ownerDocument.elementFromPoint(x, y) as HTMLElement | null;
     const head = el?.closest<HTMLElement>('[data-area-head]');
     if (head) return head.dataset.areaHead!;
     const fr = el?.closest<HTMLElement>('[data-fence-row]');
@@ -2302,7 +2332,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
   }
 
-  const offActions = onAction(root, {
+  const actionHandlers: Record<string, (el: HTMLElement) => void> = {
     'close-strip': () => { setCollapsed(true); openStrip(null); drawProject(); },
     'expand-strip': () => { setCollapsed(false); openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
@@ -2402,7 +2432,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-split': (el) => { closePop(); setAreas(splitAt(areaState(), el.dataset.uid!, () => newId('ber'))); },
     'area-move-many': (el) => { closePop(); if (multiUids.length) setAreas(moveManyToArea(areaState(), multiUids, el.dataset.area || null, () => newId('ber'))); },
     'area-move': (el) => { closePop(); setAreas(moveToArea(areaState(), el.dataset.uid!, el.dataset.area || null, () => newId('ber'))); },
-  });
+  };
+  const offActions = onAction(root, actionHandlers);
 
   /** 0.144 Animation – ab 0.175 (Basti) immer da: Seitenfenster „Kapa / Animation“, kein Knopf oben mehr */
   let animBar: import('./animation-bar').AnimationBar | null = null;
@@ -2767,7 +2798,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     else if (e.key === 'Escape' && !viewPop.hidden) showMenu(false);
     else if (e.key === 'Escape' && strip && strip.kind !== 'add') { openStrip(null); drawProject(); }
     // 0.297: Esc klappt die offene Karte (Positionen, Kapa/Animation) ein – nicht beim Messen (dort Esc = Messen zurück)
-    else if (e.key === 'Escape' && dock.current() && !isOn('[data-action="measure"]', 'aria-pressed')) dock.open(null);
+    else if (e.key === 'Escape' && dock.current() && !isOn('[data-action="measure"]', 'aria-pressed')) dock.closeLast();
     // 0.297 (Basti): Taste Q öffnet das Radialmenü an der Maus (sonst in der Mitte des 3D)
     else if (e.code === 'KeyQ' && !mod && !e.altKey && !e.repeat && !drawingApi && !document.querySelector('dialog[open]')
       && !(e.target as HTMLElement).closest('[contenteditable]')) {

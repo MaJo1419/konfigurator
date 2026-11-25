@@ -381,6 +381,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   // 0.184 (Basti): Bewegungen des Abtransports per Ziehen am ⠿ umsortieren (Maus und Touch)
   let mdrag: { st: ProcessStep; from: number; to: number; list: HTMLElement; pointer: number } | null = null;
   const rowsOf = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope > [data-move]')];
+  let gripDoc: Document = document;
   const onGripDown = (e: PointerEvent) => {
     const grip = (e.target as HTMLElement).closest<HTMLElement>('[data-move-grip]');
     if (!grip) return;
@@ -391,9 +392,11 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
     const from = Number(row.dataset.move);
     mdrag = { st, from, to: from, list, pointer: e.pointerId };
     row.classList.add('dragging');
-    document.addEventListener('pointermove', onGripMove);
-    document.addEventListener('pointerup', onGripUp);
-    document.addEventListener('pointercancel', onGripUp);
+    // 0.299: Karte kann auf eigenem Fenster liegen → dort abhören
+    gripDoc = row.ownerDocument;
+    gripDoc.addEventListener('pointermove', onGripMove);
+    gripDoc.addEventListener('pointerup', onGripUp);
+    gripDoc.addEventListener('pointercancel', onGripUp);
   };
   const onGripMove = (e: PointerEvent) => {
     if (!mdrag || e.pointerId !== mdrag.pointer) return;
@@ -406,9 +409,9 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   };
   const onGripUp = (e: PointerEvent) => {
     if (!mdrag || e.pointerId !== mdrag.pointer) return;
-    document.removeEventListener('pointermove', onGripMove);
-    document.removeEventListener('pointerup', onGripUp);
-    document.removeEventListener('pointercancel', onGripUp);
+    gripDoc.removeEventListener('pointermove', onGripMove);
+    gripDoc.removeEventListener('pointerup', onGripUp);
+    gripDoc.removeEventListener('pointercancel', onGripUp);
     const { st, from, to } = mdrag;
     mdrag = null;
     if (e.type === 'pointerup' && to !== from && st.moves) {
