@@ -12,6 +12,7 @@ import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
 import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
 import type { LineInfo } from '@/domain/catalog';
 import { esc } from '@/ui/dom';
+import { dockHeadButtons, type SideDock } from './side-dock';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
 import { assignPattern, newEntry, transportOf, withTransport } from '@/domain/simulation/cut-pattern';
@@ -37,6 +38,8 @@ export interface AnimationOpts {
   save(sim: Partial<SimSettings>): void;
   /** 0.190: Kapazität als eigenes PDF */
   capaPdf(rep: CapaReport): void;
+  /** 0.297: Seitenleiste – das Fenster schwebt als Karte, das Icon sitzt in der Leiste am Rand */
+  dock: SideDock;
   onClose(): void;
 }
 
@@ -55,10 +58,7 @@ export interface AnimationBar {
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
 /** 0.172: Reiter im Seitenfenster */
 type Tab = 'set' | 'capa' | 'list' | 'cut';
-// 0.175: neuer Schlüssel fürs Anheften – das Fenster ist jetzt immer da und startet eingeklappt
-const SIDE_KEY = 'konfigurator.animation-seite', PIN_KEY = 'konfigurator.kapa-angeheftet', TAB_KEY = 'konfigurator.animation-reiter';
-/** wie Positionen: erst ab dieser Breite angeheftet */
-const PIN_MIN = 900;
+const TAB_KEY = 'konfigurator.animation-reiter';
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
 /** Zahlenwerte der Einstellungen (Eingabefelder) */
@@ -92,13 +92,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     ['cut', '✂', 'Schnittbild', 'Schnittbild zeichnen und auf die Bearbeitung der Linie übertragen'],
   ];
   bar.innerHTML = `
-    <button type="button" class="pos-tab anim-tab" data-anim-tab aria-label="Kapa / Animation zeigen" title="Kapa / Animation – mit der Maus darüberfahren oder antippen">
-      <span aria-hidden="true">🎬</span><span class="pos-tab-txt">Kapa / Animation</span><b data-tab-state>▶</b></button>
     <div class="pos-panel anim-sidepanel" data-anim-panel>
       <div class="pos-head">
         <strong>🎬 Kapa / Animation</strong><span class="spacer"></span>
-        <button type="button" class="icon-btn" data-a="side" data-anim-side></button>
-        <button type="button" class="icon-btn pos-pin" data-a="pin" data-anim-pin></button>
+        ${dockHeadButtons()}
       </div>
       <nav class="anim-tabs" role="tablist" aria-label="Bereiche">${TABS.map(([k, ic, label, tip]) =>
         `<button type="button" role="tab" data-tab="${k}" title="${esc(tip)}" aria-selected="false"><span aria-hidden="true">${ic}</span>${esc(label)}</button>`).join('')}</nav>
@@ -153,62 +150,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
-  // ---------- 0.172: Seitenfenster – gleiche Logik wie „Positionen“ (0.049) ----------
-  const plant = o.host;
-  const tabBtn = $('[data-anim-tab]'), panelEl = $('[data-anim-panel]');
-  const posSide = lsGet('konfigurator.positionen-seite') === 'left' ? 'left' : 'right';
-  // Standard: gegenüber den Positionen
-  let side: 'left' | 'right' = lsGet(SIDE_KEY) === 'left' ? 'left' : lsGet(SIDE_KEY) === 'right' ? 'right' : posSide === 'right' ? 'left' : 'right';
-  let pinned = lsGet(PIN_KEY) === '1';
-  const wideMq = window.matchMedia(`(min-width: ${PIN_MIN + 1}px)`);
-  let over = false, hideTimer = 0, lastPointer = 'mouse';
-  const pinnedNow = () => pinned && wideMq.matches;
-  function layout() {
-    const pin = pinnedNow();
-    bar.classList.toggle('left', side === 'left');
-    bar.classList.toggle('pinned', pin);
-    plant.classList.toggle('anim-pin-left', pin && side === 'left');
-    plant.classList.toggle('anim-pin-right', pin && side === 'right');
-    const sideBtn = $('[data-anim-side]'), pinBtn = $('[data-anim-pin]');
-    sideBtn.textContent = side === 'right' ? '⇤' : '⇥';
-    sideBtn.title = side === 'right' ? 'Links andocken' : 'Rechts andocken';
-    sideBtn.setAttribute('aria-label', sideBtn.title);
-    pinBtn.textContent = '📌';
-    pinBtn.hidden = !wideMq.matches;
-    pinBtn.setAttribute('aria-pressed', String(pinned));
-    pinBtn.title = pinned ? 'Lösen – Fenster klappt zur Seite und fährt bei Maus darüber aus' : 'Anheften – Fenster bleibt immer sichtbar';
-    pinBtn.setAttribute('aria-label', pinBtn.title);
-    tabBtn.hidden = pin;
-  }
-  function show(open: boolean) {
-    clearTimeout(hideTimer);
-    bar.classList.toggle('open', open);
-    tabBtn.setAttribute('aria-expanded', String(open));
-  }
-  /** erst schließen, wenn nichts mehr im Fenster passiert (Maus weg, keine Eingabe) */
-  function closeLater(ms = 450) {
-    clearTimeout(hideTimer);
-    hideTimer = window.setTimeout(() => {
-      if (pinnedNow() || !bar.classList.contains('open')) return;
-      const typing = document.activeElement?.matches('input, textarea, select') && panelEl.contains(document.activeElement);
-      if (over || typing) closeLater(400); else show(false);
-    }, ms);
-  }
-  bar.addEventListener('pointerenter', (e) => { over = e.pointerType === 'mouse'; if (over && !pinnedNow()) show(true); });
-  bar.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; over = false; if (!pinnedNow()) closeLater(); });
-  tabBtn.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
-  // Tippen (Touch/Stift) öffnet bzw. schließt; mit der Maus ist es durch Darüberfahren schon offen
-  tabBtn.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') show(!bar.classList.contains('open')); });
-  tabBtn.addEventListener('click', () => { if (lastPointer === 'mouse') show(true); });
-  tabBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') lastPointer = 'mouse'; });
-  bar.addEventListener('focusout', () => { if (!pinnedNow()) closeLater(); });
-  // außerhalb tippen klappt ein (wie Positionen)
-  const onOutside = (e: PointerEvent) => {
-    if (bar.classList.contains('open') && !pinnedNow() && !(e.target as HTMLElement).closest('.anim-side, .anim-ctrl')) show(false);
-  };
-  document.addEventListener('pointerdown', onOutside);
-  wideMq.addEventListener('change', layout);
-  layout();
+  // ---------- 0.297: Seitenfenster über die Leiste am Rand (ersetzt Lasche + Anheften von 0.172) ----------
+  o.dock.add({ id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, el: bar });
   /** 0.175: 3D-Stämme und Flächen nur, solange das Fenster offen oder angeheftet ist */
   // 0.178: Stämme immer zeigen – die Steuerung ist jetzt oben, unabhängig vom Seitenfenster
   const visibleNow = () => true;
@@ -264,7 +207,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); $('[data-tab-state]').textContent = on ? '⏸' : '▶'; };
+  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); o.dock.setBadge('anim', on ? '▶' : ''); };
   const onClick = (e: MouseEvent) => {
     const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (tb) { setTab(tb.dataset.tab as Tab); return; }
@@ -285,8 +228,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     }
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
-    else if (a === 'side') { side = side === 'right' ? 'left' : 'right'; lsSet(SIDE_KEY, side); layout(); }
-    else if (a === 'pin') { pinned = !pinned; lsSet(PIN_KEY, pinned ? '1' : '0'); show(!pinned); layout(); }
     else if (a === 'close') close();
     else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s) : null; if (rep) o.capaPdf(rep); }
   };
@@ -698,10 +639,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointercancel', onPlaneUp);
     o.scene.follow(null);
     o.scene.setLayer(null);
-    document.removeEventListener('pointerdown', onOutside);
-    wideMq.removeEventListener('change', layout);
-    clearTimeout(hideTimer);
-    plant.classList.remove('anim-pin-left', 'anim-pin-right');
+    o.dock.remove('anim');
     anim.dispose();
     bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
