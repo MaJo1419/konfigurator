@@ -1427,6 +1427,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
   }
 
+  /**
+   * 0.306 Anlagen-Vorschlag: neue Anlage aus einer Vorlage mit anderen Linienwerten (z. B. Max Holz 5200 → 6400).
+   * Warten, bis alles mit den alten Werten steht, dann alle PA als „wird neu gerechnet“ markieren und die alten Werte löschen –
+   * der Neuaufbau mit den neuen Werten schiebt die Nachfolger nach (wie beim Ändern in den Verkaufs-Infos).
+   */
+  let relining = false;
+  async function applyReline() {
+    if (relining || !project?.reline) return;
+    relining = true;
+    try {
+      const uids = project.items.filter((x) => x.place).map((x) => x.uid);
+      for (const u of uids) if (!(await whenBuilt(u))) break;
+      if (disposed || !project?.reline || readOnly) return;
+      for (const x of project.items) if (x.gen) scene?.resizing(x.uid);
+      const { reline: _r, ...rest } = project;
+      persist(rest as Project, { history: false, quiet: true });
+      toast('Werte der neuen Anlage übernommen – Maschinen mit Vorkonfiguration neu gerechnet');
+    } finally { relining = false; }
+  }
+
   /** 0.255: Abstand vom Vorgänger (Nullpunkt → Nullpunkt in Förderrichtung) bei Vorkonfigurationen merken; true = gespeichert */
   function syncPrevDist(): boolean {
     if (!project) return false;
@@ -1757,7 +1777,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   function drawProject() {
     // 0.253: Min/Max Holz und Geschwindigkeit der Anlage gelten in allen Formeln (Maschinengruppen-Raum: Testwerte)
-    setLineVars(project && !project.groupDraft ? (project.line ?? {}) : null);
+    // 0.306: aus einer Vorlage übernommen – erst mit den Linienwerten der Vorlage aufbauen, dann neu rechnen (Nachfolger rücken nach)
+    const reline = project && !project.groupDraft && !readOnly ? project.reline : undefined;
+    setLineVars(project && !project.groupDraft ? (reline ?? project.line ?? {}) : null);
+    if (reline) void applyReline();
     // 0.255: „Abstand Vorgänger“ der Positionen mit Vorkonfiguration nachführen (rechnet neu, Nachfolger rücken nach)
     if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();

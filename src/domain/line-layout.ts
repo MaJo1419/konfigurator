@@ -17,6 +17,8 @@ export interface LineLayoutItem {
   wide?: boolean;
   /** 0.099: nur bei festen Textfeldern – automatisch aus {Variablen} zusammensetzen (leer = von Hand) */
   template?: string;
+  /** 0.306: Kriterium für den Anlagen-Vorschlag (fehlt = Standard, siehe domain/plant-match.ts) */
+  match?: import('./plant-match').MatchRule;
 }
 export interface LineLayout { items: LineLayoutItem[]; updatedAt?: number }
 
@@ -123,6 +125,11 @@ export function cleanLineLayout(entries: LineLayoutItem[], fields: LineFieldDef[
     if (e.item.label?.trim()) it.label = e.item.label.trim();
     if (e.item.wide) it.wide = true;
     if (e.item.template?.trim()) it.template = e.item.template.trim();
+    if (e.item.match) {
+      const m = e.item.match;
+      it.match = { on: !!m.on, ...(m.mode ? { mode: m.mode } : {}), ...(Number.isFinite(m.tol) ? { tol: m.tol } : {}),
+        ...(m.weight && m.weight !== 1 ? { weight: m.weight } : {}), ...(m.hint?.trim() ? { hint: m.hint.trim() } : {}) };
+    }
     return it;
   });
   return { items, updatedAt: Date.now() };

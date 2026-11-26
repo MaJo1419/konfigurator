@@ -726,6 +726,8 @@ export interface Project {
   fencePhoto?: PhotoRef;
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
+  /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */
+  reline?: import('./plant-match').RelineFrom;
   createdAt: number;
   updatedAt: number;
 }

@@ -9,6 +9,7 @@ import { newId } from './catalog-repo';
 import { copyDrawing } from './drawings-repo';
 import { copyBackdrops, deleteBackdropLines } from './backdrop-storage';
 import { copyProjectPhoto, deleteProjectPhoto } from './model-storage';
+import { adoptFromTemplate } from '@/domain/plant-match';
 
 export function watchProjects(cb: (p: Project[]) => void): () => void {
   const q = query(collection(getFirebase().db, COLLECTIONS.projects), orderBy('updatedAt', 'desc'));
@@ -61,6 +62,21 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
   const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; } // 0.293
+  await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
+  await copyDrawing(src.id, p.id);
+  return p;
+}
+
+/**
+ * 0.306 Anlagen-Vorschlag: neue Anlage aus einer Bestandsanlage – alle Positionen, Bereiche, Zaun, Hintergründe
+ * und Zeichnung, aber mit den Verkaufs-Infos der NEUEN Anlage. Was an Max Holz usw. hängt, rechnet beim ersten Öffnen neu.
+ */
+export async function createFromTemplate(src: Project, name: string, line: LineInfo): Promise<Project> {
+  const now = Date.now();
+  const { reline: _old, ...base } = structuredClone(src);
+  const p: Project = { ...base, ...adoptFromTemplate(src, line), id: newId('anl'), name, createdAt: now, updatedAt: now };
+  if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
+  if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; }
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);
   return p;
