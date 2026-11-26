@@ -12,6 +12,8 @@
  * Reine Rechenregeln, keine Grafik. Welt in mm, Z oben, Y = Förderrichtung.
  */
 export interface Hall {
+  /** 0.311 (Basti): mehrere Hallen je Anlage */
+  id: string;
   /** Stützen je Reihe (mind. 2) */
   posts: number;
   /** lichtes Maß zwischen zwei Stützen in Y (Innenkante bis Innenkante) */
@@ -23,6 +25,8 @@ export interface Hall {
   height: number;
   /** Beginn der Halle ab Nullpunkt des ersten Elements in Y (+ = in Förderrichtung) */
   offsetY?: number;
+  /** 0.311 (Basti): Versatz quer ab Linienmitte (+ = nach rechts, Blick in Förderrichtung) */
+  offsetX?: number;
   /** im 3D ausgeblendet */
   hide3d?: boolean;
   /** in der Zeichnung ausgeblendet */
@@ -33,7 +37,7 @@ export interface Hall {
 
 export const HALL = { postX: 800, postY: 600, minPosts: 2, maxPosts: 200 };
 
-export const HALL_DEFAULT: Hall = { posts: 6, clear: 5000, left: 6000, right: 6000, height: 8000 };
+export const HALL_DEFAULT: Omit<Hall, 'id'> = { posts: 6, clear: 5000, left: 6000, right: 6000, height: 8000 };
 
 /** Hallenlänge in Y (Außenkante erste bis Außenkante letzte Stütze) */
 export function hallLength(h: Pick<Hall, 'posts' | 'clear'>): number {
@@ -59,14 +63,24 @@ export interface HallLayout {
  * Bauteile der Halle. `origin` = Nullpunkt des ersten Elements (X = Linienmitte, Y = Beginn), `floorTop` = Oberkante Sägeboden,
  * `floorT` = Höhe (Dicke) Sägeboden.
  */
-export function hallLayout(h: Hall, origin: { x: number; y: number }, floorTop: number, floorT: number): HallLayout {
+/** 0.311: Hallen einer Anlage (alte Anlagen aus 0.309/0.310 hatten genau eine unter `hall`) */
+export function hallsOf(p: { halls?: Hall[]; hall?: Omit<Hall, 'id'> & { id?: string } }): Hall[] {
+  if (p.halls) return p.halls;
+  return p.hall ? [{ ...p.hall, id: p.hall.id || 'h1' }] : [];
+}
+
+/** Name zur Anzeige: Halle 1, Halle 2 … */
+export const hallName = (halls: Hall[], id: string) => `Halle ${halls.findIndex((h) => h.id === id) + 1}`;
+
+export function hallLayout(h: Omit<Hall, 'id'>, origin: { x: number; y: number }, floorTop: number, floorT: number): HallLayout {
   const n = Math.min(HALL.maxPosts, Math.max(HALL.minPosts, Math.round(h.posts)));
   const clear = Math.max(0, h.clear);
   const left = Math.max(HALL.postX, h.left), right = Math.max(HALL.postX, h.right);
   const height = Math.max(1, h.height);
   const y0 = origin.y + (h.offsetY ?? 0);
   const length = n * HALL.postY + (n - 1) * clear;
-  const xL = origin.x - left, xR = origin.x + right;
+  const cx = origin.x + (h.offsetX ?? 0);
+  const xL = cx - left, xR = cx + right;
   const posts: HallBox[] = [];
   for (const [a, b] of [[xL, xL + HALL.postX], [xR - HALL.postX, xR]] as const) {
     for (let i = 0; i < n; i++) {
@@ -83,6 +97,7 @@ export function hallLayout(h: Hall, origin: { x: number; y: number }, floorTop: 
 export function cleanHall(h: Partial<Hall>): Hall {
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const out: Hall = {
+    id: h.id || 'h1',
     posts: Math.min(HALL.maxPosts, Math.max(HALL.minPosts, Math.round(num(h.posts, HALL_DEFAULT.posts)))),
     clear: Math.max(0, Math.round(num(h.clear, HALL_DEFAULT.clear))),
     left: Math.max(HALL.postX, Math.round(num(h.left, HALL_DEFAULT.left))),
@@ -91,6 +106,8 @@ export function cleanHall(h: Partial<Hall>): Hall {
   };
   const off = Math.round(num(h.offsetY, 0));
   if (off) out.offsetY = off;
+  const offX = Math.round(num(h.offsetX, 0));
+  if (offX) out.offsetX = offX;
   if (h.hide3d) out.hide3d = true;
   if (h.hideDrawing) out.hideDrawing = true;
   if (h.glass) out.glass = true;
