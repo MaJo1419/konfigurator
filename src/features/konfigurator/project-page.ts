@@ -368,6 +368,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return hallsOf(project).flatMap((h) => hallLayout(h, og, sawFloorZ(project!.line), sawFloorT(project!.line)).posts)
         .flatMap((b) => [[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]] as [number, number][]);
     },
+    grid: () => grid,
+    clearMachine: () => scene?.select(null),
     save: (list) => { if (project && !readOnly) persist({ ...project, walkways: list }); },
     onReadOnlyTry: () => readOnlyHint(),
   });
