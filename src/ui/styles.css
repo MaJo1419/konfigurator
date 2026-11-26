@@ -3497,3 +3497,7 @@ input, select, textarea { min-height: var(--touch); }
 @media (min-width: 901px) {
   .plant:has(> .walk-pop:not([hidden])) .plant-host .viewcube { right: calc(min(460px, 100vw - 24px) + 24px); }
 }
+
+/* 0.316: zusätzliche Abgänge am Treppenpodest */
+.walk-exits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
+.walk-exits .hall-check { margin: 0; }

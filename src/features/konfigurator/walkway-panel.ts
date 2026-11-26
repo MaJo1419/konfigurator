@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
   cleanStair, cleanWalk, newStair, stairWidth, walkAssets, walkBom, walkLayout, walkPrice, walkSummary, walkTags,
-  SIDE_TEXT, TURN_TEXT, WALK, WALK_DEFAULT,
-  type Box2, type Stair, type StairSide, type WalkLayout, type Walkway, type WXY,
+  EXIT_TEXT, SIDE_TEXT, TURN_TEXT, WALK, WALK_DEFAULT,
+  type Box2, type Stair, type StairExit, type StairSide, type WalkLayout, type Walkway, type WXY,
 } from '@/domain/walkway';
 import { snapNext } from '@/domain/fence';
 import type { Asset } from '@/domain/catalog';
@@ -500,8 +500,19 @@ export function createWalkwayPanel(o: {
       ? `<label class="hall-slide" title="Mitte der Treppe ab Anfang des Abschnitts"><span>Position</span><input type="range" min="0" max="${Math.round(segLen)}" step="50" value="${Math.round(s.at)}" data-stair-range="at" data-stair-id="${esc(s.id)}"${ro()} />
           <input type="number" step="50" value="${Math.round(s.at)}" data-stair-num="at" data-stair-id="${esc(s.id)}"${ro()} /><span class="muted small">mm</span></label>` : '';
     const turnSel = `<label class="span2" title="Wohin es am Zwischenpodest weitergeht">Am Podest <select data-stair-sel="turn" data-stair-id="${esc(s.id)}"${ro()}>${Object.entries(TURN_TEXT).map(([k, t]) => `<option value="${k}"${k === s.turn ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    // 0.316: Treppe teilt sich am Podest (mehrere Abgänge)
+    const nLand = Math.max(0, (info?.flights.length ?? 0) - 1);
+    const uTurn = s.turn === 'uLeft' || s.turn === 'uRight';
+    const others = (['straight', 'left', 'right'] as StairExit[]).filter((e) => e !== s.turn);
+    const branchBox = nLand && !uTurn
+      ? `<div class="walk-exits" title="Die Treppe teilt sich am Podest: zusätzlich in diese Richtungen weiter nach unten">
+          <span class="muted small">Zusätzlich weiter${nLand > 1 ? '' : ' am Podest'}:</span>
+          ${others.map((e) => chk('data-stair-exit', e, !!s.branches?.includes(e), EXIT_TEXT[e], `Am Podest zusätzlich ${EXIT_TEXT[e]} abgehen`, s.id)).join('')}
+          ${nLand > 1 ? `<label>am Podest <select data-stair-sel="branchAt" data-stair-id="${esc(s.id)}"${ro()}>${Array.from({ length: nLand }, (_, k) => `<option value="${k + 1}"${k + 1 === (s.branchAt ?? 1) ? ' selected' : ''}>${k + 1}${k === 0 ? ' (oben)' : ''}</option>`).join('')}</select></label>` : ''}
+        </div>`
+      : nLand && uTurn && s.branches?.length ? '<p class="note">Bei 180° gewendelt sind keine zusätzlichen Abgänge möglich.</p>' : '';
     const det = info
-      ? `<p class="note">${info.risers} Stufen à <b>${fmt(info.rise)} mm</b> · Läufe ${info.flights.join(' + ')}${info.landings ? ` · ${info.landings} Zwischenpodest${info.landings > 1 ? 'e' : ''}` : ''} · Höhe ${fmt(info.height)} mm · Länge ca. ${fmt(info.run)} mm · g + 2h = ${fmt(s.tread + 2 * info.rise)} mm</p>`
+      ? `<p class="note">${info.risers} Stufen à <b>${fmt(info.rise)} mm</b> · Läufe ${info.flights.join(' + ')}${info.landings ? ` · ${info.landings} Zwischenpodest${info.landings > 1 ? 'e' : ''}` : ''}${info.branches ? ` · ${info.branches} ${info.branches > 1 ? 'weitere Abgänge' : 'weiterer Abgang'}` : ''} · Höhe ${fmt(info.height)} mm · Länge ca. ${fmt(info.run)} mm · g + 2h = ${fmt(s.tread + 2 * info.rise)} mm</p>`
       : '<p class="note err">Die Treppe passt nicht: der Steg liegt nicht über dem Treppenfuß.</p>';
     return `<div class="walk-stair open">${head}
       <div class="bd-grid">${sideSel}${segSel}</div>
@@ -515,6 +526,7 @@ export function createWalkwayPanel(o: {
         ${numIn('data-stair-num', 'bottom', s.bottom, 'Fuß ab OKS', 'mm', 'Wo die Treppe unten aufsteht, ab Oberkante Sägeboden (0 = auf dem Sägeboden, negativ = tiefer)', 10, s.id)}
         ${turnSel}
       </div>
+      ${branchBox}
       ${chk('data-stair-chk', 'railL', s.railL, 'Handlauf links', 'Blick die Treppe hinunter', s.id)}
       ${chk('data-stair-chk', 'railR', s.railR, 'Handlauf rechts', 'Blick die Treppe hinunter', s.id)}
       ${det}
@@ -689,9 +701,16 @@ export function createWalkwayPanel(o: {
     const sid = t.dataset.stairId;
     if (!sid) return;
     if (t.dataset.stairChk) { change(w.id, withStair(w, sid, { [t.dataset.stairChk]: t.checked })); return; }
+    if (t.dataset.stairExit) {
+      const s = w.stairs.find((x) => x.id === sid);
+      const e = t.dataset.stairExit as StairExit;
+      const cur0 = (s?.branches ?? []).filter((x) => x !== e);
+      change(w.id, withStair(w, sid, { branches: t.checked ? [...cur0, e] : cur0 }));
+      return;
+    }
     if (t.dataset.stairSel) {
       const k = t.dataset.stairSel;
-      const v = k === 'seg' ? Number(t.value) : t.value;
+      const v = k === 'seg' || k === 'branchAt' ? Number(t.value) : t.value;
       // neue Seite: Position auf die Mitte des Abschnitts
       const extra = k === 'side' || k === 'seg' ? { at: (segLens(w)[k === 'seg' ? Number(t.value) : w.stairs.find((s) => s.id === sid)?.seg ?? 0] ?? 0) / 2 } : {};
       change(w.id, withStair(w, sid, { [k]: v, ...extra } as Partial<Stair>));

@@ -26,7 +26,7 @@ export function walkOfferPositions(list: Walkway[], wa: WalkAssets, origin: { x:
     const l = walkLayout(w, origin, floorTop, machines);
     const bom = walkBom(l, wa);
     const total = walkPrice(bom);
-    const stairs = l.stairs.map((s, k) => `Treppe ${k + 1}: ${s.risers} Stufen à ${Math.round(s.rise)} mm${s.landings ? `, ${s.landings} Zwischenpodest${s.landings > 1 ? 'e' : ''}` : ''}`).join(' · ');
+    const stairs = l.stairs.map((s, k) => `Treppe ${k + 1}: ${s.risers} Stufen à ${Math.round(s.rise)} mm${s.landings ? `, ${s.landings} Zwischenpodest${s.landings > 1 ? 'e' : ''}` : ''}${s.branches ? `, teilt sich (${s.branches} ${s.branches > 1 ? 'weitere Abgänge' : 'weiterer Abgang'})` : ''}`).join(' · ');
     return {
       uid: `walk:${w.id}`,
       pos: posNumber(start + i),
