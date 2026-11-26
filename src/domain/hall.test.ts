@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanHall, hallClearWidth, hallLayout, hallLength, hallsOf } from './hall';
+import { attachHall, cleanHall, hallClearWidth, hallLayout, hallLength, hallsOf, newCrane, railZOf, HALL_DEFAULT, type Hall } from './hall';
 
 describe('Halle (0.309)', () => {
   it('Länge aus Anzahl Stützen und lichtem Maß', () => {
@@ -44,5 +44,29 @@ describe('mehrere Hallen (0.311)', () => {
     expect(hallsOf({ hall: { posts: 2, clear: 0, left: 900, right: 900, height: 100 } })).toEqual([{ id: 'h1', posts: 2, clear: 0, left: 900, right: 900, height: 100 }]);
     expect(hallsOf({ halls: [], hall: { posts: 2, clear: 0, left: 900, right: 900, height: 100 } })).toEqual([]);
     expect(hallsOf({})).toEqual([]);
+  });
+});
+
+describe('Kran, Anlegen, Stützen raus (0.312)', () => {
+  const base = { ...HALL_DEFAULT, id: 'a' } as Hall;
+  it('herausgenommene Stützen fehlen im Grundriss', () => {
+    const h = cleanHall({ ...base, gone: ['L0', 'R5', 'L99', 'X1'] });
+    expect(h.gone).toEqual(['L0', 'R5']);
+    expect(hallLayout(h, { x: 0, y: 0 }, 0, 50).posts).toHaveLength(10);
+  });
+  it('Halle lückenlos anlegen', () => {
+    const b = { ...base, id: 'b', left: 4000, right: 5000 };
+    expect(attachHall(b, base, 'back')).toEqual({ offsetX: 0, offsetY: hallLength(base) });
+    expect(attachHall(b, base, 'front')).toEqual({ offsetX: 0, offsetY: -hallLength(b) });
+    expect(attachHall(b, base, 'right')).toEqual({ offsetX: 6000 + 4000, offsetY: 0 });
+    expect(attachHall(b, base, 'left')).toEqual({ offsetX: -6000 - 5000, offsetY: 0 });
+  });
+  it('Kranbahn mit Kran erzeugt Teile, ohne Kranbahn keine', () => {
+    const h = cleanHall({ ...base, craneway: true, cranes: [newCrane(base, 'k1')] });
+    const l = hallLayout(h, { x: 0, y: 0 }, 0, 50);
+    expect(l.crane.some((c) => c.part === 'rail')).toBe(true);
+    expect(l.crane.some((c) => c.part === 'hook')).toBe(true);
+    expect(hallLayout({ ...h, craneway: false }, { x: 0, y: 0 }, 0, 50).crane).toHaveLength(0);
+    expect(railZOf(h)).toBe(6500);
   });
 });
