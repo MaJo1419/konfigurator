@@ -1,4 +1,4 @@
-import { machineBaseZ, type LineInfo, type Project } from './catalog';
+import { machineBaseZ, type LineFieldDef, type LineInfo, type Project } from './catalog';
 import type { LineFieldView, LineLayoutItem } from './line-layout';
 
 /**
@@ -152,8 +152,8 @@ export const relineDiffers = (a: RelineFrom, b: LineInfo | undefined) =>
  * von Hand überschriebene Werte der Vorkonfiguration zurücksetzen (damit alles nachzieht, Basti f),
  * und die alten Linienwerte merken – beim ersten Öffnen wird zuerst mit ihnen aufgebaut, dann neu gerechnet.
  */
-export function adoptFromTemplate(src: Project, line: LineInfo): Pick<Project, 'items' | 'line' | 'reline'> {
-  const dz = machineBaseZ(line) - machineBaseZ(src.line); // 0.309: Nullpunkt erstes Element = Unterkante Stahlträger
+export function adoptFromTemplate(src: Project, line: LineInfo, fields: LineFieldDef[] = []): Pick<Project, 'items' | 'line' | 'reline'> {
+  const dz = machineBaseZ(line, fields) - machineBaseZ(src.line, fields); // 0.309: Nullpunkt erstes Element = Unterkante Stahlträger
   const items = structuredClone(src.items).map((x) => {
     let it = x;
     if (dz && it.place) it = { ...it, place: { ...it.place, z: it.place.z + dz } };

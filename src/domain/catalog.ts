@@ -653,7 +653,7 @@ export interface LineInfo {
   z?: number;
   /** 0.309 (Basti): Höhe Sägeboden = Dicke der Bodenplatte (fehlt = 50 mm) */
   floorT?: number;
-  /** 0.309 (Basti): Höhe Stahlträger unter dem Sägeboden (fehlt = 240 mm) – nicht sichtbar, nur fürs erste Element */
+  /** 0.309: war kurz ein festes Feld „Höhe Stahlträger“ – seit 0.310 kommt der Wert aus Bastis eigenem Feld gleichen Namens */
   beamH?: number;
   /** 0.084: Werte der im Admin angelegten Verkaufs-Felder (TSM, TPM, TSE …), Schlüssel = LineFieldDef.key */
   extra?: Record<string, string | number>;
@@ -690,7 +690,6 @@ export const FIXED_LINE_FIELDS: { key: string; label: string; short: string; typ
   { key: 'diaMax', label: 'Max Durchmesser', short: 'Max Ø', type: 'number', unit: 'mm' },
   { key: 'z', label: 'Oberkante Sägeboden', short: 'OK Sägeboden', type: 'number', unit: 'mm' },
   { key: 'floorT', label: 'Höhe Sägeboden', short: 'Höhe Sägeboden', type: 'number', unit: 'mm' },
-  { key: 'beamH', label: 'Höhe Stahlträger', short: 'Höhe Stahlträger', type: 'number', unit: 'mm' },
 ];
 /** 0.309 (Basti): frühere Bezeichnungen des Felds 'z' – im Layout gespeichert, gelten nicht mehr (heißt jetzt „Oberkante Sägeboden“) */
 export const OLD_Z_LABELS = ['Höhe erstes Element', 'Höhe Sägeboden'];
@@ -708,15 +707,31 @@ export function sawFloorZ(line: LineInfo | undefined): number {
 const posNum = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
 /** 0.309 (Basti): Höhe Sägeboden = Dicke der Bodenplatte (Standard 50 mm) */
 export const sawFloorT = (line: LineInfo | undefined): number => posNum(line?.floorT, FLOOR_T_DEFAULT);
-/** 0.309 (Basti): Höhe Stahlträger (Standard 240 mm) */
-export const beamHeight = (line: LineInfo | undefined): number => posNum(line?.beamH, BEAM_H_DEFAULT);
+/** 0.310 (Basti): Name des eigenen Verkaufs-Felds (Dropdown) mit der Höhe Stahlträger */
+export const BEAM_FIELD_LABEL = 'Höhe Stahlträger';
+const numOf = (v: unknown): number | undefined => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  const m = String(v ?? '').replace(/\s/g, '').replace(',', '.').match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : undefined;
+};
 /**
- * 0.309 (Basti): Nullpunkt (Z) des ersten Elements = Unterkante Stahlträger = Oberkante Sägeboden − Höhe Sägeboden − Höhe Stahlträger.
- * Ohne Oberkante Sägeboden (leer/0) steht es wie bisher auf 0.
+ * 0.310 (Basti): Höhe Stahlträger aus dem eigenen Verkaufs-Feld „Höhe Stahlträger“ (Dropdown, z. B. „240“);
+ * nicht gewählt = 240 mm.
  */
-export function machineBaseZ(line: LineInfo | undefined): number {
+export function beamHeight(line: LineInfo | undefined, fields: LineFieldDef[] = []): number {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const f = fields.find((x) => norm(x.label) === norm(BEAM_FIELD_LABEL));
+  const v = f ? numOf(line?.extra?.[f.key]) : undefined;
+  return v !== undefined && v >= 0 ? v : BEAM_H_DEFAULT;
+}
+/**
+ * 0.309 (Basti): Nullpunkt (Z) des ersten Elements = Unterkante Stahlträger
+ * = Oberkante Sägeboden − Höhe Stahlträger − Höhe Sägeboden (z. B. 4000 − 240 − 50 = 3710).
+ * Ohne Oberkante Sägeboden (leer/0) steht es wie bisher auf 0. `fields` = eigene Verkaufs-Felder (für „Höhe Stahlträger“).
+ */
+export function machineBaseZ(line: LineInfo | undefined, fields: LineFieldDef[] = []): number {
   const z = sawFloorZ(line);
-  return z ? z - sawFloorT(line) - beamHeight(line) : 0;
+  return z ? z - beamHeight(line, fields) - sawFloorT(line) : 0;
 }
 
 /** 0.084: einmalig angelegt (Basti): TSM, TPM, TSE als Dropdown, Werte pflegt der Admin */

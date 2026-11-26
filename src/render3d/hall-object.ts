@@ -8,6 +8,9 @@ import type { HallBox, HallLayout } from '@/domain/hall';
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const postMat = new THREE.MeshStandardMaterial({ color: 0xa8a29e, metalness: 0.05, roughness: 0.9 });
 const floorMat = new THREE.MeshStandardMaterial({ color: 0x8b95a5, metalness: 0.35, roughness: 0.6, transparent: true, opacity: 0.82 });
+// 0.310 (Basti): Halle gläsern (wie Maschinen/Zaun)
+const glassPost = new THREE.MeshStandardMaterial({ color: 0xa8a29e, transparent: true, opacity: 0.18, depthWrite: false });
+const glassFloor = new THREE.MeshStandardMaterial({ color: 0x8b95a5, transparent: true, opacity: 0.14, depthWrite: false });
 
 function box(b: HallBox, mat: THREE.Material, name: string): THREE.Mesh {
   const m = new THREE.Mesh(BOX, mat);
@@ -20,12 +23,12 @@ function box(b: HallBox, mat: THREE.Material, name: string): THREE.Mesh {
   return m;
 }
 
-export function buildHallObject(l: HallLayout): THREE.Group {
+export function buildHallObject(l: HallLayout, glass = false): THREE.Group {
   const g = new THREE.Group();
   g.name = 'hall';
   g.userData.uid = 'hall';
-  l.posts.forEach((p, i) => g.add(box(p, postMat, `Stütze ${i + 1}`)));
-  if (l.floor) g.add(box(l.floor, floorMat, 'Sägeboden'));
+  l.posts.forEach((p, i) => g.add(box(p, glass ? glassPost : postMat, `Stütze ${i + 1}`)));
+  if (l.floor) g.add(box(l.floor, glass ? glassFloor : floorMat, 'Sägeboden'));
   g.updateMatrixWorld(true);
   return g;
 }

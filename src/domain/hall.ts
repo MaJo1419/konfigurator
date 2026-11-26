@@ -27,6 +27,8 @@ export interface Hall {
   hide3d?: boolean;
   /** in der Zeichnung ausgeblendet */
   hideDrawing?: boolean;
+  /** 0.310 (Basti): im 3D gläsern (durchsichtig) */
+  glass?: boolean;
 }
 
 export const HALL = { postX: 800, postY: 600, minPosts: 2, maxPosts: 200 };
@@ -91,5 +93,6 @@ export function cleanHall(h: Partial<Hall>): Hall {
   if (off) out.offsetY = off;
   if (h.hide3d) out.hide3d = true;
   if (h.hideDrawing) out.hideDrawing = true;
+  if (h.glass) out.glass = true;
   return out;
 }

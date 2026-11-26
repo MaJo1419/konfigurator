@@ -12,6 +12,10 @@ export interface HallPanel {
   /** Anlage/Verkaufs-Infos/erstes Element geändert → Halle neu bauen, Fenster neu */
   sync(): void;
   attach(scene: PlantScene): void;
+  /** 0.310 (Basti): Zeile für die Positionsliste (leer = keine Halle) */
+  listHtml(): string;
+  /** Klick in der Positionsliste auf die Hallen-Zeile (true = war sie) */
+  onListAction(el: HTMLElement): boolean;
   dispose(): void;
 }
 
@@ -48,7 +52,7 @@ export function createHallPanel(o: {
     const key = JSON.stringify([h, org.x, org.y, fl.top, fl.t]);
     if (key === builtKey) return;
     builtKey = key;
-    const obj = buildHallObject(hallLayout(h, org, fl.top, fl.t));
+    const obj = buildHallObject(hallLayout(h, org, fl.top, fl.t), !!h.glass);
     obj.visible = !h.hide3d;
     scene.setHall(obj, !h.hideDrawing);
   }
@@ -94,6 +98,7 @@ export function createHallPanel(o: {
         <div class="fence-sub">Anzeigen</div>
         <label class="hall-check"><input type="checkbox" data-hall-show="hide3d" ${h.hide3d ? '' : 'checked'}${ro} /> Im 3D</label>
         <label class="hall-check"><input type="checkbox" data-hall-show="hideDrawing" ${h.hideDrawing ? '' : 'checked'}${ro} /> In der Zeichnung</label>
+        <label class="hall-check"><input type="checkbox" data-hall-glassbox ${h.glass ? 'checked' : ''}${ro} /> Gläsern (durchsichtig)</label>
         <div class="bd-btns"><button type="button" class="btn ghost small" data-hall-del${ro}>Halle löschen</button></div>`;
     pop.innerHTML = `<div class="bd-head"><strong>Halle</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-hall-close aria-label="Schließen" title="Schließen">✕</button></div>
@@ -124,6 +129,7 @@ export function createHallPanel(o: {
       return;
     }
     if (t.dataset.hallShow) commit({ [t.dataset.hallShow]: !t.checked } as Partial<Hall>);
+    if (t.matches('[data-hall-glassbox]')) commit({ glass: t.checked });
   });
   // Enter im Zahlenfeld = übernehmen
   pop.addEventListener('keydown', (e) => {
@@ -137,6 +143,34 @@ export function createHallPanel(o: {
       if (!pop.hidden) draw();
     },
     attach(s) { scene = s; builtKey = ''; pushScene(); },
+    listHtml() {
+      const h = o.hall();
+      if (!h) return '';
+      const sum = `${fmt(hallLength(h))} × ${fmt(h.left + h.right)} mm · ${h.posts} Stützen je Reihe`;
+      const ro = o.readOnly() ? ' disabled' : '';
+      return `<div class="area-head hall-head" data-area-head="hall" style="--c:#78716c"><span class="area-name">Halle</span><span class="spacer"></span></div>
+        <div class="pos-row${h.hide3d ? ' off' : ''}" data-hall-row>
+          <input type="checkbox" class="pos-check" data-hall-list="show"${h.hide3d ? '' : ' checked'}${ro} title="Halle im 3D zeigen / ausblenden" aria-label="Halle im 3D zeigen" />
+          <span class="pos-grip" aria-hidden="true"></span>
+          <span class="pos-nr"></span>
+          <span class="hall-kurz" aria-hidden="true"></span>
+          <button type="button" class="pos-main" data-hall-list="open" title="Halle einstellen · ${esc(sum)}"><span class="grow one-line">Halle <span class="muted small">${esc(sum)}</span></span></button>
+          <button type="button" class="icon-btn pos-glass${h.glass ? ' on' : ''}" data-hall-list="glass" aria-pressed="${!!h.glass}"${ro} title="${h.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="Halle gläsern">${h.glass ? '◆' : '◇'}</button>
+          <span class="icon-btn pos-lock" aria-hidden="true"></span>
+          <span class="icon-btn" aria-hidden="true"></span>
+        </div>`;
+    },
+    onListAction(el) {
+      const b = el.closest<HTMLElement>('[data-hall-list]');
+      if (!b) return false;
+      const h = o.hall();
+      if (!h) return true;
+      const k = b.dataset.hallList;
+      if (k === 'open') show(true);
+      else if (k === 'glass') commit({ glass: !h.glass });
+      else if (k === 'show') commit({ hide3d: !(b as HTMLInputElement).checked });
+      return true;
+    },
     dispose() { pop.remove(); },
   };
 }
