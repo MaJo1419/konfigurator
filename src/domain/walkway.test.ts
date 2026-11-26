@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanStair, cleanWalk, laufArtOf, newStair, splitFlights, stairStart, stairSteps, walkBom, walkLayout, walkTags, type Walkway } from './walkway';
+import { cleanStair, cleanWalk, laufArtOf, newStair, parseLandingAt, splitFlights, stairStart, stairSteps, walkBom, walkLayout, walkTags, type Walkway } from './walkway';
 
 const steg = (p: Partial<Walkway> = {}): Walkway => cleanWalk({ id: 'w1', pts: [{ x: 0, y: 0 }, { x: 0, y: 6000 }], ...p });
 
@@ -19,6 +19,17 @@ describe('Laufwege (0.315)', () => {
     expect(r.rise).toBe(200);
     expect(r.flights).toEqual([10, 10]);
     expect(stairSteps(2510, { rise: 200, maxSteps: 15 }).risers).toBe(13);
+  });
+  it('Podest erzwingen nach X Stufen (0.319)', () => {
+    expect(stairSteps(4000, { rise: 200, maxSteps: 15, landingAt: [5] }).flights).toEqual([5, 15]);
+    expect(stairSteps(4000, { rise: 200, maxSteps: 12, landingAt: [5] }).flights).toEqual([5, 8, 7]);
+    expect(stairSteps(4000, { rise: 200, maxSteps: 15, landingAt: [5, 12, 40, 0] }).flights).toEqual([5, 7, 8]);
+    expect(parseLandingAt('12, 5 ;5 x')).toEqual([5, 12]);
+    const w = steg({ height: 4000 });
+    const st = cleanStair({ ...newStair(w, 'E', 's1'), landingAt: [5] }, w);
+    expect(st.landingAt).toEqual([5]);
+    w.stairs = [st];
+    expect(walkLayout(w, { x: 0, y: 0 }, 0).stairs[0]).toMatchObject({ flights: [5, 15], landings: 1 });
   });
   it('Treppe setzt seitlich, am Anfang und am Ende an', () => {
     const line: [number, number][] = [[0, 0], [0, 6000]];

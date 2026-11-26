@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  cleanStair, cleanWalk, newStair, stairWidth, walkAssets, walkBom, walkLayout, walkPrice, walkSummary, walkTags,
+  cleanStair, cleanWalk, newStair, parseLandingAt, stairWidth, walkAssets, walkBom, walkLayout, walkPrice, walkSummary, walkTags,
   EXIT_TEXT, SIDE_TEXT, TURN_TEXT, WALK, WALK_DEFAULT,
   type Box2, type Stair, type StairExit, type StairSide, type WalkLayout, type Walkway, type WXY,
 } from '@/domain/walkway';
@@ -523,6 +523,7 @@ export function createWalkwayPanel(o: {
         ${numIn('data-stair-num', 'tread', s.tread, 'Auftritt', 'mm', 'Tiefe je Stufe (Schrittmaß g + 2h = 600–660)', 5, s.id)}
         ${numIn('data-stair-num', 'maxSteps', s.maxSteps, 'Stufen je Lauf', '', 'Höchstens so viele Stufen am Stück, dann kommt ein Zwischenpodest (Norm: Lauf höchstens 3 m hoch)', 1, s.id)}
         ${numIn('data-stair-num', 'landing', s.landing, 'Podest', 'mm', 'Länge des Zwischenpodests (mind. Laufbreite)', 10, s.id)}
+        <label class="span2" title="Podest an fester Stelle erzwingen: nach so vielen Stufen von oben, mehrere mit Komma (z. B. 5, 12). Leer = nur nach „Stufen je Lauf“.">Podest nach Stufen <input type="text" inputmode="numeric" placeholder="z. B. 5 oder 5, 12" data-stair-at data-stair-id="${esc(s.id)}" value="${esc((s.landingAt ?? []).join(', '))}"${ro()} /></label>
         ${numIn('data-stair-num', 'bottom', s.bottom, 'Fuß ab OKS', 'mm', 'Wo die Treppe unten aufsteht, ab Oberkante Sägeboden (0 = auf dem Sägeboden, negativ = tiefer)', 10, s.id)}
         ${turnSel}
       </div>
@@ -701,6 +702,7 @@ export function createWalkwayPanel(o: {
     const sid = t.dataset.stairId;
     if (!sid) return;
     if (t.dataset.stairChk) { change(w.id, withStair(w, sid, { [t.dataset.stairChk]: t.checked })); return; }
+    if (t.matches('[data-stair-at]')) { t.blur(); change(w.id, withStair(w, sid, { landingAt: parseLandingAt(t.value) })); return; }
     if (t.dataset.stairExit) {
       const s = w.stairs.find((x) => x.id === sid);
       const e = t.dataset.stairExit as StairExit;
@@ -725,7 +727,7 @@ export function createWalkwayPanel(o: {
   });
   pop.addEventListener('keydown', (e) => {
     const t = e.target as HTMLInputElement;
-    if (e.key === 'Enter' && (t.dataset.walkNum || t.dataset.stairNum || t.dataset.walkPt || t.matches('[data-walk-tag]'))) { e.preventDefault(); t.blur(); }
+    if (e.key === 'Enter' && (t.dataset.walkNum || t.dataset.stairNum || t.dataset.walkPt || t.matches('[data-walk-tag], [data-stair-at]'))) { e.preventDefault(); t.blur(); }
   });
 
   const total = () => {
