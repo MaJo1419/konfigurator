@@ -3504,3 +3504,17 @@ input, select, textarea { min-height: var(--touch); }
 .radial-btn > .ui-ic { display: block; position: relative; z-index: 1; width: 24px !important; height: 24px !important; flex: none;
   stroke: currentColor; fill: none; opacity: 1; visibility: visible; pointer-events: none; }
 .radial-btn.on > .ui-ic { color: var(--accent-fg, #fff); }
+/* 0.317 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege, Hintergründe als Karten der Seitenleiste (wie Positionen/Kapa) */
+.pop-side .pos-head { gap: 8px; }
+.pop-side-ic { display: inline-grid; place-items: center; color: var(--accent-strong, var(--accent)); }
+.pop-side-ic .ui-ic { width: 18px; height: 18px; }
+.pop-side-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.pop-side .bd-pop { position: static; inset: auto; z-index: auto; width: auto; max-height: none; overflow: visible; margin: 0;
+  padding: 12px 14px 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.pop-side .bd-pop.drop { outline-offset: -4px; }
+/* Kopf mit Titel + ✕ macht jetzt die Karte (abdocken, Seite, schließen) */
+.pop-side .bd-pop > .bd-head { display: none; }
+.pop-side .bd-pop [data-bd-act="close"], .pop-side .bd-pop .bd-head > strong { display: none; }
+.plant.plant-undocked > .plant-pos.pop-side.undocked .pos-panel { display: flex; }
+/* Radialmenü mit 8 Knöpfen: Scheibe etwas größer */
+.radial-ring.many .radial-disc { left: -152px; top: -152px; width: 304px; height: 304px; }

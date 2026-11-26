@@ -147,7 +147,7 @@ export function createHallPanel(o: {
   const summary = (h: Hall) => `${fmt(hallLength(h))} × ${fmt(h.left + h.right)} mm`;
 
   function draw() {
-    const active = document.activeElement;
+    const active = pop.ownerDocument.activeElement;
     if (active && pop.contains(active) && active.matches('input[type=number]')) return; // beim Tippen nicht neu aufbauen
     const list = o.halls();
     const h = cur();

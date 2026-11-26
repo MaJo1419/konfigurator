@@ -46,6 +46,7 @@ import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from 
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
 import { createSideDock, dockHeadButtons } from './side-dock';
+import { dockPopPanel } from './dock-pop';
 import { createRadialMenu, type RadialItem } from './radial-menu';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
@@ -394,12 +395,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
-  // ein Fenster zur Zeit: Karte auf → Zaun-/Hintergrund-Fenster zu; Zaun/Hintergründe auf → Karte zu
-  const closePops = () => { for (const q of ['[data-fence]', '[data-hall]', '[data-walk]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
-  const dock = createSideDock(plant, closePops);
-  for (const q of ['[data-fence]', '[data-hall]', '[data-walk]', '[data-backdrops]']) {
-    root.querySelector(q)?.addEventListener('click', () => { if (root.querySelector(q)?.getAttribute('aria-expanded') === 'true') dock.open(null); });
-  }
+  const dock = createSideDock(plant);
   dock.add({
     id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
     // 0.299 (Basti): Positionen auf eigenem Fenster – Klicks/Haken, die sonst die Seite abhört, dort ebenfalls anbinden
@@ -424,8 +420,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
       };
     },
   });
+  // 0.317 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege und Hintergründe als Karten in der Seitenleiste – abdockbar wie Kapa
+  const popOf = (cls: string) => plant.querySelector<HTMLElement>(`:scope > ${cls}`)!;
+  const offPopDocks = ([
+    ['fence', 'Sicherheitszaun', UI_ICONS.fence, '.fence-pop', '[data-fence]', 380],
+    ['hall', 'Halle', UI_ICONS.hall, '.hall-pop', '[data-hall]', 360],
+    ['walk', 'Übergänge und Laufwege', UI_ICONS.walk, '.walk-pop', '[data-walk]', 400],
+    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop)', '[data-backdrops]', 360],
+  ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
-  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. Bewusst nur diese sechs.
+  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.317: acht Knöpfe (+ Halle, Übergänge/Laufwege).
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
   const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
   // 0.316 (Basti): im Radialmenü genau die Icons der Knöpfe oben (Auge, Messen, Zaun, Kapa, Hintergründe) bzw. der Seitenleiste (Positionen)
@@ -436,8 +440,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
     { id: 'measure', label: 'Messen', icon: iconOf('[data-action="measure"]', UI_ICONS.measure), on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
     { id: 'view', label: 'Anzeige', icon: iconOf('[data-action="view-menu"]', UI_ICONS.eye), on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
-    { id: 'backdrops', label: 'Hintergründe', icon: iconOf('[data-backdrops]', UI_ICONS.backdrop), on: () => isOn('[data-backdrops]'), run: () => pressBtn('[data-backdrops]') },
-    { id: 'fence', label: 'Sicherheitszaun', icon: iconOf('[data-fence]', UI_ICONS.fence), on: () => isOn('[data-fence]'), run: () => pressBtn('[data-fence]') },
+    // 0.317 (Basti): Hintergründe, Zaun, Halle, Übergänge/Laufwege sind Karten der Seitenleiste – auch hier wie Positionen/Kapa
+    { id: 'backdrops', label: 'Hintergründe', icon: iconOf('[data-backdrops]', UI_ICONS.backdrop), on: () => dock.isOpen('backdrops'), run: () => dock.toggle('backdrops') },
+    { id: 'fence', label: 'Sicherheitszaun', icon: iconOf('[data-fence]', UI_ICONS.fence), on: () => dock.isOpen('fence'), run: () => dock.toggle('fence') },
+    { id: 'hall', label: 'Halle', icon: iconOf('[data-hall]', UI_ICONS.hall), on: () => dock.isOpen('hall'), run: () => dock.toggle('hall') },
+    { id: 'walk', label: 'Übergänge / Laufwege', icon: iconOf('[data-walk]', UI_ICONS.walk), on: () => dock.isOpen('walk'), run: () => dock.toggle('walk') },
   ]);
   // 0.301 Hilfe: Funktionen, die die Seite selbst öffnet (Seitenleiste, Radialmenü)
   const offHelp = setHelpRunner((fid) => {
@@ -463,12 +470,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const typing = typingAtDown;
     typingAtDown = null;
     dock.closeIdle(typing);
-    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-hall]', '.hall-pop'], ['[data-walk]', '.walk-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop)']] as const) {
-      const b = root.querySelector<HTMLButtonElement>(q);
-      if (b?.getAttribute('aria-expanded') !== 'true') continue;
-      if (typing?.closest(popSel)) continue;
-      b.click();
-    }
     animBar?.fold();
   };
   /** wo die Maus zuletzt über dem 3D war (für Taste Q) */
@@ -3205,6 +3206,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     offSm();
+    offPopDocks.forEach((f) => f());
     dock.dispose();
     radial.dispose();
     offHelp();
