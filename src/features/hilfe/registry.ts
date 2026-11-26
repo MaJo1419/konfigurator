@@ -231,6 +231,8 @@ export const FEATURES: HelpFeature[] = [
     text: 'Einfärben nach Bereich oder je Position.', steps: ['Ansicht antippen.', 'Menü „Ansicht: …“ → „Farben“.'] },
   { id: 'zuschneiden', title: 'Ansicht zuschneiden / Elemente ausblenden', place: 'zeichnung', keywords: ['ausschnitt', 'zuschneiden', 'crop', 'ausblenden', 'elemente'],
     text: 'Nur einen Teil der Ansicht zeigen oder einzelne Maschinen ausblenden.', steps: ['Ansicht antippen.', '„Ausschnitt“ (blaue Griffe ziehen) oder „Elemente“.'] },
+  { id: 'zeichnung-glaesern', title: 'Zeichnung: Element gläsern / ausblenden', place: 'zeichnung', keywords: ['gläsern', 'glas', 'durchsichtig', 'verdeckt', 'verdeckte kanten', 'gestrichelt', 'ausblenden', 'laufweg', 'elemente'],
+    text: 'Je Ansicht jedes Element sichtbar, gläsern (Kanten dahinter gestrichelt) oder ausgeblendet (Kanten darunter werden sichtbar) schalten – einzeln oder ganze Gruppe.', steps: ['Ansicht antippen.', 'Rechts „Elemente“ aufklappen.', 'Je Zeile Auge, Glas oder durchgestrichenes Auge wählen; die Zeile der Gruppe (z. B. Maschinen) gilt für alle.'] },
   { id: 'zeichnung-rahmen', title: 'Rahmenauswahl in der Zeichnung', place: 'zeichnung', keywords: ['rahmen', 'auswahl', 'mehrere', 'markieren'],
     text: 'Mehrere Teile auf dem Blatt markieren.', steps: ['Menü „Bearbeiten“ → „Rahmen“ oder Taste B.', 'Rahmen aufziehen.'], target: '[data-drw="box-mode"]', press: true, keys: ['B'] },
   { id: 'zeichnung-fenster', title: 'Zeichnung in eigenem Fenster', place: 'zeichnung', keywords: ['fenster', 'zweiter bildschirm', 'abdocken'],
