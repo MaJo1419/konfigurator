@@ -164,25 +164,30 @@ describe('0.307: Block fest an eine Maschine (erzeugt an)', () => {
   });
 });
 
-describe('0.308: Seitenbretter je Brett abtrennen', () => {
-  const p2: CutPattern = { w: 150, h: 200, nu: 1, nv: 1, lr: [{ t: 16, w: 80, at: 'a' }, { t: 24, w: 150, at: 'b' }, { t: 20, w: 150, at: 'b' }], tb: [], kerf: 4 };
-  it('je Maschine eine Seitenwaresäge mit ihren Brettern, fehlende wird angelegt', () => {
+describe('0.308: Seitenbretter je Brett profilieren, je Seite abtrennen', () => {
+  const p2: CutPattern = { w: 150, h: 200, nu: 1, nv: 1, lr: [{ t: 16, w: 80, pr: 'p1' }, { t: 24, w: 150, pr: 'p2' }], tb: [], kerf: 4, to: { swLR: 's' } };
+  it('Brett 1 an Profilierer 1, Brett 2 an Profilierer 2, beide an einer Säge abgetrennt – Ergebnis = Schnittbild', () => {
     const proc = new Map<string, ProcessDef>([
-      ['a', { steps: [newStep('vorschnitt', 'v', 0), newStep('profilieren', 'p', 100), newStep('seitenware', 's', 200)] }],
-      ['b', { steps: [newStep('nachschnitt', 'n', 0)] }],
+      ['v', { steps: [newStep('vorschnitt', 'v', 0)] }],
+      ['p1', { steps: [newStep('profilieren', 'a', 0)] }],
+      ['p2', { steps: [] }],
+      ['s', { steps: [newStep('seitenware', 'x', 0)] }],
     ]);
-    const r = assignPattern(p2, [{ uid: 'a' }, { uid: 'b' }], proc);
-    expect(r.procs.get('a')!.steps.find((s) => s.id === 's')!.boards).toEqual([{ t: 16 }]);
-    const sb = r.procs.get('b')!.steps.find((s) => s.kind === 'seitenware')!;
-    expect(sb.boards).toEqual([{ t: 24 }, { t: 20 }]);
-    expect(r.missing).not.toContain('Seitenwaresäge links/rechts (Brett 2–3)');
-    // Ergebnis: weiterhin 3 Bretter je Seite
-    const all = ['a', 'b'].flatMap((u) => r.procs.get(u)!.steps).map((s, i) => ({ ...s, at: i }));
-    expect(sections(all, 800).at(-1)!.pieces.filter((x) => x.kind === 'side').length).toBe(6);
+    const st = ['v', 'p1', 'p2', 's'].map((uid) => ({ uid }));
+    const r = assignPattern(p2, st, proc);
+    expect(r.procs.get('p1')!.steps[0]).toMatchObject({ boards: [{ t: 16, w: 80 }] });
+    expect(r.procs.get('p1')!.steps[0].off).toBeUndefined();
+    expect(r.procs.get('p2')!.steps[0]).toMatchObject({ kind: 'profilieren', boards: [{ t: 24, w: 150 }], off: 20 });
+    expect(r.procs.get('s')!.steps[0].boards).toEqual([{ t: 16 }, { t: 24 }]);
+    const all = st.flatMap(({ uid }) => (r.procs.get(uid) ?? proc.get(uid))!.steps).map((x, i) => ({ ...x, at: i }));
+    const got = sections(all, 800).at(-1)!.pieces.filter((x) => x.kind === 'side').map((x) => Math.round(area(x.pts))).sort((a, b) => a - b);
+    const want = sections(patternSteps(p2), 800).at(-1)!.pieces.filter((x) => x.kind === 'side').map((x) => Math.round(area(x.pts))).sort((a, b) => a - b);
+    expect(got).toEqual(want);
+    expect(got).toEqual([16 * 80, 16 * 80, 24 * 150, 24 * 150]);
   });
-  it('alte Wahl „Abtrennen“ für die ganze Seite geht auf die Bretter über', () => {
-    const c = cleanPattern({ ...pat, lr: [{ t: 20, w: 100 }, { t: 25, w: 100, at: 'x' }], to: { swLR: 'b' } });
-    expect(c.lr.map((b) => b.at)).toEqual(['b', 'x']);
+  it('alte Wahl „Profilieren“ für die ganze Seite geht auf die Bretter über', () => {
+    const c = cleanPattern({ ...pat, lr: [{ t: 20, w: 100 }, { t: 25, w: 100, pr: 'x' }], to: { prLR: 'b' } });
+    expect(c.lr.map((b) => b.pr)).toEqual(['b', 'x']);
     expect(c.to).toBeUndefined();
   });
 });

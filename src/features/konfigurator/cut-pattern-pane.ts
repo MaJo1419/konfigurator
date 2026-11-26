@@ -58,21 +58,21 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       const has = (proc.get(st.uid)?.steps ?? []).some((x) => groupOf(x.kind) === g);
       return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ` · hat ${GROUP_TXT[g]}` : ''}</option>`;
     }).join('');
-    return `<label class="anim-num cut-to" title="An welcher Maschine das passiert. Automatisch = passende Funktion in der Linie suchen. Fest gewählt: fehlt der Maschine die Funktion (${GROUP_TXT[g]}), bekommt sie sie beim Übertragen dazu."><span>${esc(label)} · erzeugt an</span>
+    return `<label class="anim-num cut-to" title="An welcher Maschine das passiert. Automatisch = passende Funktion in der Linie suchen. Fest gewählt: fehlt der Maschine die Funktion (${GROUP_TXT[g]}), bekommt sie sie beim Übertragen dazu."><span>${esc(label)}</span>
       <select data-to="${k}" ${ro || !stations.length ? 'disabled' : ''}><option value="">Automatisch</option>${opts}</select></label>`;
   }
-  /** 0.308 (Basti): je Brett „abgetrennt an“ – Bretter an derselben Maschine trennt eine Säge zusammen ab */
+  /** 0.308 (Basti): je Brett „profiliert an“ – z. B. Brett 1 an Profilierer 1, Brett 2 an Profilierer 2 */
   function boardSel(k: 'lr' | 'tb', i: number, b: PatBoard): string {
     const { stations, proc } = o.get();
-    const cur = b.at && stations.some((s) => s.uid === b.at) ? b.at : '';
+    const cur = b.pr && stations.some((s) => s.uid === b.pr) ? b.pr : '';
     const opts = stations.map((st) => {
-      const has = (proc.get(st.uid)?.steps ?? []).some((x) => x.kind === 'seitenware');
-      return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ' · hat Seitenwaresäge' : ''}</option>`;
+      const has = (proc.get(st.uid)?.steps ?? []).some((x) => x.kind === 'profilieren');
+      return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ' · hat Profilieraggregat' : ''}</option>`;
     }).join('');
-    return `<label class="anim-num cut-to" title="An welcher Maschine dieses Brett abgetrennt wird. Automatisch = passende Seitenwaresäge in der Linie suchen. Mehrere Bretter an derselben Maschine trennt dort eine Säge zusammen ab; fehlt ihr die Seitenwaresäge, bekommt sie sie beim Übertragen dazu."><span>Abgetrennt an</span>
+    return `<label class="anim-num cut-to" title="An welchem Profilieraggregat dieses Brett entsteht. Automatisch = passendes Profilieraggregat in der Linie suchen. Fehlt der gewählten Maschine das Profilieraggregat, bekommt sie es beim Übertragen dazu."><span>Profiliert an</span>
       <select data-bat="${k}" data-i="${i}" ${ro || !stations.length ? 'disabled' : ''}><option value="">Automatisch</option>${opts}</select></label>`;
   }
-  /** 0.308: ein inneres Brett kann nicht vor einem äußeren abgetrennt werden */
+  /** 0.308: ein inneres Brett kann nicht vor einem äußeren profiliert werden */
   function boardOrderWarn(): string[] {
     const { stations } = o.get();
     const idx = (u?: string) => (u ? stations.findIndex((s) => s.uid === u) : -1);
@@ -80,9 +80,9 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     for (const [k, where] of [['lr', 'links/rechts'], ['tb', 'oben/unten']] as const) {
       let max = -1, maxNr = 0;
       p[k].forEach((b, i) => {
-        const j = idx(b.at);
+        const j = idx(b.pr);
         if (j < 0) return;
-        if (j < max) out.push(`Seitenbrett ${where} Nr. ${i + 1} soll an ${o.labelOf(b.at!)} abgetrennt werden – das liegt vor der Maschine von Brett ${maxNr}. Innen geht erst, wenn außen ab ist.`);
+        if (j < max) out.push(`Seitenbrett ${where} Nr. ${i + 1} soll an ${o.labelOf(b.pr!)} profiliert werden – das liegt vor dem Profilierer von Brett ${maxNr}. Profiliert wird von außen nach innen.`);
         if (j > max) { max = j; maxNr = i + 1; }
       });
     }
@@ -164,12 +164,12 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         ${numIn('min="0" max="50" step="0.5" data-pk="kerf"', 'Schnittfuge', 'mm', p.kerf, 'Gilt für alle Sägen der Linie')}
       </div>
       ${sizesBlock('u')}${sizesBlock('v')}
-      ${toRow([['spLR', 'Breite'], ['spTB', 'Höhe'], ...(p.nu > 1 ? [['sU', `Auftrennen in ${p.nu} Teile (senkrecht)`] as [OpKey, string]] : []), ...(p.nv > 1 ? [['sV', `Auftrennen in ${p.nv} Teile (waagrecht)`] as [OpKey, string]] : [])])}
+      ${toRow([['spLR', 'Breite · erzeugt an'], ['spTB', 'Höhe · erzeugt an'], ...(p.nu > 1 ? [['sU', `Auftrennen in ${p.nu} Teile (senkrecht) · erzeugt an`] as [OpKey, string]] : []), ...(p.nv > 1 ? [['sV', `Auftrennen in ${p.nv} Teile (waagrecht) · erzeugt an`] as [OpKey, string]] : [])])}
       ${p.nv > 1 && p.nu > 2 ? `<label class="anim-num cut-hn" title="Horizontalkreissäge: nur die äußeren Teile je Seite waagrecht schlitzen"><span>Waagrecht schlitzen</span>
         <select data-hn ${ro ? 'disabled' : ''}>${[0, 1, 2, 3, 4].filter((n) => n * 2 < p.nu).map((n) => `<option value="${n}" ${(p.hN ?? 0) === n ? 'selected' : ''}>${n ? `nur äußere ${n} je Seite` : 'komplett'}</option>`).join('')}</select></label>` : ''}
       </section>
-      <section class="anim-grp"><h4>Seitenbretter links/rechts</h4><p class="muted small">Von außen nach innen, je Seite gleich.</p>${boards('lr', p.lr)}${p.lr.length ? toRow([['prLR', 'Profilieren']]) : ''}</section>
-      <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}${p.tb.length ? toRow([['prTB', 'Profilieren']]) : ''}</section>
+      <section class="anim-grp"><h4>Seitenbretter links/rechts</h4><p class="muted small">Von außen nach innen, je Seite gleich.</p>${boards('lr', p.lr)}${p.lr.length ? toRow([['swLR', 'Alle Bretter links/rechts abgetrennt an']]) : ''}</section>
+      <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}${p.tb.length ? toRow([['swTB', 'Alle Bretter oben/unten abgetrennt an']]) : ''}</section>
       <button type="button" class="btn accent cut-apply" data-apply ${ro ? 'disabled' : ''}>⇣ Auf die Linie übertragen</button>
       ${ro ? '<p class="muted small"><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.</p>' : ''}
       <div class="cut-result" data-result>${result}</div>
@@ -297,7 +297,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     if (el.dataset.bat) {
       const b = p[el.dataset.bat as 'lr' | 'tb'][Number(el.dataset.i)];
       if (!b) return;
-      if (el.value) b.at = el.value; else delete b.at;
+      if (el.value) b.pr = el.value; else delete b.pr;
       changed(false);
       return;
     }
@@ -366,7 +366,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       ${r.done.length ? `<h5>✓ Eingestellt</h5><ul>${r.done.map((d) => li(d.uid, `${stepLabel(d.kind)} – ${detail(d.step)}`)).join('')}</ul>` : ''}
       ${r.turn ? '<p class="muted small">Zwischen den beiden Seiten wird um 90° eingedreht.</p>' : ''}
       ${r.missing.length ? `<h5 class="warn">⚠ Fehlt in der Linie</h5><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
-        <p class="muted small">Beim Block „erzeugt an“ bzw. beim Brett „Abgetrennt an“ eine Maschine wählen (sie bekommt die Funktion dann dazu) oder im Reiter 📋 Maschinen die Funktion hinzufügen und nochmal übertragen.</p>` : ''}
+        <p class="muted small">Beim Block „erzeugt an“ bzw. beim Brett „Profiliert an“ eine Maschine wählen (sie bekommt die Funktion dann dazu) oder im Reiter 📋 Maschinen die Funktion hinzufügen und nochmal übertragen.</p>` : ''}
       ${r.over.length ? `<h5 class="warn">⚠ Mehr als die Maschine kann</h5><ul>${r.over.map((x) => li(x.uid, `${x.label}: ${x.text}`)).join('')}</ul>
         <p class="muted small">Trotzdem eingestellt. Schnittbild anpassen oder eine Maschine wählen, die das kann.</p>` : ''}
       ${r.removed.length ? `<h5>Entfernt – braucht das Schnittbild nicht</h5><ul>${r.removed.map((d) => li(d.uid, stepLabel(d.kind))).join('')}</ul>` : ''}

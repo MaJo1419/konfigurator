@@ -24,8 +24,8 @@ export interface PatBoard {
   n?: number;
   /** 0.177 (Basti): eigene Breite je Teil beim Schlitzen (links/rechts von unten, oben/unten von links), Rest = letztes Teil; fehlt = gleich */
   ns?: number[];
-  /** 0.308 (Basti): an dieser Maschine (Position uid) abgetrennt; fehlt = automatisch. Bretter an derselben Maschine trennt eine Säge zusammen ab */
-  at?: string;
+  /** 0.308 (Basti): an dieser Maschine (Position uid) profiliert; fehlt = automatisch. Abgetrennt werden alle Bretter einer Seite an derselben Säge */
+  pr?: string;
 }
 export interface CutPattern {
   /** Hauptware: Breite (quer) × Höhe in mm */
@@ -62,8 +62,8 @@ const cleanBoards = (v: unknown): PatBoard[] =>
   (Array.isArray(v) ? v : []).slice(0, 6).map((b) => {
     const n = Math.round(clamp(b?.n, 1, 4, 1));
     const ns = cleanSizes(b?.ns, n);
-    const at = typeof b?.at === 'string' && b.at ? b.at : undefined;
-    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}), ...(ns ? { ns } : {}), ...(at ? { at } : {}) };
+    const pr = typeof b?.pr === 'string' && b.pr ? b.pr : undefined;
+    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}), ...(ns ? { ns } : {}), ...(pr ? { pr } : {}) };
   });
 function cleanSizes(v: unknown, n: number): number[] | undefined {
   return Array.isArray(v) && n > 1 ? Array.from({ length: n - 1 }, (_, i) => clamp(v[i], 5, 2000, 50)) : undefined;
@@ -89,11 +89,11 @@ export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
   if (v.to && typeof v.to === 'object') {
     const to: Partial<Record<OpKey, string>> = {};
     for (const k of OP_KEYS) { const u = (v.to as Record<string, unknown>)[k]; if (typeof u === 'string' && u) to[k] = u; }
-    // 0.308: „Abtrennen“ wird je Brett gewählt – alte Wahl für die ganze Seite auf die Bretter ohne eigene Wahl übertragen
-    for (const [key, list] of [['swLR', out.lr], ['swTB', out.tb]] as const) {
+    // 0.308: „Profilieren“ wird je Brett gewählt – alte Wahl für die ganze Seite auf die Bretter ohne eigene Wahl übertragen
+    for (const [key, list] of [['prLR', out.lr], ['prTB', out.tb]] as const) {
       const u = to[key];
       if (!u) continue;
-      for (const b of list) if (!b.at) b.at = u;
+      for (const b of list) if (!b.pr) b.pr = u;
       delete to[key];
     }
     if (Object.keys(to).length) out.to = to;
@@ -165,20 +165,23 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
       fill: (st) => ({ ...base(st), axis, width: spanWidth(inner, boards, k) }),
     });
     if (!boards.length) return;
-    ops.push({
-      group: 'profilieren', key: `pr${sfx}`, label: `Profilieraggregat ${where}`,
-      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t, w: b.w })), kerf: k }),
-    });
-    // 0.308 (Basti): je Brett wählbar, wo es abgetrennt wird – aufeinanderfolgende Bretter an derselben Maschine trennt eine Säge zusammen ab
-    const runs: { at?: string; from: number; list: PatBoard[] }[] = [];
-    boards.forEach((b, i) => { const last = runs.at(-1); if (last && last.at === b.at) last.list.push(b); else runs.push({ at: b.at, from: i, list: [b] }); });
+    // 0.308 (Basti): je Brett wählbar, an welchem Profilieraggregat es entsteht (z. B. Brett 1 an Profilierer 1, Brett 2 an Profilierer 2).
+    // Aufeinanderfolgende Bretter an derselben Maschine profiliert ein Aggregat; innere bekommen den Abstand der äußeren (off).
+    const runs: { pr?: string; from: number; list: PatBoard[] }[] = [];
+    boards.forEach((b, i) => { const last = runs.at(-1); if (last && last.pr === b.pr) last.list.push(b); else runs.push({ pr: b.pr, from: i, list: [b] }); });
     for (const r of runs) {
       const nr = runs.length > 1 ? ` (Brett ${r.list.length > 1 ? `${r.from + 1}–${r.from + r.list.length}` : r.from + 1})` : '';
+      const off = boards.slice(0, r.from).reduce((t, b) => t + b.t + k, 0);
       ops.push({
-        group: 'seitenware', key: `sw${sfx}`, ...(r.at ? { uid: r.at } : {}), label: `Seitenwaresäge ${where}${nr}`,
-        fill: (st) => ({ ...base(st), axis, boards: r.list.map((b) => { const ns = slitSizes(b, flip); return { t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}), ...(ns ? { ns } : {}) }; }), kerf: k }),
+        group: 'profilieren', key: `pr${sfx}`, ...(r.pr ? { uid: r.pr } : {}), label: `Profilieraggregat ${where}${nr}`,
+        fill: (st) => ({ ...base(st), axis, boards: r.list.map((b) => ({ t: b.t, w: b.w })), kerf: k, ...(off ? { off } : {}) }),
       });
     }
+    // abgetrennt werden alle Bretter einer Seite an derselben Seitenwaresäge
+    ops.push({
+      group: 'seitenware', key: `sw${sfx}`, label: `Seitenwaresäge ${where}`,
+      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => { const ns = slitSizes(b, flip); return { t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}), ...(ns ? { ns } : {}) }; }), kerf: k }),
+    });
   };
   side(p.lr, 'seiten', p.w, 'links/rechts', 'vorschnitt');
   if (turn) ops.push({ group: 'eindrehen', label: 'Eindrehen 90°', fill: (st) => ({ ...base(st), angle: 90 }) });
