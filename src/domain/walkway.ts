@@ -18,6 +18,8 @@ export interface WXY { x: number; y: number }
 export type StairSide = 'L' | 'R' | 'S' | 'E';
 /** Laufrichtung am Zwischenpodest */
 export type StairTurn = 'straight' | 'left' | 'right' | 'uLeft' | 'uRight';
+/** 0.317: Abgang am Podest, vom ankommenden Lauf aus gesehen */
+export type StairExit = 'straight' | 'left' | 'right';
 
 export interface Stair {
   id: string;
@@ -37,6 +39,10 @@ export interface Stair {
   /** Podestlänge (gerade / 180°) */
   landing: number;
   turn: StairTurn;
+  /** 0.317: zusätzliche Abgänge am Podest (Treppe teilt sich, z. B. gerade und nach links) – nicht bei 180° */
+  branches?: StairExit[];
+  /** an welchem Podest (1 = erstes von oben) die zusätzlichen Abgänge sind */
+  branchAt?: number;
   /** Treppenfuß ab Oberkante Sägeboden (0 = auf dem Sägeboden, negativ = tiefer, z. B. Hallenboden) */
   bottom: number;
   /** Handlauf links / rechts (Blick die Treppe hinunter) */
@@ -99,6 +105,7 @@ export const STAIR_DEFAULT: Omit<Stair, 'id' | 'side' | 'seg' | 'at'> = {
 export const TURN_TEXT: Record<StairTurn, string> = {
   straight: 'gerade weiter', left: '90° nach links', right: '90° nach rechts', uLeft: '180° gewendelt (links)', uRight: '180° gewendelt (rechts)',
 };
+export const EXIT_TEXT: Record<StairExit, string> = { straight: 'geradeaus', left: 'nach links', right: 'nach rechts' };
 export const SIDE_TEXT: Record<StairSide, string> = { L: 'links', R: 'rechts', S: 'am Anfang', E: 'am Ende' };
 
 // ---------- Vektoren ----------
@@ -126,7 +133,12 @@ export interface StairInfo {
   rise: number;
   /** Läufe mit ihren Steigungen, z. B. [14, 13] */
   flights: number[];
+  /** Zwischenpodeste gesamt (auch in Abzweigen) */
   landings: number;
+  /** Stufen (Gitterroststufen) gesamt, auch in Abzweigen */
+  treads: number;
+  /** zusätzliche Abgänge (Abzweige) */
+  branches: number;
   /** Grundriss-Länge aller Läufe + Podeste (grob) */
   run: number;
   height: number;
@@ -337,89 +349,102 @@ export function walkLayout(w: Walkway, origin: { x: number; y: number }, floorTo
     if (!steps.risers) { warnings.push(`Treppe ${SIDE_TEXT[s.side]}: Steg liegt nicht über dem Treppenfuß`); continue; }
     const r = steps.rise, g = Math.max(100, s.tread);
     if (r > 250) warnings.push(`Treppe ${SIDE_TEXT[s.side]}: Stufenhöhe ${Math.round(r)} mm (Norm höchstens 250)`);
-    let p = st.p, d = st.d, z = top, run = 0;
     const flights = steps.flights;
-    flights.forEach((m, fi) => {
-      const nl = left(d);
-      const Lf = (m - 1) * g;
-      // Stufen (Gitterroststufen zwischen den Wangen)
-      for (let j = 1; j < m; j++) {
-        const zt = z - j * r;
-        const c = add(p, mul(d, (j - 0.5) * g));
-        bar('tread', xyz(add(c, mul(d, -g / 2)), zt - G / 2), xyz(add(c, mul(d, g / 2)), zt - G / 2), sw - 2 * WALK.stringerW, G);
-      }
-      // Wangen links/rechts entlang der Steigung
-      const zEnd = z - m * r;
-      for (const sgn of [1, -1]) {
-        const o = mul(nl, sgn * (sw / 2 - WALK.stringerW / 2));
-        bar('stringer', xyz(add(p, o), z - WALK.stringerH / 2), xyz(add(add(p, mul(d, Lf + g * 0.5)), o), zEnd + WALK.stringerH / 2 - G), WALK.stringerW, WALK.stringerH);
-      }
-      // Handlauf über der Stufenvorderkante: h(s) = z − r − s·r/g
-      const ins = sw / 2 - WALK.railR - 10;
-      // Blick die Treppe hinunter (in d): links = nl, rechts = −nl
-      for (const [sgn, on] of [[1, s.railR], [-1, s.railL]] as const) {
-        if (!on) continue;
-        const o = mul(nl, -sgn * ins);
-        railRun(add(p, o), add(add(p, mul(d, Lf)), o), z - r, zEnd, w.stairRailH, w.knee, false);
-      }
-      run += Lf;
-      z = zEnd;
-      p = add(p, mul(d, Lf));
-      if (fi === flights.length - 1) return;
-      // ---------- Zwischenpodest ----------
-      const lz1 = z, lz0 = z - G;
-      const groundL = zb;
-      const podPosts = (corners: V2[]) => {
-        polys.push({ kind: 'grate', pts: corners, z0: lz0, z1: lz1 });
-        const cc = centroid(corners);
-        const inb = corners.map((c) => add(c, mul(unit(sub(cc, c)), WALK.beamW * 0.7)));
-        for (let i = 0; i < inb.length; i++) bar('beam', xyz(inb[i], lz0 - WALK.beamH / 2), xyz(inb[(i + 1) % inb.length], lz0 - WALK.beamH / 2), WALK.beamW, WALK.beamH);
-        if (lz0 - WALK.beamH - groundL > 50) for (const c of corners) {
-          const q = add(c, mul(unit(sub(centroid(corners), c)), WALK.post * 0.7));
-          bar('post', xyz(q, groundL), xyz(q, lz0 - WALK.beamH), WALK.post, WALK.post); posts++;
+    const mainExit: StairExit | null = s.turn === 'straight' || s.turn === 'left' || s.turn === 'right' ? s.turn : null;
+    const extra = mainExit ? (s.branches ?? []).filter((e) => e !== mainExit) : [];
+    const branchAt = Math.max(1, s.branchAt ?? 1);
+    let run = 0, landings = 0, treads = 0, branches = 0;
+    /** Läufe ab `fi` von p in Richtung d; `main` = Hauptweg (zählt die Länge, nimmt die eingestellte Wendung) */
+    const walkDown = (p: V2, d: V2, z: number, fi: number, main: boolean) => {
+      for (; fi < flights.length; fi++) {
+        const m = flights[fi];
+        const nl = left(d);
+        const Lf = (m - 1) * g;
+        // Stufen (Gitterroststufen zwischen den Wangen)
+        for (let j = 1; j < m; j++) {
+          const zt = z - j * r;
+          const c = add(p, mul(d, (j - 0.5) * g));
+          bar('tread', xyz(add(c, mul(d, -g / 2)), zt - G / 2), xyz(add(c, mul(d, g / 2)), zt - G / 2), sw - 2 * WALK.stringerW, G);
+          treads++;
         }
-      };
-      const railEdge = (a: V2, b: V2) => railRun(a, b, lz1, lz1, w.railH, w.knee, w.toe);
-      const pin = (q: V2, toward: V2) => add(q, mul(unit(sub(toward, q)), WALK.railR + 10));
-      const turn = s.turn;
-      if (turn === 'straight') {
-        const L = Math.max(sw, s.landing);
-        const c0 = add(p, mul(nl, sw / 2)), c1 = add(c0, mul(d, L)), c2 = add(c1, mul(nl, -sw)), c3 = add(p, mul(nl, -sw / 2));
-        podPosts([c0, c1, c2, c3]);
-        const mid = add(p, mul(d, L / 2));
-        railEdge(pin(c0, mid), pin(c1, mid));
-        railEdge(pin(c3, mid), pin(c2, mid));
-        p = add(p, mul(d, L));
-        run += L;
-      } else if (turn === 'left' || turn === 'right') {
-        const s2 = turn === 'left' ? 1 : -1;
-        const side = mul(nl, s2);
-        // Quadrat sw × sw: hinten (Ankunft) offen, Seite zur Wendung offen
-        const a0 = add(p, mul(side, -sw / 2)), a1 = add(a0, mul(d, sw)), a2 = add(a1, mul(side, sw)), a3 = add(p, mul(side, sw / 2));
-        podPosts([a0, a1, a2, a3]);
-        const mid = add(p, mul(d, sw / 2));
-        railEdge(pin(a0, mid), pin(a1, mid));
-        railEdge(pin(a1, mid), pin(a2, mid));
-        p = add(add(p, mul(d, sw / 2)), mul(side, sw / 2));
-        d = side;
-        run += sw;
-      } else {
-        const s2 = turn === 'uLeft' ? 1 : -1;
-        const side = mul(nl, s2);
-        const L = Math.max(sw, s.landing);
-        const wide = 2 * sw + WALK.stairGap;
-        const a0 = add(p, mul(side, -sw / 2)), a1 = add(a0, mul(d, L)), a2 = add(a1, mul(side, wide)), a3 = add(a0, mul(side, wide));
-        podPosts([a0, a1, a2, a3]);
-        const mid = centroid([a0, a1, a2, a3]);
-        railEdge(pin(a0, mid), pin(a1, mid));
-        railEdge(pin(a1, mid), pin(a2, mid));
-        railEdge(pin(a2, mid), pin(a3, mid));
-        p = add(p, mul(side, sw + WALK.stairGap));
-        d = mul(d, -1);
-        run += L;
+        // Wangen links/rechts entlang der Steigung
+        const zEnd = z - m * r;
+        for (const sgn of [1, -1]) {
+          const o = mul(nl, sgn * (sw / 2 - WALK.stringerW / 2));
+          bar('stringer', xyz(add(p, o), z - WALK.stringerH / 2), xyz(add(add(p, mul(d, Lf + g * 0.5)), o), zEnd + WALK.stringerH / 2 - G), WALK.stringerW, WALK.stringerH);
+        }
+        // Handlauf über der Stufenvorderkante: h(s) = z − r − s·r/g
+        const ins = sw / 2 - WALK.railR - 10;
+        // Blick die Treppe hinunter (in d): links = nl, rechts = −nl
+        for (const [sgn, on] of [[1, s.railR], [-1, s.railL]] as const) {
+          if (!on) continue;
+          const o = mul(nl, -sgn * ins);
+          railRun(add(p, o), add(add(p, mul(d, Lf)), o), z - r, zEnd, w.stairRailH, w.knee, false);
+        }
+        if (main) run += Lf;
+        z = zEnd;
+        p = add(p, mul(d, Lf));
+        if (fi === flights.length - 1) return;
+        // ---------- Zwischenpodest ----------
+        landings++;
+        const lz1 = z, lz0 = z - G;
+        const groundL = zb;
+        const podPosts = (corners: V2[]) => {
+          polys.push({ kind: 'grate', pts: corners, z0: lz0, z1: lz1 });
+          const cc = centroid(corners);
+          const inb = corners.map((c) => add(c, mul(unit(sub(cc, c)), WALK.beamW * 0.7)));
+          for (let i = 0; i < inb.length; i++) bar('beam', xyz(inb[i], lz0 - WALK.beamH / 2), xyz(inb[(i + 1) % inb.length], lz0 - WALK.beamH / 2), WALK.beamW, WALK.beamH);
+          if (lz0 - WALK.beamH - groundL > 50) for (const c of corners) {
+            const q = add(c, mul(unit(sub(centroid(corners), c)), WALK.post * 0.7));
+            bar('post', xyz(q, groundL), xyz(q, lz0 - WALK.beamH), WALK.post, WALK.post); posts++;
+          }
+        };
+        const railEdge = (a: V2, b: V2) => railRun(a, b, lz1, lz1, w.railH, w.knee, w.toe);
+        const pin = (q: V2, toward: V2) => add(q, mul(unit(sub(toward, q)), WALK.railR + 10));
+        const turn: StairTurn = main ? s.turn : 'straight';
+        const exitsHere: StairExit[] = turn === 'uLeft' || turn === 'uRight' ? []
+          : [turn as StairExit, ...(main && landings === branchAt ? extra : [])];
+        if (exitsHere.length) {
+          // Podest als Rechteck: hinten (Ankunft) offen, jede Seite mit Abgang offen, Rest mit Geländer
+          const has = (e: StairExit) => exitsHere.includes(e);
+          const L = has('straight') ? Math.max(sw, s.landing) : sw;
+          const c0 = add(p, mul(nl, sw / 2)), c1 = add(c0, mul(d, L)), c2 = add(c1, mul(nl, -sw)), c3 = add(p, mul(nl, -sw / 2));
+          podPosts([c0, c1, c2, c3]);
+          const mid = add(p, mul(d, L / 2));
+          // Seite links/rechts: Abgang belegt das vordere Stück (Laufbreite)
+          const sideRail = (a: V2, open: boolean) => {
+            const keep = open ? L - sw : L;
+            if (keep > 30) railEdge(pin(a, mid), pin(add(a, mul(d, keep)), mid));
+          };
+          sideRail(c0, has('left'));
+          sideRail(c3, has('right'));
+          if (!has('straight')) railEdge(pin(c1, mid), pin(c2, mid));
+          if (main) run += L;
+          const starts: [StairExit, V2, V2][] = exitsHere.map((e) => e === 'straight'
+            ? [e, add(p, mul(d, L)), d]
+            : [e, add(add(p, mul(d, L - sw / 2)), mul(nl, (e === 'left' ? 1 : -1) * sw / 2)), mul(nl, e === 'left' ? 1 : -1)]);
+          for (const [e, q, dd] of starts.slice(1)) { branches++; void e; walkDown(q, dd, z, fi + 1, false); }
+          p = starts[0][1];
+          d = starts[0][2];
+        } else {
+          const s2 = turn === 'uLeft' ? 1 : -1;
+          const side = mul(nl, s2);
+          const L = Math.max(sw, s.landing);
+          const wide = 2 * sw + WALK.stairGap;
+          const a0 = add(p, mul(side, -sw / 2)), a1 = add(a0, mul(d, L)), a2 = add(a1, mul(side, wide)), a3 = add(a0, mul(side, wide));
+          podPosts([a0, a1, a2, a3]);
+          const mid = centroid([a0, a1, a2, a3]);
+          railEdge(pin(a0, mid), pin(a1, mid));
+          railEdge(pin(a1, mid), pin(a2, mid));
+          railEdge(pin(a2, mid), pin(a3, mid));
+          p = add(p, mul(side, sw + WALK.stairGap));
+          d = mul(d, -1);
+          if (main) run += L;
+        }
       }
-    });
-    stairs.push({ id: s.id, risers: steps.risers, rise: r, flights, landings: Math.max(0, flights.length - 1), run, height: H });
+    };
+    walkDown(st.p, st.d, top, 0, true);
+    stairs.push({ id: s.id, risers: steps.risers, rise: r, flights, landings, treads, branches, run, height: H });
   }
 
   const mid = midPoint(line, length);
@@ -469,6 +494,8 @@ export function cleanStair(s: Partial<Stair>, w: Pick<Walkway, 'pts'>): Stair {
     bottom: Math.round(num(s.bottom, 0)),
     railL: bool(s.railL, true), railR: bool(s.railR, true),
   };
+  const br = Array.isArray(s.branches) ? (['straight', 'left', 'right'] as StairExit[]).filter((e) => s.branches!.includes(e) && e !== out.turn) : [];
+  if (br.length) { out.branches = br; out.branchAt = Math.max(1, Math.round(num(s.branchAt, 1))); }
   if (typeof s.width === 'number' && Number.isFinite(s.width)) out.width = Math.max(400, Math.round(s.width));
   return out;
 }
@@ -587,7 +614,7 @@ export interface WalkBomLine { key: LaufArt; name: string; count: number; unit: 
 
 /** Stückliste eines Laufwegs: Steg (m), Stufen, Podeste, Geländer (m), Stützen */
 export function walkBom(l: WalkLayout, wa: WalkAssets): WalkBomLine[] {
-  const steps = l.stairs.reduce((s, x) => s + Math.max(0, x.risers - x.flights.length), 0);
+  const steps = l.stairs.reduce((s, x) => s + x.treads, 0);
   const landings = l.stairs.reduce((s, x) => s + x.landings, 0);
   const rows: [LaufArt, number][] = [['steg', l.length / 1000], ['stufe', steps], ['podest', landings], ['gelaender', l.railLen / 1000], ['stuetze', l.posts]];
   return rows.filter(([, c]) => c > 0).map(([k, c]) => {

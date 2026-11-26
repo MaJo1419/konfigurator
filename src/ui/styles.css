@@ -3502,6 +3502,10 @@ input, select, textarea { min-height: var(--touch); }
 @media (min-width: 901px) {
   .plant:has(> .walk-pop:not([hidden])) .plant-host .viewcube { right: calc(min(460px, 100vw - 24px) + 24px); }
 }
+
+/* 0.317: zusätzliche Abgänge am Treppenpodest */
+.walk-exits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
+.walk-exits .hall-check { margin: 0; }
 /* 0.316 (Basti: „Radialmenü fehlen die Icons“): Icons fest sichtbar – eigene Ebene, feste Größe und Farbe,
    kein Weichzeichner hinter dem Ring (kann bei manchen Grafikkarten die Knöpfe darüber leer zeichnen) */
 .radial-disc, :root[data-theme="dark"] .radial-disc { backdrop-filter: none; background: radial-gradient(circle, transparent 0 25%, var(--surface) 25.5% 100%); }
