@@ -163,3 +163,26 @@ describe('0.307: Block fest an eine Maschine (erzeugt an)', () => {
     expect(cleanPattern({ ...pat, to: { spLR: 'a', xx: 'b' } as never }).to).toEqual({ spLR: 'a' });
   });
 });
+
+describe('0.308: Seitenbretter je Brett abtrennen', () => {
+  const p2: CutPattern = { w: 150, h: 200, nu: 1, nv: 1, lr: [{ t: 16, w: 80, at: 'a' }, { t: 24, w: 150, at: 'b' }, { t: 20, w: 150, at: 'b' }], tb: [], kerf: 4 };
+  it('je Maschine eine Seitenwaresäge mit ihren Brettern, fehlende wird angelegt', () => {
+    const proc = new Map<string, ProcessDef>([
+      ['a', { steps: [newStep('vorschnitt', 'v', 0), newStep('profilieren', 'p', 100), newStep('seitenware', 's', 200)] }],
+      ['b', { steps: [newStep('nachschnitt', 'n', 0)] }],
+    ]);
+    const r = assignPattern(p2, [{ uid: 'a' }, { uid: 'b' }], proc);
+    expect(r.procs.get('a')!.steps.find((s) => s.id === 's')!.boards).toEqual([{ t: 16 }]);
+    const sb = r.procs.get('b')!.steps.find((s) => s.kind === 'seitenware')!;
+    expect(sb.boards).toEqual([{ t: 24 }, { t: 20 }]);
+    expect(r.missing).not.toContain('Seitenwaresäge links/rechts (Brett 2–3)');
+    // Ergebnis: weiterhin 3 Bretter je Seite
+    const all = ['a', 'b'].flatMap((u) => r.procs.get(u)!.steps).map((s, i) => ({ ...s, at: i }));
+    expect(sections(all, 800).at(-1)!.pieces.filter((x) => x.kind === 'side').length).toBe(6);
+  });
+  it('alte Wahl „Abtrennen“ für die ganze Seite geht auf die Bretter über', () => {
+    const c = cleanPattern({ ...pat, lr: [{ t: 20, w: 100 }, { t: 25, w: 100, at: 'x' }], to: { swLR: 'b' } });
+    expect(c.lr.map((b) => b.at)).toEqual(['b', 'x']);
+    expect(c.to).toBeUndefined();
+  });
+});

@@ -1951,7 +1951,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .anim-tabs button { flex-direction: column; justify-content: center; gap: 2px; padding: 6px 2px 7px; font-size: .74rem; min-height: 0; border-radius: 0; }
 .anim-tabs button > span { font-size: 1.05rem; }
 /* 0.174: Schnittbild – Maße je Teil, schlitzen */
-.cut-board { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) 30px; }
+.cut-board { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .6fr) minmax(0, 1.5fr) 30px; }
 .cut-nr { font-size: .72rem; }
 .cut-sizes { display: grid; gap: 8px; padding-top: 4px; }
 /* 0.307: „erzeugt an“ – Block fest an eine Maschine */
