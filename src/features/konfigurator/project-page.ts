@@ -32,6 +32,10 @@ import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
+import { createWalkwayPanel } from './walkway-panel';
+import { laufArtOf, walkAssets, walkTags, type Box2 } from '@/domain/walkway';
+import { withWalkways, isBridge } from '@/domain/walkway-offer';
+import { hallLayout } from '@/domain/hall';
 import { hallName, hallsOf } from '@/domain/hall';
 import { fenceAssets, fencePoints, fenceTags, insertTags, type Fence } from '@/domain/fence';
 import { fenceDrawingCounts, withFences } from '@/domain/fence-offer';
@@ -214,6 +218,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
+        <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
@@ -342,12 +347,39 @@ export function renderProjectPage(root: HTMLElement): () => void {
     },
     onReadOnlyTry: () => readOnlyHint(),
   });
+  // 0.314 (Basti): Übergänge und Laufwege – Steg, Treppen, Podeste, Geländer; wandern mit dem ersten Element
+  const walkOrigin = () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : { x: 0, y: 0 }; };
+  const walkMachines = (): Box2[] => {
+    if (!scene || !project) return [];
+    const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
+    return [...scene.itemBoxes()].map(([uid, b]) => ({ min: b.min, max: b.max, name: tagLine(labels.get(uid) ?? '') || undefined }));
+  };
+  const walk = createWalkwayPanel({
+    button: $<HTMLButtonElement>('[data-walk]'), host: plant,
+    readOnly: () => readOnly,
+    walkways: () => project?.walkways ?? [],
+    assets: () => catalog?.assets ?? [],
+    origin: () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : null; },
+    floorTop: () => sawFloorZ(project?.line),
+    machines: walkMachines,
+    snapPts: () => {
+      if (!project) return [];
+      const og = walkOrigin();
+      return hallsOf(project).flatMap((h) => hallLayout(h, og, sawFloorZ(project!.line), sawFloorT(project!.line)).posts)
+        .flatMap((b) => [[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]] as [number, number][]);
+    },
+    save: (list) => { if (project && !readOnly) persist({ ...project, walkways: list }); },
+    onReadOnlyTry: () => readOnlyHint(),
+  });
   /** Zäune mit Eckpunkten wie heute (mit dem ersten Element mitgewandert) */
   const worldFences = (p: Project): Fence[] => {
     const a = p === project ? chainRoot() : null;
     return (p.fences ?? []).map((f) => ({ ...f, pts: fencePoints(f, f.anchor && a && f.anchor.uid === a.uid ? a.place : undefined) }));
   };
-  const addFences = (offer: Offer, p: Project): Offer => withFences(offer, worldFences(p), fenceAssets(catalog?.assets ?? []), p.fenceAsOne !== false);
+  // 0.314: Laufwege vor dem Zaun (der Zaun komplett steht am Schluss)
+  const addFences = (offer: Offer, p: Project, allWalks = false): Offer => withFences(
+    withWalkways(offer, p.walkways ?? [], walkAssets(catalog?.assets ?? []), p === project ? walkOrigin() : { x: 0, y: 0 }, sawFloorZ(p.line), allWalks),
+    worldFences(p), fenceAssets(catalog?.assets ?? []), p.fenceAsOne !== false);
   const itemsEl = $('[data-items]'), emptyEl = $('[data-empty]');
   // 0.070: Positionsfenster setzt direkt auf der Auswahlleiste auf – Höhe der Leiste laufend mitführen
   const syncStripSpace = () => {
@@ -363,9 +395,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
   // ein Fenster zur Zeit: Karte auf → Zaun-/Hintergrund-Fenster zu; Zaun/Hintergründe auf → Karte zu
-  const closePops = () => { for (const q of ['[data-fence]', '[data-hall]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
+  const closePops = () => { for (const q of ['[data-fence]', '[data-hall]', '[data-walk]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
   const dock = createSideDock(plant, closePops);
-  for (const q of ['[data-fence]', '[data-hall]', '[data-backdrops]']) {
+  for (const q of ['[data-fence]', '[data-hall]', '[data-walk]', '[data-backdrops]']) {
     root.querySelector(q)?.addEventListener('click', () => { if (root.querySelector(q)?.getAttribute('aria-expanded') === 'true') dock.open(null); });
   }
   dock.add({
@@ -429,7 +461,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const typing = typingAtDown;
     typingAtDown = null;
     dock.closeIdle(typing);
-    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-hall]', '.hall-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop):not(.hall-pop)']] as const) {
+    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-hall]', '.hall-pop'], ['[data-walk]', '.walk-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop)']] as const) {
       const b = root.querySelector<HTMLButtonElement>(q);
       if (b?.getAttribute('aria-expanded') !== 'true') continue;
       if (typing?.closest(popSel)) continue;
@@ -596,7 +628,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return mapsMemo;
   };
   /** 0.251: was in Leiste und Suche angeboten wird – aktive Assets ohne alte Maschinengruppen, dazu die neuen Gruppen */
-  const offered = (): Asset[] => (catalog ? [...catalog.assets.filter((a) => isActive(a) && !isGroup(a)), ...[...maps().groups.values()].map((o) => o.asset)] : []);
+  const offered = (): Asset[] => (catalog ? [...catalog.assets.filter((a) => isActive(a) && !isGroup(a) && !laufArtOf(a)), ...[...maps().groups.values()].map((o) => o.asset)] : []);
   /** Kennung für Titel/Hinweise; bei Gruppen nur „Maschinengruppe“ */
   const kenn = (a: Asset) => (maps().groups.has(a.id) ? `Maschinengruppe ${a.name}` : kennung(a));
   /** Gruppe → ihre erste Maschine (passt wie diese), sonst das Asset selbst */
@@ -1824,6 +1856,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     backdrops.sync(project?.backdrops);
     fences.sync(project?.fences);
     hall.sync();
+    walk.sync();
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -1909,6 +1942,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     // 0.280: Zäune nach den Maschinen (eigene Überschrift), Nummern laufen weiter
     sum += fences.total();
+    sum += walk.total(); // 0.314 Laufwege (nur die mit Haken „Im Angebot“)
     const fencePos = (f: Fence, i: number) => (project?.fenceAsOne !== false ? '' : f.pos?.trim() || String((nums.size + i + 1) * 10).padStart(3, '0'));
     // 0.290 (Basti): Zäune lassen sich per ⠿ in einen Bereich ziehen – dort stehen sie unter dessen Maschinen, die übrigen im Block „Sicherheitszaun“
     const inArea = (f: Fence) => !!f.area && gs.some((g) => g.area.id === f.area);
@@ -1931,8 +1965,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
     const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
-    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
-    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + hall.listHtml();
+    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml();
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
@@ -1956,7 +1990,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
-    }).join('') + fenceRows() + hall.listHtml();
+    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml();
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
@@ -2158,7 +2192,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
-  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
+  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   itemsEl.addEventListener('keydown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
@@ -2268,6 +2302,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     backdrops.attach(scene);
     fences.attach(scene);
     hall.attach(scene);
+    walk.attach(scene);
     if (selected) scene.select(selected);
     syncScene();
   });
@@ -2667,6 +2702,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       labelOf: (uid) => {
         if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
         if (uid.startsWith('hall:')) return { tag: '', name: hallName(hallsOf(p), uid.slice(5)) };
+        if (uid.startsWith('walk:')) { const w = (p.walkways ?? []).find((x) => x.id === uid.slice(5)); return { tag: tagLine(walkTags(p.walkways ?? []).get(uid.slice(5)) ?? 'LS'), name: w && isBridge(w) ? 'Übergang' : 'Laufsteg' }; }
         const it = items.get(uid);
         const a = it ? byId.get(it.assetId) : undefined;
         return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
@@ -2688,7 +2724,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2706,7 +2742,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
     ]));
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
-    const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
+    const wTags = walkTags(p.walkways ?? []);
+    const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]),
+      ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${isBridge(w) ? 'Übergang' : 'Laufsteg'}`] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ])]);
@@ -2721,7 +2759,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const [{ buildOffer }, { infoLists }] = await Promise.all([import('@/domain/offer'), import('@/domain/offer-lists')]);
     // 0.132: Kurzzeichen und Positionsnummer je Maschine für die Beschriftung der Ansichten
     const tags = itemLabels(p.items, maps().byId, catalog ?? undefined);
-    const offer = addFences(buildOffer(p.items, cat), p);
+    // 0.314: in der Zeichnung auch die Laufwege, die nicht ins Angebot kommen (nur zeichnerisch)
+    const offer = addFences(buildOffer(p.items, cat), p, true);
     const pos = new Map(offer.positions.map((x) => [x.uid, x.pos]));
     // 0.133: Bereich je Maschine (Name + Farbe) zum Einfärben
     const areaBy = new Map<string, { id: string; title: string; color: string }>();
@@ -2729,6 +2768,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.250: Kurzzeichen der Optionen (GO/NGO) stehen in der Zeichnung unter dem der Maschine
     const optsOf = (it: ProjectItem) => itemOptions(it, maps().byId.get(it.assetId), cat).map((o) => { const id = optTagId(it.uid, o.key); return { id, tag: tags.get(id) ?? o.kurz }; });
     const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid), opts: optsOf(it) }]));
+    // 0.314: Laufwege mit Kurzzeichen (LS1 …) und Positionsnummer
+    for (const [wid, t] of walkTags(p.walkways ?? [])) marks.set(`walk:${wid}`, { tag: t, pos: pos.get(`walk:${wid}`) ?? '', area: undefined, opts: [] });
     // 0.280: Zäune bekommen ihr Kurzzeichen (SZ1 …) und ihre Positionsnummer in der Zeichnung
     // 0.286 (Basti): das Kurzzeichen des ganzen Zauns (SZ1) steht nicht mehr in der Zeichnung – nur noch die Türen/Hydraulik/Portale
     // 0.286: Kurzzeichen je Tür/Schiebetür/Hydraulik/Portal (SHy1 …) über ihrem Feld
@@ -2904,6 +2945,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const sections = areas ? offerSections(offer, project.items, areas) : undefined;
       // 0.280: Zäune gehören zu keinem Bereich – eigener Abschnitt am Ende
       const fencePos = offer.positions.filter((x) => x.uid.startsWith('fence:'));
+      // 0.314: Laufwege eigener Abschnitt
+      const walkPos = offer.positions.filter((x) => x.uid.startsWith('walk:'));
+      if (sections && walkPos.length) sections.push({ title: 'Übergänge und Laufwege', range: walkPos.map((x) => x.pos).filter(Boolean).join(', '), color: '#e0a400', positions: walkPos, total: walkPos.reduce((s2, x) => s2 + x.total, 0) });
       if (sections && fencePos.length) sections.push({ title: 'Sicherheitszaun', range: fencePos.map((x) => x.pos).filter(Boolean).join(', '), color: '#64748b', positions: fencePos, total: fencePos.reduce((s2, x) => s2 + x.total, 0) });
       const lists = infoLists(offer, project.items, catalog, areas).filter((l) => o.lists.has(l.key));
       const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
@@ -3139,6 +3183,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     backdrops.dispose();
     fences.dispose();
     hall.dispose();
+    walk.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();

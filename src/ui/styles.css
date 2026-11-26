@@ -3467,3 +3467,31 @@ input, select, textarea { min-height: var(--touch); }
 .hall-slide { display: grid; grid-template-columns: 100px 1fr 80px auto; gap: 8px; align-items: center; }
 .hall-slide input[type=number] { width: 80px; }
 .hall-attach .btn { min-height: 0; }
+
+/* 0.314 Übergänge und Laufwege */
+.walk-pop { width: min(460px, calc(100vw - 24px)); }
+.walk-pop .bd-body { grid-template-columns: minmax(0, 1fr); }
+.walk-draw { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.walk-draw .btn { min-height: 42px; font-weight: 600; }
+.walk-stair { border: 1px solid var(--border); border-left: 3px solid #e0a400; border-radius: var(--r-sm); }
+.walk-stair.open { display: grid; gap: 8px; padding: 0 8px 8px; }
+.walk-stair-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 8px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.walk-stair.open .walk-stair-head { padding: 6px 0; }
+.walk-stair-head .spacer { flex: 1; }
+.walk-add, .walk-checks { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.walk-add .btn { min-height: 0; }
+.walk-pts { display: grid; gap: 4px; }
+.walk-pt { display: grid; grid-template-columns: 20px 1fr 1fr auto; gap: 6px; align-items: center; }
+.walk-pt label { display: flex; align-items: center; gap: 4px; }
+.walk-pt input { min-height: 0; height: 30px; width: 0; flex: 1; padding: 0 6px; }
+.walk-pt .ax { width: 14px; font-weight: 700; text-align: center; }
+.walk-pt .ax.x { color: #e5484d; } .walk-pt .ax.y { color: #30a46c; }
+.walk-warn { padding: 6px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--err) 14%, var(--surface)); font-size: .85rem; }
+.walk-warn p { margin: 2px 0; }
+.walk-bom { display: grid; gap: 2px; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.walk-bom > div { display: flex; justify-content: space-between; gap: 8px; }
+.walk-bom .sum { border-top: 1px solid var(--border); padding-top: 3px; font-weight: 700; }
+.walk-kurz { font-weight: 600; font-size: .85rem; color: #c026d3; }
+@media (min-width: 901px) {
+  .plant:has(> .walk-pop:not([hidden])) .plant-host .viewcube { right: calc(min(460px, 100vw - 24px) + 24px); }
+}
