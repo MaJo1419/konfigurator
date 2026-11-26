@@ -247,7 +247,7 @@ export function createFencePanel(o: {
     const anchorNote = anchorNow() ? '' : '<p class="note">Tipp: Erst die Anlage bauen – der Zaun wandert dann mit, wenn die ganze Anlage verschoben wird.</p>';
     const t = tags();
     const cur = sel ? list.find((f) => f.id === sel!.id) : null;
-    const active = document.activeElement;
+    const active = pop.ownerDocument.activeElement;
     if (active && pop.contains(active) && active.matches('input[type=number]')) return; // beim Tippen nicht neu aufbauen
     pop.innerHTML = `
       <div class="bd-head"><strong>Sicherheitszaun</strong><span class="spacer"></span>

@@ -545,7 +545,7 @@ export function createWalkwayPanel(o: {
   }
 
   function draw() {
-    const active = document.activeElement;
+    const active = pop.ownerDocument.activeElement;
     if (active && pop.contains(active) && active.matches('input[type=number]')) return;
     const ws = list();
     const w = cur();

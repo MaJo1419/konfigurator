@@ -3,7 +3,8 @@
  * Öffnen: rechte Maustaste auf dem leeren 3D-Hintergrund halten, Taste Q, am Touch lange drücken.
  * Wählen (Basti): bei gehaltener rechter Taste in Richtung des Knopfs ziehen und loslassen = ausführen.
  * Sonst Knopf anklicken/antippen, Zifferntaste – oder die Maus in Richtung des Knopfs bewegen und klicken.
- * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen.
+ * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen –
+ * 0.318 dazu Halle und Übergänge/Laufwege (alle Karten der Seitenleiste).
  */
 import { esc } from '@/ui/dom';
 
@@ -28,12 +29,14 @@ export interface RadialMenu {
 }
 
 /** Abstand der Knöpfe von der Mitte */
-const R = 92;
+const R0 = 92;
+/** 0.318: ab 7 Knöpfen etwas weiter außen, damit sie nicht zusammenstoßen */
+const R8 = 108;
 /** Knopfgröße */
 const B = 58;
 
 export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
-  let root: HTMLElement | null = null, list: RadialItem[] = [], cx = 0, cy = 0, hi = -1, openedAt = 0;
+  let root: HTMLElement | null = null, list: RadialItem[] = [], cx = 0, cy = 0, hi = -1, openedAt = 0, R = R0;
 
   function close() {
     if (!root) return;
@@ -95,6 +98,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     close();
     list = items();
     const n = list.length;
+    R = n > 6 ? R8 : R0;
     // schmaler Bildschirm: Beschriftung unter die Knöpfe, damit nichts über den Rand ragt
     const narrow = window.innerWidth < 560;
     const pad = R + B / 2 + 26, padX = narrow ? R + B / 2 + 30 : R + B / 2 + 120;
@@ -105,7 +109,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     r.className = 'radial';
     r.setAttribute('role', 'menu');
     r.setAttribute('aria-label', 'Schnellmenü');
-    r.innerHTML = `<div class="radial-ring" style="left:${cx}px;top:${cy}px">
+    r.innerHTML = `<div class="radial-ring${n > 6 ? ' many' : ''}" style="left:${cx}px;top:${cy}px">
       <span class="radial-shadow" aria-hidden="true"></span>
       <span class="radial-disc" aria-hidden="true"></span>
       <button type="button" class="radial-center" data-rad-close title="Schließen (Esc oder Q)" aria-label="Schließen">✕</button>

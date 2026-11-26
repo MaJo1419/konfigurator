@@ -447,7 +447,7 @@ export function createBackdropPanel(o: {
       list = next ?? [];
       layer?.sync(list, loadBackdropLines);
       // nicht neu zeichnen, während man gerade etwas eintippt
-      const a = document.activeElement;
+      const a = pop.ownerDocument.activeElement;
       if (!(a && pop.contains(a) && a.matches('input:not([type=checkbox]), select'))) draw();
     },
     attach(s) {
