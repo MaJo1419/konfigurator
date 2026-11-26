@@ -7,7 +7,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
@@ -31,6 +31,7 @@ import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
+import { createHallPanel } from './hall-panel';
 import { fenceAssets, fencePoints, fenceTags, insertTags, type Fence } from '@/domain/fence';
 import { fenceDrawingCounts, withFences } from '@/domain/fence-offer';
 import type { BomRow } from '@/domain/drawing-bom';
@@ -211,6 +212,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
         <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
+        <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
@@ -324,6 +326,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
     onReadOnlyTry: () => readOnlyHint(),
   });
+  // 0.309 (Basti): Halle – Stützenraster + Sägeboden, wandert mit dem ersten Element
+  const hall = createHallPanel({
+    button: $<HTMLButtonElement>('[data-hall]'), host: plant,
+    readOnly: () => readOnly,
+    hall: () => project?.hall,
+    origin: () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : null; },
+    floor: () => ({ top: sawFloorZ(project?.line), t: sawFloorT(project?.line) }),
+    save: (h) => {
+      if (!project || readOnly) return;
+      const next = { ...project };
+      if (h) next.hall = h; else delete next.hall;
+      persist(next);
+    },
+    onReadOnlyTry: () => readOnlyHint(),
+  });
   /** Zäune mit Eckpunkten wie heute (mit dem ersten Element mitgewandert) */
   const worldFences = (p: Project): Fence[] => {
     const a = p === project ? chainRoot() : null;
@@ -345,9 +362,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
   // ein Fenster zur Zeit: Karte auf → Zaun-/Hintergrund-Fenster zu; Zaun/Hintergründe auf → Karte zu
-  const closePops = () => { for (const q of ['[data-fence]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
+  const closePops = () => { for (const q of ['[data-fence]', '[data-hall]', '[data-backdrops]']) { const b = root.querySelector<HTMLButtonElement>(q); if (b?.getAttribute('aria-expanded') === 'true') b.click(); } };
   const dock = createSideDock(plant, closePops);
-  for (const q of ['[data-fence]', '[data-backdrops]']) {
+  for (const q of ['[data-fence]', '[data-hall]', '[data-backdrops]']) {
     root.querySelector(q)?.addEventListener('click', () => { if (root.querySelector(q)?.getAttribute('aria-expanded') === 'true') dock.open(null); });
   }
   dock.add({
@@ -411,7 +428,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const typing = typingAtDown;
     typingAtDown = null;
     dock.closeIdle(typing);
-    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop)']] as const) {
+    for (const [q, popSel] of [['[data-fence]', '.fence-pop'], ['[data-hall]', '.hall-pop'], ['[data-backdrops]', '.bd-pop:not(.fence-pop):not(.hall-pop)']] as const) {
       const b = root.querySelector<HTMLButtonElement>(q);
       if (b?.getAttribute('aria-expanded') !== 'true') continue;
       if (typing?.closest(popSel)) continue;
@@ -1508,7 +1525,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // Bereich: wie die Maschine, an der sie hängt (sonst wie die letzte)
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     // 0.072: erstes Element steht auf der Höhe aus den Verkaufs-Infos
-    if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: project.line.z };
+    // 0.309 (Basti): mit dem Nullpunkt auf Unterkante Stahlträger = Oberkante Sägeboden − Höhe Sägeboden − Höhe Stahlträger
+    if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: machineBaseZ(project.line) };
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...genCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     // 0.255: passt eine Vorkonfiguration zum Vorgänger (z. B. „nach ZD“), wird sie gleich gewählt
@@ -1539,7 +1557,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project) return null;
     if (!place) {
       if (project.items.length) { toast('Kein freier Anschlusspunkt gefunden – Gruppe an ein ⊕ ziehen.', 'err'); return null; }
-      place = { x: 0, y: 0, z: project.line?.z ?? g.leadItem.place?.z ?? 0, rot: 0 };
+      place = { x: 0, y: 0, z: project.line?.z ? machineBaseZ(project.line) : g.leadItem.place?.z ?? 0, rot: 0 };
     }
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     const items = placeGroupItems(g.group, place, () => newId('pos'), link ?? null, last,
@@ -1787,6 +1805,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
     fences.sync(project?.fences);
+    hall.sync();
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -2230,6 +2249,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene.setGrid(grid);
     backdrops.attach(scene);
     fences.attach(scene);
+    hall.attach(scene);
     if (selected) scene.select(selected);
     syncScene();
   });
@@ -2628,6 +2648,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       scene, projectId: p.id, plantName: p.name || 'Anlage',
       labelOf: (uid) => {
         if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
+        if (uid === 'hall') return { tag: '', name: 'Halle' };
         const it = items.get(uid);
         const a = it ? byId.get(it.assetId) : undefined;
         return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
@@ -2649,7 +2670,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? []]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], p.hall ?? null, p.line?.z ?? 0, p.line?.floorT ?? 0]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2667,10 +2688,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
     ]));
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
-    const ownerNames = new Map((p.backdrops ?? []).flatMap((b) => [
+    const ownerNames = new Map<string, string>([['hall', 'Halle'], ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
-    ]));
+    ])]);
     drawingKey = drawingKeyOf(p);
     drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
       // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
@@ -3018,8 +3039,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.086: wird bei jeder Eingabe automatisch gespeichert
       onSave: ({ name, line }) => {
         if (!project || readOnly) return;
-        // Höhe geändert: die ganze Linie hebt/senkt sich mit
-        const dz = (line.z ?? 0) - (project.line?.z ?? 0);
+        // Höhe geändert: die ganze Linie hebt/senkt sich mit (0.309: Nullpunkt erstes Element = Unterkante Stahlträger)
+        const dz = machineBaseZ(line) - machineBaseZ(project.line);
         const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
         // 0.255: Min/Max Holz oder Geschwindigkeit geändert – PA (Formeln, Vorkonfiguration) rechnen neu, Nachfolger rücken nach
         const l0 = project.line ?? {};
@@ -3099,6 +3120,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawingApi?.();
     backdrops.dispose();
     fences.dispose();
+    hall.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();

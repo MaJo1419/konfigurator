@@ -43,7 +43,7 @@ export function createFencePanel(o: {
   /** erstes Element der Anlage (mit ihm wandert der Zaun) */
   anchor(): { uid: string; place: Placement } | null;
   grid(): number;
-  /** 0.282: Höhe Sägeboden (Z), auf der der Zaun steht */
+  /** 0.282: Oberkante Sägeboden (Z), auf der der Zaun steht */
   floorZ(): number;
   /** 0.286: Zäune im Angebot als eine Position am Schluss ohne Pos.-Nr. */
   asOne(): boolean;

@@ -649,8 +649,12 @@ export interface LineInfo {
   woodMin?: number;
   /** 0.079: größter Durchmesser in mm */
   diaMax?: number;
-  /** Höhe des ersten Elements (Z in mm ab Nullpunkt der Anlage) */
+  /** Oberkante Sägeboden (Z in mm ab Nullpunkt der Anlage; bis 0.308 „Höhe erstes Element“) */
   z?: number;
+  /** 0.309 (Basti): Höhe Sägeboden = Dicke der Bodenplatte (fehlt = 50 mm) */
+  floorT?: number;
+  /** 0.309 (Basti): Höhe Stahlträger unter dem Sägeboden (fehlt = 240 mm) – nicht sichtbar, nur fürs erste Element */
+  beamH?: number;
   /** 0.084: Werte der im Admin angelegten Verkaufs-Felder (TSM, TPM, TSE …), Schlüssel = LineFieldDef.key */
   extra?: Record<string, string | number>;
 }
@@ -684,15 +688,35 @@ export const FIXED_LINE_FIELDS: { key: string; label: string; short: string; typ
   { key: 'woodMax', label: 'Max Holz', short: 'Max Holz', type: 'number', unit: 'mm' },
   { key: 'woodMin', label: 'Min Holz', short: 'Min Holz', type: 'number', unit: 'mm' },
   { key: 'diaMax', label: 'Max Durchmesser', short: 'Max Ø', type: 'number', unit: 'mm' },
-  { key: 'z', label: 'Höhe erstes Element', short: 'Höhe', type: 'number', unit: 'mm' },
+  { key: 'z', label: 'Oberkante Sägeboden', short: 'OK Sägeboden', type: 'number', unit: 'mm' },
+  { key: 'floorT', label: 'Höhe Sägeboden', short: 'Höhe Sägeboden', type: 'number', unit: 'mm' },
+  { key: 'beamH', label: 'Höhe Stahlträger', short: 'Höhe Stahlträger', type: 'number', unit: 'mm' },
 ];
+/** 0.309 (Basti): frühere Bezeichnungen des Felds 'z' – im Layout gespeichert, gelten nicht mehr (heißt jetzt „Oberkante Sägeboden“) */
+export const OLD_Z_LABELS = ['Höhe erstes Element', 'Höhe Sägeboden'];
+/** 0.309: Standardwerte der neuen Höhenfelder */
+export const FLOOR_T_DEFAULT = 50;
+export const BEAM_H_DEFAULT = 240;
 
 /**
- * 0.282 (Basti): Höhe Sägeboden der Anlage (Z ab Nullpunkt) – darauf steht der Sicherheitszaun.
- * Das ist das feste Feld „Höhe erstes Element“ (key 'z'), bei Basti im Layout umbenannt in „Höhe Sägeboden“.
+ * 0.282 (Basti): Oberkante Sägeboden der Anlage (Z ab Nullpunkt) – darauf steht der Sicherheitszaun.
+ * Das feste Feld 'z' (bis 0.308 „Höhe erstes Element“, 0.309 umbenannt in „Oberkante Sägeboden“).
  */
 export function sawFloorZ(line: LineInfo | undefined): number {
   return typeof line?.z === 'number' && Number.isFinite(line.z) ? line.z : 0;
+}
+const posNum = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
+/** 0.309 (Basti): Höhe Sägeboden = Dicke der Bodenplatte (Standard 50 mm) */
+export const sawFloorT = (line: LineInfo | undefined): number => posNum(line?.floorT, FLOOR_T_DEFAULT);
+/** 0.309 (Basti): Höhe Stahlträger (Standard 240 mm) */
+export const beamHeight = (line: LineInfo | undefined): number => posNum(line?.beamH, BEAM_H_DEFAULT);
+/**
+ * 0.309 (Basti): Nullpunkt (Z) des ersten Elements = Unterkante Stahlträger = Oberkante Sägeboden − Höhe Sägeboden − Höhe Stahlträger.
+ * Ohne Oberkante Sägeboden (leer/0) steht es wie bisher auf 0.
+ */
+export function machineBaseZ(line: LineInfo | undefined): number {
+  const z = sawFloorZ(line);
+  return z ? z - sawFloorT(line) - beamHeight(line) : 0;
 }
 
 /** 0.084: einmalig angelegt (Basti): TSM, TPM, TSE als Dropdown, Werte pflegt der Admin */
@@ -724,6 +748,8 @@ export interface Project {
   fenceAsOne?: boolean; // 0.289: fehlt = an (Standard)
   /** 0.293 (Basti): Bild fürs Angebot für die Zaun-Position (Prospekt); fehlt = 3D-Bild aller Zäune */
   fencePhoto?: PhotoRef;
+  /** 0.309 (Basti): Halle (Stützenraster + Sägeboden, kein Dach), siehe domain/hall.ts; fehlt = keine Halle */
+  hall?: import('./hall').Hall;
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */
