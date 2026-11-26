@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanWalk, laufArtOf, newStair, splitFlights, stairStart, stairSteps, walkBom, walkLayout, walkTags, type Walkway } from './walkway';
+import { cleanStair, cleanWalk, laufArtOf, newStair, splitFlights, stairStart, stairSteps, walkBom, walkLayout, walkTags, type Walkway } from './walkway';
 
 const steg = (p: Partial<Walkway> = {}): Walkway => cleanWalk({ id: 'w1', pts: [{ x: 0, y: 0 }, { x: 0, y: 6000 }], ...p });
 
@@ -48,6 +48,23 @@ describe('Laufwege (0.315)', () => {
       expect(l.stairs[0].landings).toBe(1);
       expect(l.bars.every((b) => b.a.concat(b.b).every(Number.isFinite))).toBe(true);
     }
+  });
+  it('Treppe teilt sich am Podest (0.317): gerade und links, oder in drei Richtungen', () => {
+    const w = steg({ height: 6000 });
+    w.stairs = [cleanStair({ ...newStair(w, 'E', 's1'), branches: ['left'] }, w)];
+    const one = walkLayout({ ...w, stairs: [{ ...w.stairs[0], branches: undefined }] }, { x: 0, y: 0 }, 0).stairs[0];
+    const l = walkLayout(w, { x: 0, y: 0 }, 0);
+    const s = l.stairs[0];
+    expect(s.branches).toBe(1);
+    expect(s.treads).toBe(one.treads * 2 - (s.flights[0] - 1));
+    expect(s.landings).toBe(1);
+    expect(l.bars.every((b) => b.a.concat(b.b).every(Number.isFinite))).toBe(true);
+    w.stairs = [cleanStair({ ...w.stairs[0], branches: ['left', 'right', 'straight'] }, w)];
+    expect(w.stairs[0].branches).toEqual(['left', 'right']);
+    expect(walkLayout(w, { x: 0, y: 0 }, 0).stairs[0].branches).toBe(2);
+    // 180°: keine Abzweige
+    w.stairs = [cleanStair({ ...w.stairs[0], turn: 'uLeft' }, w)];
+    expect(walkLayout(w, { x: 0, y: 0 }, 0).stairs[0].branches).toBe(0);
   });
   it('Geländer aus = kein Geländer, Lücke wo die Treppe ansetzt', () => {
     const none = walkLayout(steg({ railL: false, railR: false, railS: false, railE: false }), { x: 0, y: 0 }, 0);

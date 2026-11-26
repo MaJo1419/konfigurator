@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
   cleanStair, cleanWalk, newStair, stairWidth, walkAssets, walkBom, walkLayout, walkPrice, walkSummary, walkTags,
-  SIDE_TEXT, TURN_TEXT, WALK, WALK_DEFAULT,
-  type Box2, type Stair, type StairSide, type WalkLayout, type Walkway, type WXY,
+  EXIT_TEXT, SIDE_TEXT, TURN_TEXT, WALK, WALK_DEFAULT,
+  type Box2, type Stair, type StairExit, type StairSide, type WalkLayout, type Walkway, type WXY,
 } from '@/domain/walkway';
 import { snapNext } from '@/domain/fence';
 import type { Asset } from '@/domain/catalog';
@@ -18,6 +18,7 @@ import { esc } from '@/ui/dom';
  *  - Eckpunkte des gewählten Stegs im 3D ziehen; Treppen frei anhängen (links, rechts, Anfang, Ende), Position per Schieber.
  *  - Normwerte (ISO 14122) vorbelegt, alles überschreibbar. Höhen ab Oberkante Sägeboden.
  *  - Haken: im Angebot (aus = nur zeichnerisch), im 3D, in der Zeichnung, gläsern.
+ *  - 0.317: Laufweg im 3D anklicken = gewählt (blaue Linie), ziehen oder Pfeiltasten = im Raster schieben, Umschalt + ↑/↓ = Höhe.
  */
 export interface WalkwayPanel {
   sync(): void;
@@ -45,12 +46,18 @@ export function createWalkwayPanel(o: {
   machines(): Box2[];
   /** weitere Fangpunkte (Hallenstützen-Ecken) in Welt-mm */
   snapPts(): V2[];
+  /** Raster der Anlage (mm) – Schieben per Pfeiltaste/Maus */
+  grid(): number;
+  /** Auswahl der Maschine im 3D aufheben (wenn ein Laufweg gewählt wird) */
+  clearMachine(): void;
   save(list: Walkway[]): void;
   onReadOnlyTry(): void;
 }): WalkwayPanel {
   let scene: PlantScene | null = null;
   let builtKey = '';
   let selId: string | null = null;
+  /** 0.317: Laufweg im 3D angeklickt (auch bei zugeklapptem Fenster) – Pfeiltasten/Ziehen schieben ihn */
+  let active = false;
   /** aufgeklappte Treppe im Fenster */
   let openStair: string | null = null;
   const root = new THREE.Group();
@@ -97,7 +104,7 @@ export function createWalkwayPanel(o: {
     const og = org(), ft = o.floorTop();
     const tags = walkTags(ws);
     const mkey = JSON.stringify(o.machines().map((m) => [m.min, m.max]));
-    const key = JSON.stringify([ws, og, ft, preview, selId, mkey]);
+    const key = JSON.stringify([ws, og, ft, preview, selId, active, mkey]);
     if (key === builtKey && root.parent) return;
     builtKey = key;
     const ids = new Set(ws.map((w) => w.id));
@@ -121,12 +128,19 @@ export function createWalkwayPanel(o: {
   /** Eckpunkte des gewählten Stegs als ziehbare Griffe (nur bei offenem Fenster) */
   function drawHandles() {
     for (const c of [...handles.children]) { handles.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
-    if (pop.hidden || drawing) return;
+    if ((pop.hidden && !active) || drawing) return;
     const w = cur();
     if (!w || w.hide3d) return;
     const og = org();
     const z = o.floorTop() + w.height + 60;
     const pts = preview?.id === w.id ? preview.pts : w.pts;
+    if (active && pts.length >= 2) {
+      // gewählter Laufweg: blaue Mittellinie
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(og.x + p.x, og.y + p.y, z))), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, transparent: true }));
+      line.renderOrder = 9;
+      line.userData.glow = true;
+      handles.add(line);
+    }
     pts.forEach((p, i) => {
       const on = drag?.i === i;
       const m = new THREE.Mesh(new THREE.CylinderGeometry(160, 160, 40, 28), new THREE.MeshBasicMaterial({ color: on ? 0x2563eb : 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
@@ -296,6 +310,85 @@ export function createWalkwayPanel(o: {
     else pushScene();
   };
 
+  // ---------- 0.317: ganzen Laufweg schieben (Maus ziehen, Pfeiltasten) ----------
+  let move: { id: string; pointer: number; sx: number; sy: number; z: number; start: V2; moved: boolean } | null = null;
+  const step = () => Math.max(1, o.grid() || 100);
+  const snapD = (v: number) => Math.round(v / step()) * step();
+  const tagOf = (id: string) => walkTags(list()).get(id) ?? 'Laufweg';
+  const activeTip = (x: number, y: number) => showTip(`<b>${tagOf(selId ?? '')} gewählt</b><br><span class="muted">ziehen oder Pfeiltasten = schieben (Raster ${fmt(step())} mm) · Umschalt + ↑/↓ = Höhe · Doppelklick = Einstellungen · Esc = fertig</span>`, x, y);
+  let tipTimer = 0;
+  const flashTip = (x: number, y: number) => { activeTip(x, y); clearTimeout(tipTimer); tipTimer = window.setTimeout(() => { if (!drag && !move) showTip(null); }, 2600); };
+  function setActive(on: boolean) {
+    if (active === on) return;
+    active = on;
+    if (on) window.addEventListener('keydown', onMoveKey, true);
+    else { window.removeEventListener('keydown', onMoveKey, true); showTip(null); }
+    builtKey = '';
+    pushScene();
+    drawHandles();
+  }
+  const onMoveDrag = (e: PointerEvent) => {
+    if (!move || e.pointerId !== move.pointer || !scene) return;
+    if (!move.moved && Math.hypot(e.clientX - move.sx, e.clientY - move.sy) < 4) return;
+    const w = list().find((x) => x.id === move!.id);
+    if (!w) return;
+    if (!move.moved) { if (o.readOnly()) { o.onReadOnlyTry(); stopMove(); return; } move.moved = true; }
+    const q = planeHit(scene.rayAt(e.clientX, e.clientY), move.z);
+    if (!q) return;
+    const dx = snapD(q[0] - move.start[0]), dy = snapD(q[1] - move.start[1]);
+    preview = { id: w.id, pts: w.pts.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+    showTip(`<b>${tagOf(w.id)} schieben</b> · X ${dx >= 0 ? '+' : ''}${fmt(dx)} · Y ${dy >= 0 ? '+' : ''}${fmt(dy)} mm<br><span class="muted">Raster ${fmt(step())} mm</span>`, e.clientX, e.clientY);
+    pushScene();
+  };
+  function stopMove() {
+    window.removeEventListener('pointermove', onMoveDrag, true);
+    window.removeEventListener('pointerup', onMoveUp, true);
+    move = null;
+  }
+  const onMoveUp = (e: PointerEvent) => {
+    if (!move || e.pointerId !== move.pointer) return;
+    const m = move;
+    stopMove();
+    const p = preview;
+    preview = null;
+    if (m.moved && p && p.id === m.id) { showTip(null); change(m.id, { pts: p.pts }); }
+    else { flashTip(e.clientX, e.clientY); pushScene(); }
+  };
+  /** Pfeiltasten wie auf dem Bildschirm: der Laufweg läuft in Pfeilrichtung, entlang X oder Y (was dort am meisten zeigt) */
+  function screenAxis(sx: number, sy: number, z: number): ['x' | 'y', number] {
+    const r = o.host.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (scene) {
+      const a = planeHit(scene.rayAt(cx, cy), z), b = planeHit(scene.rayAt(cx + sx * 40, cy - sy * 40), z);
+      if (a && b) {
+        const vx = b[0] - a[0], vy = b[1] - a[1];
+        if (Math.hypot(vx, vy) > 1e-6) return Math.abs(vx) >= Math.abs(vy) ? ['x', Math.sign(vx)] : ['y', Math.sign(vy)];
+      }
+    }
+    return sx ? ['x', sx] : ['y', sy];
+  }
+  const onMoveKey = (e: KeyboardEvent) => {
+    if (!active || drawing) return;
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.('input, select, textarea, [contenteditable], dialog')) return;
+    const w = list().find((x) => x.id === selId);
+    if (!w) { setActive(false); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); setActive(false); return; }
+    const dir = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] } as Record<string, [number, number]>)[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!guard()) return;
+    if (e.shiftKey) {
+      if (!dir[1]) return;
+      change(w.id, { height: Math.max(0, snapD(w.height + dir[1] * step())) });
+      return;
+    }
+    const [ax, sg] = screenAxis(dir[0], dir[1], o.floorTop() + w.height);
+    const d = sg * step();
+    change(w.id, { pts: w.pts.map((p) => (ax === 'x' ? { x: p.x + d, y: p.y } : { x: p.x, y: p.y + d })) });
+  };
+
   const input: SceneInput = {
     down(e, ray, machineAt) {
       if (drawing) {
@@ -311,7 +404,7 @@ export function createWalkwayPanel(o: {
         drawPreview(e.clientX, e.clientY);
         return true;
       }
-      if (pop.hidden || e.button !== 0) return false;
+      if (e.button !== 0) { if (active && walkAt(ray, machineAt) === null) setActive(false); return false; }
       const hi = handleAt(ray);
       if (hi !== null) {
         if (o.readOnly()) { o.onReadOnlyTry(); return true; }
@@ -322,8 +415,21 @@ export function createWalkwayPanel(o: {
         return true;
       }
       const wid = walkAt(ray, machineAt);
-      if (wid && wid !== cur()?.id) { selId = wid; draw(); builtKey = ''; pushScene(); return true; }
-      return false;
+      if (!wid) { setActive(false); return false; }
+      // 0.317: Laufweg anklicken = wählen; gedrückt halten und ziehen = schieben
+      if (wid !== selId) { selId = wid; openStair = null; }
+      o.clearMachine();
+      setActive(true);
+      draw();
+      const w = list().find((x) => x.id === wid);
+      const z = o.floorTop() + (w?.height ?? 0);
+      const q = planeHit(ray, z);
+      if (q) {
+        move = { id: wid, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, z, start: q, moved: false };
+        window.addEventListener('pointermove', onMoveDrag, true);
+        window.addEventListener('pointerup', onMoveUp, true);
+      }
+      return true;
     },
     hover(e, ray) {
       if (drawing) {
@@ -335,12 +441,20 @@ export function createWalkwayPanel(o: {
         drawPreview(e.clientX, e.clientY, s.how);
         return 'crosshair';
       }
-      if (pop.hidden) return null;
-      return handleAt(ray) !== null ? 'move' : null;
+      if (move?.moved) return 'grabbing';
+      if (handleAt(ray) !== null) return 'move';
+      const wid = walkAt(ray, Infinity);
+      return wid ? (active && wid === selId ? 'grab' : 'pointer') : null;
     },
-    dblclick() {
-      if (!drawing) return false;
-      stopDraw(true);
+    dblclick(_e, ray) {
+      if (drawing) { stopDraw(true); return true; }
+      const wid = walkAt(ray, Infinity);
+      if (!wid) return false;
+      selId = wid;
+      showTip(null);
+      show(true);
+      builtKey = '';
+      pushScene();
       return true;
     },
   };
@@ -386,8 +500,19 @@ export function createWalkwayPanel(o: {
       ? `<label class="hall-slide" title="Mitte der Treppe ab Anfang des Abschnitts"><span>Position</span><input type="range" min="0" max="${Math.round(segLen)}" step="50" value="${Math.round(s.at)}" data-stair-range="at" data-stair-id="${esc(s.id)}"${ro()} />
           <input type="number" step="50" value="${Math.round(s.at)}" data-stair-num="at" data-stair-id="${esc(s.id)}"${ro()} /><span class="muted small">mm</span></label>` : '';
     const turnSel = `<label class="span2" title="Wohin es am Zwischenpodest weitergeht">Am Podest <select data-stair-sel="turn" data-stair-id="${esc(s.id)}"${ro()}>${Object.entries(TURN_TEXT).map(([k, t]) => `<option value="${k}"${k === s.turn ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    // 0.317: Treppe teilt sich am Podest (mehrere Abgänge)
+    const nLand = Math.max(0, (info?.flights.length ?? 0) - 1);
+    const uTurn = s.turn === 'uLeft' || s.turn === 'uRight';
+    const others = (['straight', 'left', 'right'] as StairExit[]).filter((e) => e !== s.turn);
+    const branchBox = nLand && !uTurn
+      ? `<div class="walk-exits" title="Die Treppe teilt sich am Podest: zusätzlich in diese Richtungen weiter nach unten">
+          <span class="muted small">Zusätzlich weiter${nLand > 1 ? '' : ' am Podest'}:</span>
+          ${others.map((e) => chk('data-stair-exit', e, !!s.branches?.includes(e), EXIT_TEXT[e], `Am Podest zusätzlich ${EXIT_TEXT[e]} abgehen`, s.id)).join('')}
+          ${nLand > 1 ? `<label>am Podest <select data-stair-sel="branchAt" data-stair-id="${esc(s.id)}"${ro()}>${Array.from({ length: nLand }, (_, k) => `<option value="${k + 1}"${k + 1 === (s.branchAt ?? 1) ? ' selected' : ''}>${k + 1}${k === 0 ? ' (oben)' : ''}</option>`).join('')}</select></label>` : ''}
+        </div>`
+      : nLand && uTurn && s.branches?.length ? '<p class="note">Bei 180° gewendelt sind keine zusätzlichen Abgänge möglich.</p>' : '';
     const det = info
-      ? `<p class="note">${info.risers} Stufen à <b>${fmt(info.rise)} mm</b> · Läufe ${info.flights.join(' + ')}${info.landings ? ` · ${info.landings} Zwischenpodest${info.landings > 1 ? 'e' : ''}` : ''} · Höhe ${fmt(info.height)} mm · Länge ca. ${fmt(info.run)} mm · g + 2h = ${fmt(s.tread + 2 * info.rise)} mm</p>`
+      ? `<p class="note">${info.risers} Stufen à <b>${fmt(info.rise)} mm</b> · Läufe ${info.flights.join(' + ')}${info.landings ? ` · ${info.landings} Zwischenpodest${info.landings > 1 ? 'e' : ''}` : ''}${info.branches ? ` · ${info.branches} ${info.branches > 1 ? 'weitere Abgänge' : 'weiterer Abgang'}` : ''} · Höhe ${fmt(info.height)} mm · Länge ca. ${fmt(info.run)} mm · g + 2h = ${fmt(s.tread + 2 * info.rise)} mm</p>`
       : '<p class="note err">Die Treppe passt nicht: der Steg liegt nicht über dem Treppenfuß.</p>';
     return `<div class="walk-stair open">${head}
       <div class="bd-grid">${sideSel}${segSel}</div>
@@ -401,6 +526,7 @@ export function createWalkwayPanel(o: {
         ${numIn('data-stair-num', 'bottom', s.bottom, 'Fuß ab OKS', 'mm', 'Wo die Treppe unten aufsteht, ab Oberkante Sägeboden (0 = auf dem Sägeboden, negativ = tiefer)', 10, s.id)}
         ${turnSel}
       </div>
+      ${branchBox}
       ${chk('data-stair-chk', 'railL', s.railL, 'Handlauf links', 'Blick die Treppe hinunter', s.id)}
       ${chk('data-stair-chk', 'railR', s.railR, 'Handlauf rechts', 'Blick die Treppe hinunter', s.id)}
       ${det}
@@ -575,9 +701,16 @@ export function createWalkwayPanel(o: {
     const sid = t.dataset.stairId;
     if (!sid) return;
     if (t.dataset.stairChk) { change(w.id, withStair(w, sid, { [t.dataset.stairChk]: t.checked })); return; }
+    if (t.dataset.stairExit) {
+      const s = w.stairs.find((x) => x.id === sid);
+      const e = t.dataset.stairExit as StairExit;
+      const cur0 = (s?.branches ?? []).filter((x) => x !== e);
+      change(w.id, withStair(w, sid, { branches: t.checked ? [...cur0, e] : cur0 }));
+      return;
+    }
     if (t.dataset.stairSel) {
       const k = t.dataset.stairSel;
-      const v = k === 'seg' ? Number(t.value) : t.value;
+      const v = k === 'seg' || k === 'branchAt' ? Number(t.value) : t.value;
       // neue Seite: Position auf die Mitte des Abschnitts
       const extra = k === 'side' || k === 'seg' ? { at: (segLens(w)[k === 'seg' ? Number(t.value) : w.stairs.find((s) => s.id === sid)?.seg ?? 0] ?? 0) / 2 } : {};
       change(w.id, withStair(w, sid, { [k]: v, ...extra } as Partial<Stair>));
@@ -652,6 +785,9 @@ export function createWalkwayPanel(o: {
       stopDraw(false);
       window.removeEventListener('pointermove', onDragMove, true);
       window.removeEventListener('pointerup', onDragUp, true);
+      stopMove();
+      window.removeEventListener('keydown', onMoveKey, true);
+      clearTimeout(tipTimer);
       scene?.setWalkInput(null);
       scene?.setWalkways(null);
       for (const [, b] of built) disposeWalk(b.obj);
