@@ -33,7 +33,46 @@ export interface Hall {
   hideDrawing?: boolean;
   /** 0.310 (Basti): im 3D gläsern (durchsichtig) */
   glass?: boolean;
+  /** 0.312 (Basti): herausgenommene Stützen, z. B. „L2“ = linke Reihe, dritte Stütze (ab 0), „R0“ = rechte Reihe, erste */
+  gone?: string[];
+  /** 0.312 (Basti): Kranbahn links und rechts auf den Stützen */
+  craneway?: boolean;
+  /** 0.312: Schienenoberkante der Kranbahn ab Hallenboden (fehlt = Gesamthöhe − 1500) */
+  railZ?: number;
+  /** 0.312: Brückenkrane auf der Kranbahn */
+  cranes?: Crane[];
 }
+
+/** 0.312 (Basti): Brückenkran über die ganze Hallenbreite, mit Laufkatze und Haken – frei verschiebbar */
+export interface Crane {
+  id: string;
+  /** Mitte der Kranbrücke ab Hallenbeginn in Y */
+  y: number;
+  /** Laufkatze quer ab Hallenmitte (+ = rechts) */
+  trolley: number;
+  /** Unterkante Haken ab Hallenboden */
+  hook: number;
+}
+
+/** 0.312 Kran-Maße (typische Werte, Basti kann später feste Maße geben) */
+export const CRANE = {
+  /** Kranbahnträger (unter der Schiene): Breite × Höhe */
+  beamW: 300, beamH: 500,
+  /** Schiene auf dem Träger */
+  railW: 60, railH: 100,
+  /** Kopfträger (Endwagen) auf der Schiene: Breite (X) × Länge (Y) × Höhe */
+  endW: 400, endL: 2600, endH: 500,
+  /** zwei Brückenträger: Breite (Y) × Höhe, Abstand Mitte–Mitte */
+  girderW: 400, girderH: 900, girderGap: 1400,
+  /** Laufkatze: X × Y × Höhe */
+  trolleyX: 1800, trolleyY: 2200, trolleyH: 800,
+  /** Unterflasche (Hakenblock) X × Y × Höhe, Seil */
+  blockX: 500, blockY: 350, blockH: 600, rope: 40,
+  /** Abstand der Schiene unter der Gesamthöhe (Vorschlag) */
+  railBelowTop: 1500,
+};
+
+export const railZOf = (h: Pick<Hall, 'railZ' | 'height'>) => Math.round(h.railZ ?? Math.max(1000, h.height - CRANE.railBelowTop));
 
 export const HALL = { postX: 800, postY: 600, minPosts: 2, maxPosts: 200 };
 
@@ -51,9 +90,12 @@ export function hallClearWidth(h: Pick<Hall, 'left' | 'right'>): number {
 }
 
 export interface HallBox { min: [number, number, number]; max: [number, number, number] }
+export type HallPart = 'rail' | 'beam' | 'crane' | 'trolley' | 'rope' | 'hook';
 export interface HallLayout {
   /** Stützen als Quader (Welt-mm) */
   posts: HallBox[];
+  /** 0.312: Kranbahn und Krane (Art für die Farbe) */
+  crane: (HallBox & { part: HallPart })[];
   /** Sägeboden-Platte (null = Oberkante Sägeboden fehlt oder liegt über der Gesamthöhe) */
   floor: HallBox | null;
   length: number;
@@ -82,15 +124,86 @@ export function hallLayout(h: Omit<Hall, 'id'>, origin: { x: number; y: number }
   const cx = origin.x + (h.offsetX ?? 0);
   const xL = cx - left, xR = cx + right;
   const posts: HallBox[] = [];
-  for (const [a, b] of [[xL, xL + HALL.postX], [xR - HALL.postX, xR]] as const) {
+  const gone = new Set(h.gone ?? []);
+  for (const [side, a, b] of [['L', xL, xL + HALL.postX], ['R', xR - HALL.postX, xR]] as const) {
     for (let i = 0; i < n; i++) {
+      if (gone.has(`${side}${i}`)) continue;
       const ys = y0 + i * (HALL.postY + clear);
       posts.push({ min: [a, ys, 0], max: [b, ys + HALL.postY, height] });
     }
   }
   const t = Math.max(1, floorT);
   const floor = floorTop > 0 ? { min: [xL, y0, floorTop - t], max: [xR, y0 + length, floorTop] } as HallBox : null;
-  return { posts, floor, length };
+  const crane: HallLayout['crane'] = [];
+  if (h.craneway) {
+    const C = CRANE;
+    const rz = railZOf(h);
+    const box = (part: HallPart, x0: number, x1: number, yA: number, yB: number, z0: number, z1: number) =>
+      crane.push({ part, min: [Math.min(x0, x1), Math.min(yA, yB), z0], max: [Math.max(x0, x1), Math.max(yA, yB), z1] });
+    // Kranbahn: Träger + Schiene über die ganze Länge, mittig auf den Stützenreihen
+    const railL = xL + HALL.postX / 2, railR = xR - HALL.postX / 2;
+    for (const rx of [railL, railR]) {
+      box('beam', rx - C.beamW / 2, rx + C.beamW / 2, y0, y0 + length, rz - C.railH - C.beamH, rz - C.railH);
+      box('rail', rx - C.railW / 2, rx + C.railW / 2, y0, y0 + length, rz - C.railH, rz);
+    }
+    const span = railR - railL;
+    for (const k of h.cranes ?? []) {
+      const yc = y0 + clampCraneY(k.y, length);
+      // Kopfträger auf den Schienen
+      for (const rx of [railL, railR]) box('crane', rx - C.endW / 2, rx + C.endW / 2, yc - C.endL / 2, yc + C.endL / 2, rz, rz + C.endH);
+      // zwei Brückenträger quer von Kopfträger zu Kopfträger
+      const gz0 = rz + 200, gz1 = gz0 + C.girderH;
+      for (const s of [-1, 1]) {
+        const gy = yc + (s * C.girderGap) / 2;
+        box('crane', railL - C.endW / 2, railR + C.endW / 2, gy - C.girderW / 2, gy + C.girderW / 2, gz0, gz1);
+      }
+      // Laufkatze oben auf den Brückenträgern
+      const tx = cx + clampTrolley(k.trolley, span);
+      box('trolley', tx - C.trolleyX / 2, tx + C.trolleyX / 2, yc - C.trolleyY / 2, yc + C.trolleyY / 2, gz1, gz1 + C.trolleyH);
+      // Seil zwischen den Trägern nach unten, Unterflasche, Haken
+      const hz = clampHook(k.hook, rz);
+      const blockTop = hz + 400 + C.blockH;
+      for (const s of [-1, 1]) box('rope', tx + s * 120 - C.rope / 2, tx + s * 120 + C.rope / 2, yc - C.rope / 2, yc + C.rope / 2, blockTop, gz1);
+      box('hook', tx - C.blockX / 2, tx + C.blockX / 2, yc - C.blockY / 2, yc + C.blockY / 2, hz + 400, blockTop);
+      // Haken als „J“: Schaft, Bogen unten, Spitze
+      box('hook', tx - 40, tx + 40, yc - 40, yc + 40, hz + 80, hz + 400);
+      box('hook', tx - 40, tx + 220, yc - 40, yc + 40, hz, hz + 80);
+      box('hook', tx + 140, tx + 220, yc - 40, yc + 40, hz + 80, hz + 220);
+    }
+  }
+  return { posts, floor, length, crane };
+}
+
+/** Kranposition in Y innerhalb der Halle halten (Kopfträger ganz drin) */
+export const clampCraneY = (y: number, length: number) => Math.min(Math.max(y, CRANE.endL / 2), Math.max(CRANE.endL / 2, length - CRANE.endL / 2));
+/** Laufkatze quer innerhalb der Spur halten */
+export const clampTrolley = (x: number, span: number) => { const m = Math.max(0, span / 2 - CRANE.trolleyX / 2 - CRANE.endW / 2); return Math.min(Math.max(x, -m), m); };
+/** Haken zwischen Boden und knapp unter der Schiene */
+export const clampHook = (z: number, railZ: number) => Math.min(Math.max(z, 0), railZ - 1200);
+
+/** Spurweite (Schienenmitte links bis rechts) */
+export const craneSpan = (h: Pick<Hall, 'left' | 'right'>) => Math.max(0, h.left + h.right - HALL.postX);
+
+/** neuer Kran: Mitte der Halle, Laufkatze mittig, Haken 3 m unter der Schiene */
+export function newCrane(h: Hall, id: string): Crane {
+  const len = hallLength(h);
+  const rz = railZOf(h);
+  const others = (h.cranes ?? []).map((c) => c.y);
+  let y = len / 2;
+  if (others.length) y = Math.min(len - CRANE.endL / 2, Math.max(...others) + CRANE.endL + 500);
+  return { id, y: Math.round(y), trolley: 0, hook: Math.max(0, rz - 3000) };
+}
+
+/**
+ * 0.312 (Basti): Halle `h` lückenlos an Halle `to` anlegen (Versatz X/Y wird gesetzt).
+ * hinten = in Förderrichtung dahinter, vorne = davor (gleiche Linienmitte); links/rechts = Außenkante an Außenkante, gleicher Beginn.
+ */
+export function attachHall(h: Hall, to: Hall, side: 'front' | 'back' | 'left' | 'right'): Pick<Hall, 'offsetX' | 'offsetY'> {
+  const tx = to.offsetX ?? 0, ty = to.offsetY ?? 0;
+  if (side === 'back') return { offsetX: tx, offsetY: ty + hallLength(to) };
+  if (side === 'front') return { offsetX: tx, offsetY: ty - hallLength(h) };
+  if (side === 'right') return { offsetX: tx + to.right + h.left, offsetY: ty };
+  return { offsetX: tx - to.left - h.right, offsetY: ty };
 }
 
 /** Eingabe säubern (Zahlen, Grenzen) */
@@ -111,5 +224,15 @@ export function cleanHall(h: Partial<Hall>): Hall {
   if (h.hide3d) out.hide3d = true;
   if (h.hideDrawing) out.hideDrawing = true;
   if (h.glass) out.glass = true;
+  // 0.312: herausgenommene Stützen (nur die, die es im Raster gibt)
+  const gone = [...new Set(h.gone ?? [])].filter((k) => /^[LR]\d+$/.test(k) && Number(k.slice(1)) < out.posts).sort();
+  if (gone.length) out.gone = gone;
+  if (h.craneway) {
+    out.craneway = true;
+    if (typeof h.railZ === 'number' && Number.isFinite(h.railZ)) out.railZ = Math.max(1000, Math.round(h.railZ));
+    const len = hallLength(out), span = craneSpan(out), rz = railZOf(out);
+    out.cranes = (h.cranes ?? []).map((c) => ({ id: c.id, y: Math.round(clampCraneY(num(c.y, len / 2), len)), trolley: Math.round(clampTrolley(num(c.trolley, 0), span)), hook: Math.round(clampHook(num(c.hook, rz - 3000), rz)) }));
+  } else if (h.cranes?.length) out.cranes = h.cranes; // Kran bleibt gemerkt, auch wenn die Kranbahn aus ist
+  if (typeof h.railZ === 'number' && !out.craneway) out.railZ = Math.round(h.railZ);
   return out;
 }

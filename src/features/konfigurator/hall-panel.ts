@@ -1,4 +1,4 @@
-import { cleanHall, hallClearWidth, hallLayout, hallLength, hallName, HALL, HALL_DEFAULT, type Hall } from '@/domain/hall';
+import { attachHall, clampHook, cleanHall, craneSpan, hallClearWidth, hallLayout, hallLength, hallName, newCrane, railZOf, CRANE, HALL, HALL_DEFAULT, type Crane, type Hall } from '@/domain/hall';
 import type { PlantScene } from '@/render3d/plant-scene';
 import { buildHallObject } from '@/render3d/hall-object';
 import * as THREE from 'three';
@@ -51,9 +51,9 @@ export function createHallPanel(o: {
     return list.find((h) => h.id === selId) ?? list[0];
   };
 
-  function pushScene() {
+  function pushScene(preview?: Hall[]) {
     if (!scene) return;
-    const list = o.halls();
+    const list = preview ?? o.halls();
     if (!list.length) { if (builtKey) { scene.setHall(null); builtKey = ''; } return; }
     const org = o.origin() ?? { x: 0, y: 0 };
     const fl = o.floor();
@@ -90,10 +90,54 @@ export function createHallPanel(o: {
     const base = cur();
     const id = newId();
     const next = base
-      ? cleanHall({ ...base, id, offsetY: (base.offsetY ?? 0) + hallLength(base), hide3d: false, hideDrawing: false })
+      ? cleanHall({ ...base, id, offsetY: (base.offsetY ?? 0) + hallLength(base), hide3d: false, hideDrawing: false, cranes: base.cranes?.map((c) => ({ ...c, id: newId() + c.id.slice(-2) })) })
       : cleanHall({ ...HALL_DEFAULT, id });
     selId = id;
     o.save([...list, next]);
+  }
+
+  /** Kran `cid` der Halle `h` ändern */
+  const withCrane = (h: Hall, cid: string, patch: Partial<Crane> | null): Partial<Hall> => ({
+    cranes: patch === null ? (h.cranes ?? []).filter((c) => c.id !== cid) : (h.cranes ?? []).map((c) => (c.id === cid ? { ...c, ...patch } : c)),
+  });
+
+  /** 0.312 (Basti): Stützen herausnehmen – kleiner Grundriss, Klick nimmt raus / setzt wieder ein */
+  function postGrid(h: Hall, ro: string): string {
+    const gone = new Set(h.gone ?? []);
+    const row = (side: 'L' | 'R', label: string) => `<div class="hall-postrow"><span class="muted small">${label}</span>${Array.from({ length: h.posts }, (_, i) => {
+      const k = `${side}${i}`, off = gone.has(k);
+      return `<button type="button" class="hall-post${off ? ' gone' : ''}" data-hall-post="${k}" aria-pressed="${!off}"${ro} title="Stütze ${label.toLowerCase()} ${i + 1} – ${off ? 'herausgenommen, antippen: wieder einsetzen' : 'antippen: herausnehmen'}">${i + 1}</button>`;
+    }).join('')}</div>`;
+    return `<div class="hall-posts">${row('L', 'Links')}${row('R', 'Rechts')}</div>
+      <p class="note">${gone.size ? `${gone.size} Stütze${gone.size > 1 ? 'n' : ''} herausgenommen. ` : ''}Antippen = Stütze herausnehmen / wieder einsetzen (Förderrichtung →).</p>`;
+  }
+
+  /** 0.312 (Basti): an eine andere Halle anlegen */
+  function attachBox(list: Hall[], h: Hall, ro: string): string {
+    const others = list.filter((x) => x.id !== h.id);
+    if (!others.length) return '';
+    return `<div class="hall-attach"><span>An</span><select data-hall-to${ro}>${others.map((x) => `<option value="${esc(x.id)}">${esc(hallName(list, x.id))}</option>`).join('')}</select><span>anlegen:</span>
+      ${([['front', 'vorne'], ['back', 'hinten'], ['left', 'links'], ['right', 'rechts']] as const).map(([k, t]) => `<button type="button" class="btn small" data-hall-attach="${k}"${ro} title="${esc(hallName(list, h.id))} lückenlos ${t} an die gewählte Halle legen">${t}</button>`).join('')}</div>`;
+  }
+
+  /** 0.312 (Basti): Kranbahn und Brückenkrane */
+  function craneBox(h: Hall, ro: string): string {
+    const len = hallLength(h), span = craneSpan(h), rz = railZOf(h);
+    const tm = Math.max(0, span / 2 - CRANE.trolleyX / 2 - CRANE.endW / 2);
+    const slider = (cid: string, k: 'y' | 'trolley' | 'hook', v: number, min: number, max: number, label: string, title: string) =>
+      `<label class="hall-slide" title="${esc(title)}"><span>${label}</span><input type="range" min="${Math.round(min)}" max="${Math.round(max)}" step="50" value="${Math.round(v)}" data-crane-range="${k}" data-crane-id="${esc(cid)}"${ro} />
+        <input type="number" step="50" value="${Math.round(v)}" data-crane-num="${k}" data-crane-id="${esc(cid)}"${ro} /><span class="muted small">mm</span></label>`;
+    const cranes = (h.cranes ?? []).map((c, i) => `<div class="hall-crane">
+        <div class="hall-crane-head"><b>Kran ${i + 1}</b><span class="spacer"></span><button type="button" class="icon-btn" data-crane-del="${esc(c.id)}"${ro} title="Kran ${i + 1} entfernen" aria-label="Kran entfernen">✕</button></div>
+        ${slider(c.id, 'y', c.y, CRANE.endL / 2, len - CRANE.endL / 2, 'Position Y', 'Mitte der Kranbrücke ab Hallenbeginn (in Förderrichtung)')}
+        ${slider(c.id, 'trolley', c.trolley, -tm, tm, 'Laufkatze X', 'Laufkatze quer ab Hallenmitte (+ = rechts)')}
+        ${slider(c.id, 'hook', c.hook, 0, clampHook(1e9, rz), 'Hakenhöhe', 'Unterkante Haken ab Hallenboden')}
+      </div>`).join('');
+    return `<label class="hall-check"><input type="checkbox" data-hall-craneway ${h.craneway ? 'checked' : ''}${ro} /> Kranbahn links und rechts (Brückenkran über die ganze Breite)</label>
+      ${h.craneway ? `<div class="bd-grid">${numIn('railZ', rz, 'Schienenoberkante', 'mm', 1000, 'Oberkante Kranschiene ab Hallenboden')}</div>
+        <p class="note">Spurweite ${fmt(span)} mm (Mitte Stütze links bis rechts).</p>
+        ${cranes}
+        <div class="bd-btns"><button type="button" class="btn small" data-crane-add${ro}>＋ Kran</button></div>` : ''}`;
   }
 
   const numIn = (k: keyof Hall, v: number, label: string, unit = 'mm', min = 0, title = '') =>
@@ -121,6 +165,7 @@ export function createHallPanel(o: {
           ${numIn('clear', h.clear, 'Lichtes Maß', 'mm', 0, 'Abstand zwischen zwei Stützen, Innenkante bis Innenkante')}
         </div>
         <p class="note">Hallenlänge <b>${fmt(hallLength(h))} mm</b> = ${h.posts} × ${HALL.postY} + ${h.posts - 1} × ${fmt(h.clear)}</p>
+        ${postGrid(h, ro)}
         <div class="fence-sub">Breite ab Linienmitte (X)</div>
         <div class="bd-grid">
           ${numIn('left', h.left, 'Links', 'mm', HALL.postX, 'Linienmitte bis Außenkante Stütze links')}
@@ -135,9 +180,12 @@ export function createHallPanel(o: {
           ${numIn('offsetX', h.offsetX ?? 0, 'Versatz X', 'mm', -1e7, 'Halle quer verschieben ab Linienmitte (+ = nach rechts, Blick in Förderrichtung)')}
           ${numIn('offsetY', h.offsetY ?? 0, 'Versatz Y', 'mm', -1e7, 'Beginn der Halle ab Nullpunkt des ersten Elements in Förderrichtung (+ = nach vorne)')}
         </div>
+        ${attachBox(list, h, ro)}
         <p class="note">Stützen ${HALL.postX} × ${HALL.postY} mm vom Hallenboden bis zur Gesamthöhe. ${fl.top > 0
           ? `Sägeboden ${fmt(fl.t)} mm stark, Oberkante ${fmt(fl.top)} mm (aus den Verkaufs-Infos).`
           : '<b>Sägeboden fehlt:</b> in den Verkaufs-Infos „Oberkante Sägeboden“ eintragen.'} Die Hallen wandern mit dem ersten Element.</p>
+        <div class="fence-sub">Kran</div>
+        ${craneBox(h, ro)}
         <div class="fence-sub">Anzeigen</div>
         <label class="hall-check"><input type="checkbox" data-hall-show="hide3d" ${h.hide3d ? '' : 'checked'}${ro} /> Im 3D</label>
         <label class="hall-check"><input type="checkbox" data-hall-show="hideDrawing" ${h.hideDrawing ? '' : 'checked'}${ro} /> In der Zeichnung</label>
@@ -163,7 +211,35 @@ export function createHallPanel(o: {
     if (pick) { selId = pick.dataset.hallPick!; draw(); return; }
     if (t.closest('[data-hall-add]')) { add(); return; }
     const h = cur();
-    if (h && t.closest('[data-hall-del]')) { change(h.id, null); selId = null; return; }
+    if (!h) return;
+    if (t.closest('[data-hall-del]')) { change(h.id, null); selId = null; return; }
+    const post = t.closest<HTMLElement>('[data-hall-post]');
+    if (post) {
+      const k = post.dataset.hallPost!, gone = new Set(h.gone ?? []);
+      if (gone.has(k)) gone.delete(k); else gone.add(k);
+      change(h.id, { gone: [...gone] });
+      return;
+    }
+    const att = t.closest<HTMLElement>('[data-hall-attach]');
+    if (att) {
+      const to = o.halls().find((x) => x.id === pop.querySelector<HTMLSelectElement>('[data-hall-to]')?.value);
+      if (to) change(h.id, attachHall(h, to, att.dataset.hallAttach as 'front' | 'back' | 'left' | 'right'));
+      return;
+    }
+    if (t.closest('[data-crane-add]')) { change(h.id, { cranes: [...(h.cranes ?? []), newCrane(h, newId())] }); return; }
+    const cdel = t.closest<HTMLElement>('[data-crane-del]');
+    if (cdel) { change(h.id, withCrane(h, cdel.dataset.craneDel!, null)); return; }
+  });
+  // 0.312: Schieberegler – beim Ziehen nur das 3D nachführen, beim Loslassen speichern
+  pop.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    const h = cur();
+    if (!h || !t.dataset.craneRange) return;
+    const n = Number(t.value);
+    const num = t.parentElement?.querySelector<HTMLInputElement>('[data-crane-num]');
+    if (num) num.value = String(n);
+    const next = cleanHall({ ...h, ...withCrane(h, t.dataset.craneId!, { [t.dataset.craneRange]: n }) });
+    pushScene(o.halls().map((x) => (x.id === h.id ? next : x)));
   });
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
@@ -178,11 +254,23 @@ export function createHallPanel(o: {
     }
     if (t.dataset.hallShow) change(h.id, { [t.dataset.hallShow]: !t.checked } as Partial<Hall>);
     if (t.matches('[data-hall-glassbox]')) change(h.id, { glass: t.checked });
+    if (t.matches('[data-hall-craneway]')) {
+      // erstes Einschalten: gleich ein Kran in der Mitte
+      change(h.id, t.checked ? { craneway: true, ...(h.cranes?.length ? {} : { cranes: [newCrane({ ...h, craneway: true }, newId())] }) } : { craneway: false });
+      return;
+    }
+    const ck = t.dataset.craneRange || t.dataset.craneNum;
+    if (ck && t.dataset.craneId) {
+      const n = Number(t.value.replace(',', '.'));
+      if (!Number.isFinite(n)) { draw(); return; }
+      if (t.dataset.craneNum) t.blur();
+      change(h.id, withCrane(h, t.dataset.craneId, { [ck]: n }));
+    }
   });
   // Enter im Zahlenfeld = übernehmen
   pop.addEventListener('keydown', (e) => {
     const t = e.target as HTMLInputElement;
-    if (e.key === 'Enter' && t.dataset.hallNum) { e.preventDefault(); t.blur(); }
+    if (e.key === 'Enter' && (t.dataset.hallNum || t.dataset.craneNum)) { e.preventDefault(); t.blur(); }
   });
 
   return {
