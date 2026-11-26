@@ -1963,7 +1963,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
     else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml();
@@ -2193,7 +2193,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
   itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
+  // 0.313 (Basti): Halle in der Positionsliste umbenennen
+  itemsEl.addEventListener('change', (e) => { hall.onListChange(e.target as HTMLElement); });
   itemsEl.addEventListener('keydown', (e) => {
+    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name]');
+    if (hn && e.key === 'Enter') { e.preventDefault(); hn.blur(); return; }
+    if (hn && e.key === 'Escape') { e.preventDefault(); hn.value = hn.defaultValue; hn.blur(); return; }
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
   });

@@ -3464,9 +3464,12 @@ input, select, textarea { min-height: var(--touch); }
 .hall-crane { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-left: 3px solid #f2b705; border-radius: var(--r-sm); }
 .hall-crane-head { display: flex; align-items: center; gap: 6px; }
 .hall-crane-head .spacer { flex: 1; }
-.hall-slide { display: grid; grid-template-columns: 100px 1fr 80px auto; gap: 8px; align-items: center; }
-.hall-slide input[type=number] { width: 80px; }
+.hall-slide { display: grid; grid-template-columns: 90px 1fr 96px auto; gap: 8px; align-items: center; }
+.hall-slide input[type=number] { width: 96px; min-width: 96px; }
 .hall-attach .btn { min-height: 0; }
+.hall-pop .bd-grid input[type=number] { min-width: 90px; }
+.pos-hall-name { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: inherit; font-weight: 600; }
+.pos-hall-name:focus { border-color: var(--accent); outline: none; }
 
 /* 0.314 Übergänge und Laufwege */
 .walk-pop { width: min(460px, calc(100vw - 24px)); }

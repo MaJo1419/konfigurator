@@ -2,7 +2,7 @@ import { attachHall, clampHook, cleanHall, craneSpan, hallClearWidth, hallLayout
 import type { PlantScene } from '@/render3d/plant-scene';
 import { buildHallObject } from '@/render3d/hall-object';
 import * as THREE from 'three';
-import { esc } from '@/ui/dom';
+import { esc, toast } from '@/ui/dom';
 
 /**
  * 0.309 (Basti): Knopf „Halle“ oben neben dem Sicherheitszaun. Fenster mit Stützenraster (Anzahl + lichtes Maß),
@@ -18,6 +18,8 @@ export interface HallPanel {
   listHtml(): string;
   /** Klick in der Positionsliste auf eine Hallen-Zeile (true = war eine) */
   onListAction(el: HTMLElement): boolean;
+  /** 0.313: Name in der Positionsliste geändert */
+  onListChange(el: HTMLElement): void;
   dispose(): void;
 }
 
@@ -135,7 +137,7 @@ export function createHallPanel(o: {
       </div>`).join('');
     return `<label class="hall-check"><input type="checkbox" data-hall-craneway ${h.craneway ? 'checked' : ''}${ro} /> Kranbahn links und rechts (Brückenkran über die ganze Breite)</label>
       ${h.craneway ? `<div class="bd-grid">${numIn('railZ', rz, 'Schienenoberkante', 'mm', 1000, 'Oberkante Kranschiene ab Hallenboden')}</div>
-        <p class="note">Spurweite ${fmt(span)} mm (Mitte Stütze links bis rechts).</p>
+        <p class="note">Spurweite ${fmt(span)} mm (Mitte Schiene links bis rechts, Kranbahn innen an den Stützen). Kran gesamt ${CRANE.height} mm hoch (Oberkante Schiene bis Oberkante Laufkatze).</p>
         ${cranes}
         <div class="bd-btns"><button type="button" class="btn small" data-crane-add${ro}>＋ Kran</button></div>` : ''}`;
   }
@@ -291,10 +293,10 @@ export function createHallPanel(o: {
           <span class="pos-grip" aria-hidden="true"></span>
           <span class="pos-nr"></span>
           <span class="hall-kurz" aria-hidden="true"></span>
-          <button type="button" class="pos-main" data-hall-list="open" data-hall-id="${esc(h.id)}" title="${esc(name)} einstellen · ${esc(sum)}"><span class="grow one-line">${esc(name)} <span class="muted small">${esc(sum)}</span></span></button>
+          <input class="pos-hall-name" data-hall-name="${esc(h.id)}" value="${esc(name)}" maxlength="60" autocomplete="off" spellcheck="false"${ro} title="Name der Halle – hineinklicken und ändern, Enter übernimmt (leer = ${esc(`Halle ${list.indexOf(h) + 1}`)}) · ${esc(sum)}" aria-label="Name der Halle" />
           <button type="button" class="icon-btn pos-glass${h.glass ? ' on' : ''}" data-hall-list="glass" data-hall-id="${esc(h.id)}" aria-pressed="${!!h.glass}"${ro} title="${h.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="${esc(name)} gläsern">${h.glass ? '◆' : '◇'}</button>
-          <span class="icon-btn pos-lock" aria-hidden="true"></span>
-          <span class="icon-btn" aria-hidden="true"></span>
+          <button type="button" class="icon-btn" data-hall-list="open" data-hall-id="${esc(h.id)}" title="${esc(name)} einstellen (Raster, Breite, Kran …)" aria-label="${esc(name)} einstellen">⚙</button>
+          <button type="button" class="icon-btn" data-hall-list="del" data-hall-id="${esc(h.id)}"${ro} title="${esc(name)} löschen" aria-label="${esc(name)} löschen">✕</button>
         </div>`;
       }).join('');
       return `<div class="area-head hall-head" data-area-head="hall" style="--c:#78716c"><span class="area-name">${list.length > 1 ? 'Hallen' : 'Halle'}</span><span class="spacer"></span></div>${rows}`;
@@ -308,7 +310,17 @@ export function createHallPanel(o: {
       if (k === 'open') { selId = h.id; show(true); }
       else if (k === 'glass') change(h.id, { glass: !h.glass });
       else if (k === 'show') change(h.id, { hide3d: !(b as HTMLInputElement).checked });
+      else if (k === 'del') { if (!guard()) return true; const nm = hallName(o.halls(), h.id); if (selId === h.id) selId = null; change(h.id, null); toast(`${nm} gelöscht – Rückgängig mit Strg+Z`, 'ok'); }
       return true;
+    },
+    onListChange(el) {
+      const inp = el.closest<HTMLInputElement>('[data-hall-name]');
+      if (!inp) return;
+      const h = o.halls().find((x) => x.id === inp.dataset.hallName);
+      if (!h) return;
+      const v = inp.value.trim();
+      const auto = `Halle ${o.halls().indexOf(h) + 1}`;
+      change(h.id, { name: v && v !== auto ? v : undefined });
     },
     dispose() { pop.remove(); },
   };
