@@ -7,6 +7,7 @@ import {
   type LineFieldView, type LineLayoutEntry, type LineLayoutItem, type LineLayoutKind,
 } from '@/domain/line-layout';
 import { unknownVars } from '@/domain/line-vars';
+import { ruleOf, type MatchMode, type MatchRule } from '@/domain/plant-match';
 import { lineFieldInput } from '@/features/konfigurator/line-info';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
@@ -78,11 +79,54 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
         <span class="ld-tag">${tag}</span>
         <span class="spacer"></span>
         ${e.kind === 'field' ? `<button type="button" class="icon-btn" data-act="wide" title="${it.wide ? 'Halbe Breite' : 'Ganze Breite'}" aria-label="${it.wide ? 'Halbe Breite' : 'Ganze Breite'}">${it.wide ? '⇥⇤' : '⇤⇥'}</button>` : ''}
+        ${e.kind === 'field' && e.field.key !== REQUIRED_LINE_FIELD && e.field.template === undefined ? matchBtn(it, e.field) : ''}
         ${e.kind !== 'divider' ? '<button type="button" class="icon-btn" data-act="edit" title="Bearbeiten" aria-label="Bearbeiten">✎</button>' : ''}
         ${canRemove ? '<button type="button" class="icon-btn" data-act="remove" title="Aus dem Layout nehmen" aria-label="Aus dem Layout nehmen">✕</button>' : ''}
       </div>
       <div class="ld-prev" inert>${prev}</div>
     </div>`;
+  }
+
+  /** 0.306: Knopf 🎯 = Kriterium für den Anlagen-Vorschlag (farbig = zählt) */
+  function matchBtn(it: LineLayoutItem, f: LineFieldView): string {
+    const r = ruleOf(it, f);
+    const t = r.on ? `Zählt für den Anlagen-Vorschlag (${modeText(r, f)}) – ändern` : 'Zählt nicht für den Anlagen-Vorschlag – ändern';
+    return `<button type="button" class="icon-btn ld-match${r.on ? ' on' : ''}" data-act="match" title="${esc(t)}" aria-label="${esc(t)}">🎯</button>`;
+  }
+  const modeText = (r: MatchRule, f: LineFieldView) => (f.type !== 'number' || !r.mode || r.mode === 'eq' ? 'genau gleich'
+    : r.mode === 'atleast' ? 'Vorlage mindestens so viel' : `± ${r.tol ?? 0}${f.unit ? ` ${f.unit}` : ''}`) + (r.weight && r.weight > 1 ? `, ${r.weight} Punkte` : '');
+
+  function matchDialog(it: LineLayoutItem, f: LineFieldView) {
+    const r = ruleOf(it, f);
+    const num = f.type === 'number';
+    const mode = num ? r.mode ?? 'eq' : 'eq';
+    const opt = (v: string, t: string) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${t}</option>`;
+    const dlg = openDialog({
+      title: `Anlagen-Vorschlag: „${f.label}“`,
+      body: `<p class="muted small">Beim Anlegen einer neuen Anlage werden die Bestandsanlagen mit ihren Werten verglichen. Treffer = grün, Abweichung = rot.</p>
+        <label class="check"><input type="checkbox" name="on" ${r.on ? 'checked' : ''} /> zählt für den Vorschlag</label>
+        ${num ? `<label>Vergleich <select name="mode">${opt('eq', 'genau gleich')}${opt('tol', 'gleich ± Toleranz')}${opt('atleast', 'Vorlage kann mindestens so viel (Vorlage ≥ neu)')}</select></label>
+        <label data-tol>Toleranz ± <span class="unit-in"><input name="tol" inputmode="decimal" value="${r.tol ?? ''}" autocomplete="off" />${f.unit ? `<em>${esc(f.unit)}</em>` : ''}</span></label>`
+        : '<p class="muted small">Vergleich: genau gleich (Groß/Klein egal). Leer oder „noch offen“ bei der neuen Anlage zählt nicht.</p>'}
+        <label>Gewicht <select name="weight">${[1, 2, 3].map((w) => `<option value="${w}" ${(r.weight ?? 1) === w ? 'selected' : ''}>${w} Punkt${w > 1 ? 'e' : ''}</option>`).join('')}</select></label>
+        <label>Hinweis bei Abweichung <input name="hint" value="${esc(r.hint ?? '')}" placeholder="${esc(`${f.label} weicht ab (Vorlage: {vorlage}, neu: {neu})`)}" autocomplete="off" /></label>
+        <p class="muted small">Leer = Standardtext. <b>{vorlage}</b> und <b>{neu}</b> werden durch die Werte ersetzt, z. B. „KH muss nachgerüstet werden“.</p>`,
+      onSubmit: async (form) => {
+        const d = new FormData(form);
+        const m = (num ? String(d.get('mode') ?? 'eq') : 'eq') as MatchMode;
+        const tolRaw = String(d.get('tol') ?? '').trim().replace(',', '.');
+        const tol = tolRaw ? Number(tolRaw) : undefined;
+        if (m === 'tol' && (tol === undefined || !Number.isFinite(tol) || tol < 0)) fail('Bitte eine Toleranz als Zahl eingeben (0 oder mehr).');
+        const match: MatchRule = { on: !!d.get('on'), mode: m, ...(m === 'tol' ? { tol } : {}), weight: Number(d.get('weight')) || 1,
+          ...(String(d.get('hint') ?? '').trim() ? { hint: String(d.get('hint')).trim() } : {}) };
+        await commit(items.map((x) => (x.id === it.id ? { ...x, match } : x)), 'Anlagen-Vorschlag gespeichert');
+      },
+    });
+    const sel = dlg.querySelector<HTMLSelectElement>('select[name=mode]');
+    const tolEl = dlg.querySelector<HTMLElement>('[data-tol]');
+    const sync = () => { if (tolEl) tolEl.hidden = sel?.value !== 'tol'; };
+    sel?.addEventListener('change', sync);
+    sync();
   }
 
   async function commit(next: LineLayoutItem[], msg = 'Layout gespeichert') {
@@ -169,6 +213,10 @@ export function renderLineFieldsTab(panel: HTMLElement, c: Catalog): void {
     const it = items.find((x) => x.id === card.dataset.id);
     if (!it) return;
     if (act === 'remove') void commit(items.filter((x) => x.id !== it.id), it.kind === 'field' ? 'Feld ausgeblendet' : 'Entfernt');
+    if (act === 'match' && it.kind === 'field') {
+      const e = resolveLineLayout({ items }, fields).find((x) => x.item.id === it.id);
+      if (e?.kind === 'field') matchDialog(it, e.field);
+    }
     if (act === 'wide') void commit(items.map((x) => (x.id === it.id ? { ...x, wide: x.wide ? undefined : true } : x)));
     if (act === 'edit') {
       if (it.kind === 'heading') headingDialog(it, (text) => commit(items.map((x) => (x.id === it.id ? { ...x, label: text } : x))));

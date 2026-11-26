@@ -1,4 +1,4 @@
-import { copyProject, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
+import { copyProject, createFromTemplate, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { drawingIds } from '@/data/drawings-repo';
 import { isLockActive, watchLocks, type Lock } from '@/data/locks-repo';
@@ -8,7 +8,8 @@ import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { bumpVersion, versionField } from '@/domain/line-vars';
 import { openDialog } from '@/ui/dialog';
 import { layoutFields, type LineLayout } from '@/domain/line-layout';
-import { lineKinds, openLineDialog } from './line-info';
+import { lineKinds, openLineDialog, type LineForm } from './line-info';
+import { openPlantSuggest } from './plant-suggest';
 import { esc, onAction, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
 import { closeSheetFilter, compareCells, EMPTY, filterValues, openSheetFilter } from '@/ui/sheet-filter';
@@ -87,21 +88,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   onAction(main, {
     // 0.072: neue Anlage = gleich die Verkaufs-Infos ausfüllen
     // 0.099: mit Fertig wird die Anlage angelegt und geöffnet; Abbrechen legt nichts an
-    new: () => {
-      let created: Project | null = null;
-      openLineDialog({
-        title: 'Neue Anlage – Verkaufs-Infos',
-        value: { name: '', line: {} },
-        kinds: lineKinds(all),
-        fields,
-        layout,
-        cancel: true,
-        submitLabel: 'Anlage anlegen',
-        note: 'Mit <b>Anlage anlegen</b> wird alles gespeichert und die Anlage geöffnet. Alles lässt sich später über <b>ℹ Verkaufs-Infos</b> ändern.',
-        onSave: async ({ name, line }) => { created = await createProject(name, line); },
-        onClose: () => { if (created) navigate(`/anlage?id=${created.id}`); },
-      });
-    },
+    new: () => newPlant({ name: '', line: {} }),
     'open-drawing': (el) => navigate(`/anlage?id=${el.dataset.id}&zeichnung=1`),
     open: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) openChoice(p); },
     // 0.200: Schloss in der Zeile – wer bearbeitet gerade, Nur lesen / Übernehmen anfragen
@@ -231,6 +218,41 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     go('[data-choice=read]', () => navigate(`/anlage?id=${p.id}&modus=lesen`));
     go('[data-choice=ask]', () => navigate(`/anlage?id=${p.id}&modus=anfrage`));
     dlg.querySelector('[data-choice=ver]')!.addEventListener('click', () => { dlg.close(); dlg.remove(); newVersion(p); });
+  }
+
+  /**
+   * 0.072/0.099: neue Anlage = gleich die Verkaufs-Infos ausfüllen; Abbrechen legt nichts an.
+   * 0.306 (Basti): danach die passendsten Bestandsanlagen vorschlagen – eine übernehmen (mit den neuen Werten) oder leer anlegen.
+   */
+  function newPlant(start: LineForm) {
+    let form: LineForm | null = null;
+    openLineDialog({
+      title: 'Neue Anlage – Verkaufs-Infos',
+      value: start,
+      kinds: lineKinds(all),
+      fields,
+      layout,
+      cancel: true,
+      submitLabel: all.length ? 'Weiter: passende Anlagen →' : 'Anlage anlegen',
+      note: all.length
+        ? 'Mit <b>Weiter</b> werden die Bestandsanlagen mit diesen Werten verglichen. Du kannst eine davon übernehmen oder leer anlegen. Alles lässt sich später über <b>ℹ Verkaufs-Infos</b> ändern.'
+        : 'Mit <b>Anlage anlegen</b> wird alles gespeichert und die Anlage geöffnet. Alles lässt sich später über <b>ℹ Verkaufs-Infos</b> ändern.',
+      onSave: async (v) => { form = v; if (!all.length) { const c = await createProject(v.name, v.line); form = null; navigate(`/anlage?id=${c.id}`); } },
+      onClose: () => {
+        const v = form;
+        if (!v) return;
+        openPlantSuggest({
+          name: v.name, line: v.line, projects: all, fields, layout,
+          onPick: async (src) => {
+            const c = await createFromTemplate(src, v.name, v.line);
+            toast(`„${v.name}“ aus „${src.name}“ übernommen`);
+            navigate(`/anlage?id=${c.id}`);
+          },
+          onEmpty: async () => { const c = await createProject(v.name, v.line); navigate(`/anlage?id=${c.id}`); },
+          onBack: () => newPlant(v),
+        });
+      },
+    });
   }
 
   function newVersion(p: Project) {
