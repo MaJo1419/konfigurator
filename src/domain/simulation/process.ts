@@ -116,6 +116,8 @@ export interface ProcessStep {
    * t = Dicke, w = Höhe (Brettbreite, nur Profilieren). Fehlt = count × thick/width (ältere Einträge).
    */
   boards?: Board[];
+  /** 0.308 (Basti): Profilieren – außen schon belegt (mm je Seite inkl. Fugen), weil ein Aggregat davor die äußeren Bretter profiliert; fehlt = 0 */
+  off?: number;
   axis?: StepAxis;
   /** freie Bezeichnung, z. B. „VPM 1“ */
   note?: string;
@@ -281,6 +283,7 @@ export function cleanProcess(v: unknown, keepEmpty = false): ProcessDef | undefi
       });
       if (b.length) st.boards = b;
     }
+    if (s.kind === 'profilieren') { const off = num(s.off, 0, 2000); if (off) st.off = off; }
     steps.push(st);
   });
   return steps.length || keepEmpty ? { steps } : undefined;
@@ -431,8 +434,14 @@ export function applyStep(s: Section, st: ProcessStep): Section {
       const next: Piece[] = [];
       for (const p of pieces) {
         if (p.kind === 'side') { next.push(p); continue; }
+        // 0.308: äußere Bretter hat schon ein Aggregat davor profiliert – deren Zonen bleiben, wie sie sind
+        const off = st.off ?? 0;
+        if (off > 0) {
+          const us = p.pts.map((x) => x[i]);
+          if (Math.max(...us) <= lo + off + 0.01 || Math.min(...us) >= hi - off - 0.01) { next.push(p); continue; }
+        }
         let rest = p.pts;
-        let a = lo, b = hi;
+        let a = lo + off, b = hi - off;
         const k = kerfOf(st);
         for (const bd of boards) {
           const w = bd.w ?? 100;

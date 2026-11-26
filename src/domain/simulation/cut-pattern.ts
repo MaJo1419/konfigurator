@@ -24,6 +24,8 @@ export interface PatBoard {
   n?: number;
   /** 0.177 (Basti): eigene Breite je Teil beim Schlitzen (links/rechts von unten, oben/unten von links), Rest = letztes Teil; fehlt = gleich */
   ns?: number[];
+  /** 0.308 (Basti): an dieser Maschine (Position uid) profiliert; fehlt = automatisch. Abgetrennt werden alle Bretter einer Seite an derselben Säge */
+  pr?: string;
 }
 export interface CutPattern {
   /** Hauptware: Breite (quer) × Höhe in mm */
@@ -60,7 +62,8 @@ const cleanBoards = (v: unknown): PatBoard[] =>
   (Array.isArray(v) ? v : []).slice(0, 6).map((b) => {
     const n = Math.round(clamp(b?.n, 1, 4, 1));
     const ns = cleanSizes(b?.ns, n);
-    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}), ...(ns ? { ns } : {}) };
+    const pr = typeof b?.pr === 'string' && b.pr ? b.pr : undefined;
+    return { t: clamp(b?.t, 5, 300, 25), w: clamp(b?.w, 10, 2000, 150), ...(n > 1 ? { n } : {}), ...(ns ? { ns } : {}), ...(pr ? { pr } : {}) };
   });
 function cleanSizes(v: unknown, n: number): number[] | undefined {
   return Array.isArray(v) && n > 1 ? Array.from({ length: n - 1 }, (_, i) => clamp(v[i], 5, 2000, 50)) : undefined;
@@ -86,6 +89,13 @@ export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
   if (v.to && typeof v.to === 'object') {
     const to: Partial<Record<OpKey, string>> = {};
     for (const k of OP_KEYS) { const u = (v.to as Record<string, unknown>)[k]; if (typeof u === 'string' && u) to[k] = u; }
+    // 0.308: „Profilieren“ wird je Brett gewählt – alte Wahl für die ganze Seite auf die Bretter ohne eigene Wahl übertragen
+    for (const [key, list] of [['prLR', out.lr], ['prTB', out.tb]] as const) {
+      const u = to[key];
+      if (!u) continue;
+      for (const b of list) if (!b.pr) b.pr = u;
+      delete to[key];
+    }
     if (Object.keys(to).length) out.to = to;
   }
   return out;
@@ -111,6 +121,8 @@ export interface Op {
   group: OpGroup;
   /** 0.307: Block für die feste Zuweisung (Eindrehen hat keinen) */
   key?: OpKey;
+  /** 0.308: fest an diese Maschine (je Brett gewählt); sonst gilt `to[key]` */
+  uid?: string;
   /** Wofür (für Hinweise), z. B. „Spaner links/rechts“ */
   label: string;
   /** bevorzugte Art (bei Gleichstand) */
@@ -153,10 +165,19 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
       fill: (st) => ({ ...base(st), axis, width: spanWidth(inner, boards, k) }),
     });
     if (!boards.length) return;
-    ops.push({
-      group: 'profilieren', key: `pr${sfx}`, label: `Profilieraggregat ${where}`,
-      fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t, w: b.w })), kerf: k }),
-    });
+    // 0.308 (Basti): je Brett wählbar, an welchem Profilieraggregat es entsteht (z. B. Brett 1 an Profilierer 1, Brett 2 an Profilierer 2).
+    // Aufeinanderfolgende Bretter an derselben Maschine profiliert ein Aggregat; innere bekommen den Abstand der äußeren (off).
+    const runs: { pr?: string; from: number; list: PatBoard[] }[] = [];
+    boards.forEach((b, i) => { const last = runs.at(-1); if (last && last.pr === b.pr) last.list.push(b); else runs.push({ pr: b.pr, from: i, list: [b] }); });
+    for (const r of runs) {
+      const nr = runs.length > 1 ? ` (Brett ${r.list.length > 1 ? `${r.from + 1}–${r.from + r.list.length}` : r.from + 1})` : '';
+      const off = boards.slice(0, r.from).reduce((t, b) => t + b.t + k, 0);
+      ops.push({
+        group: 'profilieren', key: `pr${sfx}`, ...(r.pr ? { uid: r.pr } : {}), label: `Profilieraggregat ${where}${nr}`,
+        fill: (st) => ({ ...base(st), axis, boards: r.list.map((b) => ({ t: b.t, w: b.w })), kerf: k, ...(off ? { off } : {}) }),
+      });
+    }
+    // abgetrennt werden alle Bretter einer Seite an derselben Seitenwaresäge
     ops.push({
       group: 'seitenware', key: `sw${sfx}`, label: `Seitenwaresäge ${where}`,
       fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => { const ns = slitSizes(b, flip); return { t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}), ...(ns ? { ns } : {}) }; }), kerf: k }),
@@ -240,7 +261,7 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   // 0.307 (Basti): fest zugewiesene Blöcke – fehlt der Maschine die Funktion, bekommt sie sie dazu
   const uids = new Set(stations.map((s) => s.uid));
   const to = Object.fromEntries(Object.entries(p.to ?? {}).filter(([, u]) => u && uids.has(u))) as Partial<Record<OpKey, string>>;
-  const pm = withForcedSteps(p, to, proc);
+  const pm = withForcedSteps(p, to, uids, proc);
   const fns: LineFn[] = [];
   for (const st of stations) for (const step of sortedSteps(pm.get(st.uid)?.steps ?? [])) if (groupOf(step.kind)) fns.push({ uid: st.uid, step });
   const hasTurn = fns.some((f) => f.step.kind === 'eindrehen');
@@ -250,7 +271,7 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
     const forced: [number, number][] = [];
     const taken = new Set<number>();
     ops.forEach((op, j) => {
-      const uid = op.key ? to[op.key] : undefined;
+      const uid = forcedUid(op, to, uids);
       if (!uid) return;
       const cand = fns.map((f, i) => [f, i] as const).filter(([f, i]) => f.uid === uid && !taken.has(i) && groupOf(f.step.kind) === op.group);
       const pick = cand.find(([f]) => f.step.kind === op.prefer) ?? cand[0];
@@ -306,6 +327,12 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   return { procs, done, missing: best.ops.filter((_, j) => !used.has(j)).map((o) => o.label), removed, turn: best.turn, over };
 }
 
+/** feste Maschine eines Arbeitsgangs (je Brett oder je Block), nur wenn sie in der Linie ist */
+function forcedUid(op: Op, to: Partial<Record<OpKey, string>>, uids: Set<string>): string | undefined {
+  const u = op.uid ?? (op.key ? to[op.key] : undefined);
+  return u && uids.has(u) ? u : undefined;
+}
+
 const GROUP_KIND: Record<OpGroup, StepKind> = { spaner: 'vorschnitt', profilieren: 'profilieren', seitenware: 'seitenware', saege: 'nachschnittsaege', eindrehen: 'eindrehen' };
 const GROUP_RANK: Record<OpGroup, number> = { eindrehen: 0, spaner: 1, profilieren: 2, seitenware: 3, saege: 4 };
 
@@ -313,11 +340,10 @@ const GROUP_RANK: Record<OpGroup, number> = { eindrehen: 0, spaner: 1, profilier
  * 0.307: Fehlende Funktionen an fest zugewiesenen Maschinen anlegen (nur so viele, wie dort Blöcke derselben Art hinsollen).
  * Neue Schritte kommen hinter die vorhandenen, in der Reihenfolge Spaner → Profilieren → Seitenware → Säge.
  */
-function withForcedSteps(p: CutPattern, to: Partial<Record<OpKey, string>>, proc: Map<string, ProcessDef | undefined>): Map<string, ProcessDef | undefined> {
-  const ops = patternOps(p, false).filter((o) => o.key && to[o.key]);
-  if (!ops.length) return proc;
+function withForcedSteps(p: CutPattern, to: Partial<Record<OpKey, string>>, uids: Set<string>, proc: Map<string, ProcessDef | undefined>): Map<string, ProcessDef | undefined> {
   const need = new Map<string, Op[]>();
-  for (const o of ops) { const u = to[o.key!]!; need.set(u, [...(need.get(u) ?? []), o]); }
+  for (const o of patternOps(p, false)) { const u = forcedUid(o, to, uids); if (u) need.set(u, [...(need.get(u) ?? []), o]); }
+  if (!need.size) return proc;
   const out = new Map(proc);
   for (const [uid, list] of need) {
     const cur = proc.get(uid)?.steps ?? [];

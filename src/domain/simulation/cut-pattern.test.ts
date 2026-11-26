@@ -163,3 +163,31 @@ describe('0.307: Block fest an eine Maschine (erzeugt an)', () => {
     expect(cleanPattern({ ...pat, to: { spLR: 'a', xx: 'b' } as never }).to).toEqual({ spLR: 'a' });
   });
 });
+
+describe('0.308: Seitenbretter je Brett profilieren, je Seite abtrennen', () => {
+  const p2: CutPattern = { w: 150, h: 200, nu: 1, nv: 1, lr: [{ t: 16, w: 80, pr: 'p1' }, { t: 24, w: 150, pr: 'p2' }], tb: [], kerf: 4, to: { swLR: 's' } };
+  it('Brett 1 an Profilierer 1, Brett 2 an Profilierer 2, beide an einer Säge abgetrennt – Ergebnis = Schnittbild', () => {
+    const proc = new Map<string, ProcessDef>([
+      ['v', { steps: [newStep('vorschnitt', 'v', 0)] }],
+      ['p1', { steps: [newStep('profilieren', 'a', 0)] }],
+      ['p2', { steps: [] }],
+      ['s', { steps: [newStep('seitenware', 'x', 0)] }],
+    ]);
+    const st = ['v', 'p1', 'p2', 's'].map((uid) => ({ uid }));
+    const r = assignPattern(p2, st, proc);
+    expect(r.procs.get('p1')!.steps[0]).toMatchObject({ boards: [{ t: 16, w: 80 }] });
+    expect(r.procs.get('p1')!.steps[0].off).toBeUndefined();
+    expect(r.procs.get('p2')!.steps[0]).toMatchObject({ kind: 'profilieren', boards: [{ t: 24, w: 150 }], off: 20 });
+    expect(r.procs.get('s')!.steps[0].boards).toEqual([{ t: 16 }, { t: 24 }]);
+    const all = st.flatMap(({ uid }) => (r.procs.get(uid) ?? proc.get(uid))!.steps).map((x, i) => ({ ...x, at: i }));
+    const got = sections(all, 800).at(-1)!.pieces.filter((x) => x.kind === 'side').map((x) => Math.round(area(x.pts))).sort((a, b) => a - b);
+    const want = sections(patternSteps(p2), 800).at(-1)!.pieces.filter((x) => x.kind === 'side').map((x) => Math.round(area(x.pts))).sort((a, b) => a - b);
+    expect(got).toEqual(want);
+    expect(got).toEqual([16 * 80, 16 * 80, 24 * 150, 24 * 150]);
+  });
+  it('alte Wahl „Profilieren“ für die ganze Seite geht auf die Bretter über', () => {
+    const c = cleanPattern({ ...pat, lr: [{ t: 20, w: 100 }, { t: 25, w: 100, pr: 'x' }], to: { prLR: 'b' } });
+    expect(c.lr.map((b) => b.pr)).toEqual(['b', 'x']);
+    expect(c.to).toBeUndefined();
+  });
+});
