@@ -3108,7 +3108,6 @@ button.help-krow { cursor: pointer; } button.help-krow:hover { background: var(-
 @media (prefers-reduced-motion: reduce) { .help-flash-ring { animation: none; } }
 .help-head, .help-tabs, .help-foot { flex: none; }
 .help-body { min-height: 0; }
-=======
 /* 0.300 (Basti): Leiste an 6 Stellen – Ecken des 3D und mittig links/rechts; Griff ⠿ zum Ziehen/Antippen */
 .rail-grip { display: grid; place-items: center; width: 44px; height: 20px; min-height: 0; padding: 0; margin-top: -2px; border: 0; border-radius: var(--r-sm);
   background: transparent; color: var(--muted); cursor: grab; touch-action: none; transition: background .15s, color .15s; }
