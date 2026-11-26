@@ -18,7 +18,7 @@ import { esc } from '@/ui/dom';
  *  - Eckpunkte des gewählten Stegs im 3D ziehen; Treppen frei anhängen (links, rechts, Anfang, Ende), Position per Schieber.
  *  - Normwerte (ISO 14122) vorbelegt, alles überschreibbar. Höhen ab Oberkante Sägeboden.
  *  - Haken: im Angebot (aus = nur zeichnerisch), im 3D, in der Zeichnung, gläsern.
- *  - 0.316: Laufweg im 3D anklicken = gewählt (blaue Linie), ziehen oder Pfeiltasten = im Raster schieben, Umschalt + ↑/↓ = Höhe.
+ *  - 0.317: Laufweg im 3D anklicken = gewählt (blaue Linie), ziehen oder Pfeiltasten = im Raster schieben, Umschalt + ↑/↓ = Höhe.
  */
 export interface WalkwayPanel {
   sync(): void;
@@ -56,7 +56,7 @@ export function createWalkwayPanel(o: {
   let scene: PlantScene | null = null;
   let builtKey = '';
   let selId: string | null = null;
-  /** 0.316: Laufweg im 3D angeklickt (auch bei zugeklapptem Fenster) – Pfeiltasten/Ziehen schieben ihn */
+  /** 0.317: Laufweg im 3D angeklickt (auch bei zugeklapptem Fenster) – Pfeiltasten/Ziehen schieben ihn */
   let active = false;
   /** aufgeklappte Treppe im Fenster */
   let openStair: string | null = null;
@@ -310,7 +310,7 @@ export function createWalkwayPanel(o: {
     else pushScene();
   };
 
-  // ---------- 0.316: ganzen Laufweg schieben (Maus ziehen, Pfeiltasten) ----------
+  // ---------- 0.317: ganzen Laufweg schieben (Maus ziehen, Pfeiltasten) ----------
   let move: { id: string; pointer: number; sx: number; sy: number; z: number; start: V2; moved: boolean } | null = null;
   const step = () => Math.max(1, o.grid() || 100);
   const snapD = (v: number) => Math.round(v / step()) * step();
@@ -416,7 +416,7 @@ export function createWalkwayPanel(o: {
       }
       const wid = walkAt(ray, machineAt);
       if (!wid) { setActive(false); return false; }
-      // 0.316: Laufweg anklicken = wählen; gedrückt halten und ziehen = schieben
+      // 0.317: Laufweg anklicken = wählen; gedrückt halten und ziehen = schieben
       if (wid !== selId) { selId = wid; openStair = null; }
       o.clearMachine();
       setActive(true);
@@ -500,7 +500,7 @@ export function createWalkwayPanel(o: {
       ? `<label class="hall-slide" title="Mitte der Treppe ab Anfang des Abschnitts"><span>Position</span><input type="range" min="0" max="${Math.round(segLen)}" step="50" value="${Math.round(s.at)}" data-stair-range="at" data-stair-id="${esc(s.id)}"${ro()} />
           <input type="number" step="50" value="${Math.round(s.at)}" data-stair-num="at" data-stair-id="${esc(s.id)}"${ro()} /><span class="muted small">mm</span></label>` : '';
     const turnSel = `<label class="span2" title="Wohin es am Zwischenpodest weitergeht">Am Podest <select data-stair-sel="turn" data-stair-id="${esc(s.id)}"${ro()}>${Object.entries(TURN_TEXT).map(([k, t]) => `<option value="${k}"${k === s.turn ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-    // 0.316: Treppe teilt sich am Podest (mehrere Abgänge)
+    // 0.317: Treppe teilt sich am Podest (mehrere Abgänge)
     const nLand = Math.max(0, (info?.flights.length ?? 0) - 1);
     const uTurn = s.turn === 'uLeft' || s.turn === 'uRight';
     const others = (['straight', 'left', 'right'] as StairExit[]).filter((e) => e !== s.turn);

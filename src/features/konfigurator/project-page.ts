@@ -430,14 +430,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. Bewusst nur diese sechs.
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
   const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
+  // 0.316 (Basti): im Radialmenü genau die Icons der Knöpfe oben (Auge, Messen, Zaun, Kapa, Hintergründe) bzw. der Seitenleiste (Positionen)
+  const iconOf = (q: string, fallback: string) => root.querySelector(q)?.querySelector('svg.ui-ic')?.outerHTML ?? fallback;
   const radial = createRadialMenu((): RadialItem[] => [
-    { id: 'pos', label: 'Positionen', icon: UI_ICONS.list, on: () => dock.isOpen('pos'), run: () => dock.toggle('pos') },
-    { id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, on: () => dock.isOpen('anim'),
+    { id: 'pos', label: 'Positionen', icon: iconOf('.rail-btn[data-rail="pos"]', UI_ICONS.list), on: () => dock.isOpen('pos'), run: () => dock.toggle('pos') },
+    { id: 'anim', label: 'Kapa / Animation', icon: iconOf('.anim-fold', UI_ICONS.film), on: () => dock.isOpen('anim'),
       run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
-    { id: 'measure', label: 'Messen', icon: UI_ICONS.measure, on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
-    { id: 'view', label: 'Anzeige', icon: UI_ICONS.eye, on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
-    { id: 'backdrops', label: 'Hintergründe', icon: UI_ICONS.backdrop, on: () => isOn('[data-backdrops]'), run: () => pressBtn('[data-backdrops]') },
-    { id: 'fence', label: 'Sicherheitszaun', icon: UI_ICONS.fence, on: () => isOn('[data-fence]'), run: () => pressBtn('[data-fence]') },
+    { id: 'measure', label: 'Messen', icon: iconOf('[data-action="measure"]', UI_ICONS.measure), on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
+    { id: 'view', label: 'Anzeige', icon: iconOf('[data-action="view-menu"]', UI_ICONS.eye), on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
+    { id: 'backdrops', label: 'Hintergründe', icon: iconOf('[data-backdrops]', UI_ICONS.backdrop), on: () => isOn('[data-backdrops]'), run: () => pressBtn('[data-backdrops]') },
+    { id: 'fence', label: 'Sicherheitszaun', icon: iconOf('[data-fence]', UI_ICONS.fence), on: () => isOn('[data-fence]'), run: () => pressBtn('[data-fence]') },
   ]);
   // 0.301 Hilfe: Funktionen, die die Seite selbst öffnet (Seitenleiste, Radialmenü)
   const offHelp = setHelpRunner((fid) => {

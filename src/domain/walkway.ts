@@ -18,7 +18,7 @@ export interface WXY { x: number; y: number }
 export type StairSide = 'L' | 'R' | 'S' | 'E';
 /** Laufrichtung am Zwischenpodest */
 export type StairTurn = 'straight' | 'left' | 'right' | 'uLeft' | 'uRight';
-/** 0.316: Abgang am Podest, vom ankommenden Lauf aus gesehen */
+/** 0.317: Abgang am Podest, vom ankommenden Lauf aus gesehen */
 export type StairExit = 'straight' | 'left' | 'right';
 
 export interface Stair {
@@ -39,7 +39,7 @@ export interface Stair {
   /** Podestlänge (gerade / 180°) */
   landing: number;
   turn: StairTurn;
-  /** 0.316: zusätzliche Abgänge am Podest (Treppe teilt sich, z. B. gerade und nach links) – nicht bei 180° */
+  /** 0.317: zusätzliche Abgänge am Podest (Treppe teilt sich, z. B. gerade und nach links) – nicht bei 180° */
   branches?: StairExit[];
   /** an welchem Podest (1 = erstes von oben) die zusätzlichen Abgänge sind */
   branchAt?: number;

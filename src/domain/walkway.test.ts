@@ -49,7 +49,7 @@ describe('Laufwege (0.315)', () => {
       expect(l.bars.every((b) => b.a.concat(b.b).every(Number.isFinite))).toBe(true);
     }
   });
-  it('Treppe teilt sich am Podest (0.316): gerade und links, oder in drei Richtungen', () => {
+  it('Treppe teilt sich am Podest (0.317): gerade und links, oder in drei Richtungen', () => {
     const w = steg({ height: 6000 });
     w.stairs = [cleanStair({ ...newStair(w, 'E', 's1'), branches: ['left'] }, w)];
     const one = walkLayout({ ...w, stairs: [{ ...w.stairs[0], branches: undefined }] }, { x: 0, y: 0 }, 0).stairs[0];

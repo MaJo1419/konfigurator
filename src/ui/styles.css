@@ -2878,7 +2878,12 @@ h3 { color: var(--accent-strong); }
 
 /* Bewegung abschalten, wenn das Gerät das wünscht */
 @media (prefers-reduced-motion: reduce) {
-  .tile, .tile::after, .pcard, .btn, button, .pill-btn, .drw-rb .drw-ic { transition: none !important; transform: none !important; }
+  .tile, .tile::after, .pcard, .btn, button, .pill-btn, .drw-rb .drw-ic { transition: none !important; }
+  /* 0.316 (Basti: Würfel nur noch eine Ebene, Radialmenü ohne Icons): früher hier „transform: none“ für ALLE Knöpfe – das hat
+     die Seiten des Ansichtswürfels und die Knöpfe des Radialmenüs (beide per transform platziert) übereinandergelegt.
+     Jetzt nur noch das Anheben/Eindrücken beim Darüberfahren/Drücken abschalten. */
+  :is(.tile, .pcard, .btn, .pill-btn, .drw-rb .drw-ic):is(:hover, :active, :focus-visible),
+  :is(.tile, .pcard):is(:hover, :focus-visible)::after { transform: none !important; }
 }
 /* 0.295: 3D – Umschalter, Abspielen, Positionsliste, Leiste unten */
 .seg2 button[aria-pressed="true"] { background: var(--grad); color: #fff; box-shadow: var(--glow); }
@@ -3498,6 +3503,13 @@ input, select, textarea { min-height: var(--touch); }
   .plant:has(> .walk-pop:not([hidden])) .plant-host .viewcube { right: calc(min(460px, 100vw - 24px) + 24px); }
 }
 
-/* 0.316: zusätzliche Abgänge am Treppenpodest */
+/* 0.317: zusätzliche Abgänge am Treppenpodest */
 .walk-exits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
 .walk-exits .hall-check { margin: 0; }
+/* 0.316 (Basti: „Radialmenü fehlen die Icons“): Icons fest sichtbar – eigene Ebene, feste Größe und Farbe,
+   kein Weichzeichner hinter dem Ring (kann bei manchen Grafikkarten die Knöpfe darüber leer zeichnen) */
+.radial-disc, :root[data-theme="dark"] .radial-disc { backdrop-filter: none; background: radial-gradient(circle, transparent 0 25%, var(--surface) 25.5% 100%); }
+.radial-btn { color: var(--fg); }
+.radial-btn > .ui-ic { display: block; position: relative; z-index: 1; width: 24px !important; height: 24px !important; flex: none;
+  stroke: currentColor; fill: none; opacity: 1; visibility: visible; pointer-events: none; }
+.radial-btn.on > .ui-ic { color: var(--accent-fg, #fff); }
