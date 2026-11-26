@@ -266,10 +266,10 @@ export interface PlantScene {
   /** 0.280 Zaun: Zeiger-Bedienung (zeichnen, Ecken/Türen ziehen); `down` true = Zeiger gehört dem Zaun */
   setFenceInput(h: SceneInput | null): void;
   /**
-   * 0.309 Halle (Stützen + Sägeboden, userData.uid „hall“): `o.visible` = im 3D zu sehen, `inDrawing` = kommt in die Zeichnung
-   * (auch wenn sie im 3D ausgeblendet ist). null = keine Halle.
+   * 0.309/0.311 Hallen (Stützen + Sägeboden): Gruppe mit je Halle einem Kind (userData.uid „hall:<id>“). Kind `visible` = im 3D zu sehen,
+   * userData.inDrawing = kommt in die Zeichnung (auch wenn im 3D ausgeblendet). null = keine Halle.
    */
-  setHall(o: THREE.Object3D | null, inDrawing: boolean): void;
+  setHall(o: THREE.Object3D | null): void;
   /** 0.280: Bildschirmpunkt (clientX/Y) eines Weltpunkts */
   screenPos(p: THREE.Vector3): { x: number; y: number };
   /** 0.280: Fangpunkt auf Hintergründen (DWG/DXF) nahe (x, y), höchstens `tol` mm entfernt */
@@ -426,7 +426,6 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let fenceRoot: THREE.Object3D | null = null;
   let fenceInput: SceneInput | null = null;
   let hallRoot: THREE.Object3D | null = null;
-  let hallInDrawing = false;
   let bgIdx: { at: number; idx: SnapIndex | null } | null = null;
   let frameCb: ((dt: number) => void) | null = null;
   let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
@@ -508,7 +507,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const b = new THREE.Box3();
     for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
-    if (withHall && hallRoot?.visible) b.union(new THREE.Box3().setFromObject(hallRoot));
+    if (withHall && hallRoot) for (const c of hallRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     return b;
   }
 
@@ -642,10 +641,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return { uid: f.uid, pos, matrix: f.matrix };
     });
     // 0.309: Halle (Haken „In der Zeichnung“ – auch wenn sie im 3D ausgeblendet ist; nur für diesen Augenblick sichtbar)
-    const hallWas = hallRoot?.visible ?? false;
-    if (hallRoot && hallInDrawing) { hallRoot.visible = true; items.push({ uid: 'hall', obj: hallRoot }); }
+    const hallWas = new Map((hallRoot?.children ?? []).map((c) => [c, c.visible]));
+    for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
-    if (hallRoot) hallRoot.visible = hallWas;
+    for (const [c, v] of hallWas) c.visible = v;
     // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
     const tagPts: { uid: string; p: THREE.Vector3 }[] = [];
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) if (t.uid.startsWith('fenceins:')) tagPts.push({ uid: t.uid, p: new THREE.Vector3(...t.p).applyMatrix4(c.matrixWorld) });
@@ -662,7 +661,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const out = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new')
       .map((n) => ({ uid: n.uid, key: `asset:${n.key}`, frame: n.group as THREE.Object3D, content: n.obj! }));
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
-    if (hallRoot?.visible) out.push({ uid: 'hall', key: 'hall', frame: hallRoot, content: hallRoot });
+    for (const c of hallRoot?.children ?? []) if (c.visible) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     return out;
   }
 
@@ -2946,10 +2945,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (o) scene.add(o);
     },
     setFenceInput(h) { fenceInput = h; },
-    setHall(o, inDrawing) {
+    setHall(o) {
       if (hallRoot && hallRoot !== o) scene.remove(hallRoot); // Geometrie ist geteilt (ein Würfel), nichts freigeben
       hallRoot = o;
-      hallInDrawing = !!o && inDrawing;
       if (o && !o.parent) scene.add(o);
     },
     screenPos(p) { const q = toScreen(p); const r = container.getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; },

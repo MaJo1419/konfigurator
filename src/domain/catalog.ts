@@ -763,8 +763,10 @@ export interface Project {
   fenceAsOne?: boolean; // 0.289: fehlt = an (Standard)
   /** 0.293 (Basti): Bild fürs Angebot für die Zaun-Position (Prospekt); fehlt = 3D-Bild aller Zäune */
   fencePhoto?: PhotoRef;
-  /** 0.309 (Basti): Halle (Stützenraster + Sägeboden, kein Dach), siehe domain/hall.ts; fehlt = keine Halle */
-  hall?: import('./hall').Hall;
+  /** 0.309 (Basti): eine Halle – seit 0.311 nur noch gelesen (alte Anlagen), siehe `halls` */
+  hall?: Omit<import('./hall').Hall, 'id'> & { id?: string };
+  /** 0.311 (Basti): Hallen (Stützenraster + Sägeboden, kein Dach), siehe domain/hall.ts; fehlt = `hall` oder keine */
+  halls?: import('./hall').Hall[];
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */

@@ -32,6 +32,7 @@ import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
+import { hallName, hallsOf } from '@/domain/hall';
 import { fenceAssets, fencePoints, fenceTags, insertTags, type Fence } from '@/domain/fence';
 import { fenceDrawingCounts, withFences } from '@/domain/fence-offer';
 import type { BomRow } from '@/domain/drawing-bom';
@@ -330,13 +331,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const hall = createHallPanel({
     button: $<HTMLButtonElement>('[data-hall]'), host: plant,
     readOnly: () => readOnly,
-    hall: () => project?.hall,
+    halls: () => (project ? hallsOf(project) : []),
     origin: () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : null; },
     floor: () => ({ top: sawFloorZ(project?.line), t: sawFloorT(project?.line) }),
-    save: (h) => {
+    save: (list) => {
       if (!project || readOnly) return;
-      const next = { ...project };
-      if (h) next.hall = h; else delete next.hall;
+      const next = { ...project, halls: list };
+      delete next.hall; // 0.311: alte Einzel-Halle geht in die Liste über
       persist(next);
     },
     onReadOnlyTry: () => readOnlyHint(),
@@ -1465,6 +1466,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.255: Abstand vom Vorgänger (Nullpunkt → Nullpunkt in Förderrichtung) bei Vorkonfigurationen merken; true = gespeichert */
+  /**
+   * 0.311 (Basti): Anlagen von vor 0.309 haben die erste Maschine noch auf „Oberkante Sägeboden“ stehen. Steht sie genau dort,
+   * rückt die ganze Linie einmal auf Unterkante Stahlträger (Oberkante Sägeboden − Höhe Stahlträger − Höhe Sägeboden).
+   */
+  function fixFloorBase(): boolean {
+    if (!project || !catalog || project.groupDraft || !project.line?.z) return false;
+    const root = chainRoot();
+    const oks = sawFloorZ(project.line);
+    const base = machineBaseZ(project.line, catalog.lineFields);
+    if (!root || root.place.z !== oks || base === oks) return false;
+    const dz = base - oks;
+    persist({ ...project, items: project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) }, { history: false });
+    toast(`Linie auf Unterkante Stahlträger gesetzt: erste Maschine jetzt Z ${base.toLocaleString('de-DE')} (Oberkante Sägeboden ${oks.toLocaleString('de-DE')} − Stahlträger − Sägeboden)`, 'ok');
+    return true;
+  }
+
   function syncPrevDist(): boolean {
     if (!project) return false;
     const byUid = new Map(project.items.map((x) => [x.uid, x]));
@@ -1800,6 +1817,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     setLineVars(project && !project.groupDraft ? (reline ?? project.line ?? {}) : null);
     if (reline) void applyReline();
     // 0.255: „Abstand Vorgänger“ der Positionen mit Vorkonfiguration nachführen (rechnet neu, Nachfolger rücken nach)
+    if (project && !readOnly && fixFloorBase()) return;
     if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
@@ -1913,7 +1931,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
     const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
-    else if (!project.items.length && !project.fences?.length && !project.hall) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + hall.listHtml();
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
@@ -2648,7 +2666,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       scene, projectId: p.id, plantName: p.name || 'Anlage',
       labelOf: (uid) => {
         if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
-        if (uid === 'hall') return { tag: '', name: 'Halle' };
+        if (uid.startsWith('hall:')) return { tag: '', name: hallName(hallsOf(p), uid.slice(5)) };
         const it = items.get(uid);
         const a = it ? byId.get(it.assetId) : undefined;
         return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
@@ -2670,7 +2688,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], p.hall ?? null, p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.line?.z ?? 0, p.line?.floorT ?? 0]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2688,7 +2706,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
     ]));
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
-    const ownerNames = new Map<string, string>([['hall', 'Halle'], ...(p.backdrops ?? []).flatMap((b) => [
+    const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ])]);

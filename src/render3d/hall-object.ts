@@ -1,6 +1,6 @@
 /**
  * 0.309 Halle im 3D: Stützen (800 × 600) und Sägeboden-Platte als Quader in Weltkoordinaten (mm, Z oben).
- * Maße siehe domain/hall.ts. Gruppe mit userData.uid „hall“ (Zeichnung, STEP/IFC-Export).
+ * Maße siehe domain/hall.ts. Gruppe mit userData.uid „hall:<id>“ (Zeichnung, STEP/IFC-Export).
  */
 import * as THREE from 'three';
 import type { HallBox, HallLayout } from '@/domain/hall';
@@ -23,10 +23,10 @@ function box(b: HallBox, mat: THREE.Material, name: string): THREE.Mesh {
   return m;
 }
 
-export function buildHallObject(l: HallLayout, glass = false): THREE.Group {
+export function buildHallObject(l: HallLayout, glass = false, uid = 'hall'): THREE.Group {
   const g = new THREE.Group();
   g.name = 'hall';
-  g.userData.uid = 'hall';
+  g.userData.uid = uid;
   l.posts.forEach((p, i) => g.add(box(p, glass ? glassPost : postMat, `Stütze ${i + 1}`)));
   if (l.floor) g.add(box(l.floor, glass ? glassFloor : floorMat, 'Sägeboden'));
   g.updateMatrixWorld(true);
