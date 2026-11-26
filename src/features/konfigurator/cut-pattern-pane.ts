@@ -4,7 +4,7 @@
  * Die Rechnung steckt in domain/simulation/cut-pattern.ts, hier nur Eingabe und Anzeige.
  */
 import { CAPA_DEFAULTS, capacity, lineSteps } from '@/domain/simulation/capacity';
-import { assignPattern, cleanPattern, MAX_PATTERNS, minDiameter, newEntry, patternSteps, patternWarnings, pieceSizes, type CutPattern, type PatBoard, type PatternEntry } from '@/domain/simulation/cut-pattern';
+import { assignPattern, cleanPattern, groupOf, MAX_PATTERNS, minDiameter, newEntry, patternSteps, patternWarnings, pieceSizes, type CutPattern, type OpGroup, type OpKey, type PatBoard, type PatternEntry } from '@/domain/simulation/cut-pattern';
 import type { SimSettings } from '@/domain/simulation/flow';
 import { area, sections, stepLabel, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { esc } from '@/ui/dom';
@@ -45,6 +45,22 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         ${slitBlock(k, i, b)}</div>`).join('')
       : '<p class="muted small">Keine Seitenbretter.</p>'}
       <button type="button" class="btn small" data-add="${k}" ${ro || list.length >= 6 ? 'disabled' : ''}>＋ Brett</button></div>`;
+
+  /** 0.307 (Basti): „Erzeugt an“ – Block fest an eine Maschine der Linie, sonst automatisch */
+  const KEY_GROUP: Record<OpKey, OpGroup> = { spLR: 'spaner', spTB: 'spaner', prLR: 'profilieren', prTB: 'profilieren', swLR: 'seitenware', swTB: 'seitenware', sU: 'saege', sV: 'saege' };
+  const GROUP_TXT: Record<OpGroup, string> = { spaner: 'Spaner', profilieren: 'Profilieraggregat', seitenware: 'Seitenwaresäge', saege: 'Säge', eindrehen: 'Eindrehen' };
+  function toSel(k: OpKey, label: string): string {
+    const { stations, proc } = o.get();
+    const g = KEY_GROUP[k];
+    const cur = p.to?.[k] && stations.some((s) => s.uid === p.to![k]) ? p.to[k] : '';
+    const opts = stations.map((st) => {
+      const has = (proc.get(st.uid)?.steps ?? []).some((x) => groupOf(x.kind) === g);
+      return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ` · hat ${GROUP_TXT[g]}` : ''}</option>`;
+    }).join('');
+    return `<label class="anim-num cut-to" title="An welcher Maschine das passiert. Automatisch = passende Funktion in der Linie suchen. Fest gewählt: fehlt der Maschine die Funktion (${GROUP_TXT[g]}), bekommt sie sie beim Übertragen dazu."><span>${esc(label)} · erzeugt an</span>
+      <select data-to="${k}" ${ro || !stations.length ? 'disabled' : ''}><option value="">Automatisch</option>${opts}</select></label>`;
+  }
+  const toRow = (items: [OpKey, string][]) => items.length ? `<div class="anim-fields cut-to-row">${items.map(([k, l]) => toSel(k, l)).join('')}</div>` : '';
 
   /** 0.177 (Basti): geschlitztes Seitenbrett – Teile gleich breit oder eigene Breite je Teil (das letzte bekommt den Rest) */
   function slitBlock(k: 'lr' | 'tb', i: number, b: PatBoard): string {
@@ -120,11 +136,12 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         ${numIn('min="0" max="50" step="0.5" data-pk="kerf"', 'Schnittfuge', 'mm', p.kerf, 'Gilt für alle Sägen der Linie')}
       </div>
       ${sizesBlock('u')}${sizesBlock('v')}
+      ${toRow([['spLR', 'Breite'], ['spTB', 'Höhe'], ...(p.nu > 1 ? [['sU', 'Teile in der Breite'] as [OpKey, string]] : []), ...(p.nv > 1 ? [['sV', 'Teile in der Höhe'] as [OpKey, string]] : [])])}
       ${p.nv > 1 && p.nu > 2 ? `<label class="anim-num cut-hn" title="Horizontalkreissäge: nur die äußeren Teile je Seite waagrecht schlitzen"><span>Waagrecht schlitzen</span>
         <select data-hn ${ro ? 'disabled' : ''}>${[0, 1, 2, 3, 4].filter((n) => n * 2 < p.nu).map((n) => `<option value="${n}" ${(p.hN ?? 0) === n ? 'selected' : ''}>${n ? `nur äußere ${n} je Seite` : 'komplett'}</option>`).join('')}</select></label>` : ''}
       </section>
-      <section class="anim-grp"><h4>Seitenbretter links/rechts</h4><p class="muted small">Von außen nach innen, je Seite gleich.</p>${boards('lr', p.lr)}</section>
-      <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}</section>
+      <section class="anim-grp"><h4>Seitenbretter links/rechts</h4><p class="muted small">Von außen nach innen, je Seite gleich.</p>${boards('lr', p.lr)}${p.lr.length ? toRow([['prLR', 'Profilieren'], ['swLR', 'Abtrennen']]) : ''}</section>
+      <section class="anim-grp"><h4>Seitenbretter oben/unten</h4>${boards('tb', p.tb)}${p.tb.length ? toRow([['prTB', 'Profilieren'], ['swTB', 'Abtrennen']]) : ''}</section>
       <button type="button" class="btn accent cut-apply" data-apply ${ro ? 'disabled' : ''}>⇣ Auf die Linie übertragen</button>
       ${ro ? '<p class="muted small"><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.</p>' : ''}
       <div class="cut-result" data-result>${result}</div>
@@ -249,6 +266,13 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       changed(true);
       return;
     }
+    if (el.dataset.to) {
+      const to = { ...(p.to ?? {}) };
+      if (el.value) to[el.dataset.to as OpKey] = el.value; else delete to[el.dataset.to as OpKey];
+      p.to = Object.keys(to).length ? to : undefined;
+      changed(false);
+      return;
+    }
     if (el.matches('[data-hn]')) { p.hN = Number(el.value) || undefined; changed(true); return; }
     // Anzahl geändert: eigene Maße passen nicht mehr → neu gleich verteilen
     if (el.dataset.pk === 'nu' && p.su && p.su.length !== p.nu - 1) p.su = p.nu > 1 ? pieceSizes(p.w, p.nu, p.kerf).slice(0, p.nu - 1).map((z) => Math.round(z)) : undefined;
@@ -307,7 +331,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       ${r.done.length ? `<h5>✓ Eingestellt</h5><ul>${r.done.map((d) => li(d.uid, `${stepLabel(d.kind)} – ${detail(d.step)}`)).join('')}</ul>` : ''}
       ${r.turn ? '<p class="muted small">Zwischen den beiden Seiten wird um 90° eingedreht.</p>' : ''}
       ${r.missing.length ? `<h5 class="warn">⚠ Fehlt in der Linie</h5><ul>${r.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
-        <p class="muted small">Im Reiter 📋 Maschinen bei der passenden Maschine die Funktion hinzufügen und nochmal übertragen.</p>` : ''}
+        <p class="muted small">Beim Block „erzeugt an“ eine Maschine wählen (sie bekommt die Funktion dann dazu) oder im Reiter 📋 Maschinen die Funktion hinzufügen und nochmal übertragen.</p>` : ''}
       ${r.over.length ? `<h5 class="warn">⚠ Mehr als die Maschine kann</h5><ul>${r.over.map((x) => li(x.uid, `${x.label}: ${x.text}`)).join('')}</ul>
         <p class="muted small">Trotzdem eingestellt. Schnittbild anpassen oder eine Maschine wählen, die das kann.</p>` : ''}
       ${r.removed.length ? `<h5>Entfernt – braucht das Schnittbild nicht</h5><ul>${r.removed.map((d) => li(d.uid, stepLabel(d.kind))).join('')}</ul>` : ''}

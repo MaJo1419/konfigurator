@@ -133,3 +133,33 @@ describe('0.197: Grenze der Maschine', () => {
     expect(steps.find((s) => s.id === 's')!.boards).toHaveLength(2);
   });
 });
+
+describe('0.307: Block fest an eine Maschine (erzeugt an)', () => {
+  it('legt fehlende Funktion an der gewählten Maschine an und stellt sie ein', () => {
+    const proc = new Map<string, ProcessDef>([
+      ['a', { steps: [newStep('vorschnitt', 'v', 0), newStep('profilieren', 'p', 100), newStep('seitenware', 's', 200)] }],
+    ]);
+    const st = [{ uid: 'a' }, { uid: 'b' }];
+    const auto = assignPattern(pat, st, proc);
+    expect(auto.missing).toContain('Hauptware in 2 Teile (Breite)');
+    const r = assignPattern({ ...pat, to: { sU: 'b' } }, st, proc);
+    expect(r.missing).not.toContain('Hauptware in 2 Teile (Breite)');
+    expect(r.procs.get('b')!.steps).toHaveLength(1);
+    expect(r.procs.get('b')!.steps[0]).toMatchObject({ kind: 'nachschnittsaege', count: 2, kerf: 4 });
+  });
+  it('fest gewählte Maschine schlägt die automatische Zuordnung', () => {
+    const proc = new Map<string, ProcessDef>([
+      ['a', { steps: [newStep('vorschnitt', 'v', 0)] }],
+      ['b', { steps: [newStep('vorschnitt', 'w', 0), newStep('profilieren', 'p', 100), newStep('seitenware', 's', 200)] }],
+    ]);
+    const r = assignPattern({ ...pat, nu: 1, to: { spLR: 'b' } }, [{ uid: 'a' }, { uid: 'b' }], proc);
+    expect(r.done.find((d) => d.label === 'Spaner links/rechts')!.uid).toBe('b');
+    expect(r.removed).toEqual([{ uid: 'a', kind: 'vorschnitt' }]);
+  });
+  it('Zuweisung an Maschine, die nicht (mehr) in der Linie ist, wird ignoriert; cleanPattern behält gültige Schlüssel', () => {
+    const proc = new Map<string, ProcessDef>([['a', { steps: [newStep('vorschnitt', 'v', 0)] }]]);
+    const r = assignPattern({ ...pat, nu: 1, lr: [], to: { spLR: 'weg' } }, [{ uid: 'a' }], proc);
+    expect(r.done[0].uid).toBe('a');
+    expect(cleanPattern({ ...pat, to: { spLR: 'a', xx: 'b' } as never }).to).toEqual({ spLR: 'a' });
+  });
+});
