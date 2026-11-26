@@ -253,10 +253,22 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   }
 
   let lastPointer = 'mouse';
+  /**
+   * 0.314 (Basti: Ansichtswürfel kaputt): Karten werden nach dem Öffnen noch breiter (Inhalt kommt nach, Breite +60 px),
+   * dann stimmte --dock-used nicht mehr und der Würfel rutschte halb unter die Karte. Bei jeder Größenänderung neu messen.
+   */
+  let lastW = '';
+  const sizeObs = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    const w = shown().map((id) => items.get(id)?.el.offsetWidth ?? 0).join(',');
+    if (w !== lastW) { lastW = w; paint(); }
+  });
   function add(it: DockItem) {
-    items.get(it.id)?.el.classList.remove('docked');
+    const old = items.get(it.id)?.el;
+    old?.classList.remove('docked');
+    if (old) sizeObs?.unobserve(old);
     items.set(it.id, it);
     it.el.classList.add('docked');
+    sizeObs?.observe(it.el);
     undockBtns(it.el, false);
     let b = btnOf(it.id);
     if (!b) {
@@ -485,6 +497,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     },
     dispose() {
       disposed = true;
+      sizeObs?.disconnect();
       clearTimeout(openTimer); clearTimeout(closeTimer);
       for (const { p } of [...out.values()]) p.close();
       document.removeEventListener('pointerdown', onDocDown, true);
