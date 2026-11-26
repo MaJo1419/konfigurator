@@ -9,7 +9,7 @@ import type { Asset } from '@/domain/catalog';
 import { formatEuro } from '@/domain/catalog';
 import type { PlantScene, SceneInput } from '@/render3d/plant-scene';
 import { buildWalkObject, disposeWalk } from '@/render3d/walkway-object';
-import { esc } from '@/ui/dom';
+import { esc, toast } from '@/ui/dom';
 
 /**
  * 0.315 (Basti): Knopf „Laufwege“ oben neben der Halle. Fenster mit den Laufwegen der Anlage:
@@ -765,9 +765,15 @@ export function createWalkwayPanel(o: {
           <span class="hall-kurz walk-kurz">${esc(t)}</span>
           <button type="button" class="pos-main" data-walk-list="open" data-walk-id="${esc(w.id)}" title="${esc(t)} einstellen · ${esc(sum)}"><span class="grow one-line">${w.stairs.length && w.pts.length === 2 && w.stairs.some((s) => s.side === 'S') && w.stairs.some((s) => s.side === 'E') ? 'Übergang' : 'Laufsteg'} <span class="muted small">${esc(sum)}</span></span></button>
           <button type="button" class="icon-btn pos-glass${w.glass ? ' on' : ''}" data-walk-list="glass" data-walk-id="${esc(w.id)}" aria-pressed="${!!w.glass}"${R} title="${w.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="${esc(t)} gläsern">${w.glass ? '◆' : '◇'}</button>
-          <span class="icon-btn pos-lock" aria-hidden="true"></span>
-          <span class="icon-btn" aria-hidden="true"></span>
-        </div>`;
+          <button type="button" class="icon-btn" data-walk-list="open" data-walk-id="${esc(w.id)}" title="${esc(t)} einstellen (Treppen, Geländer …)" aria-label="${esc(t)} einstellen">⚙</button>
+          <button type="button" class="icon-btn" data-walk-list="del" data-walk-id="${esc(w.id)}"${R} title="${esc(t)} löschen (mit allen Treppen)" aria-label="${esc(t)} löschen">✕</button>
+        </div>${w.stairs.map((s, k) => `<div class="pos-row walk-stair-row${w.hide3d ? ' off' : ''}">
+          <span class="pos-check" aria-hidden="true"></span><span class="pos-grip" aria-hidden="true"></span><span class="pos-nr"></span>
+          <span class="walk-kurz muted">↳</span>
+          <button type="button" class="pos-main" data-walk-list="stair" data-walk-id="${esc(w.id)}" data-stair-id="${esc(s.id)}" title="Treppe ${k + 1} einstellen"><span class="grow one-line">Treppe ${k + 1} <span class="muted small">${esc(SIDE_TEXT[s.side])}</span></span></button>
+          <span class="icon-btn" aria-hidden="true"></span><span class="icon-btn" aria-hidden="true"></span>
+          <button type="button" class="icon-btn" data-walk-list="stairdel" data-walk-id="${esc(w.id)}" data-stair-id="${esc(s.id)}"${R} title="Treppe ${k + 1} von ${esc(t)} löschen" aria-label="Treppe ${k + 1} löschen">✕</button>
+        </div>`).join('')}`;
       }).join('');
       return `<div class="area-head walk-head" data-area-head="walk" style="--c:#e0a400"><span class="area-name">Übergänge und Laufwege</span><span class="spacer"></span></div>${rows}`;
     },
@@ -778,6 +784,21 @@ export function createWalkwayPanel(o: {
       if (!w) return true;
       const k = b.dataset.walkList;
       if (k === 'open') { selId = w.id; show(true); builtKey = ''; pushScene(); }
+      else if (k === 'stair') { selId = w.id; openStair = b.dataset.stairId ?? null; show(true); builtKey = ''; pushScene(); }
+      else if (k === 'del') {
+        if (!guard()) return true;
+        const t = walkTags(list()).get(w.id) ?? 'Laufweg';
+        if (selId === w.id) { selId = null; setActive(false); }
+        change(w.id, null);
+        toast(`${t} gelöscht – Rückgängig mit Strg+Z`, 'ok');
+      }
+      else if (k === 'stairdel') {
+        if (!guard()) return true;
+        const i = w.stairs.findIndex((x) => x.id === b.dataset.stairId);
+        if (i < 0) return true;
+        change(w.id, withStair(w, w.stairs[i].id, null));
+        toast(`Treppe ${i + 1} von ${walkTags(list()).get(w.id) ?? 'Laufweg'} gelöscht – Rückgängig mit Strg+Z`, 'ok');
+      }
       else if (k === 'glass') change(w.id, { glass: !w.glass });
       else if (k === 'show') change(w.id, { hide3d: !(b as HTMLInputElement).checked });
       return true;

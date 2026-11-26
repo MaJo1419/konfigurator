@@ -168,10 +168,25 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   const allViews = () => doc.pages.flatMap((p) => p.views);
   /** berechnete Ansichten je Schlüssel (Art bzw. Schnitt mit Lage und Richtung) */
   const proj = new Map<string, ProjectedView | null>();
-  const viewKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind);
+  /** 0.320: Elemente, die in dieser Ansicht nichts verdecken (ausgeblendet oder gläsern; Hintergründe verdecken ohnehin nichts) */
+  const seeThrough = (v: SheetView) => [...new Set([...(v.off ?? []), ...(v.glass ?? [])])].filter((u) => !u.startsWith('bg:')).sort();
+  const viewKey = (v: SheetView) => {
+    const k = v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind;
+    const st = seeThrough(v);
+    return st.length ? `${k}#st:${st.join(',')}` : k;
+  };
   const specOf = (v: SheetView): ViewSpec => {
     const b = viewBase(v.kind, v.section);
-    return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip } : { d: b.d, u: b.u };
+    const st = seeThrough(v);
+    return { d: b.d, u: b.u, ...(v.kind === 'section' && 'clip' in b ? { clip: (b as { clip: number }).clip } : {}), ...(st.length ? { seeThrough: st } : {}) };
+  };
+  /** Draufsicht (irgendeine Berechnung – Lage und Größe hängen nicht vom Ausblenden ab) */
+  const topProj = () => {
+    const v = pg().views.find((x) => x.kind === 'top');
+    const own = v ? proj.get(viewKey(v)) : undefined;
+    if (own) return own;
+    for (const [k, p] of proj) if (p && (k === 'top' || k.startsWith('top#'))) return p;
+    return undefined;
   };
   /** 0.262 eigener Name oder automatisch */
   const titleOf = (v: SheetView) => v.name?.trim() || viewLabel(v.kind, v.section);
@@ -191,12 +206,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   const newId = (p: string, list: { id: string }[]) => { let i = list.length + 1; while (list.some((x) => x.id === `${p}${i}`)) i++; return `${p}${i}`; };
   const rotOf = (v: SheetView): 0 | 90 => {
     if (v.kind !== 'top') return 0;
-    const p = proj.get('top');
+    const p = topProj();
     return v.rot ?? (p ? autoRot(p.box) : 0);
   };
   const topBox = (): ModelBox | null => {
     const v = pg().views.find((x) => x.kind === 'top');
-    const p = proj.get('top') ?? [...proj.values()].find(Boolean);
+    const p = topProj() ?? [...proj.values()].find(Boolean);
     if (!p) return null;
     return rotateTop(new Float32Array(0), p.box, v ? rotOf(v) : 0).box;
   };
@@ -968,8 +983,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const d = side.querySelector<HTMLDetailsElement>(`[data-acc="${key}"]`);
     if (d) { d.open = true; d.scrollIntoView({ block: 'start', behavior: 'smooth' }); d.classList.add('flash'); setTimeout(() => d.classList.remove('flash'), 900); }
   }
+  /** 0.320 aufgeklappte Gruppen im Abschnitt Elemente (Standard: Maschinen offen) */
+  const visOpen = new Set<string>(['asset', 'walk', 'hall', 'bg']);
   side.addEventListener('toggle', (e) => {
     const d = e.target as HTMLDetailsElement;
+    const vg = d.dataset?.drwVisgrp;
+    if (vg) { if (d.open) visOpen.add(vg); else visOpen.delete(vg); return; }
     // 0.248 eigene Lage je Maschine: offen/zu merken, damit ein Neuaufbau sie nicht wieder zuklappt
     const pu = d.dataset?.psymOwn;
     if (pu) { if (d.open) psymOpen.add(pu); else psymOpen.delete(pu); return; }
@@ -1056,32 +1075,54 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.221 Name eines Linien-Besitzers (Maschine oder Hintergrund) */
   function ownerLabel(uid: string): { text: string; sub: string; bg: boolean } {
     const extra = o.ownerNames?.get(uid);
+    if (uid.startsWith('walk:')) return { text: extra ?? 'Laufweg', sub: '', bg: false };
+    if (uid.startsWith('hall:')) return { text: extra ?? 'Halle', sub: '', bg: false };
     if (extra || uid.startsWith('bg:')) return { text: extra ?? 'Hintergrund', sub: 'DWG/DXF', bg: true };
     const m = o.marks.get(uid);
     const name = o.bom.rows.find((r) => r.uid === uid)?.name ?? '';
     return { text: [m?.pos, m?.tag].filter(Boolean).join(' ') || uid, sub: name, bg: false };
   }
 
-  /** 0.221/0.222 Elemente dieser Ansicht ein-/ausblenden (Maschinen und Hintergründe), Auge je Zeile */
+  /**
+   * 0.221/0.222 Elemente dieser Ansicht ein-/ausblenden (Maschinen und Hintergründe), Auge je Zeile.
+   * 0.320 (Basti): ◇ gläsern = Element bleibt, verdeckt aber nichts. Gruppen (Maschinen, Laufwege, Halle, Hintergründe)
+   * aufklappbar, Auge und ◇ an der Gruppe = alle.
+   */
   function visBody(v: SheetView): { badge: string; body: string } | null {
     const b = baseOf(v);
     if (!b) return null;
     const uids = [...new Set(b.p.uids)];
     if (!uids.length) return null;
     const off = new Set(v.off ?? []);
-    const list = uids.map((u) => ({ u, ...ownerLabel(u) })).sort((a, c) => Number(a.bg) - Number(c.bg) || a.text.localeCompare(c.text, 'de', { numeric: true }));
+    const glass = new Set(v.glass ?? []);
+    const groupOf = (u: string) => (u.startsWith('bg:') ? 'bg' : u.startsWith('walk:') ? 'walk' : u.startsWith('hall:') ? 'hall' : 'asset');
+    const list = uids.map((u) => ({ u, g: groupOf(u), ...ownerLabel(u) })).sort((a, c) => a.text.localeCompare(c.text, 'de', { numeric: true }));
     const shown = uids.filter((u) => !off.has(u)).length;
-    const hasBg = list.some((x) => x.bg);
-    const row = (x: typeof list[number]) => `<label class="drw-vis${off.has(x.u) ? ' off' : ''}"><input type="checkbox" data-drw-vis="${esc(x.u)}"${off.has(x.u) ? '' : ' checked'}${dis()} />
-        <span class="drw-vis-eye">${ICONS[off.has(x.u) ? 'eye-off' : 'eye']}</span><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span></label>`;
-    const machines = list.filter((x) => !x.bg), bgs = list.filter((x) => x.bg);
+    const R = dis();
+    const row = (x: typeof list[number]) => {
+      const o0 = off.has(x.u), gl = glass.has(x.u) && !o0;
+      return `<div class="drw-vis-row${o0 ? ' off' : ''}"><label class="drw-vis${o0 ? ' off' : ''}"><input type="checkbox" data-drw-vis="${esc(x.u)}"${o0 ? '' : ' checked'}${R} />
+        <span class="drw-vis-eye">${ICONS[o0 ? 'eye-off' : 'eye']}</span><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span></label>
+        ${x.g === 'bg' ? '' : `<button type="button" class="drw-vis-glass${gl ? ' on' : ''}" data-drw-glass="${esc(x.u)}" aria-pressed="${gl}" title="${gl ? 'Gläsern – antippen: wieder normal (verdeckt dahinter)' : 'Gläsern: bleibt sichtbar, Kanten dahinter werden gezeichnet'}" aria-label="${esc(x.text)} gläsern"${o0 ? ' disabled' : R}>${ICONS[gl ? 'glass-on' : 'glass']}</button>`}</div>`;
+    };
+    const GROUPS: [string, string][] = [['asset', 'Maschinen'], ['walk', 'Übergänge und Laufwege'], ['hall', 'Halle'], ['bg', 'Hintergründe (DWG/DXF)']];
+    const groups = GROUPS.map(([g, title]) => {
+      const rows = list.filter((x) => x.g === g);
+      if (!rows.length) return '';
+      const nOn = rows.filter((x) => !off.has(x.u)).length;
+      const allGlass = g !== 'bg' && rows.every((x) => glass.has(x.u) || off.has(x.u)) && rows.some((x) => glass.has(x.u));
+      const open = visOpen.has(g);
+      return `<details class="drw-vis-grp" data-drw-visgrp="${g}"${open ? ' open' : ''}><summary><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-h">${esc(title)}</span><span class="muted small">${nOn} / ${rows.length}</span><span class="spacer"></span>
+          <button type="button" class="drw-vis-all${nOn ? '' : ' off'}" data-drw-visall="${g}" title="${nOn ? 'Alle ausblenden' : 'Alle zeigen'}" aria-label="${esc(title)}: ${nOn ? 'alle ausblenden' : 'alle zeigen'}"${R}>${ICONS[nOn ? 'eye' : 'eye-off']}</button>
+          ${g === 'bg' ? '' : `<button type="button" class="drw-vis-glass${allGlass ? ' on' : ''}" data-drw-glassall="${g}" aria-pressed="${allGlass}" title="${allGlass ? 'Alle wieder normal' : 'Alle gläsern (Kanten dahinter sichtbar)'}" aria-label="${esc(title)}: alle gläsern"${R}>${ICONS[allGlass ? 'glass-on' : 'glass']}</button>`}</summary>
+        ${rows.map(row).join('')}</details>`;
+    }).join('');
     return {
       badge: `${shown} / ${uids.length}`,
-      body: `<div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${dis()}>Alle zeigen</button>
-        ${hasBg ? `<button type="button" class="btn small" data-drw="vis-bg"${dis()} title="Alle Hintergründe (DWG/DXF) aus- bzw. einblenden">Hintergründe ein/aus</button>` : ''}</div>
-        ${machines.length ? `<div class="drw-vis-h">Maschinen</div>${machines.map(row).join('')}` : ''}
-        ${bgs.length ? `<div class="drw-vis-h">Hintergründe (DWG/DXF)</div>${bgs.map(row).join('')}` : ''}
-        <p class="muted small">Auge antippen = in dieser Ansicht zeigen bzw. ausblenden.</p>`,
+      body: `<div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${R}>Alle zeigen</button>
+        ${glass.size ? `<button type="button" class="btn small" data-drw="glass-none"${R}>Nichts gläsern</button>` : ''}</div>
+        ${groups}
+        <p class="muted small">Auge = in dieser Ansicht zeigen bzw. ausblenden. ◇ = gläsern: das Element bleibt, die Kanten dahinter werden trotzdem gezeichnet. Ausgeblendete Elemente verdecken nichts mehr.</p>`,
     };
   }
 
@@ -1532,7 +1573,14 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     drawSheet();
     if (redrawSide) drawSide();
     saveLater();
+    // 0.320: Ausblenden/Gläsern ändert, was verdeckt – betroffene Ansichten neu berechnen
+    const missing = pg().views.filter((v) => !proj.has(viewKey(v)));
+    if (missing.length && !computing) {
+      computing = true;
+      void computeViews(missing).finally(() => { computing = false; if (!closed) { drawSheet(); drawSide(); if (pg().views.some((v) => !proj.has(viewKey(v)))) changed(); } });
+    }
   }
+  let computing = false;
   /** 0.247 nur speichern (Blatt ist schon aktuell) */
   function saveLater() {
     if (o.readOnly) return;
@@ -1707,6 +1755,27 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (!b || b.disabled) return;
     const d = b.dataset;
     const v = curView();
+    // 0.320 Elemente: gläsern je Element, Gruppe ein/aus bzw. gläsern
+    if (v && (d.drwGlass || d.drwVisall || d.drwGlassall)) {
+      e.preventDefault();
+      if (o.readOnly) return;
+      const inGroup = (g: string) => [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => (u.startsWith('bg:') ? 'bg' : u.startsWith('walk:') ? 'walk' : u.startsWith('hall:') ? 'hall' : 'asset') === g);
+      const glass = new Set(v.glass ?? []), off = new Set(v.off ?? []);
+      if (d.drwGlass) { if (glass.has(d.drwGlass)) glass.delete(d.drwGlass); else glass.add(d.drwGlass); }
+      else if (d.drwGlassall) {
+        const us = inGroup(d.drwGlassall).filter((u) => !off.has(u));
+        const all = us.length > 0 && us.every((u) => glass.has(u));
+        us.forEach((u) => (all ? glass.delete(u) : glass.add(u)));
+      } else if (d.drwVisall) {
+        const us = inGroup(d.drwVisall);
+        const anyOn = us.some((u) => !off.has(u));
+        us.forEach((u) => (anyOn ? off.add(u) : off.delete(u)));
+      }
+      if (glass.size) v.glass = [...glass]; else delete v.glass;
+      if (off.size) v.off = [...off]; else delete v.off;
+      keepScroll(() => changed());
+      return;
+    }
     if (d.drwScale) { pg().scale = Number(d.drwScale); geoCache.clear(); changed(); return; }
     if (d.drwRot && v) {
       const was = rotOf(v);
@@ -1816,6 +1885,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'label-reset': if (sel && (sel.type === 'psym' || sel.type === 'mark')) { setLabelOff(sel, { x: 0, y: 0 }); keepScroll(() => changed()); } break;
       case 'marks-reset': if (v) { delete v.markAt; delete v.noLeader; keepScroll(() => changed()); } break;
       case 'vis-all': if (v) { delete v.off; keepScroll(() => changed()); } break;
+      case 'glass-none': if (v) { delete v.glass; keepScroll(() => changed()); } break;
       case 'vis-bg': if (v) {
         const bgs = [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => u.startsWith('bg:'));
         const off = new Set(v.off ?? []);
@@ -2907,7 +2977,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     drawSheet(); fitCam(); drawSide();
     await computeAll();
     if (closed) return;
-    const top = proj.get('top');
+    const top = topProj();
     if (!stored && top) {
       // neue Zeichnung: Ausrichtung, Blatt und Maßstab passend vorschlagen
       const v = pg().views[0];

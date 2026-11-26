@@ -7,6 +7,9 @@ import { assetCsvDialog } from './csv-import';
 import { fencePartsDialog, walkPartsDialog } from './fence-parts';
 import { laufArtFromName, laufArtOf, laufArtText, LAUF_ARTEN } from '@/domain/walkway';
 import { fenceNameUnknown, fenceRoleOf, fenceRoleText, ZAUN_ARTEN, zaunArtValue } from '@/domain/fence';
+
+/** 0.320 (Basti): Zaun- und Laufweg-Teile dürfen ohne Kurzzeichen sein */
+const kurzOptional = (a: Pick<Asset, 'name'> & Partial<Pick<Asset, 'zaunArt' | 'laufArt'>>) => !!fenceRoleOf(a) || !!laufArtOf(a);
 import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
@@ -126,7 +129,7 @@ async function saveListField(id: string, field: string, raw: string, el: HTMLInp
   el.classList.add('saving');
   try {
     await patchAsset(id, (a) => {
-      if (emptyKurz && !fenceRoleOf(a)) throw new Error('Kurzzeichen darf nur bei Zaun-Teilen leer sein – bitte Buchstaben eingeben, z. B. ZD.');
+      if (emptyKurz && !kurzOptional(a)) throw new Error('Kurzzeichen darf nur bei Zaun- oder Laufweg-Teilen leer sein – bitte Buchstaben eingeben, z. B. ZD.');
       const next = { ...a } as Record<string, unknown>;
       if (value === undefined) delete next[field]; else next[field] = value;
       return next as unknown as Asset;
@@ -174,7 +177,7 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
       html: (a) => `<button type="button" class="active-box" role="checkbox" aria-checked="${isActive(a)}" data-action="toggle-active" data-id="${esc(a.id)}"
         title="${isActive(a) ? 'Aktiv – wird im Konfigurator angeboten. Antippen = inaktiv schalten' : 'Inaktiv – wird im Konfigurator nicht angezeigt. Antippen = wieder aktiv'}"
         aria-label="${esc(kennung(a))} aktiv">${isActive(a) ? '✓' : ''}</button>` },
-    { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || (fenceRoleOf(a) ? '' : a.type), edit: groups ? undefined : () => 'kurz' },
+    { id: 'kurz', label: 'Kurzzeichen', get: (a) => (a.kurz ?? '').trim() || (kurzOptional(a) ? '' : a.type), edit: groups ? undefined : () => 'kurz' },
     { id: 'name', label: groups ? 'Name' : 'Maschinenname', get: (a) => a.name, edit: () => 'name', cls: 'name' },
     // 0.284 (Basti): Zaun-Art als Auswahl (leer = kein Zaunteil); ohne Wahl aus dem Namen vorbelegt (blass)
     !groups && { id: 'zaun', label: 'Zaun-Art', get: (a) => fenceRoleText(fenceRoleOf(a)) || (fenceNameUnknown(a) ? 'Breite fehlt' : undefined), cls: 'zaun-col',
@@ -547,7 +550,7 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
       <label>${group ? 'Name' : 'Maschinenname'} <input name="name" value="${esc(a?.name ?? '')}" required /></label>
       <div class="grid2">
         <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : 'z. B. ZD'}</span>
-          <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" ${group ? `placeholder="${esc(a?.type ?? '')}"` : a && fenceRoleOf(a) ? 'placeholder="leer = kein Kurzzeichen"' : 'required'} /></label>
+          <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" ${group ? `placeholder="${esc(a?.type ?? '')}"` : a && kurzOptional(a) ? 'placeholder="leer = kein Kurzzeichen"' : 'required'} /></label>
         ${group ? '' : `<label>Werkzeugwechselseite
           <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
       </div>
@@ -598,7 +601,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   if (!name) fail('Bitte einen Namen eingeben.');
   const kurz = normalizeKurz(String(d.get('kurz') ?? '')) || undefined;
   // 0.286 (Basti): Zaun-Teile dürfen ohne Kurzzeichen sein
-  if (!group && !kurz && !fenceRoleOf({ name, zaunArt: a?.zaunArt })) fail('Bitte ein Kurzzeichen eingeben (nur Buchstaben), z. B. ZD.');
+  if (!group && !kurz && !kurzOptional({ name, zaunArt: a?.zaunArt, laufArt: a?.laufArt })) fail('Bitte ein Kurzzeichen eingeben (nur Buchstaben), z. B. ZD.');
   const fields: Record<string, string | number> = {};
   for (const f of c.fields) {
     const raw = String(d.get(`f-${f.key}`) ?? '').trim();

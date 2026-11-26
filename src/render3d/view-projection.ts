@@ -16,7 +16,11 @@ import { edgesOf } from './drawing';
  *    sonst verdeckt (wird gestrichelt gezeichnet, wenn gewünscht).
  */
 /** Blickrichtung d, „oben“ u; clip = Schnitt: nur was hinter der Ebene p·d = clip liegt (0.134) */
-export interface ViewSpec { d: V3; u: V3; clip?: number }
+export interface ViewSpec {
+  d: V3; u: V3; clip?: number;
+  /** 0.320: Elemente, die nichts verdecken (ausgeblendet oder gläsern) – Kanten dahinter bleiben sichtbar */
+  seeThrough?: string[];
+}
 
 export interface ViewAnchor { uid: string; u: number; v: number }
 export interface ProjectedView {
@@ -291,7 +295,12 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const buf = new Uint8Array((TILE + 2) * (TILE + 2) * 4);
   const before = { target: renderer.getRenderTarget(), override: scene.overrideMaterial, bg: scene.background,
     clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), planes: renderer.clippingPlanes };
-  meshes.forEach((m) => m.layers.enable(LAYER));
+  // 0.320: durchsichtige Elemente verdecken die anderen nicht; ihre eigenen Kanten sehen aber alles (zweiter Durchgang)
+  const through = new Set(spec.seeThrough ?? []);
+  const thr = items.map((it) => through.has(it.uid));
+  const anyThr = thr.some(Boolean);
+  const sampleOwner = new Int32Array(total);
+  for (let i = 0; i < nSeg; i++) sampleOwner.fill(own[i], start[i], start[i + 1]);
   try {
     scene.overrideMaterial = mat;
     scene.background = null;
@@ -299,9 +308,16 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     // Schnitt: alles vor der Ebene weglassen (behalten: D·p − clip ≥ 0)
     if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip)];
     renderer.setRenderTarget(rt);
+    for (const pass of anyThr ? [0, 1] : [0]) {
+    // Durchgang 0: ohne die durchsichtigen Elemente (für alle anderen Kanten); 1: mit allen (für die Kanten der durchsichtigen)
+    meshes.forEach((m, i) => { if (pass === 1 || !thr[owner[i]]) m.layers.enable(LAYER); else m.layers.disable(LAYER); });
+    const want = (i: number) => !anyThr || (pass === 1) === thr[sampleOwner[i]];
     for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
       const t = ty * tilesX + tx;
       if (bucket[t] === bucket[t + 1]) continue;
+      let need = false;
+      for (let q = bucket[t]; q < bucket[t + 1] && !need; q++) need = want(byTile[q]);
+      if (!need) continue;
       const px0 = tx * TILE - 1, py0 = ty * TILE - 1;
       const size = TILE + 2;
       cam.left = ox + px0 * px; cam.right = cam.left + size * px;
@@ -319,11 +335,13 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       };
       for (let q = bucket[t]; q < bucket[t + 1]; q++) {
         const i = byTile[q];
+        if (!want(i)) continue;
         // am wenigsten nahe Fläche in der Nachbarschaft: Kanten am Rand einer vorderen Fläche bleiben sichtbar
         let low = Infinity;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) low = Math.min(low, close(sx[i] + dx, sy[i] + dy));
         if (low > sz[i] + tol) vis[i] = 0;
       }
+    }
     }
   } finally {
     meshes.forEach((m) => m.layers.disable(LAYER));

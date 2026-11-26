@@ -218,6 +218,8 @@ export interface SheetView {
   align?: { to: string; axis: 'x' | 'y' };
   /** 0.221 in dieser Ansicht ausgeblendete Elemente (uid der Maschine bzw. „bg:…“ für Hintergründe) */
   off?: string[];
+  /** 0.320 in dieser Ansicht gläsern: Element wird gezeichnet, verdeckt aber nichts (Kanten dahinter sichtbar) */
+  glass?: string[];
   /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
   crop?: ModelBox;
   /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (alt, wird zu sym = false) */
