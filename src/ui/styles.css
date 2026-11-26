@@ -1954,6 +1954,10 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .cut-board { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .7fr) 30px; }
 .cut-nr { font-size: .72rem; }
 .cut-sizes { display: grid; gap: 8px; padding-top: 4px; }
+/* 0.307: „erzeugt an“ – Block fest an eine Maschine */
+.cut-to-row { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.cut-to select { width: 100%; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; padding: 0 8px; }
+.cut-to select:has(option:checked:not([value=""])) { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .cut-board-sizes { grid-column: 1 / -1; padding: 0 0 4px 40px; }
 .cut-size-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
 .cut-piece.bad { color: #dc2626; }

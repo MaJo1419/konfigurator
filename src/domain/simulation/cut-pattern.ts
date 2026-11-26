@@ -42,7 +42,13 @@ export interface CutPattern {
   sv?: number[];
   /** 0.174: waagrecht nur die äußeren n Teile je Seite schlitzen (1–4); fehlt = komplett */
   hN?: number;
+  /** 0.307 (Basti): je Block fest an eine Maschine (Position uid) statt automatisch; fehlt = automatisch */
+  to?: Partial<Record<OpKey, string>>;
 }
+
+/** 0.307: Blöcke des Schnittbilds, die man einer Maschine fest zuweisen kann */
+export type OpKey = 'spLR' | 'prLR' | 'swLR' | 'spTB' | 'prTB' | 'swTB' | 'sU' | 'sV';
+export const OP_KEYS: OpKey[] = ['spLR', 'prLR', 'swLR', 'spTB', 'prTB', 'swTB', 'sU', 'sV'];
 
 export const PATTERN_DEFAULT: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
 
@@ -77,6 +83,11 @@ export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
   if (sv) out.sv = sv;
   const hN = Math.round(clamp(v.hN, 0, 4, 0));
   if (hN > 0 && out.nv > 1) out.hN = hN;
+  if (v.to && typeof v.to === 'object') {
+    const to: Partial<Record<OpKey, string>> = {};
+    for (const k of OP_KEYS) { const u = (v.to as Record<string, unknown>)[k]; if (typeof u === 'string' && u) to[k] = u; }
+    if (Object.keys(to).length) out.to = to;
+  }
   return out;
 }
 
@@ -98,6 +109,8 @@ export const pieceSize = (total: number, n: number, kerf: number) => (total - (n
 export type OpGroup = 'spaner' | 'profilieren' | 'seitenware' | 'saege' | 'eindrehen';
 export interface Op {
   group: OpGroup;
+  /** 0.307: Block für die feste Zuweisung (Eindrehen hat keinen) */
+  key?: OpKey;
   /** Wofür (für Hinweise), z. B. „Spaner links/rechts“ */
   label: string;
   /** bevorzugte Art (bei Gleichstand) */
@@ -134,17 +147,18 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
     return sz.slice(0, b.n - 1);
   };
   const side = (boards: PatBoard[], axis: StepAxis, inner: number, where: string, spanPrefer: StepKind, flip = false) => {
+    const sfx = where === 'links/rechts' ? 'LR' : 'TB';
     ops.push({
-      group: 'spaner', label: `Spaner ${where}`, prefer: spanPrefer,
+      group: 'spaner', key: `sp${sfx}`, label: `Spaner ${where}`, prefer: spanPrefer,
       fill: (st) => ({ ...base(st), axis, width: spanWidth(inner, boards, k) }),
     });
     if (!boards.length) return;
     ops.push({
-      group: 'profilieren', label: `Profilieraggregat ${where}`,
+      group: 'profilieren', key: `pr${sfx}`, label: `Profilieraggregat ${where}`,
       fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => ({ t: b.t, w: b.w })), kerf: k }),
     });
     ops.push({
-      group: 'seitenware', label: `Seitenwaresäge ${where}`,
+      group: 'seitenware', key: `sw${sfx}`, label: `Seitenwaresäge ${where}`,
       fill: (st) => ({ ...base(st), axis, boards: boards.map((b) => { const ns = slitSizes(b, flip); return { t: b.t, ...(b.n && b.n > 1 ? { n: b.n } : {}), ...(ns ? { ns } : {}) }; }), kerf: k }),
     });
   };
@@ -160,7 +174,7 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
     let sz = sizes ? pieceSizes(patAxisU ? p.w : p.h, n, k, sizes) : undefined;
     if (sz && turn && patAxisU) sz = [...sz].reverse();
     ops.push({
-      group: 'saege', label: what, prefer: vertical ? 'nachschnittsaege' : 'horizontal',
+      group: 'saege', key: patAxisU ? 'sU' : 'sV', label: what, prefer: vertical ? 'nachschnittsaege' : 'horizontal',
       fill: (st) => ({ ...base(st), axis, count: n, kerf: k, ...(sz ? { sizes: sz.slice(0, n - 1) } : {}), ...(depthN ? { depthN } : {}) }),
     });
   };
@@ -223,13 +237,32 @@ function align(fns: LineFn[], ops: Op[]): { pairs: [number, number][]; score: nu
  * Abtransport, Messung und Entrinden bleiben unberührt.
  */
 export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: Map<string, ProcessDef | undefined>): Assignment {
+  // 0.307 (Basti): fest zugewiesene Blöcke – fehlt der Maschine die Funktion, bekommt sie sie dazu
+  const uids = new Set(stations.map((s) => s.uid));
+  const to = Object.fromEntries(Object.entries(p.to ?? {}).filter(([, u]) => u && uids.has(u))) as Partial<Record<OpKey, string>>;
+  const pm = withForcedSteps(p, to, proc);
   const fns: LineFn[] = [];
-  for (const st of stations) for (const step of sortedSteps(proc.get(st.uid)?.steps ?? [])) if (groupOf(step.kind)) fns.push({ uid: st.uid, step });
+  for (const st of stations) for (const step of sortedSteps(pm.get(st.uid)?.steps ?? [])) if (groupOf(step.kind)) fns.push({ uid: st.uid, step });
   const hasTurn = fns.some((f) => f.step.kind === 'eindrehen');
   const tries = [false, ...(hasTurn ? [true] : [])].map((turn) => {
     const ops = patternOps(p, turn);
-    const a = align(fns, ops);
-    return { turn, ops, ...a, missing: ops.length - a.pairs.length };
+    // feste Blöcke direkt an ihre Maschine, der Rest wie bisher automatisch
+    const forced: [number, number][] = [];
+    const taken = new Set<number>();
+    ops.forEach((op, j) => {
+      const uid = op.key ? to[op.key] : undefined;
+      if (!uid) return;
+      const cand = fns.map((f, i) => [f, i] as const).filter(([f, i]) => f.uid === uid && !taken.has(i) && groupOf(f.step.kind) === op.group);
+      const pick = cand.find(([f]) => f.step.kind === op.prefer) ?? cand[0];
+      if (!pick) return;
+      taken.add(pick[1]);
+      forced.push([pick[1], j]);
+    });
+    const fj = new Set(forced.map(([, j]) => j));
+    const freeF = fns.map((_, i) => i).filter((i) => !taken.has(i)), freeO = ops.map((_, j) => j).filter((j) => !fj.has(j));
+    const a = align(freeF.map((i) => fns[i]), freeO.map((j) => ops[j]));
+    const pairs: [number, number][] = [...forced, ...a.pairs.map(([i, j]) => [freeF[i], freeO[j]] as [number, number])];
+    return { turn, ops, pairs, score: a.score + forced.length * 100, missing: ops.length - pairs.length };
   });
   // weniger Fehlendes zuerst, dann mehr Punkte; Gleichstand → mit Eindrehen (so arbeiten Profilierlinien)
   tries.sort((x, y) => x.missing - y.missing || y.score - x.score || Number(y.turn) - Number(x.turn));
@@ -254,9 +287,9 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   });
   const procs = new Map<string, ProcessDef>();
   for (const st of stations) {
-    const cur = proc.get(st.uid);
+    const cur = pm.get(st.uid);
     if (!cur?.steps.length) continue;
-    let changed = false;
+    let changed = cur !== proc.get(st.uid);
     const steps: ProcessStep[] = [];
     for (const step of cur.steps) {
       const i = fns.findIndex((f) => f.step === step);
@@ -271,6 +304,35 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   const used = new Set(best.pairs.map(([, j]) => j));
   const over = done.flatMap((d) => { const text = overMax(d.step); return text ? [{ uid: d.uid, kind: d.kind, label: d.label, text }] : []; });
   return { procs, done, missing: best.ops.filter((_, j) => !used.has(j)).map((o) => o.label), removed, turn: best.turn, over };
+}
+
+const GROUP_KIND: Record<OpGroup, StepKind> = { spaner: 'vorschnitt', profilieren: 'profilieren', seitenware: 'seitenware', saege: 'nachschnittsaege', eindrehen: 'eindrehen' };
+const GROUP_RANK: Record<OpGroup, number> = { eindrehen: 0, spaner: 1, profilieren: 2, seitenware: 3, saege: 4 };
+
+/**
+ * 0.307: Fehlende Funktionen an fest zugewiesenen Maschinen anlegen (nur so viele, wie dort Blöcke derselben Art hinsollen).
+ * Neue Schritte kommen hinter die vorhandenen, in der Reihenfolge Spaner → Profilieren → Seitenware → Säge.
+ */
+function withForcedSteps(p: CutPattern, to: Partial<Record<OpKey, string>>, proc: Map<string, ProcessDef | undefined>): Map<string, ProcessDef | undefined> {
+  const ops = patternOps(p, false).filter((o) => o.key && to[o.key]);
+  if (!ops.length) return proc;
+  const need = new Map<string, Op[]>();
+  for (const o of ops) { const u = to[o.key!]!; need.set(u, [...(need.get(u) ?? []), o]); }
+  const out = new Map(proc);
+  for (const [uid, list] of need) {
+    const cur = proc.get(uid)?.steps ?? [];
+    const add: ProcessStep[] = [];
+    for (const g of Object.keys(GROUP_RANK) as OpGroup[]) {
+      const want = list.filter((o) => o.group === g);
+      const have = cur.filter((s) => groupOf(s.kind) === g).length;
+      for (let n = have; n < want.length; n++) add.push(newStep(want[n].prefer ?? GROUP_KIND[g], `cp-${g}-${n}`, 0));
+    }
+    if (!add.length) continue;
+    const top = cur.reduce((m, s) => Math.max(m, s.at), -Infinity);
+    const start = Number.isFinite(top) ? top + 10 : 0;
+    out.set(uid, { steps: [...cur, ...add.map((s, i) => ({ ...s, at: start + i * 10 }))] });
+  }
+  return out;
 }
 
 // ---------- Prüfen ----------
