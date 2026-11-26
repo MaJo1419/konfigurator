@@ -270,6 +270,13 @@ export interface PlantScene {
    * userData.inDrawing = kommt in die Zeichnung (auch wenn im 3D ausgeblendet). null = keine Halle.
    */
   setHall(o: THREE.Object3D | null): void;
+  /**
+   * 0.314 Übergänge und Laufwege: Gruppe mit je Laufweg einem Kind (userData.uid „walk:<id>“, visible = im 3D,
+   * userData.inDrawing = in die Zeichnung, userData.tagPts = Kurzzeichen). null = keine.
+   */
+  setWalkways(o: THREE.Object3D | null): void;
+  /** 0.314: Zeiger-Bedienung der Laufwege (Zeichnen, Eckpunkte ziehen) – kommt vor dem Zaun dran */
+  setWalkInput(h: SceneInput | null): void;
   /** 0.280: Bildschirmpunkt (clientX/Y) eines Weltpunkts */
   screenPos(p: THREE.Vector3): { x: number; y: number };
   /** 0.280: Fangpunkt auf Hintergründen (DWG/DXF) nahe (x, y), höchstens `tol` mm entfernt */
@@ -426,6 +433,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let fenceRoot: THREE.Object3D | null = null;
   let fenceInput: SceneInput | null = null;
   let hallRoot: THREE.Object3D | null = null;
+  let walkRoot: THREE.Object3D | null = null;
+  let walkInput: SceneInput | null = null;
   let bgIdx: { at: number; idx: SnapIndex | null } | null = null;
   let frameCb: ((dt: number) => void) | null = null;
   let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
@@ -508,6 +517,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (withHall && hallRoot) for (const c of hallRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
+    if (walkRoot) for (const c of walkRoot.children) if (c.visible && c.userData.uid && c.userData.uid !== '__draw') b.union(new THREE.Box3().setFromObject(c));
     return b;
   }
 
@@ -641,8 +651,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       return { uid: f.uid, pos, matrix: f.matrix };
     });
     // 0.309: Halle (Haken „In der Zeichnung“ – auch wenn sie im 3D ausgeblendet ist; nur für diesen Augenblick sichtbar)
-    const hallWas = new Map((hallRoot?.children ?? []).map((c) => [c, c.visible]));
+    const walkKids = (walkRoot?.children ?? []).filter((c) => c.userData.uid && c.userData.uid !== '__draw');
+    const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids].map((c) => [c, c.visible]));
     for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
+    // 0.314: Laufwege (Haken „In der Zeichnung“)
+    for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
     for (const [c, v] of hallWas) c.visible = v;
     // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
@@ -662,6 +675,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       .map((n) => ({ uid: n.uid, key: `asset:${n.key}`, frame: n.group as THREE.Object3D, content: n.obj! }));
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     for (const c of hallRoot?.children ?? []) if (c.visible) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
+    for (const c of walkRoot?.children ?? []) if (c.visible && String(c.userData.uid ?? '').startsWith('walk:')) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     return out;
   }
 
@@ -2289,10 +2303,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.227 beim Messen: nichts wählen oder verschieben, Ziehen dreht die Ansicht
     if (meter.active) return;
     if (layerInput?.down(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
-    if (fenceInput) {
+    if (walkInput || fenceInput) {
       const rc = rayAt(e.clientX, e.clientY);
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
-      if (fenceInput.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+      if (walkInput?.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+      if (fenceInput?.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
     // 0.298 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
     if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
@@ -2341,7 +2356,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!drag && e.pointerType === 'mouse') {
       if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
       if (groupDrag) return;
-      const fc = fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
+      const fc = walkInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
       dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
   };
@@ -2460,7 +2475,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dom.addEventListener('pointerup', onCanvasUp);
   window.addEventListener('pointerup', onClickUp);
   window.addEventListener('pointercancel', onClickCancel);
-  const onDbl = (e: MouseEvent) => { if (fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
+  const onDbl = (e: MouseEvent) => { if (walkInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray) || fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
   dom.addEventListener('dblclick', onDbl, { capture: true });
   dom.addEventListener('pointermove', onHover);
   dom.addEventListener('wheel', onWheel, { capture: true, passive: false });
@@ -2699,9 +2714,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const fenceTagEls = new Map<string, HTMLElement>();
   const placeFenceTags = (w: number, h: number, k: number) => {
     const seen = new Set<string>();
-    if (fenceRoot?.visible) {
-      fenceRoot.updateMatrixWorld();
-      for (const c of fenceRoot.children) {
+    // 0.314: Laufwege (LS1 …) über dieselben Schilder
+    for (const tagRoot of [fenceRoot, walkRoot]) if (tagRoot?.visible) {
+      tagRoot.updateMatrixWorld();
+      for (const c of tagRoot.children) {
         if (!c.visible) continue;
         for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) {
           seen.add(t.uid);
@@ -2945,6 +2961,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (o) scene.add(o);
     },
     setFenceInput(h) { fenceInput = h; },
+    setWalkways(o) {
+      if (walkRoot && walkRoot !== o) scene.remove(walkRoot);
+      walkRoot = o;
+      if (o && !o.parent) scene.add(o);
+    },
+    setWalkInput(h) { walkInput = h; },
     setHall(o) {
       if (hallRoot && hallRoot !== o) scene.remove(hallRoot); // Geometrie ist geteilt (ein Würfel), nichts freigeben
       hallRoot = o;
@@ -2986,7 +3008,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (layer) scene.remove(layer);
       if (fenceRoot) scene.remove(fenceRoot);
       if (hallRoot) scene.remove(hallRoot);
+      if (walkRoot) scene.remove(walkRoot);
       fenceInput = null;
+      walkInput = null;
       dom.removeEventListener('dblclick', onDbl, { capture: true });
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);

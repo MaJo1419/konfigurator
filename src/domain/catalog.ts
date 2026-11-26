@@ -252,6 +252,8 @@ export interface Asset {
    * 'none' = kein Zaunteil; fehlt = automatisch aus dem Namen. Die Breite kommt immer aus der Zahl im Namen.
    */
   zaunArt?: string;
+  /** 0.314 (Basti): Laufweg-Art – Preisteil für Übergänge/Laufwege: 'steg', 'stufe', 'podest', 'gelaender', 'stuetze'; 'none' = keins; fehlt = aus dem Namen */
+  laufArt?: string;
   description: string;
   price: number;                      // Eigenpreis in €
   fields: Record<string, string | number>;
@@ -767,6 +769,8 @@ export interface Project {
   hall?: Omit<import('./hall').Hall, 'id'> & { id?: string };
   /** 0.311 (Basti): Hallen (Stützenraster + Sägeboden, kein Dach), siehe domain/hall.ts; fehlt = `hall` oder keine */
   halls?: import('./hall').Hall[];
+  /** 0.314 (Basti): Übergänge und Laufwege (Steg, Treppen, Podeste, Geländer), siehe domain/walkway.ts */
+  walkways?: import('./walkway').Walkway[];
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */
