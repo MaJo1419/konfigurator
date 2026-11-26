@@ -3,7 +3,7 @@ import { cleanWalk, laufArtOf, newStair, splitFlights, stairStart, stairSteps, w
 
 const steg = (p: Partial<Walkway> = {}): Walkway => cleanWalk({ id: 'w1', pts: [{ x: 0, y: 0 }, { x: 0, y: 6000 }], ...p });
 
-describe('Laufwege (0.314)', () => {
+describe('Laufwege (0.315)', () => {
   it('Normwerte vorbelegt (ISO 14122)', () => {
     const w = steg();
     expect(w).toMatchObject({ width: 800, height: 2500, railH: 1100, knee: true, toe: true, supports: true, stairRailH: 1000 });
