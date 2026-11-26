@@ -135,7 +135,7 @@ export function createHallPanel(o: {
       </div>`).join('');
     return `<label class="hall-check"><input type="checkbox" data-hall-craneway ${h.craneway ? 'checked' : ''}${ro} /> Kranbahn links und rechts (Brückenkran über die ganze Breite)</label>
       ${h.craneway ? `<div class="bd-grid">${numIn('railZ', rz, 'Schienenoberkante', 'mm', 1000, 'Oberkante Kranschiene ab Hallenboden')}</div>
-        <p class="note">Spurweite ${fmt(span)} mm (Mitte Stütze links bis rechts).</p>
+        <p class="note">Spurweite ${fmt(span)} mm (Mitte Schiene links bis rechts, Kranbahn innen an den Stützen). Kran gesamt ${CRANE.height} mm hoch (Oberkante Schiene bis Oberkante Laufkatze).</p>
         ${cranes}
         <div class="bd-btns"><button type="button" class="btn small" data-crane-add${ro}>＋ Kran</button></div>` : ''}`;
   }

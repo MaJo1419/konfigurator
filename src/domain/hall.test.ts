@@ -70,3 +70,19 @@ describe('Kran, Anlegen, Stützen raus (0.312)', () => {
     expect(railZOf(h)).toBe(6500);
   });
 });
+
+describe('Kran innen, flach (0.313)', () => {
+  it('Schienen innen an den Stützen, Kran höchstens 750 mm über Schiene', () => {
+    const base = { ...HALL_DEFAULT, id: 'a' } as Hall;
+    const h = cleanHall({ ...base, craneway: true, cranes: [newCrane(base, 'k1')] });
+    const l = hallLayout(h, { x: 0, y: 0 }, 0, 50);
+    const rails = l.crane.filter((c) => c.part === 'rail');
+    expect(rails[0].min[0]).toBeGreaterThanOrEqual(-6000 + 800);
+    expect(rails[1].max[0]).toBeLessThanOrEqual(6000 - 800);
+    const top = Math.max(...l.crane.filter((c) => c.part === 'crane' || c.part === 'trolley').map((c) => c.max[2]));
+    const bottom = Math.min(...l.crane.filter((c) => c.part === 'crane' || c.part === 'trolley').map((c) => c.min[2]));
+    expect(top - bottom).toBeLessThanOrEqual(750);
+    const beams = l.crane.filter((c) => c.part === 'beam');
+    expect(beams[0].min[0]).toBe(-6000 + 800);
+  });
+});
