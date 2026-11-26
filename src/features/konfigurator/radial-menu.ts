@@ -4,7 +4,7 @@
  * Wählen (Basti): bei gehaltener rechter Taste in Richtung des Knopfs ziehen und loslassen = ausführen.
  * Sonst Knopf anklicken/antippen, Zifferntaste – oder die Maus in Richtung des Knopfs bewegen und klicken.
  * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen –
- * 0.317 dazu Halle und Übergänge/Laufwege (alle Karten der Seitenleiste).
+ * 0.318 dazu Halle und Übergänge/Laufwege (alle Karten der Seitenleiste).
  */
 import { esc } from '@/ui/dom';
 
@@ -30,7 +30,7 @@ export interface RadialMenu {
 
 /** Abstand der Knöpfe von der Mitte */
 const R0 = 92;
-/** 0.317: ab 7 Knöpfen etwas weiter außen, damit sie nicht zusammenstoßen */
+/** 0.318: ab 7 Knöpfen etwas weiter außen, damit sie nicht zusammenstoßen */
 const R8 = 108;
 /** Knopfgröße */
 const B = 58;

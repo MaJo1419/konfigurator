@@ -3513,7 +3513,7 @@ input, select, textarea { min-height: var(--touch); }
 .radial-btn > .ui-ic { display: block; position: relative; z-index: 1; width: 24px !important; height: 24px !important; flex: none;
   stroke: currentColor; fill: none; opacity: 1; visibility: visible; pointer-events: none; }
 .radial-btn.on > .ui-ic { color: var(--accent-fg, #fff); }
-/* 0.317 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege, Hintergründe als Karten der Seitenleiste (wie Positionen/Kapa) */
+/* 0.318 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege, Hintergründe als Karten der Seitenleiste (wie Positionen/Kapa) */
 .pop-side .pos-head { gap: 8px; }
 .pop-side-ic { display: inline-grid; place-items: center; color: var(--accent-strong, var(--accent)); }
 .pop-side-ic .ui-ic { width: 18px; height: 18px; }

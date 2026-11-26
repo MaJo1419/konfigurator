@@ -1,5 +1,5 @@
 /**
- * 0.317 (Basti): Halle, Sicherheitszaun, Übergänge/Laufwege und Hintergründe wandern in die Seitenleiste –
+ * 0.318 (Basti): Halle, Sicherheitszaun, Übergänge/Laufwege und Hintergründe wandern in die Seitenleiste –
  * genauso wie Positionen und Kapa: Icon an der Leiste (Maus darüber = kurz zeigen, Klicken = offen lassen),
  * schwebende Karte über dem 3D, mehrere gleichzeitig offen, ⧉ abdocken auf ein eigenes Fenster (zweiter Bildschirm).
  *

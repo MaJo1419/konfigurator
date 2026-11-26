@@ -422,7 +422,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       };
     },
   });
-  // 0.317 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege und Hintergründe als Karten in der Seitenleiste – abdockbar wie Kapa
+  // 0.318 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege und Hintergründe als Karten in der Seitenleiste – abdockbar wie Kapa
   const popOf = (cls: string) => plant.querySelector<HTMLElement>(`:scope > ${cls}`)!;
   const offPopDocks = ([
     ['fence', 'Sicherheitszaun', UI_ICONS.fence, '.fence-pop', '[data-fence]', 380],
@@ -431,7 +431,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop)', '[data-backdrops]', 360],
   ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
-  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.317: acht Knöpfe (+ Halle, Übergänge/Laufwege).
+  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.318: acht Knöpfe (+ Halle, Übergänge/Laufwege).
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
   const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
   // 0.316 (Basti): im Radialmenü genau die Icons der Knöpfe oben (Auge, Messen, Zaun, Kapa, Hintergründe) bzw. der Seitenleiste (Positionen)
@@ -442,7 +442,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
     { id: 'measure', label: 'Messen', icon: iconOf('[data-action="measure"]', UI_ICONS.measure), on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
     { id: 'view', label: 'Anzeige', icon: iconOf('[data-action="view-menu"]', UI_ICONS.eye), on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
-    // 0.317 (Basti): Hintergründe, Zaun, Halle, Übergänge/Laufwege sind Karten der Seitenleiste – auch hier wie Positionen/Kapa
+    // 0.318 (Basti): Hintergründe, Zaun, Halle, Übergänge/Laufwege sind Karten der Seitenleiste – auch hier wie Positionen/Kapa
     { id: 'backdrops', label: 'Hintergründe', icon: iconOf('[data-backdrops]', UI_ICONS.backdrop), on: () => dock.isOpen('backdrops'), run: () => dock.toggle('backdrops') },
     { id: 'fence', label: 'Sicherheitszaun', icon: iconOf('[data-fence]', UI_ICONS.fence), on: () => dock.isOpen('fence'), run: () => dock.toggle('fence') },
     { id: 'hall', label: 'Halle', icon: iconOf('[data-hall]', UI_ICONS.hall), on: () => dock.isOpen('hall'), run: () => dock.toggle('hall') },
