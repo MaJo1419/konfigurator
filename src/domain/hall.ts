@@ -39,6 +39,8 @@ export interface Hall {
   craneway?: boolean;
   /** 0.312: Schienenoberkante der Kranbahn ab Hallenboden (fehlt = Gesamthöhe − 1500) */
   railZ?: number;
+  /** 0.313: eigener Name (leer = Halle N) */
+  name?: string;
   /** 0.312: Brückenkrane auf der Kranbahn */
   cranes?: Crane[];
 }
@@ -114,7 +116,8 @@ export function hallsOf(p: { halls?: Hall[]; hall?: Omit<Hall, 'id'> & { id?: st
 }
 
 /** Name zur Anzeige: Halle 1, Halle 2 … */
-export const hallName = (halls: Hall[], id: string) => `Halle ${halls.findIndex((h) => h.id === id) + 1}`;
+/** Name der Halle: eigener Name (0.313, in der Positionsliste änderbar) oder „Halle N“ */
+export const hallName = (halls: Hall[], id: string) => halls.find((h) => h.id === id)?.name?.trim() || `Halle ${halls.findIndex((h) => h.id === id) + 1}`;
 
 export function hallLayout(h: Omit<Hall, 'id'>, origin: { x: number; y: number }, floorTop: number, floorT: number): HallLayout {
   const n = Math.min(HALL.maxPosts, Math.max(HALL.minPosts, Math.round(h.posts)));
@@ -226,6 +229,7 @@ export function cleanHall(h: Partial<Hall>): Hall {
   if (h.hide3d) out.hide3d = true;
   if (h.hideDrawing) out.hideDrawing = true;
   if (h.glass) out.glass = true;
+  if (typeof h.name === 'string' && h.name.trim()) out.name = h.name.trim().slice(0, 60);
   // 0.312: herausgenommene Stützen (nur die, die es im Raster gibt)
   const gone = [...new Set(h.gone ?? [])].filter((k) => /^[LR]\d+$/.test(k) && Number(k.slice(1)) < out.posts).sort();
   if (gone.length) out.gone = gone;
