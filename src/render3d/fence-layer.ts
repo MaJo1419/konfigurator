@@ -30,7 +30,7 @@ export interface FenceLayerState {
   sel: FenceSel | null;
   readOnly: boolean;
   grid: number;
-  /** 0.282 (Basti): Höhe Sägeboden (Z der Grundplatten-Unterkante) aus den Verkaufs-Infos */
+  /** 0.282 (Basti): Oberkante Sägeboden (Z der Grundplatten-Unterkante) aus den Verkaufs-Infos */
   z?: number;
   /** 0.286: Kurzzeichen je Einsatz-id (SHy1 …) */
   tags?: Map<string, string>;

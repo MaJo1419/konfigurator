@@ -20,6 +20,7 @@ export const UI_ICONS = {
   fit: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>'),
   window: svg('<rect x="3" y="6" width="13" height="13" rx="1.5"/><path d="M13 3h8v8M21 3l-9 9"/>'),
   /** 0.280 Sicherheitszaun: Pfosten mit Gitter */
+  hall: svg('<path d="M3 21V5M21 21V5M8 21V5M16 21V5" opacity=".55"/><rect x="2" y="4" width="3" height="17"/><rect x="19" y="4" width="3" height="17"/><path d="M2 13h20"/><path d="M1 21h22"/>'),
   fence: svg('<path d="M4 3v18M12 3v18M20 3v18"/><path d="M4 7h16M4 17h16"/><path d="M4 12h16" opacity=".5"/><path d="M8 7v10M16 7v10" opacity=".5"/><path d="M2.5 21h3M10.5 21h3M18.5 21h3"/>'),
   film: svg('<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M3 9l1.6-4.6 16 1.6L21 9"/><path d="M8 4.9L7 9M13 5.4L12 9M18 5.9L17 9"/>'),
   /** 0.296 Seitenleiste/Radialmenü: Positionsliste, Kapa/Animation (Stamm mit Pfeil), Schließen */

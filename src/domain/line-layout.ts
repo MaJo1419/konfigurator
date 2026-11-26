@@ -1,4 +1,4 @@
-import { FIXED_LINE_FIELDS, type LineFieldDef, type LineFieldType } from './catalog';
+import { FIXED_LINE_FIELDS, OLD_Z_LABELS, type LineFieldDef, type LineFieldType } from './catalog';
 
 /**
  * 0.085 Verkaufs-Info Layout-Designer: Aufbau des Verkaufs-Infos-Dialogs.
@@ -20,7 +20,12 @@ export interface LineLayoutItem {
   /** 0.306: Kriterium für den Anlagen-Vorschlag (fehlt = Standard, siehe domain/plant-match.ts) */
   match?: import('./plant-match').MatchRule;
 }
-export interface LineLayout { items: LineLayoutItem[]; updatedAt?: number }
+export interface LineLayout {
+  items: LineLayoutItem[];
+  updatedAt?: number;
+  /** 0.309: Layout kennt schon „Höhe Sägeboden“/„Höhe Stahlträger“ (danach nicht mehr von selbst einfügen, falls entfernt) */
+  heights?: boolean;
+}
 
 /** Feld, wie es im Dialog erscheint */
 export interface LineFieldView {
@@ -44,6 +49,8 @@ export type LineLayoutEntry =
 
 /** Felder, die standardmäßig über die ganze Breite gehen */
 const WIDE_DEFAULT = new Set(['name', 'ww', 'z']);
+/** 0.309: neue feste Höhenfelder – fehlen sie in einem gespeicherten Layout, stehen sie gleich nach „Oberkante Sägeboden“ */
+const AFTER_Z = ['floorT', 'beamH'];
 /** Das Namensfeld kann nicht entfernt werden – jede Anlage braucht einen Namen */
 export const REQUIRED_LINE_FIELD = 'name';
 
@@ -55,15 +62,16 @@ export function newLayoutId(kind: LineLayoutKind): string {
   return `${kind[0]}${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
-/** Standard-Aufbau: feste Felder wie bis 0.084, eigene Felder vor „Höhe erstes Element“ */
+/** Standard-Aufbau: feste Felder wie bis 0.084, eigene Felder vor „Oberkante Sägeboden“ */
 export function defaultLineLayout(fields: LineFieldDef[]): LineLayout {
   const f = (ref: string): LineLayoutItem => ({ id: `f-${ref}`, kind: 'field', ref, ...(WIDE_DEFAULT.has(ref) ? { wide: true } : {}) });
   const fixed = FIXED_LINE_FIELDS.map((x) => x.key);
   return {
     items: [
-      ...fixed.filter((k) => k !== 'z').map(f),
+      ...fixed.filter((k) => k !== 'z' && !AFTER_Z.includes(k)).map(f),
       ...fields.map((x) => f(x.key)),
       f('z'),
+      ...AFTER_Z.map(f),
     ],
   };
 }
@@ -71,9 +79,11 @@ export function defaultLineLayout(fields: LineFieldDef[]): LineLayout {
 function view(ref: string, item: LineLayoutItem, fields: LineFieldDef[]): LineFieldView | null {
   const fx = FIXED_LINE_FIELDS.find((x) => x.key === ref);
   if (fx) {
-    const label = item.label?.trim() || fx.label;
+    // 0.309 (Basti): Feld 'z' heißt überall „Oberkante Sägeboden“ – alte Umbenennungen im Layout gelten nicht mehr
+    const own = ref === 'z' && OLD_Z_LABELS.includes(item.label?.trim() ?? '') ? '' : item.label?.trim();
+    const label = own || fx.label;
     const template = fx.type === 'text' && item.template?.trim() ? item.template.trim() : undefined;
-    return { key: ref, label, base: fx.label, short: item.label?.trim() || fx.short, type: fx.type, unit: fx.unit, fixed: true, ...(template ? { template } : {}) };
+    return { key: ref, label, base: fx.label, short: own || fx.short, type: fx.type, unit: fx.unit, fixed: true, ...(template ? { template } : {}) };
   }
   const own = fields.find((x) => x.key === ref);
   if (!own) return null;
@@ -87,7 +97,14 @@ function view(ref: string, item: LineLayoutItem, fields: LineFieldDef[]): LineFi
  * das Namensfeld ist immer dabei (fehlt es, steht es oben).
  */
 export function resolveLineLayout(layout: LineLayout | null | undefined, fields: LineFieldDef[]): LineLayoutEntry[] {
-  const items = layout?.items ?? defaultLineLayout(fields).items;
+  let items = layout?.items ?? defaultLineLayout(fields).items;
+  // 0.309: Höhe Sägeboden / Höhe Stahlträger in alten Layouts gleich hinter „Oberkante Sägeboden“ (sonst ans Ende)
+  const miss = layout?.heights ? [] : AFTER_Z.filter((k) => !items.some((x) => x.kind === 'field' && x.ref === k));
+  if (miss.length) {
+    const add = miss.map((k): LineLayoutItem => ({ id: `f-${k}`, kind: 'field', ref: k }));
+    const at = items.findIndex((x) => x.kind === 'field' && x.ref === 'z');
+    items = at < 0 ? [...items, ...add] : [...items.slice(0, at + 1), ...add, ...items.slice(at + 1)];
+  }
   const seen = new Set<string>();
   const out: LineLayoutEntry[] = [];
   for (const item of items) {
@@ -119,7 +136,7 @@ export function unusedLineFields(layout: LineLayout | null | undefined, fields: 
 
 /** Layout fürs Speichern säubern: tote Verweise raus, keine leeren Felder */
 export function cleanLineLayout(entries: LineLayoutItem[], fields: LineFieldDef[]): LineLayout {
-  const items = resolveLineLayout({ items: entries }, fields).map((e) => {
+  const items = resolveLineLayout({ items: entries, heights: true }, fields).map((e) => {
     const it: LineLayoutItem = { id: e.item.id, kind: e.item.kind };
     if (e.item.ref) it.ref = e.item.ref;
     if (e.item.label?.trim()) it.label = e.item.label.trim();
@@ -132,5 +149,5 @@ export function cleanLineLayout(entries: LineLayoutItem[], fields: LineFieldDef[
     }
     return it;
   });
-  return { items, updatedAt: Date.now() };
+  return { items, updatedAt: Date.now(), heights: true };
 }

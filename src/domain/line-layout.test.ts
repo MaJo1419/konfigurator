@@ -10,7 +10,7 @@ const own: LineFieldDef[] = [
 describe('Linien-Layout', () => {
   it('Standard: feste Felder, eigene Felder vor der Höhe', () => {
     const keys = layoutFields(null, own).map((f) => f.key);
-    expect(keys).toEqual(['name', 'ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'tsm', 'tpm', 'z']);
+    expect(keys).toEqual(['name', 'ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'tsm', 'tpm', 'z', 'floorT', 'beamH']);
     expect(defaultLineLayout(own).items.find((i) => i.ref === 'name')?.wide).toBe(true);
   });
 
@@ -21,7 +21,7 @@ describe('Linien-Layout', () => {
       { id: 'd', kind: 'divider' },
       { id: 'b', kind: 'field', ref: 'name' },
       { id: 'c', kind: 'field', ref: 'tsm' },
-    ] }, own);
+    ], heights: true }, own);
     expect(e.map((x) => x.kind)).toEqual(['heading', 'field', 'divider', 'field', 'field']);
     const c = e[1];
     expect(c.kind === 'field' && c.field.label).toBe('Endkunde');
@@ -33,7 +33,7 @@ describe('Linien-Layout', () => {
       { id: 'a', kind: 'field', ref: 'gibtsnicht' },
       { id: 'b', kind: 'field', ref: 'tsm' },
       { id: 'c', kind: 'field', ref: 'tsm' },
-    ] }, own).map((f) => f.key);
+    ], heights: true }, own).map((f) => f.key);
     expect(keys).toEqual(['name', 'tsm']);
   });
 
@@ -52,5 +52,13 @@ describe('Linien-Layout', () => {
       { id: 'c', kind: 'heading', label: ' Maße ' },
     ], own);
     expect(l.items).toEqual([{ id: 'a', kind: 'field', ref: 'name', wide: true }, { id: 'c', kind: 'heading', label: 'Maße' }]);
+  });
+
+  it('0.309: Oberkante Sägeboden, Höhe Sägeboden und Höhe Stahlträger kommen in alte Layouts hinter z', () => {
+    const f = layoutFields({ items: [{ id: 'a', kind: 'field', ref: 'name' }, { id: 'z', kind: 'field', ref: 'z', label: 'Höhe Sägeboden' }, { id: 'b', kind: 'field', ref: 'tsm' }] }, own);
+    expect(f.map((x) => x.key)).toEqual(['name', 'z', 'floorT', 'beamH', 'tsm']);
+    expect(f.map((x) => x.label)).toEqual(['Name der Anlage', 'Oberkante Sägeboden', 'Höhe Sägeboden', 'Höhe Stahlträger', 'TSM']);
+    // im Designer entfernt → bleibt weg
+    expect(layoutFields(cleanLineLayout([{ id: 'a', kind: 'field', ref: 'name' }], own), own).map((x) => x.key)).toEqual(['name']);
   });
 });
