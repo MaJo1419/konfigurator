@@ -2,7 +2,7 @@ import {
   collection, doc, orderBy, query,
 } from 'firebase/firestore';
 import { deleteDoc, getDoc, onSnapshot, setDoc } from './fs';
-import type { LineInfo, Project } from '@/domain/catalog';
+import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { newId } from './catalog-repo';
@@ -71,10 +71,10 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
  * 0.306 Anlagen-Vorschlag: neue Anlage aus einer Bestandsanlage – alle Positionen, Bereiche, Zaun, Hintergründe
  * und Zeichnung, aber mit den Verkaufs-Infos der NEUEN Anlage. Was an Max Holz usw. hängt, rechnet beim ersten Öffnen neu.
  */
-export async function createFromTemplate(src: Project, name: string, line: LineInfo): Promise<Project> {
+export async function createFromTemplate(src: Project, name: string, line: LineInfo, fields: LineFieldDef[] = []): Promise<Project> {
   const now = Date.now();
   const { reline: _old, ...base } = structuredClone(src);
-  const p: Project = { ...base, ...adoptFromTemplate(src, line), id: newId('anl'), name, createdAt: now, updatedAt: now };
+  const p: Project = { ...base, ...adoptFromTemplate(src, line, fields), id: newId('anl'), name, createdAt: now, updatedAt: now };
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; }
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);

@@ -21,3 +21,14 @@ describe('Halle (0.309)', () => {
     expect(cleanHall({ posts: 1, left: 100, clear: -5 })).toMatchObject({ posts: 2, left: 800, clear: 0 });
   });
 });
+
+describe('Nullpunkt erstes Element (0.310)', () => {
+  it('Oberkante Sägeboden − Höhe Stahlträger (eigenes Feld) − Höhe Sägeboden', async () => {
+    const { machineBaseZ } = await import('./catalog');
+    const fields = [{ key: 'hst', label: 'Höhe Stahlträger', type: 'select' as const, options: ['240', '300'], sort: 1 }];
+    expect(machineBaseZ({ z: 4000, extra: { hst: '240' } }, fields)).toBe(3710);
+    expect(machineBaseZ({ z: 4000, floorT: 60, extra: { hst: '300 mm' } }, fields)).toBe(3640);
+    expect(machineBaseZ({ z: 4000 }, fields)).toBe(3710); // nicht gewählt = 240
+    expect(machineBaseZ({ z: 0 }, fields)).toBe(0);
+  });
+});

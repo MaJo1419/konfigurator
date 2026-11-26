@@ -1526,7 +1526,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     // 0.072: erstes Element steht auf der Höhe aus den Verkaufs-Infos
     // 0.309 (Basti): mit dem Nullpunkt auf Unterkante Stahlträger = Oberkante Sägeboden − Höhe Sägeboden − Höhe Stahlträger
-    if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: machineBaseZ(project.line) };
+    if (!project.items.length && project.line?.z) place = { ...(place ?? { x: 0, y: 0, z: 0, rot: 0 }), z: machineBaseZ(project.line, catalog?.lineFields) };
     const item: ProjectItem = { uid: newId('pos'), assetId: a.id, selections: {}, ...ngoCopy(a), ...genCopy(a), ...(place ? { place } : {}),
       parent: link?.parent ?? last, ...(link ? { parentPort: link.parentPort } : {}), ...(area ? { area } : {}) };
     // 0.255: passt eine Vorkonfiguration zum Vorgänger (z. B. „nach ZD“), wird sie gleich gewählt
@@ -1557,7 +1557,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project) return null;
     if (!place) {
       if (project.items.length) { toast('Kein freier Anschlusspunkt gefunden – Gruppe an ein ⊕ ziehen.', 'err'); return null; }
-      place = { x: 0, y: 0, z: project.line?.z ? machineBaseZ(project.line) : g.leadItem.place?.z ?? 0, rot: 0 };
+      place = { x: 0, y: 0, z: project.line?.z ? machineBaseZ(project.line, catalog?.lineFields) : g.leadItem.place?.z ?? 0, rot: 0 };
     }
     const area = areaOf(project.items, project.areas ?? []).get(link?.parent ?? last ?? '');
     const items = placeGroupItems(g.group, place, () => newId('pos'), link ?? null, last,
@@ -1913,8 +1913,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
     const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
-    else if (!project.items.length && !project.fences?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
-    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows();
+    else if (!project.items.length && !project.fences?.length && !project.hall) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + hall.listHtml();
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
@@ -1938,7 +1938,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
-    }).join('') + fenceRows();
+    }).join('') + fenceRows() + hall.listHtml();
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
@@ -2140,7 +2140,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
-  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
+  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   itemsEl.addEventListener('keydown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); rowMenu(g.dataset.grip!, g.getBoundingClientRect()); }
@@ -3040,7 +3040,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onSave: ({ name, line }) => {
         if (!project || readOnly) return;
         // Höhe geändert: die ganze Linie hebt/senkt sich mit (0.309: Nullpunkt erstes Element = Unterkante Stahlträger)
-        const dz = machineBaseZ(line) - machineBaseZ(project.line);
+        const dz = machineBaseZ(line, catalog?.lineFields) - machineBaseZ(project.line, catalog?.lineFields);
         const items = dz ? project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) : project.items;
         // 0.255: Min/Max Holz oder Geschwindigkeit geändert – PA (Formeln, Vorkonfiguration) rechnen neu, Nachfolger rücken nach
         const l0 = project.line ?? {};

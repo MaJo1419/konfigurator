@@ -50,7 +50,7 @@ export type LineLayoutEntry =
 /** Felder, die standardmäßig über die ganze Breite gehen */
 const WIDE_DEFAULT = new Set(['name', 'ww', 'z']);
 /** 0.309: neue feste Höhenfelder – fehlen sie in einem gespeicherten Layout, stehen sie gleich nach „Oberkante Sägeboden“ */
-const AFTER_Z = ['floorT', 'beamH'];
+const AFTER_Z = ['floorT'];
 /** Das Namensfeld kann nicht entfernt werden – jede Anlage braucht einen Namen */
 export const REQUIRED_LINE_FIELD = 'name';
 

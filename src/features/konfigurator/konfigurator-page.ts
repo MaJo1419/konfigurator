@@ -244,7 +244,7 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
         openPlantSuggest({
           name: v.name, line: v.line, projects: all, fields, layout,
           onPick: async (src) => {
-            const c = await createFromTemplate(src, v.name, v.line);
+            const c = await createFromTemplate(src, v.name, v.line, fields);
             toast(`„${v.name}“ aus „${src.name}“ übernommen`);
             navigate(`/anlage?id=${c.id}`);
           },

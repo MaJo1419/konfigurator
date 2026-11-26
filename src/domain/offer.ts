@@ -199,7 +199,7 @@ export function offerHead(name: string, line: LineInfo | undefined, fields: Line
   const standort = all.find((f) => /standort/i.test(f.label));
   const customer = varText(line?.customer);
   const title = [customer, standort?.value ?? ''].filter(Boolean).join(' · ') || name;
-  const rows = all.filter((f) => f.key !== 'name' && f.key !== 'z' && f.key !== 'floorT' && f.key !== 'beamH').map((f) => ({ label: f.label, value: f.value })).filter((r) => r.value);
+  const rows = all.filter((f) => f.key !== 'name' && f.key !== 'z' && f.key !== 'floorT').map((f) => ({ label: f.label, value: f.value })).filter((r) => r.value);
   return { title, layout: varText(line?.layout), rows };
 }
 

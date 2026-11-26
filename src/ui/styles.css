@@ -3446,3 +3446,5 @@ input, select, textarea { min-height: var(--touch); }
 .ps-none { padding: 16px; }
 .ld-match { opacity: .35; filter: grayscale(1); }
 .ld-match.on { opacity: 1; filter: none; }
+/* 0.310 Halle in der Positionsliste: leere Kurzzeichen-Spalte hält die Zeile bündig */
+.hall-kurz { width: 56px; flex-shrink: 0; }

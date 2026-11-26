@@ -1,4 +1,4 @@
-import { BEAM_H_DEFAULT, FLOOR_T_DEFAULT, type LineFieldDef, type LineInfo, type Project } from '@/domain/catalog';
+import { FLOOR_T_DEFAULT, type LineFieldDef, type LineInfo, type Project } from '@/domain/catalog';
 import { resolveLineLayout, type LineFieldView, type LineLayout } from '@/domain/line-layout';
 import { computeAutoValues, isAutoField } from '@/domain/line-vars';
 import { fail, openDialog } from '@/ui/dialog';
@@ -18,10 +18,10 @@ const txt = (v: FormDataEntryValue | null) => String(v ?? '').trim() || undefine
 /** feste Felder, die als Zahl gespeichert werden (Fehlertext bei falscher Eingabe) */
 const NUM_FIXED: Record<string, string> = {
   speed: 'als Zahl eingeben (m/min)', woodMax: 'als Zahl in mm eingeben', woodMin: 'als Zahl in mm eingeben',
-  diaMax: 'als Zahl in mm eingeben', z: 'als Zahl in mm eingeben', floorT: 'als Zahl in mm eingeben', beamH: 'als Zahl in mm eingeben',
+  diaMax: 'als Zahl in mm eingeben', z: 'als Zahl in mm eingeben', floorT: 'als Zahl in mm eingeben',
 };
 /** alle festen Schlüssel, die in project.line stehen (Name steht in project.name) */
-const LINE_KEYS = ['ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'z', 'floorT', 'beamH'] as const;
+const LINE_KEYS = ['ww', 'layout', 'customer', 'speed', 'kind', 'woodMax', 'woodMin', 'diaMax', 'z', 'floorT'] as const;
 
 /** Eingabefeld eines Verkaufs-Felds im Dialog (auch für die Vorschau im Layout-Designer) */
 export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [], name = f.fixed ? f.key : `x_${f.key}`): string {
@@ -52,7 +52,7 @@ export function lineFieldInput(f: LineFieldView, v: unknown, kinds: string[] = [
   if (f.type === 'number') {
     const unit = f.fixed && f.key === 'z' ? 'mm (Z ab Nullpunkt)' : f.unit;
     // 0.309: Höhe Sägeboden / Stahlträger – leer = Standard (50 / 240), als Platzhalter sichtbar
-    const ph = f.fixed && f.key === 'floorT' ? ` placeholder="${FLOOR_T_DEFAULT}"` : f.fixed && f.key === 'beamH' ? ` placeholder="${BEAM_H_DEFAULT}"` : '';
+    const ph = f.fixed && f.key === 'floorT' ? ` placeholder="${FLOOR_T_DEFAULT}"` : '';
     return `<label>${esc(f.label)} <span class="unit-in"><input name="${n}" inputmode="decimal" value="${v ?? ''}"${ph} autocomplete="off" />${unit ? `<em>${esc(unit)}</em>` : ''}</span></label>`;
   }
   return `<label>${esc(f.label)} <input name="${n}" value="${esc(v ?? '')}"${req} autocomplete="off" /></label>`;
@@ -90,7 +90,7 @@ export function openLineDialog(o: {
   const extra = l.extra ?? {};
   const entries = resolveLineLayout(o.layout, fields);
   const shown = entries.flatMap((e) => (e.kind === 'field' ? [e.field] : []));
-  const valueOf = (f: LineFieldView) => (f.fixed ? (f.key === 'name' ? o.value.name : (l as Record<string, unknown>)[f.key] ?? (f.key === 'z' ? 0 : f.key === 'floorT' ? FLOOR_T_DEFAULT : f.key === 'beamH' ? BEAM_H_DEFAULT : undefined)) : extra[f.key]);
+  const valueOf = (f: LineFieldView) => (f.fixed ? (f.key === 'name' ? o.value.name : (l as Record<string, unknown>)[f.key] ?? (f.key === 'z' ? 0 : f.key === 'floorT' ? FLOOR_T_DEFAULT : undefined)) : extra[f.key]);
   const body = entries.map((e) => {
     if (e.kind === 'divider') return '<hr class="span2 line-sep" />';
     if (e.kind === 'heading') return `<h3 class="span2 line-head">${esc(e.text)}</h3>`;
@@ -125,7 +125,7 @@ export function openLineDialog(o: {
     const woodMax = nums.woodMax ?? (has.has('woodMax') ? undefined : l.woodMax);
     const woodMin = nums.woodMin ?? (has.has('woodMin') ? undefined : l.woodMin);
     if (woodMax !== undefined && woodMin !== undefined && woodMin > woodMax) fail('Min Holz ist größer als Max Holz.');
-    for (const [k, v] of Object.entries(nums)) (line as Record<string, unknown>)[k] = k === 'z' || k === 'floorT' || k === 'beamH' ? Math.round(v) : v;
+    for (const [k, v] of Object.entries(nums)) (line as Record<string, unknown>)[k] = k === 'z' || k === 'floorT' ? Math.round(v) : v;
     line.z = Math.round(line.z ?? 0);
     // 0.084: eigene Felder; Werte gelöschter oder ausgeblendeter Felder bleiben erhalten
     const nextExtra: Record<string, string | number> = { ...extra };
