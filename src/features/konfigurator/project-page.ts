@@ -1466,6 +1466,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.255: Abstand vom Vorgänger (Nullpunkt → Nullpunkt in Förderrichtung) bei Vorkonfigurationen merken; true = gespeichert */
+  /**
+   * 0.311 (Basti): Anlagen von vor 0.309 haben die erste Maschine noch auf „Oberkante Sägeboden“ stehen. Steht sie genau dort,
+   * rückt die ganze Linie einmal auf Unterkante Stahlträger (Oberkante Sägeboden − Höhe Stahlträger − Höhe Sägeboden).
+   */
+  function fixFloorBase(): boolean {
+    if (!project || !catalog || project.groupDraft || !project.line?.z) return false;
+    const root = chainRoot();
+    const oks = sawFloorZ(project.line);
+    const base = machineBaseZ(project.line, catalog.lineFields);
+    if (!root || root.place.z !== oks || base === oks) return false;
+    const dz = base - oks;
+    persist({ ...project, items: project.items.map((x) => (x.place ? { ...x, place: { ...x.place, z: x.place.z + dz } } : x)) }, { history: false });
+    toast(`Linie auf Unterkante Stahlträger gesetzt: erste Maschine jetzt Z ${base.toLocaleString('de-DE')} (Oberkante Sägeboden ${oks.toLocaleString('de-DE')} − Stahlträger − Sägeboden)`, 'ok');
+    return true;
+  }
+
   function syncPrevDist(): boolean {
     if (!project) return false;
     const byUid = new Map(project.items.map((x) => [x.uid, x]));
@@ -1801,6 +1817,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     setLineVars(project && !project.groupDraft ? (reline ?? project.line ?? {}) : null);
     if (reline) void applyReline();
     // 0.255: „Abstand Vorgänger“ der Positionen mit Vorkonfiguration nachführen (rechnet neu, Nachfolger rücken nach)
+    if (project && !readOnly && fixFloorBase()) return;
     if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
