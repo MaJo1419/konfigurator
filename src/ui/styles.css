@@ -2878,7 +2878,12 @@ h3 { color: var(--accent-strong); }
 
 /* Bewegung abschalten, wenn das Gerät das wünscht */
 @media (prefers-reduced-motion: reduce) {
-  .tile, .tile::after, .pcard, .btn, button, .pill-btn, .drw-rb .drw-ic { transition: none !important; transform: none !important; }
+  .tile, .tile::after, .pcard, .btn, button, .pill-btn, .drw-rb .drw-ic { transition: none !important; }
+  /* 0.316 (Basti: Würfel nur noch eine Ebene, Radialmenü ohne Icons): früher hier „transform: none“ für ALLE Knöpfe – das hat
+     die Seiten des Ansichtswürfels und die Knöpfe des Radialmenüs (beide per transform platziert) übereinandergelegt.
+     Jetzt nur noch das Anheben/Eindrücken beim Darüberfahren/Drücken abschalten. */
+  :is(.tile, .pcard, .btn, .pill-btn, .drw-rb .drw-ic):is(:hover, :active, :focus-visible),
+  :is(.tile, .pcard):is(:hover, :focus-visible)::after { transform: none !important; }
 }
 /* 0.295: 3D – Umschalter, Abspielen, Positionsliste, Leiste unten */
 .seg2 button[aria-pressed="true"] { background: var(--grad); color: #fff; box-shadow: var(--glow); }
