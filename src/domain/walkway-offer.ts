@@ -1,5 +1,5 @@
 /**
- * 0.314 (Basti): Übergänge und Laufwege im Angebot – je Laufweg eine Position (Kurzzeichen LS1 …) nach den Maschinen,
+ * 0.315 (Basti): Übergänge und Laufwege im Angebot – je Laufweg eine Position (Kurzzeichen LS1 …) nach den Maschinen,
  * Teile als Zeilen darunter (Steg je m, Stufen, Zwischenpodeste, Geländer je m, Stützen) mit Preis aus dem Katalog.
  * Laufwege mit Haken „Im Angebot“ aus kommen nicht hinein (nur zeichnerisch) – in der Zeichnung stehen sie trotzdem.
  */

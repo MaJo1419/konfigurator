@@ -1,5 +1,5 @@
 /**
- * 0.314 Übergänge und Laufwege im 3D: Gitterrost (Steg, Podeste, Stufen), Randträger, Stützen, Treppenwangen,
+ * 0.315 Übergänge und Laufwege im 3D: Gitterrost (Steg, Podeste, Stufen), Randträger, Stützen, Treppenwangen,
  * Geländer aus Rohr mit Knie- und Fußleiste. Maße siehe domain/walkway.ts.
  * Gruppe mit userData.uid „walk:<id>“ (Zeichnung, STEP/IFC-Export) und userData.tagPts (Kurzzeichen LS1 …).
  */

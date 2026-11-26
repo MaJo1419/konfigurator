@@ -1,5 +1,5 @@
 /**
- * 0.314 (Basti, 2026-11-26): Übergänge und Laufwege – Laufstege aus Gitterrost auf Stützen, frei im 3D gezeichnet
+ * 0.315 (Basti, 2026-11-26): Übergänge und Laufwege – Laufstege aus Gitterrost auf Stützen, frei im 3D gezeichnet
  * (gerade oder mit Ecken, längs oder quer über die Linie), Treppen frei an jeder Seite/jedem Ende anhängbar,
  * Zwischenpodeste automatisch nach X Stufen (gerade weiter, 90° links/rechts oder 180° gewendelt), Geländer je Seite an/aus.
  *
@@ -538,7 +538,7 @@ export const moveWalk = (w: Walkway, dx: number, dy: number): Walkway => ({ ...w
 
 // ---------- Katalog, Stückliste, Preis ----------
 
-/** 0.314: Laufweg-Art eines Katalog-Teils (Preis = Eigenpreis) */
+/** 0.315: Laufweg-Art eines Katalog-Teils (Preis = Eigenpreis) */
 export type LaufArt = 'steg' | 'stufe' | 'podest' | 'gelaender' | 'stuetze';
 export const LAUF_ARTEN: [LaufArt, string, string][] = [
   ['steg', 'Laufsteg je m', 'm'], ['stufe', 'Treppenstufe', 'Stk'], ['podest', 'Zwischenpodest', 'Stk'], ['gelaender', 'Geländer je m', 'm'], ['stuetze', 'Stütze', 'Stk'],

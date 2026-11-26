@@ -12,7 +12,7 @@ import { buildWalkObject, disposeWalk } from '@/render3d/walkway-object';
 import { esc } from '@/ui/dom';
 
 /**
- * 0.314 (Basti): Knopf „Laufwege“ oben neben der Halle. Fenster mit den Laufwegen der Anlage:
+ * 0.315 (Basti): Knopf „Laufwege“ oben neben der Halle. Fenster mit den Laufwegen der Anlage:
  *  - „Laufsteg zeichnen“: Punkte im 3D klicken (Raster 250 mm, 45°, rastet an Maschinen-, Hallen- und Steg-Ecken ein),
  *    Doppelklick/Enter = fertig. „Übergang zeichnen“: Anfang und Ende klicken, Treppen an beiden Enden kommen von selbst.
  *  - Eckpunkte des gewählten Stegs im 3D ziehen; Treppen frei anhängen (links, rechts, Anfang, Ende), Position per Schieber.
