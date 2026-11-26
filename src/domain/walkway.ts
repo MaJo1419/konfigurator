@@ -36,6 +36,8 @@ export interface Stair {
   tread: number;
   /** höchstens so viele Stufen je Lauf, dann kommt ein Zwischenpodest */
   maxSteps: number;
+  /** 0.319: Podest erzwingen – nach so vielen Stufen von oben (z. B. [5] oder [5, 12]); dazwischen gilt „Stufen je Lauf“ */
+  landingAt?: number[];
   /** Podestlänge (gerade / 180°) */
   landing: number;
   turn: StairTurn;
@@ -211,11 +213,20 @@ export function splitFlights(risers: number, max: number): number[] {
   return Array.from({ length: f }, (_, i) => base + (i < rem ? 1 : 0));
 }
 
-/** Treppe rechnen: Steigungen, echte Stufenhöhe, Läufe */
-export function stairSteps(height: number, s: Pick<Stair, 'rise' | 'maxSteps'>): { risers: number; rise: number; flights: number[] } {
+/** Treppe rechnen: Steigungen, echte Stufenhöhe, Läufe (erzwungene Podeste `landingAt` = nach so vielen Stufen von oben) */
+export function stairSteps(height: number, s: Pick<Stair, 'rise' | 'maxSteps'> & { landingAt?: number[] }): { risers: number; rise: number; flights: number[] } {
   if (height <= 1) return { risers: 0, rise: 0, flights: [] };
   const risers = Math.max(1, Math.ceil(height / Math.max(50, s.rise) - 1e-9));
-  return { risers, rise: height / risers, flights: splitFlights(risers, s.maxSteps) };
+  const cuts = [...new Set((s.landingAt ?? []).map((n) => Math.round(n)).filter((n) => n > 0 && n < risers))].sort((a, b) => a - b);
+  const flights: number[] = [];
+  let last = 0;
+  for (const c of [...cuts, risers]) { flights.push(...splitFlights(c - last, s.maxSteps)); last = c; }
+  return { risers, rise: height / risers, flights };
+}
+
+/** „5, 12“ → [5, 12] */
+export function parseLandingAt(t: string): number[] {
+  return [...new Set(t.split(/[^0-9]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b).slice(0, 20);
 }
 
 /** Ansatzpunkt (Mitte Oberkante der Treppe am Stegrand) und Richtung nach außen */
@@ -494,6 +505,7 @@ export function cleanStair(s: Partial<Stair>, w: Pick<Walkway, 'pts'>): Stair {
     bottom: Math.round(num(s.bottom, 0)),
     railL: bool(s.railL, true), railR: bool(s.railR, true),
   };
+  if (Array.isArray(s.landingAt)) { const la = parseLandingAt(s.landingAt.join(' ')); if (la.length) out.landingAt = la; }
   const br = Array.isArray(s.branches) ? (['straight', 'left', 'right'] as StairExit[]).filter((e) => s.branches!.includes(e) && e !== out.turn) : [];
   if (br.length) { out.branches = br; out.branchAt = Math.max(1, Math.round(num(s.branchAt, 1))); }
   if (typeof s.width === 'number' && Number.isFinite(s.width)) out.width = Math.max(400, Math.round(s.width));
