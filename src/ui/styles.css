@@ -2174,7 +2174,29 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .drw-vis.off .drw-vis-t { opacity: .5; text-decoration: line-through; }
 .drw-vis-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drw-vis input:focus-visible + .drw-vis-eye { box-shadow: var(--focus); }
-.drw-vis-h { margin: 10px 4px 2px; font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+/* 0.320 Elemente einer Ansicht: Zeile mit drei Zuständen */
+.drw-vrow { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 24px; border-radius: var(--r-sm); font-size: .85rem; }
+.drw-vrow:hover { background: var(--surface-2); }
+.drw-vrow.off .drw-vis-t { opacity: .5; text-decoration: line-through; }
+.drw-vrow.glass .drw-vis-t { opacity: .75; font-style: italic; }
+.drw-vrow .drw-vis-t { flex: 1; }
+/* 0.320 sichtbar / gläsern / aus */
+.drw-vst { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
+.drw-vst button { display: grid; place-items: center; width: 28px; height: 26px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.drw-vst button + button { border-left: 1px solid var(--border); }
+.drw-vst button svg { width: 16px; height: 16px; }
+.drw-vst button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.drw-vst button.on, .drw-vst button.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.drw-vst button:focus-visible { box-shadow: var(--focus); }
+.drw-vis-g { margin-top: 6px; border-top: 1px solid var(--border); }
+.drw-vis-h { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 4px; list-style: none; cursor: pointer; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.drw-vis-h::-webkit-details-marker { display: none; }
+.drw-vis-ht { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drw-vis-chev { display: grid; transform: rotate(90deg); transition: transform .2s; }
+.drw-vis-chev svg { width: 14px; height: 14px; }
+.drw-vis-g[open] .drw-vis-chev { transform: rotate(180deg); }
+.drw-vis-list { padding-bottom: 4px; }
+p.small svg { width: 14px; height: 14px; vertical-align: -2px; }
 /* Schalter */
 .drw-switch { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: .88rem; cursor: pointer; }
 .drw-switch input { appearance: none; -webkit-appearance: none; width: 36px; height: 20px; min-height: 0; margin: 0; padding: 0; border-radius: 999px; background: var(--border); position: relative; cursor: pointer; flex: none; transition: background .15s; border: 0; }

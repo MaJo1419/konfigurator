@@ -16,7 +16,13 @@ import { edgesOf } from './drawing';
  *    sonst verdeckt (wird gestrichelt gezeichnet, wenn gewünscht).
  */
 /** Blickrichtung d, „oben“ u; clip = Schnitt: nur was hinter der Ebene p·d = clip liegt (0.134) */
-export interface ViewSpec { d: V3; u: V3; clip?: number }
+export interface ViewSpec {
+  d: V3; u: V3; clip?: number;
+  /** 0.320 (Basti): ausgeblendete Elemente (uid) – verdecken nichts mehr, Kanten darunter werden sichtbar */
+  off?: string[];
+  /** 0.320 (Basti): gläserne Elemente (uid) – eigene Kanten normal, was dahinter liegt, gestrichelt */
+  glass?: string[];
+}
 
 export interface ViewAnchor { uid: string; u: number; v: number }
 export interface ProjectedView {
@@ -24,6 +30,9 @@ export interface ProjectedView {
   segs: Float32Array;
   /** verdeckte Kanten */
   hidden: Float32Array;
+  /** 0.320 Kanten, die nur hinter gläsernen Elementen liegen (immer gestrichelt) */
+  thru?: Float32Array;
+  thruOwner?: Uint16Array;
   /** 0.133: zu welcher Maschine jede Linie gehört (Index in `uids`) */
   segOwner: Uint16Array;
   hiddenOwner: Uint16Array;
@@ -194,7 +203,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const D = new THREE.Vector3(...spec.d), U = new THREE.Vector3(...spec.u);
   const R = U.clone().cross(D.clone().negate());
   const clip = spec.clip;
-  const { e, own } = viewEdges(meshes, owner, R, U, D, clip);
+  let { e, own } = viewEdges(meshes, owner, R, U, D, clip);
   const { cut, cutOwner } = clip !== undefined ? cutEdges(meshes, owner, R, U, D, clip) : { cut: new Float32Array(0), cutOwner: new Uint16Array(0) };
 
   // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
@@ -236,6 +245,17 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const box = { minX, minY, maxX, maxY };
   c0 -= 10; c1 += 10;
 
+  // 0.320 ausgeblendete Elemente: Ausdehnung bleibt, aber keine Kanten und keine Verdeckung
+  const offSet = new Set(spec.off ?? []), glassSet = new Set(spec.glass ?? []);
+  const isOff = items.map((it) => offSet.has(it.uid)), isGlass = items.map((it) => !offSet.has(it.uid) && glassSet.has(it.uid));
+  if (isOff.some(Boolean)) {
+    const ke: number[] = [], ko: number[] = [];
+    for (let i = 0; i < own.length; i++) if (!isOff[own[i]]) { for (let j = 0; j < 6; j++) ke.push(e[i * 6 + j]); ko.push(own[i]); }
+    e = new Float32Array(ke); own = new Uint16Array(ko);
+  }
+  const depthMeshes: THREE.Mesh[] = [], solidMeshes: THREE.Mesh[] = [];
+  meshes.forEach((m, i) => { if (isOff[owner[i]]) return; depthMeshes.push(m); if (!isGlass[owner[i]]) solidMeshes.push(m); });
+
   // ---------- Tiefenbild ----------
   const W = Math.max(1, maxX - minX), H = Math.max(1, maxY - minY);
   const px = Math.max(MIN_PIXEL, Math.sqrt((W * H) / MAX_PIXELS));
@@ -264,6 +284,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       sz[s0 + j] = e[k + 2] + (e[k + 5] - e[k + 2]) * t;
     }
   }
+  /** 0.320: 1 = sichtbar, 0 = verdeckt, 2 = nur hinter Gläsernem */
   const vis = new Uint8Array(total).fill(1);
 
   const tilesX = Math.ceil(nx / TILE), tilesY = Math.ceil(ny / TILE);
@@ -291,7 +312,9 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const buf = new Uint8Array((TILE + 2) * (TILE + 2) * 4);
   const before = { target: renderer.getRenderTarget(), override: scene.overrideMaterial, bg: scene.background,
     clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), planes: renderer.clippingPlanes };
-  meshes.forEach((m) => m.layers.enable(LAYER));
+  /** Tiefenbild nur aus `list`; Abtastpunkte mit vis === from, die dahinter liegen, bekommen vis = to */
+  const occlude = (list: THREE.Mesh[], from: number, to: number) => {
+  list.forEach((m) => m.layers.enable(LAYER));
   try {
     scene.overrideMaterial = mat;
     scene.background = null;
@@ -302,6 +325,9 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
       const t = ty * tilesX + tx;
       if (bucket[t] === bucket[t + 1]) continue;
+      let any = false;
+      for (let q = bucket[t]; q < bucket[t + 1] && !any; q++) any = vis[byTile[q]] === from;
+      if (!any) continue;
       const px0 = tx * TILE - 1, py0 = ty * TILE - 1;
       const size = TILE + 2;
       cam.left = ox + px0 * px; cam.right = cam.left + size * px;
@@ -319,25 +345,35 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       };
       for (let q = bucket[t]; q < bucket[t + 1]; q++) {
         const i = byTile[q];
+        if (vis[i] !== from) continue;
         // am wenigsten nahe Fläche in der Nachbarschaft: Kanten am Rand einer vorderen Fläche bleiben sichtbar
         let low = Infinity;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) low = Math.min(low, close(sx[i] + dx, sy[i] + dy));
-        if (low > sz[i] + tol) vis[i] = 0;
+        if (low > sz[i] + tol) vis[i] = to;
       }
     }
   } finally {
-    meshes.forEach((m) => m.layers.disable(LAYER));
+    list.forEach((m) => m.layers.disable(LAYER));
     scene.overrideMaterial = before.override;
     scene.background = before.bg;
     renderer.setRenderTarget(before.target);
     renderer.setClearColor(before.clear, before.alpha);
     renderer.clippingPlanes = before.planes;
-    rt.dispose(); mat.dispose();
   }
+  };
+  try {
+    occlude(depthMeshes, 1, 0);
+    // 0.320 gläserne Elemente: was nur von ihnen verdeckt ist, kommt gestrichelt durch
+    if (solidMeshes.length < depthMeshes.length) {
+      occlude(solidMeshes, 0, 2);
+      // umgekehrt gelesen: 0 = hinter Massivem (bleibt verdeckt), 2 = nur hinter Glas
+      for (let i = 0; i < total; i++) if (vis[i] !== 1) vis[i] = vis[i] === 2 ? 0 : 2;
+    }
+  } finally { rt.dispose(); mat.dispose(); }
 
   // ---------- sichtbare und verdeckte Stücke ----------
-  const shown: number[] = [], hidden: number[] = [];
-  const shownOwn: number[] = [], hiddenOwn: number[] = [];
+  const shown: number[] = [], hidden: number[] = [], thru: number[] = [];
+  const shownOwn: number[] = [], hiddenOwn: number[] = [], thruOwn: number[] = [];
   for (let i = 0; i < nSeg; i++) {
     const k = i * 6, s0 = start[i], cnt = start[i + 1] - s0;
     const x1 = e[k], y1 = e[k + 1], x2 = e[k + 3], y2 = e[k + 4];
@@ -348,16 +384,17 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
       const a = runStart === 0 ? 0 : (runStart - 0.5) / (cnt - 1);
       const b = j === cnt ? 1 : (j - 0.5) / (cnt - 1);
       const v = vis[s0 + runStart];
-      const out = v ? shown : hidden;
+      const out = v === 1 ? shown : v === 2 ? thru : hidden;
       if (b - a > 1e-6) {
         out.push(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b);
-        (v ? shownOwn : hiddenOwn).push(own[i]);
+        (v === 1 ? shownOwn : v === 2 ? thruOwn : hiddenOwn).push(own[i]);
       }
       runStart = j;
     }
   }
   return { segs: new Float32Array(shown), hidden: new Float32Array(hidden), box, anchors,
-    segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid), cut, cutOwner };
+    segOwner: new Uint16Array(shownOwn), hiddenOwner: new Uint16Array(hiddenOwn), uids: items.map((x) => x.uid), cut, cutOwner,
+    ...(thru.length ? { thru: new Float32Array(thru), thruOwner: new Uint16Array(thruOwn) } : {}) };
 }
 
 /**
@@ -398,6 +435,7 @@ export function appendFlatLines(view: ProjectedView | null, spec: ViewSpec, line
     segs, segOwner, uids, box: { minX, minY, maxX, maxY },
     hidden: view?.hidden ?? new Float32Array(0), hiddenOwner: view?.hiddenOwner ?? new Uint16Array(0),
     anchors: view?.anchors ?? [], cut: view?.cut ?? new Float32Array(0), cutOwner: view?.cutOwner ?? new Uint16Array(0),
+    ...(view?.thru ? { thru: view.thru, thruOwner: view.thruOwner } : {}),
   };
 }
 

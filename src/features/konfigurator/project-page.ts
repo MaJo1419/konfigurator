@@ -2753,7 +2753,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ]));
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
     const wTags = walkTags(p.walkways ?? []);
+    const fNames = fenceTags(p.fences ?? []);
     const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]),
+      // 0.320 Zäune mit Namen in „Elemente“ der Zeichnung
+      ...(p.fences ?? []).map((f) => [`fence:${f.id}`, `${fNames.get(f.id) ?? ''} Sicherheitszaun`.trim()] as [string, string]),
       ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${isBridge(w) ? 'Übergang' : 'Laufsteg'}`] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
