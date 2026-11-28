@@ -167,7 +167,9 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       <div class="proc-preview" data-proc-preview></div>` : ''}`;
   const list = root.querySelector<HTMLElement>('[data-proc-list]')!;
   const preview = root.querySelector<HTMLElement>('[data-proc-preview]');
-  let cur = steps.map((s) => ({ ...s }));
+  // 0.323: tiefe Kopie – Bewegungen/Bretter nicht im gespeicherten Stand der Anlage ändern
+  const copy = (list: ProcessStep[]): ProcessStep[] => list.map((s) => structuredClone(s));
+  let cur = copy(steps);
 
   const drawPreview = () => {
     // 0.197: Hinweis „mehr als die Maschine kann“ live nachführen
@@ -427,7 +429,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
   root.addEventListener('input', onInput);
   root.addEventListener('change', onChangeEv);
   return {
-    set(steps) { cur = steps.map((s) => ({ ...s })); draw(); },
+    set(steps) { cur = copy(steps); draw(); },
     dispose() { root.removeEventListener('pointerdown', onGripDown); root.removeEventListener('click', onClick); root.removeEventListener('input', onInput); root.removeEventListener('change', onChangeEv); },
   };
 }

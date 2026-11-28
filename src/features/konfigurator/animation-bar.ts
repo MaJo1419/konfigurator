@@ -16,6 +16,7 @@ import { dockHeadButtons, type SideDock } from './side-dock';
 import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
 import { assignPattern, newEntry, transportOf, withTransport } from '@/domain/simulation/cut-pattern';
+import { stableJson } from '@/domain/project-merge';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -60,6 +61,8 @@ export interface AnimationBar {
    * nach dem Offline-Speicher) – übernehmen, damit kein alter Stand (z. B. übertragene Schnittbilder) zurückgeschrieben wird
    */
   syncStored(): void;
+  /** 0.323: noch nicht Gespeichertes sofort speichern (Tab/Fenster verlassen) */
+  flush(): void;
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -71,9 +74,6 @@ const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 /** Zahlenwerte der Einstellungen (Eingabefelder) */
 type NumKey = 'feed' | 'length' | 'diaButt' | 'diaTop' | 'gap' | 'height';
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
-/** JSON mit sortierten Schlüsseln (Firestore liefert die Felder nicht in der geschriebenen Reihenfolge) */
-const stableJson = (v: unknown): string => JSON.stringify(v ?? null, (_k, x: unknown) =>
-  (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 
 export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const { createLogAnimation } = await import('@/render3d/log-animation');
@@ -274,6 +274,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     path = buildPath(stations);
     anim.setLine(path, proc, s, s.height ?? autoHeight);
     lineProc = proc;
+    syncEditors();
     syncMaster();
     drawCapaResult();
     cutPane?.refresh();
@@ -373,7 +374,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       drawCapaResult();
       clearTimeout(saveTimer);
       unsaved = true;
-      saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 800);
+      saveTimer = window.setTimeout(() => { unsaved = false; saveSim(); }, 800);
     };
     drawCapaResult();
   }
@@ -415,12 +416,26 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // ---------- 0.145: 📋 Maschinen – alle Maschinen der Linie mit ihren Funktionen ----------
   let listEl: HTMLElement | null = null, listKey = '';
   let editors: ProcessEditor[] = [];
+  /** 0.323: offene Editoren je Maschine – zeigen den gespeicherten Stand, wenn er sich anderswo ändert (3D ziehen, Übertragen, anderes Fenster) */
+  let listEds = new Map<string, { ed: ProcessEditor; json: string; el: HTMLElement; mark: () => void }>();
+  function syncEditors() {
+    for (const [uid, x] of listEds) {
+      const steps = stepsOf(uid), js = stableJson(steps);
+      if (js === x.json) continue;
+      // nicht unter den Fingern wegziehen, während dort getippt wird
+      const act = x.el.ownerDocument.activeElement;
+      if (act && x.el.contains(act)) continue;
+      x.json = js;
+      x.ed.set(steps);
+      x.mark();
+    }
+  }
   function openList() {
     listEl = $('[data-pane=list]');
     drawList();
   }
   function closeList() {
-    editors.forEach((e) => e.dispose()); editors = [];
+    editors.forEach((e) => e.dispose()); editors = []; listEds = new Map();
     if (listEl) listEl.innerHTML = '';
     listEl = null; listKey = '';
   }
@@ -456,7 +471,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   }
   function drawList() {
     if (!listEl) return;
-    editors.forEach((e) => e.dispose()); editors = [];
+    editors.forEach((e) => e.dispose()); editors = []; listEds = new Map();
     listKey = lineUids.join();
     const ro = o.readOnly();
     const withFn = lineUids.filter((uid) => stepsOf(uid).length).length;
@@ -513,12 +528,16 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       };
       const build = () => {
         if (ed) return;
-        ed = mountProcessEditor(sec.querySelector<HTMLElement>('[data-ed]')!, stepsOf(uid), (next, structural) => {
+        const edEl = sec.querySelector<HTMLElement>('[data-ed]')!;
+        ed = mountProcessEditor(edEl, stepsOf(uid), (next, structural) => {
           if (ro) return;
           o.setOwnProcess(uid, cleanProcess({ steps: next }, true), structural);
+          const x = listEds.get(uid);
+          if (x) x.json = stableJson(stepsOf(uid));
           key = ''; mark();
         }, { maxFromCatalog: true });
         editors.push(ed);
+        listEds.set(uid, { ed, json: stableJson(stepsOf(uid)), el: edEl, mark });
         if (ro) sec.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('.mach-body input, .mach-body select, .mach-body button:not([data-reset]):not([data-to-cat]), .mach-body details').forEach((x) => {
           if ('disabled' in x) x.disabled = true; else (x as HTMLElement).inert = true;
         });
@@ -683,7 +702,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     drawCapaResult();
     trHint();
   }
-  return { close, syncStored, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
+  return { close, syncStored, flush: () => { if (unsaved) saveNow(); }, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
     ctrlOpen: () => !ctrl.classList.contains('folded'),
     fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
     reset: () => { setPlay(false); t = 0; followN = -1; } };
