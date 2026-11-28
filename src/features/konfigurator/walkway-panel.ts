@@ -547,9 +547,10 @@ export function createWalkwayPanel(o: {
       <p class="note">Punkte ab Nullpunkt des ersten Elements (Y = Förderrichtung). Im 3D die weißen Griffe ziehen.</p></div>`;
   }
 
+  let lastHtml = '';
   function draw() {
     const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number]')) return;
+    if (active && pop.contains(active) && active.matches('input[type=number], input[type=text], input:not([type]), select, textarea')) return;
     const ws = list();
     const w = cur();
     const tags = walkTags(ws);
@@ -602,9 +603,17 @@ export function createWalkwayPanel(o: {
         ${chk('data-walk-show', 'hide3d', !w.hide3d, 'Im 3D')}${chk('data-walk-show', 'hideDrawing', !w.hideDrawing, 'In der Zeichnung')}${chk('data-walk-glass', 'x', !!w.glass, 'Gläsern (durchsichtig)')}
         <div class="bd-btns"><button type="button" class="btn ghost small" data-walk-del${R}>${esc(tags.get(w.id) ?? 'Laufweg')} löschen</button></div>`;
     }
-    pop.innerHTML = `<div class="bd-head"><strong>Übergänge und Laufwege</strong><span class="spacer"></span>
+    const html = `<div class="bd-head"><strong>Übergänge und Laufwege</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-walk-close aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-body">${body}</div>`;
+    // 0.321 (Basti): nur neu aufbauen, wenn sich etwas geändert hat – sonst klappt ein offenes Auswahlfeld sofort wieder zu
+    if (html !== lastHtml || !pop.firstChild) {
+      const sc = pop.querySelector('.bd-body')?.scrollTop ?? 0;
+      pop.innerHTML = html;
+      lastHtml = html;
+      const b = pop.querySelector('.bd-body');
+      if (b) b.scrollTop = sc;
+    }
     o.button.classList.toggle('on', !pop.hidden);
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
   }
@@ -680,6 +689,7 @@ export function createWalkwayPanel(o: {
   });
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.tagName === 'SELECT') t.blur(); // damit das Fenster danach neu zeichnen darf
     const w = cur();
     if (!w) return;
     const n = Number(String(t.value).replace(',', '.'));

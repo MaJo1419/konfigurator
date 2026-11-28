@@ -148,7 +148,7 @@ export function createHallPanel(o: {
 
   function draw() {
     const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number]')) return; // beim Tippen nicht neu aufbauen
+    if (active && pop.contains(active) && active.matches('input[type=number], select')) return; // beim Tippen / offenen Auswahlfeld nicht neu aufbauen
     const list = o.halls();
     const h = cur();
     const fl = o.floor();
@@ -245,6 +245,7 @@ export function createHallPanel(o: {
   });
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.tagName === 'SELECT') t.blur();
     const h = cur();
     if (!h) return;
     if (t.dataset.hallNum) {
