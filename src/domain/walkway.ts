@@ -36,6 +36,8 @@ export interface Stair {
   tread: number;
   /** höchstens so viele Stufen je Lauf, dann kommt ein Zwischenpodest */
   maxSteps: number;
+  /** 0.319: Podest erzwingen – nach so vielen Stufen von oben (z. B. [5] oder [5, 12]); dazwischen gilt „Stufen je Lauf“ */
+  landingAt?: number[];
   /** Podestlänge (gerade / 180°) */
   landing: number;
   turn: StairTurn;
@@ -45,6 +47,10 @@ export interface Stair {
   branchAt?: number;
   /** Treppenfuß ab Oberkante Sägeboden (0 = auf dem Sägeboden, negativ = tiefer, z. B. Hallenboden) */
   bottom: number;
+  /** 0.321: eigener Name (leer = „Treppe 1“ …) */
+  name?: string;
+  /** 0.321: im 3D gläsern */
+  glass?: boolean;
   /** Handlauf links / rechts (Blick die Treppe hinunter) */
   railL: boolean;
   railR: boolean;
@@ -54,6 +60,8 @@ export interface Walkway {
   id: string;
   /** eigenes Kurzzeichen (leer = LS1, LS2 … nach Reihenfolge) */
   tag?: string;
+  /** 0.321: eigener Name (leer = „Übergang“ bzw. „Laufsteg“) */
+  name?: string;
   /** Mittellinie, relativ zum Nullpunkt des ersten Elements (mind. 2 Punkte) */
   pts: WXY[];
   width: number;
@@ -122,9 +130,9 @@ const dot = (a: V2, b: V2) => a[0] * b[0] + a[1] * b[1];
 // ---------- Teile ----------
 export type WalkPart = 'grate' | 'beam' | 'post' | 'rail' | 'toe' | 'tread' | 'stringer';
 /** Gitterrost-Fläche (Vieleck) zwischen z0 und z1 */
-export interface WalkPoly { kind: 'grate'; pts: V2[]; z0: number; z1: number }
+export interface WalkPoly { kind: 'grate'; pts: V2[]; z0: number; z1: number; stair?: string }
 /** Stab zwischen zwei Punkten (Achse = Mitte des Querschnitts): Querschnitt w (waagrecht quer) × h (senkrecht), rund = Rohr */
-export interface WalkBar { kind: WalkPart; a: [number, number, number]; b: [number, number, number]; w: number; h: number; round?: boolean }
+export interface WalkBar { kind: WalkPart; a: [number, number, number]; b: [number, number, number]; w: number; h: number; round?: boolean; stair?: string }
 
 export interface StairInfo {
   id: string;
@@ -211,11 +219,20 @@ export function splitFlights(risers: number, max: number): number[] {
   return Array.from({ length: f }, (_, i) => base + (i < rem ? 1 : 0));
 }
 
-/** Treppe rechnen: Steigungen, echte Stufenhöhe, Läufe */
-export function stairSteps(height: number, s: Pick<Stair, 'rise' | 'maxSteps'>): { risers: number; rise: number; flights: number[] } {
+/** Treppe rechnen: Steigungen, echte Stufenhöhe, Läufe (erzwungene Podeste `landingAt` = nach so vielen Stufen von oben) */
+export function stairSteps(height: number, s: Pick<Stair, 'rise' | 'maxSteps'> & { landingAt?: number[] }): { risers: number; rise: number; flights: number[] } {
   if (height <= 1) return { risers: 0, rise: 0, flights: [] };
   const risers = Math.max(1, Math.ceil(height / Math.max(50, s.rise) - 1e-9));
-  return { risers, rise: height / risers, flights: splitFlights(risers, s.maxSteps) };
+  const cuts = [...new Set((s.landingAt ?? []).map((n) => Math.round(n)).filter((n) => n > 0 && n < risers))].sort((a, b) => a - b);
+  const flights: number[] = [];
+  let last = 0;
+  for (const c of [...cuts, risers]) { flights.push(...splitFlights(c - last, s.maxSteps)); last = c; }
+  return { risers, rise: height / risers, flights };
+}
+
+/** „5, 12“ → [5, 12] */
+export function parseLandingAt(t: string): number[] {
+  return [...new Set(t.split(/[^0-9]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b).slice(0, 20);
 }
 
 /** Ansatzpunkt (Mitte Oberkante der Treppe am Stegrand) und Richtung nach außen */
@@ -340,6 +357,7 @@ export function walkLayout(w: Walkway, origin: { x: number; y: number }, floorTo
   // ---------- Treppen ----------
   const stairs: StairInfo[] = [];
   for (const s of w.stairs) {
+    const p0 = polys.length, b0 = bars.length;
     const st = stairStart(line, w.width, s);
     if (!st) continue;
     const zb = floorTop + s.bottom;
@@ -445,6 +463,9 @@ export function walkLayout(w: Walkway, origin: { x: number; y: number }, floorTo
     };
     walkDown(st.p, st.d, top, 0, true);
     stairs.push({ id: s.id, risers: steps.risers, rise: r, flights, landings, treads, branches, run, height: H });
+    // 0.321: Teile dieser Treppe kennzeichnen (z. B. gläsern je Treppe)
+    for (let i = p0; i < polys.length; i++) polys[i].stair = s.id;
+    for (let i = b0; i < bars.length; i++) bars[i].stair = s.id;
   }
 
   const mid = midPoint(line, length);
@@ -494,6 +515,10 @@ export function cleanStair(s: Partial<Stair>, w: Pick<Walkway, 'pts'>): Stair {
     bottom: Math.round(num(s.bottom, 0)),
     railL: bool(s.railL, true), railR: bool(s.railR, true),
   };
+  const nm = typeof s.name === 'string' ? s.name.trim().slice(0, 60) : '';
+  if (nm) out.name = nm;
+  if (s.glass) out.glass = true;
+  if (Array.isArray(s.landingAt)) { const la = parseLandingAt(s.landingAt.join(' ')); if (la.length) out.landingAt = la; }
   const br = Array.isArray(s.branches) ? (['straight', 'left', 'right'] as StairExit[]).filter((e) => s.branches!.includes(e) && e !== out.turn) : [];
   if (br.length) { out.branches = br; out.branchAt = Math.max(1, Math.round(num(s.branchAt, 1))); }
   if (typeof s.width === 'number' && Number.isFinite(s.width)) out.width = Math.max(400, Math.round(s.width));
@@ -519,6 +544,8 @@ export function cleanWalk(w: Partial<Walkway>): Walkway {
   out.stairs = (w.stairs ?? []).map((s) => cleanStair(s, out));
   const tag = (w.tag ?? '').trim();
   if (tag) out.tag = tag.slice(0, 12);
+  const nm = (w.name ?? '').trim();
+  if (nm) out.name = nm.slice(0, 60);
   if (w.noOffer) out.noOffer = true;
   if (w.hide3d) out.hide3d = true;
   if (w.hideDrawing) out.hideDrawing = true;

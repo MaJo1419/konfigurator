@@ -34,7 +34,7 @@ import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
 import { createWalkwayPanel } from './walkway-panel';
 import { laufArtOf, walkAssets, walkTags, type Box2 } from '@/domain/walkway';
-import { withWalkways, isBridge } from '@/domain/walkway-offer';
+import { withWalkways, walkName } from '@/domain/walkway-offer';
 import { hallLayout } from '@/domain/hall';
 import { hallName, hallsOf } from '@/domain/hall';
 import { fenceAssets, fencePoints, fenceTags, insertTags, type Fence } from '@/domain/fence';
@@ -1968,7 +1968,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
     else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml();
@@ -2199,9 +2199,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
   itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   // 0.313 (Basti): Halle in der Positionsliste umbenennen
-  itemsEl.addEventListener('change', (e) => { hall.onListChange(e.target as HTMLElement); });
+  itemsEl.addEventListener('change', (e) => { if (!walk.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement); });
   itemsEl.addEventListener('keydown', (e) => {
-    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name]');
+    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname]');
     if (hn && e.key === 'Enter') { e.preventDefault(); hn.blur(); return; }
     if (hn && e.key === 'Escape') { e.preventDefault(); hn.value = hn.defaultValue; hn.blur(); return; }
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
@@ -2712,7 +2712,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       labelOf: (uid) => {
         if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
         if (uid.startsWith('hall:')) return { tag: '', name: hallName(hallsOf(p), uid.slice(5)) };
-        if (uid.startsWith('walk:')) { const w = (p.walkways ?? []).find((x) => x.id === uid.slice(5)); return { tag: tagLine(walkTags(p.walkways ?? []).get(uid.slice(5)) ?? 'LS'), name: w && isBridge(w) ? 'Übergang' : 'Laufsteg' }; }
+        if (uid.startsWith('walk:')) { const w = (p.walkways ?? []).find((x) => x.id === uid.slice(5)); return { tag: tagLine(walkTags(p.walkways ?? []).get(uid.slice(5)) ?? 'LS'), name: w ? walkName(w) : 'Laufsteg' }; }
         const it = items.get(uid);
         const a = it ? byId.get(it.assetId) : undefined;
         return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
@@ -2757,7 +2757,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]),
       // 0.320 Zäune mit Namen in „Elemente“ der Zeichnung
       ...(p.fences ?? []).map((f) => [`fence:${f.id}`, `${fNames.get(f.id) ?? ''} Sicherheitszaun`.trim()] as [string, string]),
-      ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${isBridge(w) ? 'Übergang' : 'Laufsteg'}`] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
+      ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${walkName(w)}`] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ])]);
