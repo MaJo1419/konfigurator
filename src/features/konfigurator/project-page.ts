@@ -1857,6 +1857,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (project && !readOnly && fixFloorBase()) return;
     if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();
+    // 0.322 (Basti): Animation/Schnittbilder folgen dem gespeicherten Stand (anderes Fenster, Server nach Offline-Speicher)
+    animBar?.syncStored();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
     fences.sync(project?.fences);
