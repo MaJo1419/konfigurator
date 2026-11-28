@@ -155,6 +155,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             <button type="button" class="anim-ic" data-a="restart" title="Von vorn – zurück auf Anfang (Taste X: anhalten und zurück)" aria-label="Von vorn">⏮</button>
             <button type="button" class="anim-play" data-a="play" title="Abspielen / Anhalten (Taste S)" aria-label="Abspielen oder anhalten">▶</button>
             <button type="button" class="anim-ic" data-a="follow" aria-pressed="false" title="Kamera fährt mit dem Stamm mit" aria-label="Kamera folgt">🎥</button>
+            <button type="button" class="anim-ic" data-a="fullscreen" aria-pressed="false" title="Vollbild an/aus (Esc beendet)" aria-label="Vollbild">${UI_ICONS.fullscreen}</button>
           </div>
           <div class="anim-seg" role="group" aria-label="Tempo" title="Zeitraffer">${TEMPOS.map((x) => `<button type="button" data-tempo-v="${x}" aria-pressed="${x === 1}">×${String(x).replace('.', ',')}</button>`).join('')}</div>
         </div>
@@ -250,11 +251,39 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     }
     else if (a === 'restart') { t = 0; followN = -1; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
+    else if (a === 'fullscreen') toggleFullscreen();
     else if (a === 'close') close();
     else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s) : null; if (rep) o.capaPdf(rep); }
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
+
+  // ---------- 0.324 (Basti): Vollbild – ganze Seite, damit Seitenleiste, Karten und Menüs weiter funktionieren ----------
+  type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> | void; webkitFullscreenEnabled?: boolean };
+  type FsEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+  const fsDoc = document as FsDoc;
+  const fsBtn = ctrl.querySelector<HTMLElement>('[data-a=fullscreen]')!;
+  const fsActive = () => !!(fsDoc.fullscreenElement ?? fsDoc.webkitFullscreenElement);
+  // iPhone kann kein Vollbild für Seiten – dort den Knopf weglassen
+  if (!(fsDoc.fullscreenEnabled || fsDoc.webkitFullscreenEnabled)) fsBtn.hidden = true;
+  function toggleFullscreen() {
+    try {
+      if (fsActive()) void (fsDoc.exitFullscreen ? fsDoc.exitFullscreen() : fsDoc.webkitExitFullscreen?.())?.catch?.(() => {});
+      else {
+        const el = document.documentElement as FsEl;
+        void (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.())?.catch?.(() => {});
+      }
+    } catch { /* Browser lehnt ab – nichts tun */ }
+  }
+  const onFsChange = () => {
+    const on = fsActive();
+    fsBtn.setAttribute('aria-pressed', String(on));
+    fsBtn.title = on ? 'Vollbild beenden (Esc)' : 'Vollbild an/aus (Esc beendet)';
+    fsBtn.innerHTML = on ? UI_ICONS.fullscreenExit : UI_ICONS.fullscreen;
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+  onFsChange();
   // 0.275 (Basti): Tasten S (Start/Stopp) und X (zurück) wertet die Anlagen-Seite aus; die Leertaste steuert die Animation nicht mehr
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
@@ -322,6 +351,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointermove', onPlaneMove);
     document.removeEventListener('pointerup', onPlaneUp);
     document.removeEventListener('pointercancel', onPlaneUp);
+    document.removeEventListener('fullscreenchange', onFsChange);
+    document.removeEventListener('webkitfullscreenchange', onFsChange);
     const d = planeDrag;
     planeDrag = null;
     // nur speichern, wenn sich die Lage wirklich geändert hat (gilt dann nur für diese Anlage)

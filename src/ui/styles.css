@@ -1741,7 +1741,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .anim-bar.folded { top: 12px; padding: 4px; gap: 6px; border-radius: var(--r-pill); }
 .anim-bar.folded .anim-fold { border-radius: var(--r-pill); }
 .anim-bar.folded .anim-main { gap: 6px; }
-.anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
+.anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded [data-a=fullscreen], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
 .anim-bar.folded .anim-fold, .anim-bar.folded .anim-play { height: 40px; min-height: 0; }
 .anim-bar.folded .anim-play { width: 40px; font-size: 1rem; }
 /* 0.183: in der oberen Leiste – eingeklappt ein Knopf wie die anderen, ausgeklappt mittig darunter */
@@ -2381,6 +2381,8 @@ p.small svg { width: 14px; height: 14px; vertical-align: -2px; }
 }
 
 /* --- 3D: Knopfleiste oben – Linien-Icons statt Emojis, alle Knöpfe gleich hoch (48 px) --- */
+.anim-ic .ui-ic { width: 20px; height: 20px; flex: none; }
+.anim-ic[hidden] { display: none; }
 .pill-btn .ui-ic, .anim-fold .ui-ic { width: 24px; height: 24px; flex: none; }
 .pill-btn { gap: 8px; transition: color .15s, border-color .15s, background .15s; }
 .pill-btn:not(.round) { padding: 0 18px 0 14px; font-size: .95rem; font-weight: 500; }
