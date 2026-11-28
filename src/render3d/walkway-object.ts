@@ -68,18 +68,20 @@ function barMesh(b: WalkBar, mat: THREE.Material): THREE.Mesh {
 
 const PART_NAME: Record<WalkPart, string> = { grate: 'Gitterrost', tread: 'Stufe', beam: 'Träger', post: 'Stütze', stringer: 'Treppenwange', rail: 'Geländer', toe: 'Fußleiste' };
 
-export function buildWalkObject(l: WalkLayout, o: { uid: string; tag?: string; glass?: boolean; ghost?: boolean }): THREE.Group {
+export function buildWalkObject(l: WalkLayout, o: { uid: string; tag?: string; glass?: boolean; ghost?: boolean; glassStairs?: Set<string> }): THREE.Group {
   const g = new THREE.Group();
   g.name = 'walkway';
   g.userData.uid = o.uid;
   const M = materials(!!o.glass);
+  const MG = materials(true);
+  const mat = (stair?: string) => (stair && o.glassStairs?.has(stair) ? MG : M);
   const ghost = o.ghost ? new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.4, depthWrite: false }) : null;
   if (ghost) ghost.userData.temp = true;
   for (const p of l.polys) {
     const shape = new THREE.Shape(p.pts.map(([x, y]) => new THREE.Vector2(x, y)));
     const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, p.z1 - p.z0), bevelEnabled: false });
     geo.translate(0, 0, p.z0);
-    const m = new THREE.Mesh(geo, ghost ?? M.grate);
+    const m = new THREE.Mesh(geo, ghost ?? mat(p.stair).grate);
     m.name = PART_NAME.grate;
     m.userData.ownGeo = true;
     m.castShadow = true;
@@ -87,7 +89,7 @@ export function buildWalkObject(l: WalkLayout, o: { uid: string; tag?: string; g
     g.add(m);
   }
   for (const b of l.bars) {
-    const m = barMesh(b, ghost ?? M[b.kind]);
+    const m = barMesh(b, ghost ?? mat(b.stair)[b.kind]);
     m.name = PART_NAME[b.kind];
     g.add(m);
   }

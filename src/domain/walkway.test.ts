@@ -31,6 +31,16 @@ describe('Laufwege (0.315)', () => {
     w.stairs = [st];
     expect(walkLayout(w, { x: 0, y: 0 }, 0).stairs[0]).toMatchObject({ flights: [5, 15], landings: 1 });
   });
+  it('Name und gläsern je Treppe (0.321)', () => {
+    const w = steg({ height: 3000, name: '  Brücke  ' });
+    expect(w.name).toBe('Brücke');
+    const st = cleanStair({ ...newStair(w, 'E', 's1'), name: 'Abgang Süd', glass: true }, w);
+    expect(st).toMatchObject({ name: 'Abgang Süd', glass: true });
+    w.stairs = [st];
+    const l = walkLayout(w, { x: 0, y: 0 }, 0);
+    expect(l.bars.some((b) => b.stair === 's1')).toBe(true);
+    expect(l.bars.filter((b) => b.kind === 'tread').every((b) => b.stair === 's1')).toBe(true);
+  });
   it('Treppe setzt seitlich, am Anfang und am Ende an', () => {
     const line: [number, number][] = [[0, 0], [0, 6000]];
     expect(stairStart(line, 800, { side: 'L', seg: 0, at: 2000 })).toEqual({ p: [-400, 2000], d: [-1, 0] });

@@ -9,7 +9,8 @@ import type { Asset } from '@/domain/catalog';
 import { formatEuro } from '@/domain/catalog';
 import type { PlantScene, SceneInput } from '@/render3d/plant-scene';
 import { buildWalkObject, disposeWalk } from '@/render3d/walkway-object';
-import { esc } from '@/ui/dom';
+import { isBridge, stairName, walkName } from '@/domain/walkway-offer';
+import { esc, toast } from '@/ui/dom';
 
 /**
  * 0.315 (Basti): Knopf „Laufwege“ oben neben der Halle. Fenster mit den Laufwegen der Anlage:
@@ -25,6 +26,7 @@ export interface WalkwayPanel {
   attach(scene: PlantScene): void;
   listHtml(): string;
   onListAction(el: HTMLElement): boolean;
+  onListChange(el: HTMLElement): boolean;
   /** Summe fürs Angebot (Laufwege mit Haken „im Angebot“) */
   total(): number;
   dispose(): void;
@@ -115,7 +117,7 @@ export function createWalkwayPanel(o: {
       const old = built.get(w.id);
       if (old && old.key === k) { old.obj.visible = !w.hide3d; old.obj.userData.inDrawing = !w.hideDrawing; continue; }
       if (old) { root.remove(old.obj); disposeWalk(old.obj); }
-      const obj = buildWalkObject(walkLayout(w, og, ft), { uid: `walk:${w.id}`, tag: tags.get(w.id), glass: !!w.glass });
+      const obj = buildWalkObject(walkLayout(w, og, ft), { uid: `walk:${w.id}`, tag: tags.get(w.id), glass: !!w.glass, glassStairs: new Set(w.stairs.filter((x) => x.glass).map((x) => x.id)) });
       obj.visible = !w.hide3d;
       obj.userData.inDrawing = !w.hideDrawing;
       root.add(obj);
@@ -489,7 +491,7 @@ export function createWalkwayPanel(o: {
     const open = openStair === s.id;
     const lens = segLens(w);
     const head = `<button type="button" class="walk-stair-head" data-stair-open="${esc(s.id)}" aria-expanded="${open}">
-        <b>Treppe ${i + 1}</b> <span class="muted small">${esc(SIDE_TEXT[s.side])}${info ? ` · ${info.risers} Stufen à ${fmt(info.rise)} mm${info.landings ? ` · ${info.landings} Podest${info.landings > 1 ? 'e' : ''}` : ''}` : ''}</span>
+        <b>${esc(stairName(w, s.id))}</b> <span class="muted small">${esc(SIDE_TEXT[s.side])}${info ? ` · ${info.risers} Stufen à ${fmt(info.rise)} mm${info.landings ? ` · ${info.landings} Podest${info.landings > 1 ? 'e' : ''}` : ''}` : ''}</span>
         <span class="spacer"></span><span aria-hidden="true">${open ? '▾' : '▸'}</span></button>`;
     if (!open) return `<div class="walk-stair">${head}</div>`;
     const sideSel = `<label>Seite <select data-stair-sel="side" data-stair-id="${esc(s.id)}"${ro()}>${(['L', 'R', 'S', 'E'] as StairSide[]).map((k) => `<option value="${k}"${k === s.side ? ' selected' : ''}>${SIDE_TEXT[k]}</option>`).join('')}</select></label>`;
@@ -757,19 +759,50 @@ export function createWalkwayPanel(o: {
       const R = ro();
       const rows = ws.map((w) => {
         const t = tags.get(w.id) ?? '';
+        const nm = walkName(w);
+        const auto = isBridge(w) ? 'Übergang' : 'Laufsteg';
         const sum = walkSummary(w) + (w.noOffer ? ' · nicht im Angebot' : '');
+        // 0.321 (Basti): wie bei der Halle – Name ändern, gläsern, ⚙ Einstellungen, ✕ löschen; Treppen genauso
         return `<div class="pos-row${w.hide3d ? ' off' : ''}" data-walk-row="${esc(w.id)}">
           <input type="checkbox" class="pos-check" data-walk-list="show" data-walk-id="${esc(w.id)}"${w.hide3d ? '' : ' checked'}${R} title="${esc(t)} im 3D zeigen / ausblenden" aria-label="${esc(t)} im 3D zeigen" />
           <span class="pos-grip" aria-hidden="true"></span>
           <span class="pos-nr"></span>
           <span class="hall-kurz walk-kurz">${esc(t)}</span>
-          <button type="button" class="pos-main" data-walk-list="open" data-walk-id="${esc(w.id)}" title="${esc(t)} einstellen · ${esc(sum)}"><span class="grow one-line">${w.stairs.length && w.pts.length === 2 && w.stairs.some((s) => s.side === 'S') && w.stairs.some((s) => s.side === 'E') ? 'Übergang' : 'Laufsteg'} <span class="muted small">${esc(sum)}</span></span></button>
+          <input class="pos-hall-name" data-walk-name="${esc(w.id)}" value="${esc(nm)}" maxlength="60" autocomplete="off" spellcheck="false"${R} title="Name – hineinklicken und ändern, Enter übernimmt (leer = ${esc(auto)}) · ${esc(sum)}" aria-label="Name von ${esc(t)}" />
           <button type="button" class="icon-btn pos-glass${w.glass ? ' on' : ''}" data-walk-list="glass" data-walk-id="${esc(w.id)}" aria-pressed="${!!w.glass}"${R} title="${w.glass ? 'Gläsern – antippen: wieder normal' : 'Im 3D gläsern (durchsichtig) zeigen'}" aria-label="${esc(t)} gläsern">${w.glass ? '◆' : '◇'}</button>
-          <span class="icon-btn pos-lock" aria-hidden="true"></span>
-          <span class="icon-btn" aria-hidden="true"></span>
+          <button type="button" class="icon-btn" data-walk-list="open" data-walk-id="${esc(w.id)}" title="${esc(nm)} einstellen (Steg, Geländer, Treppen …)" aria-label="${esc(nm)} einstellen">⚙</button>
+          <button type="button" class="icon-btn" data-walk-list="del" data-walk-id="${esc(w.id)}"${R} title="${esc(nm)} löschen (mit allen Treppen)" aria-label="${esc(nm)} löschen">✕</button>
+        </div>${w.stairs.map((s, k) => {
+          const sn = stairName(w, s.id);
+          const glass = !!s.glass || !!w.glass;
+          return `<div class="pos-row walk-stair-row${w.hide3d ? ' off' : ''}">
+          <span class="pos-check" aria-hidden="true"></span><span class="pos-grip" aria-hidden="true"></span><span class="pos-nr"></span>
+          <span class="walk-kurz muted" aria-hidden="true">↳</span>
+          <input class="pos-hall-name" data-walk-stairname="${esc(s.id)}" data-walk-id="${esc(w.id)}" value="${esc(sn)}" maxlength="60" autocomplete="off" spellcheck="false"${R} title="Name der Treppe (${esc(SIDE_TEXT[s.side])}) – Enter übernimmt (leer = Treppe ${k + 1})" aria-label="Name der Treppe ${k + 1}" />
+          <button type="button" class="icon-btn pos-glass${glass ? ' on' : ''}" data-walk-list="stairglass" data-walk-id="${esc(w.id)}" data-stair-id="${esc(s.id)}" aria-pressed="${glass}"${w.glass ? ' disabled' : R} title="${w.glass ? 'Der ganze Laufweg ist gläsern' : s.glass ? 'Gläsern – antippen: wieder normal' : 'Nur diese Treppe im 3D gläsern zeigen'}" aria-label="${esc(sn)} gläsern">${glass ? '◆' : '◇'}</button>
+          <button type="button" class="icon-btn" data-walk-list="stair" data-walk-id="${esc(w.id)}" data-stair-id="${esc(s.id)}" title="${esc(sn)} einstellen (Stufen, Podeste, Wendung …)" aria-label="${esc(sn)} einstellen">⚙</button>
+          <button type="button" class="icon-btn" data-walk-list="stairdel" data-walk-id="${esc(w.id)}" data-stair-id="${esc(s.id)}"${R} title="${esc(sn)} von ${esc(t)} löschen" aria-label="${esc(sn)} löschen">✕</button>
         </div>`;
+        }).join('')}`;
       }).join('');
       return `<div class="area-head walk-head" data-area-head="walk" style="--c:#e0a400"><span class="area-name">Übergänge und Laufwege</span><span class="spacer"></span></div>${rows}`;
+    },
+    /** 0.321 Name eines Laufwegs bzw. einer Treppe in der Positionsliste geändert */
+    onListChange(el) {
+      const inp = el.closest<HTMLInputElement>('[data-walk-name], [data-walk-stairname]');
+      if (!inp) return false;
+      const v = inp.value.trim();
+      if (inp.dataset.walkName) {
+        const w = list().find((x) => x.id === inp.dataset.walkName);
+        if (!w) return true;
+        change(w.id, { name: v && v !== (isBridge(w) ? 'Übergang' : 'Laufsteg') ? v : undefined });
+        return true;
+      }
+      const w = list().find((x) => x.id === inp.dataset.walkId);
+      const i = w ? w.stairs.findIndex((x) => x.id === inp.dataset.walkStairname) : -1;
+      if (!w || i < 0) return true;
+      change(w.id, withStair(w, w.stairs[i].id, { name: v && v !== `Treppe ${i + 1}` ? v : undefined }));
+      return true;
     },
     onListAction(el) {
       const b = el.closest<HTMLElement>('[data-walk-list]');
@@ -778,6 +811,26 @@ export function createWalkwayPanel(o: {
       if (!w) return true;
       const k = b.dataset.walkList;
       if (k === 'open') { selId = w.id; show(true); builtKey = ''; pushScene(); }
+      else if (k === 'stair') { selId = w.id; openStair = b.dataset.stairId ?? null; show(true); builtKey = ''; pushScene(); }
+      else if (k === 'del') {
+        if (!guard()) return true;
+        const t = walkTags(list()).get(w.id) ?? 'Laufweg';
+        if (selId === w.id) { selId = null; setActive(false); }
+        change(w.id, null);
+        toast(`${t} gelöscht – Rückgängig mit Strg+Z`, 'ok');
+      }
+      else if (k === 'stairdel') {
+        if (!guard()) return true;
+        const i = w.stairs.findIndex((x) => x.id === b.dataset.stairId);
+        if (i < 0) return true;
+        const sn = stairName(w, w.stairs[i].id);
+        change(w.id, withStair(w, w.stairs[i].id, null));
+        toast(`${sn} von ${walkTags(list()).get(w.id) ?? 'Laufweg'} gelöscht – Rückgängig mit Strg+Z`, 'ok');
+      }
+      else if (k === 'stairglass') {
+        const st = w.stairs.find((x) => x.id === b.dataset.stairId);
+        if (st) change(w.id, withStair(w, st.id, { glass: !st.glass }));
+      }
       else if (k === 'glass') change(w.id, { glass: !w.glass });
       else if (k === 'show') change(w.id, { hide3d: !(b as HTMLInputElement).checked });
       return true;
