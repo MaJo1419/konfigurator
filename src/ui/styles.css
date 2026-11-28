@@ -3551,3 +3551,25 @@ input, select, textarea { min-height: var(--touch); }
 .plant.plant-undocked > .plant-pos.pop-side.undocked .pos-panel { display: flex; }
 /* Radialmenü mit 8 Knöpfen: Scheibe etwas größer */
 .radial-ring.many .radial-disc { left: -152px; top: -152px; width: 304px; height: 304px; }
+
+/* 0.325 (Basti): Laptop-Breiten – Knopfleiste oben wird schrittweise schmaler statt rechts abgeschnitten */
+@media (max-width: 1440px) {
+  .plant-top .pill-btn:not(.save-group) > .hide-sm { display: none; }
+  .plant-top .pill-btn:not(.save-group):has(> .hide-sm) { padding: 0; width: 38px; }
+  .plant-top .pill .hide-sm { display: none; }
+  .plant-top > .pill, .plant-top > .pill-group, .plant-top > .seg2, .plant-top > .view-menu { margin-left: 3px; padding-left: 5px; }
+  .plant-title strong[data-name] { max-width: 18vw; }
+}
+@media (max-width: 1100px) {
+  .seg2 button { padding: 0 8px; }
+  .plant-top .pill.raster select { max-width: 86px; }
+  .plant-title strong[data-name] { max-width: 14vw; }
+}
+@media (max-width: 1440px) and (pointer: coarse) {
+  .plant-top .pill-btn:not(.save-group):has(> .hide-sm) { width: 44px; }
+}
+/* schmale Tablets: lieber zweite Zeile als abgeschnittene Knöpfe; ausgeklappte Animationsleiste rutscht darunter */
+@media (min-width: 641px) and (max-width: 860px) {
+  .plant-top { flex-wrap: wrap; row-gap: 4px; }
+  .plant-top .anim-bar:not(.folded) { top: 108px; }
+}
