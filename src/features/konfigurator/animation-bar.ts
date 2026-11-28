@@ -55,6 +55,11 @@ export interface AnimationBar {
   togglePlay(): void;
   /** 0.275: Taste X – anhalten und zurück auf Anfang */
   reset(): void;
+  /**
+   * 0.322 (Basti): gespeicherte Einstellungen der Anlage haben sich geändert (anderes Fenster/Gerät, Server-Stand
+   * nach dem Offline-Speicher) – übernehmen, damit kein alter Stand (z. B. übertragene Schnittbilder) zurückgeschrieben wird
+   */
+  syncStored(): void;
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -66,6 +71,9 @@ const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 /** Zahlenwerte der Einstellungen (Eingabefelder) */
 type NumKey = 'feed' | 'length' | 'diaButt' | 'diaTop' | 'gap' | 'height';
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
+/** JSON mit sortierten Schlüsseln (Firestore liefert die Felder nicht in der geschriebenen Reihenfolge) */
+const stableJson = (v: unknown): string => JSON.stringify(v ?? null, (_k, x: unknown) =>
+  (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 
 export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const { createLogAnimation } = await import('@/render3d/log-animation');
@@ -73,6 +81,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   o.scene.setLayer(anim.group);
 
   let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
+  /** 0.322: zuletzt gespeicherter bzw. übernommener Stand von Project.sim */
+  let storedJson = stableJson(o.stored().sim);
+  /** speichern und merken, was gespeichert ist */
+  const saveSim = () => {
+    const sim = { ...s };
+    // Lesemodus speichert nichts – dann bleibt der gespeicherte Stand der Vergleich
+    if (!o.readOnly()) storedJson = stableJson(sim);
+    o.save(sim);
+  };
   // 0.166 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
   let playing = false, t = 0, tempo = 1, follow = false, followN = -1;
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
@@ -191,7 +208,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
     if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
+    // 0.322: alles behalten, was nicht in diesem Formular steht (z. B. Master-Abtransport); Zahlenfelder kommen unten aus den Eingaben
+    const { feed: _f, length: _l, diaButt: _b, diaTop: _t, gap: _g, height: _h, ...keep } = s;
     const next: Partial<SimSettings> = {
+      ...keep,
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
       planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
     };
@@ -207,7 +227,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = ''; // Weg/Bearbeitung neu aufbauen
     clearTimeout(saveTimer);
     unsaved = true;
-    saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, 500);
+    saveTimer = window.setTimeout(() => { unsaved = false; saveSim(); }, 500);
   });
   const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); o.dock.setBadge('anim', on ? '▶' : ''); };
   const onClick = (e: MouseEvent) => {
@@ -531,8 +551,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   const saveSoon = (ms = 800) => {
     clearTimeout(saveTimer);
     unsaved = true;
-    saveTimer = window.setTimeout(() => { unsaved = false; o.save({ ...s }); }, ms);
+    saveTimer = window.setTimeout(() => { unsaved = false; saveSim(); }, ms);
   };
+  /** 0.322: gleich speichern – zusammen mit den Maschinen in einem Schreibvorgang (kein Zwischenstand für andere Fenster) */
+  const saveNow = () => { clearTimeout(saveTimer); unsaved = false; saveSim(); };
   /** 0.175: mindestens ein Schnittbild (das bisherige einzelne wird zum ersten) */
   function ensureEntries() {
     if (s.patterns?.length) return;
@@ -612,13 +634,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         }
         drawCapaResult();
         trHint();
-        saveSoon();
+        if (shown !== prev) saveNow(); else saveSoon();
       },
       apply(procs) {
         for (const [uid, proc] of procs) o.setOwnProcess(uid, cleanProcess(proc, true), true);
         s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, procs: lineSnapshot(procs) } : e)) };
+        saveNow();
         key = ''; rebuild();
-        saveSoon();
       },
     });
   }
@@ -633,7 +655,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (closed) return;
     closed = true;
     clearTimeout(saveTimer);
-    if (unsaved) o.save({ ...s });
+    if (unsaved) saveSim();
     o.scene.onFrame(null);
     o.scene.setLayerInput(null);
     document.removeEventListener('pointermove', onPlaneMove);
@@ -646,7 +668,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     bar.remove(); ctrl.remove(); topGap.remove();
     o.onClose();
   }
-  return { close, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
+  /** 0.322: Stand von außen übernehmen (eigene, noch nicht gespeicherte Änderung geht vor) */
+  function syncStored() {
+    if (closed) return;
+    const st = o.stored();
+    const js = stableJson(st.sim);
+    if (js === storedJson) return;
+    if (unsaved || planeDrag) return;
+    storedJson = js;
+    s = cleanSim(st.sim, st.line);
+    key = ''; fill(); rebuild();
+    cutPane?.reload();
+    if (capaEl) { closeCapa(); if (tab === 'capa') openCapa(); }
+    drawCapaResult();
+    trHint();
+  }
+  return { close, syncStored, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
     ctrlOpen: () => !ctrl.classList.contains('folded'),
     fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
     reset: () => { setPlay(false); t = 0; followN = -1; } };
