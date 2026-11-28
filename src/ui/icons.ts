@@ -30,5 +30,8 @@ export const UI_ICONS = {
   capa: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="M16 9l3-3 3 3" opacity=".6"/>'),
   /** 0.305 3D-Export (STEP/IFC): Würfel mit Pfeil nach unten */
   cadExport: svg('<path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M4 6.5l8 4.5 8-4.5M12 11v9"/>'),
+  /** 0.324: Vollbild an/aus */
+  fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  fullscreenExit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
 } as const;
