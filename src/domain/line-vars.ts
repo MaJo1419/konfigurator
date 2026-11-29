@@ -1,4 +1,5 @@
-import type { LineFieldView } from './line-layout';
+import { layoutFields, type LineFieldView, type LineLayout } from './line-layout';
+import type { LineFieldDef, LineInfo } from './catalog';
 
 /**
  * 0.099 Variablen in den Verkaufs-Infos (Basti, 2026-11-11).
@@ -83,4 +84,12 @@ export function versionField(fields: LineFieldView[]): LineFieldView | undefined
   const own = fields.filter((f) => !isAutoField(f));
   return own.find((f) => /^(version|versionsnummer|versionsnr\.?|rev|revision|index)$/i.test(f.label.trim()))
     ?? own.find((f) => /version/i.test(f.label));
+}
+
+/** 0.326: Wert der Version einer Anlage als Text ('' = kein Feld oder leer) – für die Knopfleiste oben */
+export function lineVersion(line: LineInfo | undefined, fields: LineFieldDef[], layout: LineLayout | null | undefined): string {
+  const vf = versionField(layoutFields(layout, fields));
+  if (!vf || !line) return '';
+  const v = vf.fixed ? (line as Record<string, unknown>)[vf.key] : line.extra?.[vf.key];
+  return v === undefined || v === null ? '' : String(v).trim();
 }
