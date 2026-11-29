@@ -3585,12 +3585,12 @@ input, select, textarea { min-height: var(--touch); }
 .plant-top [data-action="save-group"]  { --ic: var(--accent-fg); }
 .plant-top [data-action="undo"], .plant-top [data-action="redo"] { --ic: #64748b; }
 .plant-top [data-action="view-menu"]   { --ic: #0891b2; }
-.plant-top [data-action="boxsel"]      { --ic: #f59e0b; }
-.plant-top [data-action="measure"]     { --ic: #16a34a; }
-.plant-top [data-fence]                { --ic: #ea580c; }
+.plant-top [data-action="boxsel"]      { --ic: #6366f1; }
+.plant-top [data-action="measure"]     { --ic: #ca8a04; }
+.plant-top [data-fence]                { --ic: #111827; }
 .plant-top [data-hall]                 { --ic: #b45309; }
-.plant-top [data-walk]                 { --ic: #0d9488; }
-.plant-top [data-backdrops]            { --ic: #db2777; }
+.plant-top [data-walk]                 { --ic: #f97316; }
+.plant-top [data-backdrops]            { --ic: #16a34a; }
 .plant-top [data-action="fit"]         { --ic: #4f46e5; }
 .plant-top [data-action="window"]      { --ic: #0284c7; }
 .plant-top .help-btn                   { --ic: #8b5cf6; }
@@ -3663,12 +3663,12 @@ input, select, textarea { min-height: var(--touch); }
 .rail-btn, .radial-btn { --ic: var(--accent); }
 [data-rail="pos"], [data-rad-id="pos"]             { --ic: #3b82f6; }
 [data-rail="anim"], [data-rad-id="anim"]           { --ic: #e11d48; }
-[data-rad-id="measure"]                            { --ic: #16a34a; }
+[data-rad-id="measure"]                            { --ic: #ca8a04; }
 [data-rad-id="view"]                               { --ic: #0891b2; }
-[data-rail="backdrops"], [data-rad-id="backdrops"] { --ic: #db2777; }
-[data-rail="fence"], [data-rad-id="fence"]         { --ic: #ea580c; }
+[data-rail="backdrops"], [data-rad-id="backdrops"] { --ic: #16a34a; }
+[data-rail="fence"], [data-rad-id="fence"]         { --ic: #111827; }
 [data-rail="hall"], [data-rad-id="hall"]           { --ic: #b45309; }
-[data-rail="walk"], [data-rad-id="walk"]           { --ic: #0d9488; }
+[data-rail="walk"], [data-rad-id="walk"]           { --ic: #f97316; }
 .rail-btn, .radial-btn { --ic-d: var(--ic); }
 :root[data-theme="dark"] :is(.rail-btn, .radial-btn) { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
 .rail-btn > .ui-ic, .radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
@@ -3687,3 +3687,6 @@ input, select, textarea { min-height: var(--touch); }
 /* Seitenleiste über das Auge ausgeblendet */
 .plant.rail-off .side-rail, .plant.rail-off .rail-target, .plant.rail-off .rail-picker { display: none !important; }
 .plant.rail-off { --rail: -10px; }   /* Karten und Würfel rücken an den Rand, wenn die Leiste weg ist */
+/* Zaun = schwarz; im Dunkel-Modus hellgrau, damit er sichtbar bleibt */
+:root[data-theme="dark"] :is(.plant-top [data-fence], [data-rail="fence"], [data-rad-id="fence"]) { --ic-d: #e5e7eb; }
+:root[data-theme="dark"] :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
