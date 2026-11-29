@@ -3690,3 +3690,8 @@ input, select, textarea { min-height: var(--touch); }
 /* Zaun = schwarz; im Dunkel-Modus hellgrau, damit er sichtbar bleibt */
 :root[data-theme="dark"] :is(.plant-top [data-fence], [data-rail="fence"], [data-rad-id="fence"]) { --ic-d: #e5e7eb; }
 :root[data-theme="dark"] :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
+
+/* 0.327 (Basti): Zaun im Hell-Modus aktiv = nur schwarzes Symbol, keine schwarze Fläche (wirkt sonst zu schwer neben den anderen) */
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) {
+  background: color-mix(in srgb, #111827 8%, var(--surface)); border-color: color-mix(in srgb, #111827 35%, transparent); box-shadow: none; }
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
