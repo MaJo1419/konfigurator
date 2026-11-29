@@ -66,6 +66,7 @@ const PANELS_KEY = 'konfigurator.aufgeklappt';
 const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 /** 0.165: Fenster „Einstellungen“ auch bei Maschinen mit GO automatisch öffnen */
 const GO_AUTO_KEY = 'konfigurator.go-auto';
+const RAIL_SHOW_KEY = 'konfigurator.seitenleiste-sichtbar';
 /** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
 const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true, infos: true };
@@ -158,6 +159,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let ngoAuto = true;
   try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let goAuto = true;
+  /** 0.326 (Basti): Seitenleiste über das Auge ganz aus-/einblenden */
+  let railShown = true;
+  try { railShown = localStorage.getItem(RAIL_SHOW_KEY) !== '0'; } catch { /* egal */ }
   try { goAuto = localStorage.getItem(GO_AUTO_KEY) !== '0'; } catch { /* egal */ }
 
   root.innerHTML = `
@@ -202,6 +206,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Raster</h4>
             <label><input type="checkbox" data-show="gridArea" ${display.gridArea !== false ? 'checked' : ''} />Rasterfläche (Boden und Rasterlinien)</label>
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
+            <h4>Seitenleiste</h4>
+            <label><input type="checkbox" data-rail-show ${railShown ? 'checked' : ''} />Seitenleiste mit den Symbolen am Rand anzeigen (Fenster gehen auch über Knopfleiste und Radialmenü)</label>
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
@@ -406,6 +412,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
   const dock = createSideDock(plant);
+  plant.classList.toggle('rail-off', !railShown);
   dock.add({
     id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
     // 0.299 (Basti): Positionen auf eigenem Fenster – Klicks/Haken, die sonst die Seite abhört, dort ebenfalls anbinden
@@ -2210,6 +2217,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (c.dataset.showUid) setOff(new Set([c.dataset.showUid]), c.checked);
     else if (c.dataset.showArea) setOff(new Set(groups().find((g) => g.area.id === c.dataset.showArea)?.uids ?? []), c.checked);
     else if (c.hasAttribute('data-show-all')) setOff(null, c.checked);
+    else if (c.hasAttribute('data-rail-show')) {
+      railShown = c.checked;
+      try { localStorage.setItem(RAIL_SHOW_KEY, railShown ? '1' : '0'); } catch { /* egal */ }
+      if (!railShown) dock.open(null);
+      plant.classList.toggle('rail-off', !railShown);
+    }
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)

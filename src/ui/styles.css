@@ -3658,3 +3658,32 @@ input, select, textarea { min-height: var(--touch); }
   .plant-top .pill-btn.round { width: 34px; }
   .plant-top > .pill, .plant-top > .pill-group, .plant-top > .seg2, .plant-top > .view-menu { margin-left: 2px; padding-left: 4px; }
 }
+
+/* 0.326 (Basti): Seitenleiste und Radialmenü in denselben Farben wie die Knopfleiste oben */
+.rail-btn, .radial-btn { --ic: var(--accent); }
+[data-rail="pos"], [data-rad-id="pos"]             { --ic: #3b82f6; }
+[data-rail="anim"], [data-rad-id="anim"]           { --ic: #e11d48; }
+[data-rad-id="measure"]                            { --ic: #16a34a; }
+[data-rad-id="view"]                               { --ic: #0891b2; }
+[data-rail="backdrops"], [data-rad-id="backdrops"] { --ic: #db2777; }
+[data-rail="fence"], [data-rad-id="fence"]         { --ic: #ea580c; }
+[data-rail="hall"], [data-rad-id="hall"]           { --ic: #b45309; }
+[data-rail="walk"], [data-rad-id="walk"]           { --ic: #0d9488; }
+.rail-btn, .radial-btn { --ic-d: var(--ic); }
+:root[data-theme="dark"] :is(.rail-btn, .radial-btn) { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
+.rail-btn > .ui-ic, .radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+@media (hover: hover) {
+  .rail-btn:hover { background: color-mix(in srgb, var(--ic-d) 14%, var(--surface)); color: var(--ic-d); }
+  .rail-btn:hover > .ui-ic { transform: scale(1.15); }
+}
+.rail-btn[aria-pressed="true"] { background: var(--ic-d); color: #fff; box-shadow: none; }
+.rail-btn[aria-pressed="true"] > .ui-ic { color: #fff; }
+.rail-btn.out[aria-pressed="true"] { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); box-shadow: inset 0 0 0 2px var(--ic-d); }
+.rail-btn.out[aria-pressed="true"] > .ui-ic { color: var(--ic-d); }
+.radial.show .radial-btn.hi, .radial.show .radial-btn:focus-visible { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); border-color: var(--ic-d); }
+.radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { border-color: var(--ic-d); color: var(--ic-d); }
+.radial-btn.on, :root[data-theme="dark"] .radial-btn.on { background: var(--ic-d); border-color: var(--ic-d); }
+.radial-btn.on > .ui-ic { color: #fff; }
+/* Seitenleiste über das Auge ausgeblendet */
+.plant.rail-off .side-rail, .plant.rail-off .rail-target, .plant.rail-off .rail-picker { display: none !important; }
+.plant.rail-off { --rail: -10px; }   /* Karten und Würfel rücken an den Rand, wenn die Leiste weg ist */
