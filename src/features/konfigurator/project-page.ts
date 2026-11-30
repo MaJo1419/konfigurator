@@ -7,6 +7,7 @@ import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
+import { mergeProject } from '@/domain/project-merge';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
@@ -2356,6 +2357,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   let saveTimer = 0;
   let pending: Project | null = null;
+  /** 0.328: letzter Stand vom Server (Grundlage fürs Zusammenführen) und ein neuerer, der während eigener Änderungen kam */
+  let base: Project | null = null;
+  let remoteNew: Project | null = null;
+  /** 0.328 (Basti): eigene Änderungen mit einem zwischendurch angekommenen Stand vom Server zusammenführen */
+  function mergedPending(q: Project): Project {
+    const r = remoteNew;
+    remoteNew = null;
+    if (!r || !base) return q;
+    const m = mergeProject(base, q, r);
+    if (project === q) { project = m; drawProject(); }
+    return m;
+  }
   const persist = (p: Project, o: { quiet?: boolean; history?: boolean } = {}) => {
     // 0.128 Lesemodus: nichts speichern, Ansicht auf den gespeicherten Stand zurücksetzen
     if (readOnly) { readOnlyHint(); drawProject(); return; }
@@ -2375,19 +2388,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
     pending = p;
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(async () => {
-      const q = pending;
+      const q0 = pending;
       pending = null;
-      if (!q) return;
+      if (!q0) return;
+      const q = mergedPending(q0);
+      base = q;
       try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); }
     }, o.quiet ? 400 : 60);
   };
   /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
   async function flushSave() {
     clearTimeout(saveTimer);
-    const q = pending;
+    const q0 = pending;
     pending = null;
-    if (q) await saveProject(q);
+    if (!q0) return;
+    const q = mergedPending(q0);
+    base = q;
+    await saveProject(q);
   }
+  /** 0.328 (Basti): Tab/Fenster verlassen oder Seite schließen → alles sofort speichern (auch die Animation-Karte) */
+  const onLeave = (e: Event) => {
+    if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
+    animBar?.flush();
+    void flushSave().catch(() => {});
+  };
+  document.addEventListener('visibilitychange', onLeave);
+  window.addEventListener('pagehide', onLeave);
   let roToldAt = 0;
   function readOnlyHint() {
     if (Date.now() - roToldAt < 3000) return;
@@ -3173,8 +3199,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
-    if (pending) return; // eigene Änderung ist noch nicht gespeichert
+    // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
+    if (pending) { remoteNew = p; return; }
     project = p;
+    base = p;
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     // beim ersten Öffnen einer neuen, leeren Anlage ohne Verkaufs-Infos gleich danach fragen
@@ -3235,8 +3263,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('pointerdown', onQuickDown, true);
     document.removeEventListener('keydown', onQuickKey, true);
     document.removeEventListener('keydown', onMenuKey, true);
-    if (pending) void saveProject(pending);
     clearTimeout(saveTimer);
+    document.removeEventListener('visibilitychange', onLeave);
+    window.removeEventListener('pagehide', onLeave);
+    if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q); }
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     offSm();
