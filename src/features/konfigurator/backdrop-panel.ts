@@ -7,6 +7,7 @@ import {
 import type { BackdropLayer } from '@/render3d/backdrop-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
 import { esc, toast } from '@/ui/dom';
+import { bindColorPicks, colorPick } from '@/ui/color-picker';
 
 /**
  * 0.219 Hintergründe (DWG/DXF) einer Anlage: Fenster „🗺 Hintergründe“ oben rechts.
@@ -81,7 +82,7 @@ export function createBackdropPanel(o: {
       const match = !q || g.name.toLowerCase().includes(q);
       return `<div class="bd-grow${g.hidden ? ' off' : ''}" data-bd-g="${esc(g.key)}" ${match ? '' : 'hidden'}>
         <input type="checkbox" class="bd-check" data-bd-gvis ${g.hidden ? '' : 'checked'} ${dis} title="${g.hidden ? 'Ausgeblendet – anhaken: zeigen' : 'Sichtbar – Haken weg: ausblenden'}" aria-label="${esc(g.name)} zeigen" />
-        <label class="bd-color sm" title="${g.color ? 'Eigene Farbe' : 'Farbe wie der Hintergrund – anklicken für eigene Farbe'}" style="--c:${esc(c)}"><input type="color" data-bd-gcolor value="${esc(c)}" ${dis} aria-label="Farbe ${esc(g.name)}" /></label>
+        ${colorPick('data-bd-gcolor', c, { title: `Farbe ${g.name}`, none: 'wie der Hintergrund', disabled: !!dis, cls: 'sm' })}
         <span class="bd-gname" title="${esc(g.name)}">${groupIcon(g)} ${esc(g.name)}</span>
         <span class="muted small">${groupCount(g)}</span>
         ${g.color && !dis ? `<button type="button" class="icon-btn sm" data-bd-act="greset" title="Wieder Farbe des Hintergrunds" aria-label="Farbe zurücksetzen">↺</button>` : ''}
@@ -105,7 +106,7 @@ export function createBackdropPanel(o: {
       return `<div class="bd-item${b.visible ? '' : ' off'}" data-bd="${esc(b.id)}">
         <div class="bd-row">
           <input type="checkbox" class="bd-check" data-bd-vis ${b.visible ? 'checked' : ''} ${dis} title="${b.visible ? 'Sichtbar – Haken weg: ausblenden' : 'Ausgeblendet – anhaken: zeigen'}" aria-label="Zeigen" />
-          <label class="bd-color" title="Farbe der Linien" style="--c:${esc(b.color)}"><input type="color" data-bd-color value="${esc(b.color)}" ${dis} aria-label="Farbe" /></label>
+          ${colorPick('data-bd-color', b.color, { title: 'Farbe der Linien', disabled: ro })}
           <input class="bd-name" data-bd-name value="${esc(b.name)}" ${ro ? 'readonly' : ''} aria-label="Name" title="Name (umbenennbar)" />
           <button type="button" class="icon-btn" data-bd-act="fit" title="Diesen Hintergrund ganz zeigen (mit der Anlage)" aria-label="Zeigen">⤢</button>
           <button type="button" class="icon-btn" data-bd-act="toggle" aria-expanded="${isOpen}" title="Lage und Ausrichten" aria-label="Lage und Ausrichten">${isOpen ? '▴' : '▾'}</button>
@@ -380,6 +381,7 @@ export function createBackdropPanel(o: {
       patch(id, { rot: (((b.rot + a) % 360) + 360) % 360, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 });
     }
   });
+  bindColorPicks(pop);
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-bd-all]')) {
@@ -394,10 +396,10 @@ export function createBackdropPanel(o: {
     if (!b || !id || o.readOnly()) return;
     const gkey = t.closest<HTMLElement>('[data-bd-g]')?.dataset.bdG;
     if (gkey && t.matches('[data-bd-gvis]')) { patchGroup(id, gkey, { hidden: !t.checked }); return; }
-    if (gkey && t.matches('[data-bd-gcolor]')) { patchGroup(id, gkey, { color: t.value }); return; }
+    if (gkey && t.matches('[data-bd-gcolor]')) { patchGroup(id, gkey, { color: t.value || null }); return; }
     if (t.matches('[data-bd-vis]')) patch(id, { visible: t.checked });
     else if (t.matches('[data-bd-drw]')) patch(id, { toDrawing: t.checked });
-    else if (t.matches('[data-bd-color]')) patch(id, { color: t.value });
+    else if (t.matches('[data-bd-color]')) { if (t.value) patch(id, { color: t.value }); }
     else if (t.matches('[data-bd-name]')) patch(id, { name: t.value.trim() || b.name });
     else if (t.matches('[data-bd-unit]')) {
       // Einheit ändern: der Punkt auf „Basis“ bleibt, wo er ist (DWG-Nullpunkt-Bezug bleibt)

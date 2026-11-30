@@ -1,7 +1,8 @@
 import { UI_ICONS } from '@/ui/icons';
 import { errorText } from '@/core/errors';
 import { routeParam, navigate } from '@/core/router';
-import { newId, patchAsset, saveDrawSymbol, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { newId, patchAsset, saveDrawSymbol, watchCatalog, watchColors, type Catalog } from '@/data/catalog-repo';
+import { getGlobalColors, setGlobalColors, setProjectColors } from '@/ui/color-picker';
 import type { DrawSymbol } from '@/domain/draw-symbols';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
@@ -14,7 +15,7 @@ import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { normalizePos, positionNumbers } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
-import { AREA_COLOR_NAMES, areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
+import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
@@ -1888,6 +1889,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    // 0.335: eigene Farben dieser Anlage stehen in jeder Farbauswahl (Bereiche, Zeichnung, Hintergründe …)
+    if (project) setProjectColors(project.areaColors ?? [], readOnly ? null : (c) => {
+      if (!project || (project.areaColors ?? []).includes(c)) return;
+      persist({ ...project, areaColors: [...(project.areaColors ?? []), c] });
+    });
     // 0.253: Min/Max Holz und Geschwindigkeit der Anlage gelten in allen Formeln (Maschinengruppen-Raum: Testwerte)
     // 0.306: aus einer Vorlage übernommen – erst mit den Linienwerten der Vorlage aufbauen, dann neu rechnen (Nachfolger rücken nach)
     const reline = project && !project.groupDraft && !readOnly ? project.reline : undefined;
@@ -2106,15 +2112,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function colorMenu(id: string, anchor: DOMRect) {
     const a = project?.areas?.find((x) => x.id === id);
     if (!a) return;
-    const own = (project?.areaColors ?? []).filter(isColor);
+    const own = (project?.areaColors ?? []).filter(isColor).filter((c) => !getGlobalColors().some((g) => g.c === c.toLowerCase()));
     const swatch = (list: [string, string][]) => list.map(([c, name]) =>
       `<button type="button" class="${c === a.color.toLowerCase() ? 'on' : ''}" data-action="area-set-color" data-area="${esc(id)}" data-color="${c}" style="--c:${c}" title="${esc(name)}" aria-label="${esc(name)}"></button>`).join('');
     openPop(`
       <div class="pop-title">Farbe für ${esc(groups().find((g) => g.area.id === id)?.title ?? 'Bereich')}</div>
-      <div class="swatches">${swatch(AREA_COLOR_NAMES)}</div>
+      <div class="swatches">${swatch(getGlobalColors().map((x) => [x.c, x.name || x.c] as [string, string]))}</div>
       ${own.length ? `<div class="pop-sub">Eigene Farben dieser Anlage</div><div class="swatches">${swatch(own.map((c) => [c, `eigene Farbe ${c}`]))}</div>` : ''}
       <label class="own"><input type="color" data-own-color="${esc(id)}" value="${esc(a.color)}" /> Eigene Farbe …</label>
-      <p class="muted small" style="margin:2px 10px 6px">Eigene Farben kommen in die Liste dieser Anlage. Mehrere Bereiche dürfen dieselbe Farbe haben.</p>`, anchor);
+      <p class="muted small" style="margin:2px 10px 6px">Eigene Farben kommen in die Liste dieser Anlage und stehen überall in der Anlage zur Auswahl. Mehrere Bereiche dürfen dieselbe Farbe haben.</p>`, anchor);
   }
 
   function areaMenu(id: string, anchor: DOMRect) {
@@ -2174,7 +2180,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!id || !isColor(el.value) || !project) return;
     const c = el.value.toLowerCase();
     // 0.076: eigene Farbe kommt in die Farbliste dieser Anlage
-    const known = new Set([...AREA_COLOR_NAMES.map(([x]) => x), ...(project.areaColors ?? [])]);
+    const known = new Set([...getGlobalColors().map((x) => x.c), ...(project.areaColors ?? [])]);
     const st = editArea(areaState(), id, { color: c });
     persist({ ...project, items: st.items, areas: st.areas, ...(known.has(c) ? {} : { areaColors: [...(project.areaColors ?? []), c] }) });
     const anchor = itemsEl.querySelector(`[data-area-head="${CSS.escape(id)}"] .area-dot`)?.getBoundingClientRect();
@@ -3225,6 +3231,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
   let askedLine = false;
 
+  // 0.335: Standardfarben (Admin) für alle Farbauswahlen
+  const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
   const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
@@ -3306,7 +3314,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     offHelp();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
-    stopCatalog(); stopProject(); stopOthers(); setLineVars(null);
+    stopCatalog(); stopColors(); setProjectColors([], null); stopProject(); stopOthers(); setLineVars(null);
     scene?.dispose();
   };
 }
