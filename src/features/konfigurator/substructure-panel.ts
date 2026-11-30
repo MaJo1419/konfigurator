@@ -313,7 +313,9 @@ export function createSubstructurePanel(o: {
     } else q = planeHit(ray, drawing.z);
     if (!q) return null;
     const r = snapPt(q, cx, cy, drawing.z);
-    if (!prev) return { p: r.p, how: r.how, axis: drawing.axis };
+    // 0.333 (Basti): Startpunkt liegt immer genau auf der Förderachse (X = 0 der Anlage) – längs bleibt die Linie dort,
+    // das 3D wird symmetrisch nach X+ und X− aufgebaut (Linie = Mitte zwischen den Scheiben)
+    if (!prev) return { p: [org().x, r.p[1]], how: r.how ? `${r.how} · X = 0` : 'Förderachse X = 0', axis: drawing.axis };
     const k = orthoPt(prev, r.p, drawing.axis, !!r.how);
     return { p: k.p, how: r.how, axis: k.axis };
   }
@@ -805,7 +807,7 @@ export function createSubstructurePanel(o: {
     const R = ro();
     const drawBtn = drawing
       ? `<div class="walk-draw sub-draw"><button type="button" class="btn accent" data-sub-draw="stop"${R}>■ Linie fertig</button></div>
-        <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
+        <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Punkt A liegt immer auf der Förderachse X = 0, das Fundament wird symmetrisch nach X+ und X− aufgebaut. Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
       : `<div class="walk-draw sub-draw sub-draw2"><button type="button" class="btn" data-sub-draw="top"${R} title="In der Draufsicht Punkte klicken">✎ Linie von oben</button>
           <button type="button" class="btn" data-sub-draw="side"${R} title="In der Seitenansicht Punkte entlang der Förderrichtung klicken">✎ Linie von der Seite</button></div>`;
     const hint = s && !drawing && s.segs.every((g) => g.kind === 'none')

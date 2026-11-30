@@ -3617,6 +3617,7 @@ input, select, textarea { min-height: var(--touch); }
 .plant-top [data-fence]                { --ic: #111827; }
 .plant-top [data-hall]                 { --ic: #b45309; }
 .plant-top [data-walk]                 { --ic: #f97316; }
+.plant-top [data-sub]                  { --ic: #0d9488; } /* 0.333 Unterbau: Türkis (Basti: nicht weiß) */
 .plant-top [data-backdrops]            { --ic: #16a34a; }
 .plant-top [data-action="fit"]         { --ic: #4f46e5; }
 .plant-top [data-action="window"]      { --ic: #0284c7; }
@@ -3644,7 +3645,7 @@ input, select, textarea { min-height: var(--touch); }
 /* eingeschaltete Werkzeuge (Messen, Rahmen, offene Menüs): kräftig in der eigenen Farbe */
 .plant-top .pill-btn[aria-pressed="true"], .plant-top .view-menu > .pill-btn[aria-expanded="true"],
 .plant-top .pill-btn[data-backdrops][aria-expanded="true"], .plant-top .pill-btn[data-fence][aria-expanded="true"],
-.plant-top .pill-btn[data-hall][aria-expanded="true"], .plant-top .pill-btn[data-walk][aria-expanded="true"],
+.plant-top .pill-btn[data-hall][aria-expanded="true"], .plant-top .pill-btn[data-walk][aria-expanded="true"], .plant-top .pill-btn[data-sub][aria-expanded="true"],
 .plant-top .pill-btn[data-action="boxsel"][aria-pressed="true"], .plant-top .pill-btn[data-action="measure"][aria-pressed="true"] {
   background: var(--ic-d); border-color: var(--ic-d); color: #fff; }
 .plant-top .pill-btn[aria-pressed="true"] .ui-ic, .plant-top .view-menu > .pill-btn[aria-expanded="true"] .ui-ic,
@@ -3696,6 +3697,7 @@ input, select, textarea { min-height: var(--touch); }
 [data-rail="fence"], [data-rad-id="fence"]         { --ic: #111827; }
 [data-rail="hall"], [data-rad-id="hall"]           { --ic: #b45309; }
 [data-rail="walk"], [data-rad-id="walk"]           { --ic: #f97316; }
+[data-rail="sub"], [data-rad-id="sub"]             { --ic: #0d9488; }
 .rail-btn, .radial-btn { --ic-d: var(--ic); }
 :root[data-theme="dark"] :is(.rail-btn, .radial-btn) { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
 .rail-btn > .ui-ic, .radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
