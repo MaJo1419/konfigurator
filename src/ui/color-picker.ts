@@ -50,9 +50,19 @@ function close() {
   target = null;
 }
 
+/** Merkmale eines Farbfelds (alle data-Attribute) – um es nach dem Neuzeichnen des Panels wiederzufinden */
+const sig = (t: HTMLElement) => [...t.attributes].filter((a) => a.name.startsWith('data-')).map((a) => `${a.name}=${a.value}`).sort().join('|');
+let targetRoot: HTMLElement | null = null;
+let targetSig = '';
+
 function pick(c: string) {
-  const t = target;
+  let t = target;
+  const root = targetRoot, s = targetSig;
   close();
+  if (!t) return;
+  // 0.337: wurde das Panel inzwischen neu gezeichnet (z. B. „Gespeichert“, neue Linien), ist das alte Feld weg –
+  // dann das gleiche Feld im neuen Panel nehmen, sonst käme die Auswahl nirgends an
+  if (!t.isConnected && root) t = [...root.querySelectorAll<HTMLInputElement>('input[data-cpick]')].find((x) => sig(x) === s) ?? null;
   if (!t) return;
   t.value = c;
   t.style.setProperty('--c', c || 'transparent');
@@ -110,6 +120,8 @@ export function bindColorPicks(root: HTMLElement): () => void {
     e.stopPropagation();
     if (target === t) { close(); return; }
     open(t);
+    targetRoot = root;
+    targetSig = sig(t);
   };
   root.addEventListener('click', onClick);
   return () => root.removeEventListener('click', onClick);
