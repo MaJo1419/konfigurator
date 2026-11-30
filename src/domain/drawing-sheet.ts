@@ -220,6 +220,8 @@ export interface SheetView {
   off?: string[];
   /** 0.320 (Basti): in dieser Ansicht gläserne Elemente – was dahinter liegt, wird gestrichelt sichtbar */
   glass?: string[];
+  /** 0.334 (Basti): eigene Farbe je Element in dieser Ansicht (uid → #rrggbb), gilt in jeder Farbeinstellung */
+  tint?: Record<string, string>;
   /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
   crop?: ModelBox;
   /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (alt, wird zu sym = false) */

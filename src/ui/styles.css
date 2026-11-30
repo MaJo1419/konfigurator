@@ -3744,3 +3744,11 @@ input, select, textarea { min-height: var(--touch); }
 /* 0.334: Weiterzeichnen über die ganze Breite, zwei Knöpfe bei Gewählt */
 .sub-draw2 .sub-draw-more { grid-column: 1 / -1; }
 .sub-sel-btns { display: flex; flex-direction: column; gap: 4px; }
+/* 0.334 Zeichnung → Elemente: eigene Farbe je Element / Gruppe */
+.drw-vcol { position: relative; display: inline-flex; align-items: center; flex: none; margin-left: auto; }
+.drw-vcol input[type="color"] { box-sizing: border-box; flex: none; width: 24px; min-width: 0; height: 24px; min-height: 0; max-height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; opacity: .45; }
+.drw-vcol.set input[type="color"], .drw-vcol input[type="color"]:hover { opacity: 1; }
+.drw-vcol input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+.drw-vcol input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.drw-vcol-x { position: absolute; top: -6px; right: -6px; box-sizing: border-box; width: 15px; min-width: 0; height: 15px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--fg); color: var(--surface); font-size: 10px; line-height: 14px; cursor: pointer; }
+.drw-vis-h .drw-vcol + .drw-vst, .drw-vrow .drw-vcol + .drw-vst { margin-left: 12px; }
