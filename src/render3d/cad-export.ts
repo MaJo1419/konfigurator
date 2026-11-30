@@ -123,3 +123,46 @@ export async function writeCad(input: StepInput, format: CadFormat, projectKey: 
   const { writeStep } = await import('@/domain/step-export');
   return writeStep(input);
 }
+
+/**
+ * 0.330 (Basti): GLB-Export der ganzen Linie – je Teil ein eigenes Objekt (Name = Kurzzeichen + Klartext, z. B.
+ * „Fundament Unterbau 1“, „Stahlbau …“, „Querlage …“). glTF-üblich in Metern mit Y oben (Z der Anlage → Y).
+ */
+export async function writeGlb(parts: CadPart[], plantName: string): Promise<ArrayBuffer> {
+  const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+  const root = new THREE.Group();
+  root.name = plantName;
+  root.rotation.x = -Math.PI / 2; // Z oben → Y oben
+  root.scale.setScalar(0.001); // mm → m
+  for (const p of parts) {
+    p.content.updateMatrixWorld(true);
+    const node = new THREE.Group();
+    node.name = [p.tag, p.name].filter(Boolean).join(' ') || p.uid;
+    node.matrixAutoUpdate = false;
+    node.matrix.copy(p.content.matrixWorld);
+    const copy = (src: THREE.Object3D, into: THREE.Object3D) => {
+      for (const c of src.children) {
+        if (!c.visible || c.userData.glow) continue;
+        const m = c as THREE.Mesh;
+        if (m.isMesh && isHelper(m)) continue;
+        if (!m.isMesh && !(c as THREE.Group).isGroup && c.type !== 'Object3D') continue; // Linien, Sprites …
+        const k = m.isMesh ? new THREE.Mesh(m.geometry, (m.userData.glassOrig as THREE.Material | undefined) ?? m.material) : new THREE.Group();
+        k.name = c.name;
+        k.matrixAutoUpdate = false;
+        if (c.matrixAutoUpdate) c.updateMatrix();
+        k.matrix.copy(c.matrix);
+        into.add(k);
+        copy(c, k);
+      }
+    };
+    if ((p.content as THREE.Mesh).isMesh) {
+      const m = p.content as THREE.Mesh;
+      node.add(new THREE.Mesh(m.geometry, m.material));
+    } else copy(p.content, node);
+    root.add(node);
+  }
+  const scene = new THREE.Scene();
+  scene.add(root);
+  scene.updateMatrixWorld(true);
+  return await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true }) as ArrayBuffer;
+}

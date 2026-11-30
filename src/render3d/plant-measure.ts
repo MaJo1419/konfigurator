@@ -14,6 +14,11 @@ export interface PlantMeasure {
   setActive(on: boolean): void;
   /** einmal je Bild: Marken gleich groß halten, Beschriftungen nachführen */
   frame(): void;
+  /**
+   * 0.330: Fangpunkt an den echten Maschinenkanten unter dem Zeiger (Ecke, Kreis-/Bogenmitte, Kantenmitte, Kante) –
+   * auch wenn das Messen aus ist (z. B. Unterbau zeichnen). Beim ersten Aufruf wird das Fangen nachgeladen (null).
+   */
+  snapAt(clientX: number, clientY: number): { p: THREE.Vector3; label: string } | null;
   dispose(): void;
 }
 
@@ -351,6 +356,11 @@ export function createPlantMeasure(ctx: {
   return {
     get active() { return active; },
     setActive,
+    snapAt(cx, cy) {
+      if (!snapMod) { void getMod(); return null; }
+      const h = query(cx, cy);
+      return h && h.kind !== 'Fläche' && h.kind !== 'Boden' && h.kind !== 'DWG-Punkt' ? { p: h.p, label: h.label } : null;
+    },
     frame() {
       if (!active) return;
       const k = worldPerPx();

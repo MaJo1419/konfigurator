@@ -277,6 +277,15 @@ export interface PlantScene {
   setWalkways(o: THREE.Object3D | null): void;
   /** 0.314: Zeiger-Bedienung der Laufwege (Zeichnen, Eckpunkte ziehen) – kommt vor dem Zaun dran */
   setWalkInput(h: SceneInput | null): void;
+  /**
+   * 0.330 Fundament & Stahlunterbau: Gruppe mit je Unterbau einem Kind (visible = im 3D, userData.inDrawing), darin
+   * „Fundament“/„Stahlbau“/„Querlage“ mit userData.uid „sub:<id>:fund|steel|cross“. null = keiner.
+   */
+  setSubs(o: THREE.Object3D | null): void;
+  /** 0.330: Zeiger-Bedienung des Unterbaus – kommt vor den Laufwegen dran */
+  setSubInput(h: SceneInput | null): void;
+  /** 0.330: Fangpunkt an echten Maschinenkanten (Ecke, Kantenmitte, Kante …) unter dem Zeiger, Welt-mm; null = keiner */
+  modelSnap(clientX: number, clientY: number): { p: THREE.Vector3; label: string } | null;
   /** 0.280: Bildschirmpunkt (clientX/Y) eines Weltpunkts */
   screenPos(p: THREE.Vector3): { x: number; y: number };
   /** 0.280: Fangpunkt auf Hintergründen (DWG/DXF) nahe (x, y), höchstens `tol` mm entfernt */
@@ -435,6 +444,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let hallRoot: THREE.Object3D | null = null;
   let walkRoot: THREE.Object3D | null = null;
   let walkInput: SceneInput | null = null;
+  let subRoot: THREE.Object3D | null = null;
+  let subInput: SceneInput | null = null;
+  /** 0.330: Teile des Unterbaus mit eigener uid (Fundament/Stahlbau/Querlage); `all` = auch im 3D ausgeblendete */
+  const subParts = (all = false) => (subRoot?.children ?? []).filter((u) => u.userData.subId && u.userData.subId !== '__draw' && (all || u.visible)).flatMap((u) => u.children.filter((c) => c.userData.uid));
   let bgIdx: { at: number; idx: SnapIndex | null } | null = null;
   let frameCb: ((dt: number) => void) | null = null;
   let layerInput: { down(e: PointerEvent, ray: THREE.Ray): boolean; hover(ray: THREE.Ray): boolean } | null = null;
@@ -518,6 +531,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (withHall && hallRoot) for (const c of hallRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (walkRoot) for (const c of walkRoot.children) if (c.visible && c.userData.uid && c.userData.uid !== '__draw') b.union(new THREE.Box3().setFromObject(c));
+    for (const c of subParts()) b.union(new THREE.Box3().setFromObject(c));
     return b;
   }
 
@@ -652,10 +666,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     });
     // 0.309: Halle (Haken „In der Zeichnung“ – auch wenn sie im 3D ausgeblendet ist; nur für diesen Augenblick sichtbar)
     const walkKids = (walkRoot?.children ?? []).filter((c) => c.userData.uid && c.userData.uid !== '__draw');
-    const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids].map((c) => [c, c.visible]));
+    const subKids = (subRoot?.children ?? []).filter((u) => u.userData.subId && u.userData.subId !== '__draw');
+    const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids, ...subKids].map((c) => [c, c.visible]));
     for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.314: Laufwege (Haken „In der Zeichnung“)
     for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
+    // 0.330: Unterbau (Haken „In der Zeichnung“)
+    for (const u of subKids) if (u.userData.inDrawing) { u.visible = true; for (const c of u.children) if (c.userData.uid) items.push({ uid: c.userData.uid as string, obj: c }); }
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
     for (const [c, v] of hallWas) c.visible = v;
     // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
@@ -676,6 +693,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     for (const c of hallRoot?.children ?? []) if (c.visible) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     for (const c of walkRoot?.children ?? []) if (c.visible && String(c.userData.uid ?? '').startsWith('walk:')) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
+    for (const c of subParts()) out.push({ uid: c.userData.uid as string, key: c.userData.uid as string, frame: c, content: c });
     return out;
   }
 
@@ -2303,9 +2321,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.227 beim Messen: nichts wählen oder verschieben, Ziehen dreht die Ansicht
     if (meter.active) return;
     if (layerInput?.down(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
-    if (walkInput || fenceInput) {
+    if (subInput || walkInput || fenceInput) {
       const rc = rayAt(e.clientX, e.clientY);
       const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
+      if (subInput?.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
       if (walkInput?.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
       if (fenceInput?.down(e, rc.ray, mh ? mh.distance : Infinity)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
     }
@@ -2356,7 +2375,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!drag && e.pointerType === 'mouse') {
       if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
       if (groupDrag) return;
-      const fc = walkInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
+      const fc = subInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? walkInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
       dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
     }
   };
@@ -2475,7 +2494,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   dom.addEventListener('pointerup', onCanvasUp);
   window.addEventListener('pointerup', onClickUp);
   window.addEventListener('pointercancel', onClickCancel);
-  const onDbl = (e: MouseEvent) => { if (walkInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray) || fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
+  const onDbl = (e: MouseEvent) => { if (subInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray) || walkInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray) || fenceInput?.dblclick?.(e, rayAt(e.clientX, e.clientY).ray)) { e.stopImmediatePropagation(); e.preventDefault(); } };
   dom.addEventListener('dblclick', onDbl, { capture: true });
   dom.addEventListener('pointermove', onHover);
   dom.addEventListener('wheel', onWheel, { capture: true, passive: false });
@@ -2967,6 +2986,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (o && !o.parent) scene.add(o);
     },
     setWalkInput(h) { walkInput = h; },
+    setSubs(o) {
+      if (subRoot && subRoot !== o) scene.remove(subRoot);
+      subRoot = o;
+      if (o && !o.parent) scene.add(o);
+    },
+    setSubInput(h) { subInput = h; },
+    modelSnap(cx, cy) { return meter.snapAt(cx, cy); },
     setHall(o) {
       if (hallRoot && hallRoot !== o) scene.remove(hallRoot); // Geometrie ist geteilt (ein Würfel), nichts freigeben
       hallRoot = o;
@@ -3009,8 +3035,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (fenceRoot) scene.remove(fenceRoot);
       if (hallRoot) scene.remove(hallRoot);
       if (walkRoot) scene.remove(walkRoot);
+      if (subRoot) scene.remove(subRoot);
       fenceInput = null;
       walkInput = null;
+      subInput = null;
       dom.removeEventListener('dblclick', onDbl, { capture: true });
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);
