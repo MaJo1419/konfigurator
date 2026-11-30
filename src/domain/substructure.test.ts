@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPosts, cleanSub, fundShape, removePoint, setSegLength, splitSeg, subLayout, type Substructure } from './substructure';
+import { autoPosts, canRemovePoint, cleanSub, deleteSeg, SUB_DEFAULT, fundShape, removePoint, setSegLength, splitSeg, subLayout, type Substructure } from './substructure';
 
 const mk = (p: Partial<Substructure> = {}): Substructure =>
   cleanSub({ id: 'u1', pts: [{ x: 0, y: 0 }, { x: 0, y: 5000 }], ...p });
@@ -94,5 +94,23 @@ describe('Unterbau (0.330)', () => {
   });
   it('Oberkante ohne Verkaufs-Infos = 3710', () => {
     expect(subLayout(mk(), { x: 0, y: 0 }, 0).top).toBe(3710);
+  });
+});
+
+describe('0.334 Punkte und Strecken löschen', () => {
+  const base = cleanSub({ ...SUB_DEFAULT, id: 'u', pts: [{ x: 0, y: 0 }, { x: 0, y: 5000 }, { x: 0, y: 9000 }, { x: 3000, y: 9000 }, { x: 3000, y: 14000 }], segs: [{ kind: 'fund' }, { kind: 'steel' }, { kind: 'fund' }, { kind: 'fund' }] });
+  it('Punkt auf gerader Linie und Endpunkte löschbar, Ecken nicht', () => {
+    expect(canRemovePoint(base, 0)).toBe(true);
+    expect(canRemovePoint(base, 1)).toBe(true);
+    expect(canRemovePoint(base, 2)).toBe(false);
+    expect(canRemovePoint(base, 4)).toBe(true);
+  });
+  it('Strecke in der Mitte löschen teilt den Unterbau', () => {
+    const r = deleteSeg(base, 2, 'u2');
+    expect(r.length).toBe(2);
+    expect(r[0].pts.length).toBe(3);
+    expect(r[1].id).toBe('u2');
+    expect(r[1].pts).toEqual([{ x: 3000, y: 9000 }, { x: 3000, y: 14000 }]);
+    expect(deleteSeg(base, 0, 'x')[0].pts.length).toBe(4);
   });
 });

@@ -71,10 +71,10 @@ interface ViewGeo {
 }
 const BLACK = '#000000';
 /** 0.320 Gruppen unter „Elemente“ einer Ansicht */
-type VisGroup = 'mach' | 'fence' | 'walk' | 'hall' | 'bg';
+type VisGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'bg';
 type VisState = 'show' | 'glass' | 'off';
-const VIS_GROUPS: Record<VisGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
-const visGroupOf = (u: string): VisGroup => (u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('hall:') ? 'hall' : 'mach');
+const VIS_GROUPS: Record<VisGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
+const visGroupOf = (u: string): VisGroup => (u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : 'mach');
 /** 0.320 aufgeklappte Gruppen (Maschinen standardmäßig zu) – je Browser gemerkt */
 const visOpen = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('drw-vis-open') ?? '[]') as string[]; } catch { return []; } })());
 /** 0.263 Hilfetexte der Werkzeuge für Formen */
@@ -283,7 +283,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const fixed = o.fixedColors;
     const base = mode === 'area' ? (uid: string) => o.marks.get(uid)?.area?.color ?? BLACK
       : mode === 'pos' ? (uid: string) => doc.colors[uid] ?? BLACK : () => BLACK;
-    return fixed?.size ? (uid) => fixed.get(uid) ?? base(uid) : base;
+    const tint = v.tint;
+    // 0.334: eigene Farbe aus „Elemente“ geht vor
+    return (uid) => tint?.[uid] ?? fixed?.get(uid) ?? base(uid);
   }
   /** Pfade einer Ansicht in ihren Farben (zwischengespeichert je Farbzuordnung) */
   function pathsOf(v: SheetView, g: ViewGeo) {
@@ -1111,6 +1113,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (off.size) v.off = [...off]; else delete v.off;
     if (gl.size) v.glass = [...gl]; else delete v.glass;
   }
+  /** 0.334 eigene Farbe setzen (null = entfernen) */
+  function setTint(v: SheetView, uids: string[], c: string | null) {
+    const t = { ...(v.tint ?? {}) };
+    for (const u of uids) { if (c) t[u] = c; else delete t[u]; }
+    if (Object.keys(t).length) v.tint = t; else delete v.tint;
+    keepScroll(() => changed());
+  }
   /** neu berechnen, wenn sich die Verdeckung geändert hat (bis dahin bleibt der alte Stand stehen) */
   function visChanged(v: SheetView) {
     keepScroll(() => changed());
@@ -1132,9 +1141,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         ${([['show', 'eye', 'Sichtbar'], ['glass', 'glass', 'Gläsern – Kanten dahinter gestrichelt sehen'], ['off', 'eye-off', 'Ausblenden – Kanten dahinter werden sichtbar']] as const)
           .filter(([st]) => !(flat && st === 'glass'))
           .map(([st, ic, t]) => `<button type="button" ${attr} data-st="${st}" class="${cur === st ? 'on' : ''}" title="${esc(`${what}: ${t}`)}" aria-pressed="${cur === st}"${dis()}>${ICONS[ic]}</button>`).join('')}</span>`;
+    // 0.334 (Basti): Farbe je Element (und je Gruppe auf einmal)
+    const colIn = (attr: string, c: string | undefined, what: string) => `<span class="drw-vcol${c ? ' set' : ''}"><input type="color" ${attr} value="${esc(c ?? '#000000')}" title="${esc(`${what}: Farbe in dieser Ansicht`)}" aria-label="${esc(`Farbe ${what}`)}"${dis()} />${c ? `<button type="button" class="drw-vcol-x" ${attr.replace('data-drw-vcol', 'data-drw-vcolx').replace('data-drw-vgcol', 'data-drw-vgcolx')} title="Eigene Farbe entfernen" aria-label="Farbe entfernen"${dis()}>×</button>` : ''}</span>`;
     const row = (x: typeof list[number]) => {
       const st = visState(v, x.u);
-      return `<div class="drw-vrow ${st}"><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span>${stBtns(`data-drw-vstate="${esc(x.u)}"`, st, x.bg, x.text)}</div>`;
+      return `<div class="drw-vrow ${st}"><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span>${colIn(`data-drw-vcol="${esc(x.u)}"`, v.tint?.[x.u], x.text)}${stBtns(`data-drw-vstate="${esc(x.u)}"`, st, x.bg, x.text)}</div>`;
     };
     const groups = (Object.keys(VIS_GROUPS) as VisGroup[]).map((grp) => {
       const items = list.filter((x) => x.grp === grp);
@@ -1144,6 +1155,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const all = sts.size === 1 ? [...sts][0] : null;
       const badge = `${items.filter((x) => visState(v, x.u) !== 'off').length} / ${items.length}`;
       const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht">${VIS_GROUPS[grp]}</span><span class="drw-acc-b">${badge}</span>
+          ${(() => { const cs = new Set(items.map((x) => v.tint?.[x.u] ?? '')); const one = cs.size === 1 ? [...cs][0] : ''; return colIn(`data-drw-vgcol="${grp}"`, one || undefined, `Alle ${VIS_GROUPS[grp]}`); })()}
           ${stBtns(`data-drw-vgrp="${grp}"`, all, grp === 'bg', `Alle ${VIS_GROUPS[grp]}`)}</summary>`;
       const open = visOpen.has(grp) || (grp !== 'mach' && items.length <= 3);
       return `<details class="drw-vis-g" data-vis-grp="${grp}"${open ? ' open' : ''}>${head}<div class="drw-vis-list">${items.map(row).join('')}</div></details>`;
@@ -1652,6 +1664,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
+    else if (v && t.matches('[data-drw-vcol]')) setTint(v, [t.dataset.drwVcol!], t.value);
+    else if (v && t.matches('[data-drw-vgcol]')) setTint(v, [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === t.dataset.drwVgcol), t.value);
     else if (v && t.matches('[data-drw-vname]')) { const n = t.value.trim(); if (n && n !== viewLabel(v.kind, v.section)) v.name = n; else delete v.name; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-stamp-w], [data-drw-stamp-rot]')) {
       const st = sel?.type === 'stamp' ? stampList().find((x) => x.id === sel!.id) : undefined;
@@ -1784,6 +1798,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       changed(); return;
     }
     if (d.drwVscale !== undefined && v) { if (d.drwVscale) v.scale = Number(d.drwVscale); else delete v.scale; keepScroll(() => changed()); return; }
+    // 0.334 eigene Farbe entfernen – je Element oder ganze Gruppe
+    if ((d.drwVcolx || d.drwVgcolx) && v) {
+      e.preventDefault();
+      const uids = d.drwVcolx ? [d.drwVcolx] : [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === d.drwVgcolx);
+      setTint(v, uids, null);
+      return;
+    }
     // 0.320 sichtbar / gläsern / ausgeblendet – je Element oder ganze Gruppe
     if ((d.drwVstate || d.drwVgrp) && v && d.st) {
       e.preventDefault();
