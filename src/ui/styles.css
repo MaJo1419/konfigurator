@@ -3732,3 +3732,12 @@ input, select, textarea { min-height: var(--touch); }
 .sub-ch-t { padding: 0 6px; font-size: .85rem; white-space: nowrap; }
 .sub-draw2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sub-hint { margin: 8px 0; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-size: .88rem; }
+/* 0.333 Unterbau: auf- und zuklappbare Bereiche im Fenster */
+.sub-fold { border-top: 1px solid var(--border); }
+.sub-fold-h { display: flex; justify-content: flex-start; align-items: baseline; gap: 8px; width: 100%; padding: 10px 2px; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.sub-fold-h b { font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; }
+.sub-fold-h .muted { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-fold-h:hover b { color: var(--accent); }
+.sub-fold-ar { display: inline-block; width: 1em; color: var(--muted); transition: transform .15s; }
+.sub-fold.open .sub-fold-ar { transform: rotate(90deg); }
+.sub-fold-b { padding-bottom: 10px; }
