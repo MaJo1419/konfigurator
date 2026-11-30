@@ -1,5 +1,5 @@
 /**
- * 0.323 (Basti): eigene, noch nicht gespeicherte Änderungen mit einem neueren Stand vom Server zusammenführen,
+ * 0.328 (Basti): eigene, noch nicht gespeicherte Änderungen mit einem neueren Stand vom Server zusammenführen,
  * statt diesen beim Speichern zu überschreiben (z. B. Anlage in zwei Fenstern offen, Stand aus dem Offline-Speicher).
  *
  * Dreiwege-Vergleich: `base` = letzter Stand, den diese Seite vom Server kannte, `local` = eigener Stand,

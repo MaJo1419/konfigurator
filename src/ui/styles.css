@@ -1741,7 +1741,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .anim-bar.folded { top: 12px; padding: 4px; gap: 6px; border-radius: var(--r-pill); }
 .anim-bar.folded .anim-fold { border-radius: var(--r-pill); }
 .anim-bar.folded .anim-main { gap: 6px; }
-.anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
+.anim-bar.folded [data-a=restart], .anim-bar.folded [data-a=follow], .anim-bar.folded [data-a=fullscreen], .anim-bar.folded .anim-seg, .anim-bar.folded .anim-stats { display: none; }
 .anim-bar.folded .anim-fold, .anim-bar.folded .anim-play { height: 40px; min-height: 0; }
 .anim-bar.folded .anim-play { width: 40px; font-size: 1rem; }
 /* 0.183: in der oberen Leiste – eingeklappt ein Knopf wie die anderen, ausgeklappt mittig darunter */
@@ -2381,6 +2381,8 @@ p.small svg { width: 14px; height: 14px; vertical-align: -2px; }
 }
 
 /* --- 3D: Knopfleiste oben – Linien-Icons statt Emojis, alle Knöpfe gleich hoch (48 px) --- */
+.anim-ic .ui-ic { width: 20px; height: 20px; flex: none; }
+.anim-ic[hidden] { display: none; }
 .pill-btn .ui-ic, .anim-fold .ui-ic { width: 24px; height: 24px; flex: none; }
 .pill-btn { gap: 8px; transition: color .15s, border-color .15s, background .15s; }
 .pill-btn:not(.round) { padding: 0 18px 0 14px; font-size: .95rem; font-weight: 500; }
@@ -3549,3 +3551,147 @@ input, select, textarea { min-height: var(--touch); }
 .plant.plant-undocked > .plant-pos.pop-side.undocked .pos-panel { display: flex; }
 /* Radialmenü mit 8 Knöpfen: Scheibe etwas größer */
 .radial-ring.many .radial-disc { left: -152px; top: -152px; width: 304px; height: 304px; }
+
+/* 0.325 (Basti): Laptop-Breiten – Knopfleiste oben wird schrittweise schmaler statt rechts abgeschnitten */
+@media (max-width: 1440px) {
+  .plant-top .pill-btn:not(.save-group) > .hide-sm { display: none; }
+  .plant-top .pill-btn:not(.save-group):has(> .hide-sm) { padding: 0; width: 38px; }
+  .plant-top .pill .hide-sm { display: none; }
+  .plant-top > .pill, .plant-top > .pill-group, .plant-top > .seg2, .plant-top > .view-menu { margin-left: 3px; padding-left: 5px; }
+  .plant-title strong[data-name] { max-width: 18vw; }
+}
+@media (max-width: 1100px) {
+  .seg2 button { padding: 0 8px; }
+  .plant-top .pill.raster select { max-width: 86px; }
+  .plant-title strong[data-name] { max-width: 14vw; }
+}
+@media (max-width: 1440px) and (pointer: coarse) {
+  .plant-top .pill-btn:not(.save-group):has(> .hide-sm) { width: 44px; }
+}
+/* schmale Tablets: lieber zweite Zeile als abgeschnittene Knöpfe; ausgeklappte Animationsleiste rutscht darunter */
+@media (min-width: 641px) and (max-width: 860px) {
+  .plant-top { flex-wrap: wrap; row-gap: 4px; }
+  .plant-top .anim-bar:not(.folded) { top: 108px; }
+}
+
+/* ---------- 0.326 (Basti): Knopfleiste oben bunter – jede Funktion mit eigener Farbe, deutlicher Mouseover,
+   Angebot/Zeichnung/3D-Export als Symbol, Nummer + Version + Summe immer voll ausgeschrieben ---------- */
+.plant-top { --ic: var(--fg); }
+.plant-top [data-back]                 { --ic: #64748b; }
+.plant-top [data-action="line-info"]   { --ic: #0ea5e9; }
+.plant-top [data-action="offer"]       { --ic: #e5484d; }
+.plant-top [data-action="drawing"]     { --ic: #2563eb; }
+.plant-top [data-action="cad-export"]  { --ic: #7c3aed; }
+.plant-top [data-action="save-group"]  { --ic: var(--accent-fg); }
+.plant-top [data-action="undo"], .plant-top [data-action="redo"] { --ic: #64748b; }
+.plant-top [data-action="view-menu"]   { --ic: #0891b2; }
+.plant-top [data-action="boxsel"]      { --ic: #6366f1; }
+.plant-top [data-action="measure"]     { --ic: #ca8a04; }
+.plant-top [data-fence]                { --ic: #111827; }
+.plant-top [data-hall]                 { --ic: #b45309; }
+.plant-top [data-walk]                 { --ic: #f97316; }
+.plant-top [data-backdrops]            { --ic: #16a34a; }
+.plant-top [data-action="fit"]         { --ic: #4f46e5; }
+.plant-top [data-action="window"]      { --ic: #0284c7; }
+.plant-top .help-btn                   { --ic: #8b5cf6; }
+.plant-top .pill-btn.theme             { --ic: #f59e0b; }
+.plant-top .anim-fold                  { --ic: #e11d48; }
+/* Dunkel: gleiche Farben, etwas heller, damit sie auf dem dunklen Grund leuchten */
+.plant-top .pill-btn, .plant-top .anim-fold { --ic-d: var(--ic); }
+:root[data-theme="dark"] .plant-top .pill-btn, :root[data-theme="dark"] .plant-top .anim-fold { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
+
+.plant-top .pill-btn .ui-ic, .plant-top .pill-btn.theme .icon-btn, .plant-top .anim-fold .ui-ic { color: var(--ic-d); }
+.plant-top .pill-btn .ui-ic, .plant-top .pill-btn.theme .icon-btn svg, .plant-top .anim-fold .ui-ic { transition: transform .18s cubic-bezier(.3,1.6,.5,1), color .15s; }
+.plant-top .pill-btn, .plant-top .anim-fold { position: relative; transition: background-color .15s, border-color .15s, box-shadow .15s, transform .15s; }
+.plant-top .pill-btn.save-group .ui-ic { color: inherit; }
+/* Mouseover (Maus) und kurz beim Antippen (Touch): Fläche in der Funktionsfarbe, Symbol wird etwas größer */
+@media (hover: hover) {
+  .plant-top .pill-btn:not(:disabled):not(.save-group):hover, .plant-top .anim-bar.folded .anim-fold:hover {
+    background: color-mix(in srgb, var(--ic-d) 14%, var(--surface)); border-color: color-mix(in srgb, var(--ic-d) 55%, transparent);
+    color: var(--ic-d); box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--ic-d) 80%, transparent); transform: translateY(-1px); }
+  .plant-top .pill-btn:not(:disabled):hover .ui-ic, .plant-top .pill-btn.theme:hover .icon-btn svg, .plant-top .anim-fold:hover .ui-ic { transform: scale(1.15); }
+}
+.plant-top .pill-btn:not(:disabled):not(.save-group):active, .plant-top .anim-fold:active {
+  background: color-mix(in srgb, var(--ic-d) 22%, var(--surface)); border-color: var(--ic-d); transform: scale(.94); }
+.plant-top .pill-btn:focus-visible { outline: 2px solid var(--ic-d); outline-offset: 1px; }
+/* eingeschaltete Werkzeuge (Messen, Rahmen, offene Menüs): kräftig in der eigenen Farbe */
+.plant-top .pill-btn[aria-pressed="true"], .plant-top .view-menu > .pill-btn[aria-expanded="true"],
+.plant-top .pill-btn[data-backdrops][aria-expanded="true"], .plant-top .pill-btn[data-fence][aria-expanded="true"],
+.plant-top .pill-btn[data-hall][aria-expanded="true"], .plant-top .pill-btn[data-walk][aria-expanded="true"],
+.plant-top .pill-btn[data-action="boxsel"][aria-pressed="true"], .plant-top .pill-btn[data-action="measure"][aria-pressed="true"] {
+  background: var(--ic-d); border-color: var(--ic-d); color: #fff; }
+.plant-top .pill-btn[aria-pressed="true"] .ui-ic, .plant-top .view-menu > .pill-btn[aria-expanded="true"] .ui-ic,
+.plant-top .pill-btn[aria-expanded="true"] .ui-ic { color: #fff; }
+
+/* Nummer · Version · Summe: nie mehr abgeschnitten, lieber rückt der Rest zusammen */
+.plant-top > .pill.plant-title { flex: none; overflow: visible; gap: 8px; white-space: nowrap; }
+.plant-title strong[data-name] { max-width: none !important; overflow: visible; text-overflow: clip; letter-spacing: .01em; }
+.plant-title .pt-ver { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-pill); font-size: .78rem; font-weight: 700;
+  background: color-mix(in srgb, #7c3aed 13%, var(--surface)); color: color-mix(in srgb, #7c3aed 85%, var(--fg)); border: 1px solid color-mix(in srgb, #7c3aed 35%, transparent); font-variant-numeric: tabular-nums; }
+.plant-title .pt-ver[hidden] { display: none; }
+.plant-title .pt-sum { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, #16a34a 11%, var(--surface)); border: 1px solid color-mix(in srgb, #16a34a 30%, transparent); }
+.plant-title .pt-sum strong { color: color-mix(in srgb, #16a34a 80%, var(--fg)); font-variant-numeric: tabular-nums; }
+:root[data-theme="dark"] .plant-title .pt-ver { color: #c4b5fd; }
+:root[data-theme="dark"] .plant-title .pt-sum strong { color: #86efac; }
+@media (prefers-reduced-motion: reduce) {
+  .plant-top .pill-btn, .plant-top .pill-btn .ui-ic, .plant-top .anim-fold .ui-ic { transition: none !important; transform: none !important; }
+}
+/* Laptop-Breiten: Nummer + Version oben, Summe darunter (zweizeilig, schmaler statt gekürzt) */
+@media (min-width: 761px) and (max-width: 1680px) {
+  .plant-top > .pill.plant-title { display: grid; grid-template-columns: auto auto; justify-content: start; align-content: center; column-gap: 6px; row-gap: 2px;
+    font-size: .82rem; line-height: 1.15; padding-right: 2px; }
+  .plant-title .pt-ver { height: 17px; padding: 0 6px; font-size: .7rem; justify-self: start; }
+  .plant-title .pt-sum { grid-column: 1 / -1; justify-self: start; padding: 0 6px; font-size: .8rem; }
+}
+/* Passt die Leiste trotzdem nicht in eine Zeile, bricht sie um (statt Knöpfe zu quetschen); die ausgeklappte Animationsleiste hängt immer direkt darunter */
+@media (min-width: 761px) {
+  .plant-top { flex-wrap: wrap; row-gap: 4px; }
+  .plant-top .anim-bar:not(.folded) { top: calc(100% + 2px); }
+}
+@media (min-width: 761px) {
+  .plant-host .viewcube, .plant-pos, .bd-pop, .pm-panel, .fence-bar, .plant-scene .ps-marked, .side-rail[data-pos^="t"], .rail-target[data-pos^="t"] { margin-top: var(--tb-x, 0px); }
+}
+/* Laptop: Symbol-Knöpfe etwas schmaler, damit alles in eine Zeile passt */
+@media (min-width: 761px) and (max-width: 1440px) and (pointer: fine) {
+  .plant-top { gap: 1px; }
+  .plant-top .pill-btn.round { width: 34px; }
+  .plant-top > .pill, .plant-top > .pill-group, .plant-top > .seg2, .plant-top > .view-menu { margin-left: 2px; padding-left: 4px; }
+}
+
+/* 0.326 (Basti): Seitenleiste und Radialmenü in denselben Farben wie die Knopfleiste oben */
+.rail-btn, .radial-btn { --ic: var(--accent); }
+[data-rail="pos"], [data-rad-id="pos"]             { --ic: #3b82f6; }
+[data-rail="anim"], [data-rad-id="anim"]           { --ic: #e11d48; }
+[data-rad-id="measure"]                            { --ic: #ca8a04; }
+[data-rad-id="view"]                               { --ic: #0891b2; }
+[data-rail="backdrops"], [data-rad-id="backdrops"] { --ic: #16a34a; }
+[data-rail="fence"], [data-rad-id="fence"]         { --ic: #111827; }
+[data-rail="hall"], [data-rad-id="hall"]           { --ic: #b45309; }
+[data-rail="walk"], [data-rad-id="walk"]           { --ic: #f97316; }
+.rail-btn, .radial-btn { --ic-d: var(--ic); }
+:root[data-theme="dark"] :is(.rail-btn, .radial-btn) { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
+.rail-btn > .ui-ic, .radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+@media (hover: hover) {
+  .rail-btn:hover { background: color-mix(in srgb, var(--ic-d) 14%, var(--surface)); color: var(--ic-d); }
+  .rail-btn:hover > .ui-ic { transform: scale(1.15); }
+}
+.rail-btn[aria-pressed="true"] { background: var(--ic-d); color: #fff; box-shadow: none; }
+.rail-btn[aria-pressed="true"] > .ui-ic { color: #fff; }
+.rail-btn.out[aria-pressed="true"] { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); box-shadow: inset 0 0 0 2px var(--ic-d); }
+.rail-btn.out[aria-pressed="true"] > .ui-ic { color: var(--ic-d); }
+.radial.show .radial-btn.hi, .radial.show .radial-btn:focus-visible { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); border-color: var(--ic-d); }
+.radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { border-color: var(--ic-d); color: var(--ic-d); }
+.radial-btn.on, :root[data-theme="dark"] .radial-btn.on { background: var(--ic-d); border-color: var(--ic-d); }
+.radial-btn.on > .ui-ic { color: #fff; }
+/* Seitenleiste über das Auge ausgeblendet */
+.plant.rail-off .side-rail, .plant.rail-off .rail-target, .plant.rail-off .rail-picker { display: none !important; }
+.plant.rail-off { --rail: -10px; }   /* Karten und Würfel rücken an den Rand, wenn die Leiste weg ist */
+/* Zaun = schwarz; im Dunkel-Modus hellgrau, damit er sichtbar bleibt */
+:root[data-theme="dark"] :is(.plant-top [data-fence], [data-rail="fence"], [data-rad-id="fence"]) { --ic-d: #e5e7eb; }
+:root[data-theme="dark"] :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
+
+/* 0.327 (Basti): Zaun im Hell-Modus aktiv = nur schwarzes Symbol, keine schwarze Fläche (wirkt sonst zu schwer neben den anderen) */
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) {
+  background: color-mix(in srgb, #111827 8%, var(--surface)); border-color: color-mix(in srgb, #111827 35%, transparent); box-shadow: none; }
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }

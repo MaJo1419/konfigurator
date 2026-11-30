@@ -23,6 +23,7 @@ import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
 import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
+import { lineVersion } from '@/domain/line-vars';
 import { openSettingsPopup } from './settings-popup';
 import { familyOf, genDerive, genKey, genOf, setLineVars, snapshotGen } from '@/domain/generators';
 import { presetAfter } from '@/domain/generators/pa';
@@ -66,6 +67,7 @@ const PANELS_KEY = 'konfigurator.aufgeklappt';
 const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 /** 0.165: Fenster „Einstellungen“ auch bei Maschinen mit GO automatisch öffnen */
 const GO_AUTO_KEY = 'konfigurator.go-auto';
+const RAIL_SHOW_KEY = 'konfigurator.seitenleiste-sichtbar';
 /** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
 const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true, infos: true };
@@ -158,6 +160,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let ngoAuto = true;
   try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let goAuto = true;
+  /** 0.326 (Basti): Seitenleiste über das Auge ganz aus-/einblenden */
+  let railShown = true;
+  try { railShown = localStorage.getItem(RAIL_SHOW_KEY) !== '0'; } catch { /* egal */ }
   try { goAuto = localStorage.getItem(GO_AUTO_KEY) !== '0'; } catch { /* egal */ }
 
   root.innerHTML = `
@@ -166,11 +171,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <header class="plant-top">
         <a class="pill-btn round" href="#/konfigurator" data-back aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
-        <button type="button" class="pill-btn" data-action="offer" title="Angebot als PDF herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}<span class="hide-sm">Angebot (PDF)</span></button>
-        <button type="button" class="pill-btn" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}<span class="hide-sm">Zeichnung</span></button>
-        <button type="button" class="pill-btn" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge) oder IFC (Tekla) – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC">${UI_ICONS.cadExport}<span class="hide-sm">3D-Export</span></button>
+        <button type="button" class="pill-btn round" data-action="offer" title="Angebot (PDF) herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}</button>
+        <button type="button" class="pill-btn round" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}</button>
+        <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge) oder IFC (Tekla) – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC">${UI_ICONS.cadExport}</button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
-        <div class="pill plant-title"><strong data-name>…</strong><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></div>
+        <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
         <span class="spacer"></span>
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>${UI_ICONS.undo}</button>
@@ -202,6 +207,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Raster</h4>
             <label><input type="checkbox" data-show="gridArea" ${display.gridArea !== false ? 'checked' : ''} />Rasterfläche (Boden und Rasterlinien)</label>
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
+            <h4>Seitenleiste</h4>
+            <label><input type="checkbox" data-rail-show ${railShown ? 'checked' : ''} />Seitenleiste mit den Symbolen am Rand anzeigen (Fenster gehen auch über Knopfleiste und Radialmenü)</label>
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
@@ -395,10 +402,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
   new ResizeObserver(syncStripSpace).observe(stripEl);
   new MutationObserver(syncStripSpace).observe(stripEl, { attributes: true, attributeFilter: ['hidden'] });
   window.addEventListener('resize', syncStripSpace);
+  // 0.326: bricht die Knopfleiste oben auf schmalen Bildschirmen in eine zweite Zeile um, rücken die Fenster darunter mit (--tb-x)
+  const topEl = $('.plant-top');
+  new ResizeObserver(() => {
+    const tops = [...topEl.children].filter((c) => (c as HTMLElement).offsetParent !== null).map((c) => c.getBoundingClientRect().top);
+    const x = tops.length ? Math.max(...tops) - Math.min(...tops) : 0;
+    plant.style.setProperty('--tb-x', `${x > 20 ? Math.round(x) : 0}px`);
+  }).observe(topEl);
 
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
   const dock = createSideDock(plant);
+  plant.classList.toggle('rail-off', !railShown);
   dock.add({
     id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
     // 0.299 (Basti): Positionen auf eigenem Fenster – Klicks/Haken, die sonst die Seite abhört, dort ebenfalls anbinden
@@ -1896,6 +1911,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ? '<strong>Neue Maschinengruppe</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine – sie wird der Einfügepunkt der Gruppe. Danach an den ⊕ weiterbauen, NGO/GO einstellen und oben „Als Maschinengruppe abspeichern“.'
       : '<strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.';
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
+    // 0.326 (Basti): Version aus den Verkaufs-Infos gleich neben der Nummer (immer voll ausgeschrieben)
+    const verEl = $('[data-ver]');
+    const ver = lineVersion(project.line, catalog.lineFields, catalog.lineLayout);
+    verEl.hidden = !ver;
+    verEl.textContent = /^\d/.test(ver) ? `V${ver}` : ver;
+    verEl.title = `Version ${ver}`;
     let sum = 0;
     const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);
@@ -2197,6 +2218,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (c.dataset.showUid) setOff(new Set([c.dataset.showUid]), c.checked);
     else if (c.dataset.showArea) setOff(new Set(groups().find((g) => g.area.id === c.dataset.showArea)?.uids ?? []), c.checked);
     else if (c.hasAttribute('data-show-all')) setOff(null, c.checked);
+    else if (c.hasAttribute('data-rail-show')) {
+      railShown = c.checked;
+      try { localStorage.setItem(RAIL_SHOW_KEY, railShown ? '1' : '0'); } catch { /* egal */ }
+      if (!railShown) dock.open(null);
+      plant.classList.toggle('rail-off', !railShown);
+    }
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
@@ -2330,10 +2357,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   let saveTimer = 0;
   let pending: Project | null = null;
-  /** 0.323: letzter Stand vom Server (Grundlage fürs Zusammenführen) und ein neuerer, der während eigener Änderungen kam */
+  /** 0.328: letzter Stand vom Server (Grundlage fürs Zusammenführen) und ein neuerer, der während eigener Änderungen kam */
   let base: Project | null = null;
   let remoteNew: Project | null = null;
-  /** 0.323 (Basti): eigene Änderungen mit einem zwischendurch angekommenen Stand vom Server zusammenführen */
+  /** 0.328 (Basti): eigene Änderungen mit einem zwischendurch angekommenen Stand vom Server zusammenführen */
   function mergedPending(q: Project): Project {
     const r = remoteNew;
     remoteNew = null;
@@ -2379,7 +2406,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     base = q;
     await saveProject(q);
   }
-  /** 0.323 (Basti): Tab/Fenster verlassen oder Seite schließen → alles sofort speichern (auch die Animation-Karte) */
+  /** 0.328 (Basti): Tab/Fenster verlassen oder Seite schließen → alles sofort speichern (auch die Animation-Karte) */
   const onLeave = (e: Event) => {
     if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
     animBar?.flush();
@@ -3172,7 +3199,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
-    // eigene Änderung ist noch nicht gespeichert – 0.323: neueren Stand merken und beim Speichern zusammenführen
+    // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
     if (pending) { remoteNew = p; return; }
     project = p;
     base = p;

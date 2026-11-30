@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LineFieldDef } from './catalog';
 import { layoutFields } from './line-layout';
-import { bumpVersion, computeAutoValues, unknownVars, versionField } from './line-vars';
+import { bumpVersion, computeAutoValues, lineVersion, unknownVars, versionField } from './line-vars';
 
 const own: LineFieldDef[] = [
   { key: 'version', label: 'Version', type: 'number', sort: 10 },
@@ -46,5 +46,12 @@ describe('Variablen in den Verkaufs-Infos', () => {
     expect(bumpVersion('A.9')).toBe('A.10');
     expect(bumpVersion('neu')).toBe('neu');
     expect(versionField(fields)?.key).toBe('version');
+  });
+
+  it('Version für die Knopfleiste oben (0.326)', () => {
+    const layout = { items: [{ id: 'l', kind: 'field' as const, ref: 'layout' }, { id: 'v', kind: 'field' as const, ref: 'version' }] };
+    expect(lineVersion({ layout: 'L1', extra: { version: 3 } }, own, layout)).toBe('3');
+    expect(lineVersion({ layout: 'L1' }, own, layout)).toBe('');
+    expect(lineVersion(undefined, own, layout)).toBe('');
   });
 });

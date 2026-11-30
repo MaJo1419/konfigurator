@@ -167,7 +167,7 @@ export function mountProcessEditor(root: HTMLElement, steps: ProcessStep[], onCh
       <div class="proc-preview" data-proc-preview></div>` : ''}`;
   const list = root.querySelector<HTMLElement>('[data-proc-list]')!;
   const preview = root.querySelector<HTMLElement>('[data-proc-preview]');
-  // 0.323: tiefe Kopie – Bewegungen/Bretter nicht im gespeicherten Stand der Anlage ändern
+  // 0.328: tiefe Kopie – Bewegungen/Bretter nicht im gespeicherten Stand der Anlage ändern
   const copy = (list: ProcessStep[]): ProcessStep[] => list.map((s) => structuredClone(s));
   let cur = copy(steps);
 
