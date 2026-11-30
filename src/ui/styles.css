@@ -3543,8 +3543,8 @@ input, select, textarea { min-height: var(--touch); }
 .sub-seg-kinds { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .seg-k { min-height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; cursor: pointer; }
 .seg-k.on { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
-.seg-k[data-sub-kind="steel"].on { background: #5b7fa6; border-color: #5b7fa6; }
-.seg-k[data-sub-kind="none"].on { background: var(--muted, #6b7280); border-color: var(--muted, #6b7280); }
+.seg-k[data-sub-kind="steel"].on, .seg-k[data-ch-kind="steel"].on { background: #5b7fa6; border-color: #5b7fa6; }
+.seg-k[data-sub-kind="none"].on, .seg-k[data-ch-kind="none"].on { background: var(--muted, #6b7280); border-color: var(--muted, #6b7280); }
 .sub-seg-kinds .icon-btn:first-of-type { margin-left: auto; }
 .sub-seg-steel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sub-seg-steel .btn { min-height: 0; }
@@ -3722,3 +3722,11 @@ input, select, textarea { min-height: var(--touch); }
 :root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) {
   background: color-mix(in srgb, #111827 8%, var(--surface)); border-color: color-mix(in srgb, #111827 35%, transparent); box-shadow: none; }
 :root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
+
+/* 0.332 Unterbau: Auswahl am angeklickten Abschnitt, zwei Zeichnen-Knöpfe, Schritt-Hinweis */
+.sub-chooser { position: fixed; z-index: 61; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 6px 20px rgb(0 0 0 / .18); }
+.sub-chooser[hidden] { display: none; }
+.sub-ch-t { padding: 0 6px; font-size: .85rem; white-space: nowrap; }
+.sub-draw2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sub-hint { margin: 8px 0; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-size: .88rem; }

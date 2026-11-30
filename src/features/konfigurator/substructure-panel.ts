@@ -73,7 +73,41 @@ export function createSubstructurePanel(o: {
     tip.style.top = `${Math.round(y + 18)}px`;
   };
 
+  /** 0.332: kleine Auswahl am angeklickten Abschnitt: Fundament / Stahlträger / Lücke */
+  const chooser = document.createElement('div');
+  chooser.className = 'sub-chooser';
+  chooser.hidden = true;
+  chooser.setAttribute('role', 'toolbar');
+  document.body.append(chooser);
+  let chooserSeg = -1;
+  function showChooser(seg: number, x: number, y: number) {
+    const s = cur();
+    if (!s || seg < 0 || seg >= s.segs.length) { hideChooser(); return; }
+    chooserSeg = seg;
+    const L = Math.hypot(s.pts[seg + 1].x - s.pts[seg].x, s.pts[seg + 1].y - s.pts[seg].y);
+    const R = o.readOnly() ? ' disabled' : '';
+    chooser.innerHTML = `<span class="sub-ch-t"><b>${letter(seg)}–${letter(seg + 1)}</b> ${fmt(L)} mm</span>${(['fund', 'steel', 'none'] as SubKind[]).map((k) =>
+      `<button type="button" class="seg-k${s.segs[seg].kind === k ? ' on' : ''}" data-ch-kind="${k}" aria-pressed="${s.segs[seg].kind === k}"${R}>${KIND_TEXT[k]}</button>`).join('')}`;
+    chooser.hidden = false;
+    const w = chooser.offsetWidth, h = chooser.offsetHeight;
+    chooser.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)))}px`;
+    chooser.style.top = `${Math.round(Math.max(8, y - h - 22))}px`;
+  }
+  function hideChooser() { chooser.hidden = true; chooserSeg = -1; }
+  chooser.addEventListener('pointerdown', (e) => e.stopPropagation());
+  chooser.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ch-kind]');
+    const s = cur();
+    if (!b || !s || chooserSeg < 0) return;
+    const i = chooserSeg, k = b.dataset.chKind as SubKind;
+    sel = { part: k === 'steel' ? 'beam' : 'fund', seg: i };
+    const r = chooser.getBoundingClientRect();
+    patch(s, { segs: s.segs.map((x, j) => (j === i ? { kind: k } : x)) });
+    showChooser(i, r.left + r.width / 2, r.bottom + 22);
+  });
+
   const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
+  function letter(i: number) { return i < 26 ? String.fromCharCode(65 + i) : `P${i + 1}`; }
   const org = () => o.origin() ?? { x: 0, y: 0 };
   let override: Substructure[] | null = null;
   const list = () => override ?? o.subs();
@@ -113,27 +147,39 @@ export function createSubstructurePanel(o: {
   }
 
   /** Punkte des gewählten Unterbaus als ziehbare Griffe + blaue Mittellinie (bei offenem Fenster oder angeklickt) */
+  // 0.332: Griffe nur neu bauen, wenn sich etwas ändert; Formen und Farben geteilt
+  let handlesKey = '';
+  const hGeo = { disc: new THREE.CylinderGeometry(180, 180, 40, 28), ring: new THREE.TorusGeometry(180, 26, 8, 32) };
+  const hMat = {
+    line: new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, transparent: true }),
+    disc: new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }),
+    discOn: new THREE.MeshBasicMaterial({ color: 0x2563eb, depthTest: false, transparent: true, opacity: 0.95 }),
+    ring: new THREE.MeshBasicMaterial({ color: 0x0ea5e9, depthTest: false }),
+  };
   function drawHandles() {
-    for (const c of [...handles.children]) { handles.remove(c); (c as THREE.Mesh).geometry?.dispose(); }
-    if ((pop.hidden && !active) || drawing) return;
     const s = cur();
-    if (!s || s.hide3d) return;
+    const showIt = !((pop.hidden && !active) || drawing) && s && !s.hide3d;
     const og = org();
+    const key = showIt ? JSON.stringify([s!.pts, og, topOf(s), drag?.kind === 'pt' ? drag.i : -1]) : '';
+    if (key === handlesKey) return;
+    handlesKey = key;
+    for (const c of [...handles.children]) { handles.remove(c); if ((c as THREE.Line).isLine) (c as THREE.Line).geometry.dispose(); }
+    if (!showIt) return;
     const z = topOf(s) + 400;
-    const pts = s.pts;
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(og.x + p.x, og.y + p.y, z))), new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false, transparent: true }));
+    const pts = s!.pts;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(og.x + p.x, og.y + p.y, z))), hMat.line);
     line.renderOrder = 9;
     line.userData.glow = true;
     handles.add(line);
     pts.forEach((p, i) => {
       const on = drag?.kind === 'pt' && drag.i === i;
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(180, 180, 40, 28), new THREE.MeshBasicMaterial({ color: on ? 0x2563eb : 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
+      const m = new THREE.Mesh(hGeo.disc, on ? hMat.discOn : hMat.disc);
       m.rotation.x = Math.PI / 2;
       m.position.set(og.x + p.x, og.y + p.y, z);
       m.renderOrder = 10;
       m.userData.glow = true;
       m.userData.corner = i;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(180, 26, 8, 32), new THREE.MeshBasicMaterial({ color: 0x0ea5e9, depthTest: false }));
+      const ring = new THREE.Mesh(hGeo.ring, hMat.ring);
       ring.position.copy(m.position);
       ring.renderOrder = 11;
       ring.userData.glow = true;
@@ -206,28 +252,24 @@ export function createSubstructurePanel(o: {
 
   // ---------- Zeichnen ----------
   /**
-   * 0.331 (Basti): Die Linie läuft in Förderrichtung (Y) und bleibt in ihrer Richtung, bis man bewusst abbiegt
-   * (mehr als 35° und mindestens 500 mm daneben) – dann in 45°-Schritten.
+   * 0.332 (Basti): erst nur die Linie – Punkte anklicken, nur gerade Strecken (längs oder quer, keine Schrägen),
+   * von oben (Draufsicht) oder von der Seite. Kein 3D beim Zeichnen; danach je Abschnitt Fundament / Stahlträger / Lücke.
    */
-  let drawing: { pts: V2[]; hover: V2 | null; dir: V2; hoverDir: V2; z: number; line: THREE.Line | null; ghost: THREE.Group | null; key: string } | null = null;
-  const TURN_DEG = 35, TURN_MM = 500;
+  type Axis = 'x' | 'y';
+  let drawing: { pts: V2[]; hover: V2 | null; axis: Axis; z: number; side: boolean; line: THREE.Line | null; dots: THREE.Points | null; key: string } | null = null;
+  /** Richtung wechseln erst, wenn quer deutlich mehr gezogen wird als längs (und mind. 300 mm) */
+  const TURN_RATIO = 1.5, TURN_MM = 300;
 
-  function lockDir(prev: V2, p: V2, dir: V2, fanged: boolean): { p: V2; dir: V2 } {
-    const v: V2 = [p[0] - prev[0], p[1] - prev[1]];
-    const L = Math.hypot(v[0], v[1]);
-    if (L < 1) return { p: prev, dir };
-    const along = v[0] * dir[0] + v[1] * dir[1];
-    const perp = Math.abs(v[0] * dir[1] - v[1] * dir[0]);
-    let d: V2 = dir;
-    if (Math.atan2(perp, Math.abs(along)) * 180 / Math.PI > TURN_DEG && perp > TURN_MM) {
-      const a = Math.round(Math.atan2(v[1], v[0]) / (Math.PI / 4)) * (Math.PI / 4);
-      d = [Math.round(Math.cos(a) * 1e6) / 1e6, Math.round(Math.sin(a) * 1e6) / 1e6];
-    }
-    let t = v[0] * d[0] + v[1] * d[1];
+  function orthoPt(prev: V2, p: V2, axis: Axis, fanged: boolean): { p: V2; axis: Axis } {
+    const dx = p[0] - prev[0], dy = p[1] - prev[1];
+    let a = axis;
+    if (a === 'y' && Math.abs(dx) > TURN_MM && Math.abs(dx) > Math.abs(dy) * TURN_RATIO) a = 'x';
+    else if (a === 'x' && Math.abs(dy) > TURN_MM && Math.abs(dy) > Math.abs(dx) * TURN_RATIO) a = 'y';
+    let t = a === 'x' ? dx : dy;
     if (!fanged) t = Math.round(t / 50) * 50;
-    return { p: [prev[0] + d[0] * t, prev[1] + d[1] * t], dir: d };
+    return { p: a === 'x' ? [prev[0] + t, prev[1]] : [prev[0], prev[1] + t], axis: a };
   }
-
+  const dotMat = new THREE.PointsMaterial({ color: 0x2563eb, size: 9, sizeAttenuation: false, depthTest: false });
   function drawPreview(cx?: number, cy?: number, how = '') {
     if (!drawing || !scene) return;
     const pts = drawing.pts.concat(drawing.hover ? [drawing.hover] : []);
@@ -235,39 +277,45 @@ export function createSubstructurePanel(o: {
     if (key !== drawing.key) {
       drawing.key = key;
       if (drawing.line) { root.remove(drawing.line); drawing.line.geometry.dispose(); drawing.line = null; }
-      if (drawing.ghost) { root.remove(drawing.ghost); disposeSub(drawing.ghost); drawing.ghost = null; }
-      const og = org();
-      if (pts.length >= 2) {
-        const s = cleanSub({ ...draftBase(), id: '__draw', pts: pts.map((p) => ({ x: p[0] - og.x, y: p[1] - og.y })), segs: [] });
-        drawing.ghost = buildSubObject(subLayout(s, og, o.top()), { id: '__draw', name: 'Vorschau', ghost: true });
-        root.add(drawing.ghost);
-      }
+      if (drawing.dots) { root.remove(drawing.dots); drawing.dots.geometry.dispose(); drawing.dots = null; }
       if (pts.length) {
-        drawing.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p[0], p[1], drawing!.z + 30))), lineMat);
+        const v = pts.map((p) => new THREE.Vector3(p[0], p[1], drawing!.z + 30));
+        drawing.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), lineMat);
         drawing.line.renderOrder = 12;
-        root.add(drawing.line);
+        drawing.dots = new THREE.Points(new THREE.BufferGeometry().setFromPoints(v), dotMat);
+        drawing.dots.renderOrder = 13;
+        root.add(drawing.line, drawing.dots);
       }
       scene.setSubs(root);
     }
     if (cx === undefined || cy === undefined) return;
     const n = drawing.pts.length;
-    if (!n) { showTip(`<b>Unterbau zeichnen</b><br>Punkt A klicken${how ? ` · rastet ein: ${how}` : ''}<br><span class="muted">Die Linie ist die Mitte zwischen den beiden Scheiben</span>`, cx, cy); return; }
+    if (!n) { showTip(`<b>Linie zeichnen</b><br>Punkt A klicken${how ? ` · rastet ein: ${how}` : ''}<br><span class="muted">Die Linie ist die Mitte zwischen den beiden Scheiben</span>`, cx, cy); return; }
     if (!drawing.hover) return;
     const last = drawing.pts[n - 1];
     const l = Math.hypot(drawing.hover[0] - last[0], drawing.hover[1] - last[1]);
-    showTip(`<b>${fmt(l)} mm</b>${how ? ` · rastet ein: ${how}` : ''}<br><span class="muted">Richtung bleibt – zum Abbiegen deutlich zur Seite ziehen · Klick = nächster Punkt · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg</span>`, cx, cy);
+    showTip(`<b>${fmt(l)} mm</b> ${drawing.axis === 'y' ? 'längs' : 'quer'}${how ? ` · rastet ein: ${how}` : ''}<br><span class="muted">nur gerade · zum Abbiegen deutlich zur Seite ziehen · Klick = nächster Punkt · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg</span>`, cx, cy);
   }
   const lineMat = new THREE.LineBasicMaterial({ color: 0x2563eb, depthTest: false });
-  /** Punkt unter dem Zeiger beim Zeichnen (gefangen und in Richtung gehalten) */
-  function drawTarget(ray: THREE.Ray, cx: number, cy: number): { p: V2; how: string; dir: V2 } | null {
+  /** Punkt unter dem Zeiger: von oben auf der Höhe der Oberkante, von der Seite auf der senkrechten Ebene durch die Linie */
+  function drawTarget(ray: THREE.Ray, cx: number, cy: number): { p: V2; how: string; axis: Axis } | null {
     if (!drawing) return null;
-    const q = planeHit(ray, drawing.z);
+    const prev = drawing.pts[drawing.pts.length - 1];
+    let q: V2 | null;
+    if (Math.abs(ray.direction.z) < 0.5) {
+      // Seitenansicht: Ebene senkrecht zur Blickrichtung durch den letzten Punkt (sonst Achse der Anlage)
+      const along = Math.abs(ray.direction.x) > Math.abs(ray.direction.y) ? 'x' : 'y';
+      const og = org();
+      const c = prev ? (along === 'x' ? prev[0] : prev[1]) : (along === 'x' ? og.x : og.y);
+      const hit = new THREE.Vector3();
+      const n = along === 'x' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+      q = ray.intersectPlane(new THREE.Plane(n, -c), hit) ? [hit.x, hit.y] : null;
+    } else q = planeHit(ray, drawing.z);
     if (!q) return null;
     const r = snapPt(q, cx, cy, drawing.z);
-    const prev = drawing.pts[drawing.pts.length - 1];
-    if (!prev) return { p: r.p, how: r.how, dir: drawing.dir };
-    const k = lockDir(prev, r.p, drawing.dir, !!r.how);
-    return { p: k.p, how: r.how, dir: k.dir };
+    if (!prev) return { p: r.p, how: r.how, axis: drawing.axis };
+    const k = orthoPt(prev, r.p, drawing.axis, !!r.how);
+    return { p: k.p, how: r.how, axis: k.axis };
   }
   /** Werte für einen neuen Unterbau: wie der gewählte, sonst Vorgaben */
   function draftBase(): Omit<Substructure, 'id' | 'pts' | 'segs'> {
@@ -276,13 +324,15 @@ export function createSubstructurePanel(o: {
     const { id: _i, pts: _p, segs: _s, name: _n, crosses: _c, posts: _q, hide3d: _h, hideDrawing: _d, glass: _g, ...rest } = b;
     return rest;
   }
-  function startDraw() {
+  function startDraw(side: boolean) {
     if (!guard() || !scene) return;
     stopDraw();
     setAdd(null);
+    hideChooser();
     sel = null;
-    drawing = { pts: [], hover: null, dir: [0, 1], hoverDir: [0, 1], z: topOf(cur()), line: null, ghost: null, key: '' };
-    scene.setView('plan'); // Bastis Wunsch: in der Draufsicht zeichnen
+    drawing = { pts: [], hover: null, axis: 'y', z: topOf(cur()), side, line: null, dots: null, key: '' };
+    if (side) scene.lookFrom(new THREE.Vector3(1, 0, 0)); // von rechts auf die Förderrichtung
+    else scene.setView('plan');
     window.addEventListener('keydown', onDrawKey, true);
     draw();
     pushScene();
@@ -291,7 +341,7 @@ export function createSubstructurePanel(o: {
     if (!drawing) return;
     const d = drawing;
     if (d.line) { root.remove(d.line); d.line.geometry.dispose(); }
-    if (d.ghost) { root.remove(d.ghost); disposeSub(d.ghost); }
+    if (d.dots) { root.remove(d.dots); d.dots.geometry.dispose(); }
     drawing = null;
     showTip(null);
     window.removeEventListener('keydown', onDrawKey, true);
@@ -299,7 +349,8 @@ export function createSubstructurePanel(o: {
     if (finish && pts.length >= 2) {
       const og = org();
       const id = newId();
-      const s = cleanSub({ ...draftBase(), id, pts: pts.map((p) => ({ x: p[0] - og.x, y: p[1] - og.y })), segs: [] });
+      // 0.332: Abschnitte sind erst offen (Lücke) – danach anklicken und Fundament / Stahlträger wählen
+      const s = cleanSub({ ...draftBase(), id, pts: pts.map((p) => ({ x: p[0] - og.x, y: p[1] - og.y })), segs: pts.slice(1).map(() => ({ kind: 'none' as SubKind })) });
       selId = id;
       o.save([...list(), s]);
     }
@@ -316,11 +367,11 @@ export function createSubstructurePanel(o: {
       e.preventDefault(); e.stopImmediatePropagation();
       drawing.pts.pop();
       const n = drawing.pts.length;
-      drawing.dir = n >= 2 ? unitV([drawing.pts[n - 1][0] - drawing.pts[n - 2][0], drawing.pts[n - 1][1] - drawing.pts[n - 2][1]]) : [0, 1];
+      drawing.axis = n >= 2 && Math.abs(drawing.pts[n - 1][0] - drawing.pts[n - 2][0]) > Math.abs(drawing.pts[n - 1][1] - drawing.pts[n - 2][1]) ? 'x' : 'y';
+      drawing.hover = null;
       drawPreview();
     }
   };
-  const unitV = (v: V2): V2 => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
 
   // ---------- Anklicken ----------
   function handleAt(ray: THREE.Ray): number | null {
@@ -329,6 +380,17 @@ export function createSubstructurePanel(o: {
     rc.ray.copy(ray);
     const h = rc.intersectObjects(handles.children.filter((c) => c.userData.corner !== undefined), false)[0];
     return h ? (h.object.userData.corner as number) : null;
+  }
+  /** Abschnitt der Mittellinie unter dem Zeiger (Linie liegt über der Oberkante) */
+  function lineAt(s: Substructure, ray: THREE.Ray): number | null {
+    if (s.hide3d || !scene) return null;
+    const z = topOf(s) + 400;
+    const q = planeHit(ray, z);
+    if (!q) return null;
+    const l = layoutOf(s);
+    const n = nearestOnPath(l, q);
+    const c = scene.screenPos(new THREE.Vector3(q[0], q[1], z));
+    return n && n.d <= mmPerPx(c.x, c.y, z) * 10 ? n.seg : null;
   }
   function partAt(ray: THREE.Ray, maxDist: number): { id: string; sel: SubSel } | null {
     const rc = new THREE.Raycaster();
@@ -445,11 +507,11 @@ export function createSubstructurePanel(o: {
   const onDragMove = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.pointer || !scene) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
-    if (!drag.moved) { if (o.readOnly()) { o.onReadOnlyTry(); endDrag(); return; } drag.moved = true; }
-    const cx = e.clientX, cy = e.clientY, shift = e.shiftKey;
-    perFrame(() => dragTo(cx, cy, shift));
+    if (!drag.moved) { if (o.readOnly()) { o.onReadOnlyTry(); endDrag(); return; } drag.moved = true; hideChooser(); }
+    const cx = e.clientX, cy = e.clientY;
+    perFrame(() => dragTo(cx, cy));
   };
-  function dragTo(cx: number, cy: number, shift: boolean) {
+  function dragTo(cx: number, cy: number) {
     if (!drag || !scene) return;
     const s = o.subs().find((x) => x.id === drag!.id);
     if (!s) return;
@@ -463,21 +525,38 @@ export function createSubstructurePanel(o: {
       if (!q) return;
       const i = drag.i;
       const r = snapPt(q, cx, cy, z, { id: s.id, i });
-      next = cleanSub({ ...s, pts: s.pts.map((p, k) => (k === i ? { x: r.p[0] - og.x, y: r.p[1] - og.y } : p)) });
+      // 0.332: Linie bleibt gerade – Punkt wandert entlang seines Abschnitts (davor; bei A der erste), alles danach wandert mit
+      const j = i === 0 ? 0 : i - 1;
+      const a0 = s.pts[j], b0 = s.pts[j + 1];
+      const L0 = Math.hypot(b0.x - a0.x, b0.y - a0.y) || 1;
+      const ux = (b0.x - a0.x) / L0, uy = (b0.y - a0.y) / L0;
+      const pi = s.pts[i];
+      let t = (r.p[0] - og.x - pi.x) * ux + (r.p[1] - og.y - pi.y) * uy;
+      if (!r.how) t = snapD(t);
+      const dx = ux * t, dy = uy * t;
+      next = cleanSub({ ...s, pts: s.pts.map((p, k) => (k === i || (i > 0 && k > i) ? { x: p.x + dx, y: p.y + dy } : p)) });
       const l = subLayout(next, og, o.top());
       msg = `<b>Punkt ${letter(i)}</b> · ${[l.lengths[i - 1], l.lengths[i]].filter((x) => x !== undefined).map((x) => `${fmt(x!)} mm`).join(' | ')}${r.how ? `<br><span class="muted">rastet ein: ${r.how}</span>` : ''}`;
     } else if (drag.kind === 'seg') {
       const q = planeHit(ray, topOf(s));
       if (!q) return;
       const g = drag.seg;
-      // entlang des Abschnitts (Linie bleibt gerade); mit Umschalt frei in alle Richtungen
-      let dx = q[0] - drag.start[0], dy = q[1] - drag.start[1];
+      // 0.332: bleibt gerade. Nachbarn in gleicher Richtung → entlang der Linie verschieben,
+      // Nachbarn quer → Abschnitt seitlich verschieben (Nachbarn werden länger/kürzer)
       const a0 = s.pts[g], b0 = s.pts[g + 1];
       const L0 = Math.hypot(b0.x - a0.x, b0.y - a0.y) || 1;
-      if (!shift) { const ux = (b0.x - a0.x) / L0, uy = (b0.y - a0.y) / L0, t = snapD(dx * ux + dy * uy); dx = ux * t; dy = uy * t; }
-      else { dx = snapD(dx); dy = snapD(dy); }
-      next = cleanSub({ ...s, pts: s.pts.map((p, k) => (k === g || k === g + 1 ? { x: p.x + dx, y: p.y + dy } : p)) });
-      msg = `<b>${KIND_TEXT[s.segs[g].kind]} verschieben</b> · X ${dx >= 0 ? '+' : ''}${fmt(dx)} · Y ${dy >= 0 ? '+' : ''}${fmt(dy)} mm<br><span class="muted">${shift ? 'frei' : 'entlang der Linie · Umschalt = frei'}</span>`;
+      const ux = (b0.x - a0.x) / L0, uy = (b0.y - a0.y) / L0;
+      const inLine = (k: number) => { const p0 = s.pts[k], p1 = s.pts[k + 1]; return Math.abs((p1.x - p0.x) * uy - (p1.y - p0.y) * ux) < 1; };
+      const nb = [g - 1, g + 1].filter((k) => k >= 0 && k < s.segs.length);
+      const along = nb.length === 0 || nb.some(inLine);
+      const vx = along ? ux : -uy, vy = along ? uy : ux;
+      const t = snapD((q[0] - drag.start[0]) * vx + (q[1] - drag.start[1]) * vy);
+      const dx = vx * t, dy = vy * t;
+      // gemischt (ein Nachbar längs, einer quer): nur der Punkt zum längs liegenden Nachbarn wandert
+      const movePt = (k: number) => !along || nb.length < 2 || nb.every(inLine) ? true
+        : (k === g ? inLine(g - 1) : inLine(g + 1));
+      next = cleanSub({ ...s, pts: s.pts.map((p, k) => ((k === g || k === g + 1) && movePt(k) ? { x: p.x + dx, y: p.y + dy } : p)) });
+      msg = `<b>${KIND_TEXT[s.segs[g].kind]} verschieben</b> · ${t >= 0 ? '+' : ''}${fmt(t)} mm<br><span class="muted">${along ? 'entlang der Linie' : 'seitlich – die Nachbarn passen sich an'}</span>`;
     } else {
       const t = targetAt(drag.kind, s, ray, cx, cy);
       if (!t) return;
@@ -506,7 +585,10 @@ export function createSubstructurePanel(o: {
     if (d.moved && ov) {
       if ((d.kind === 'post' || d.kind === 'cross') && d.newIdx !== undefined) sel = { part: d.kind, seg: 0, idx: d.newIdx };
       o.save(ov);
-    } else { draw(); pushScene(); }
+    } else {
+      draw(); pushScene();
+      if (d.kind === 'seg') showChooser(d.seg, d.sx, d.sy);
+    }
   };
 
   // ---------- Daten ----------
@@ -548,7 +630,7 @@ export function createSubstructurePanel(o: {
     if (active === on) return;
     active = on;
     if (on) window.addEventListener('keydown', onKey, true);
-    else { window.removeEventListener('keydown', onKey, true); sel = null; setAdd(null); }
+    else { window.removeEventListener('keydown', onKey, true); sel = null; setAdd(null); hideChooser(); }
     builtKey = '';
     draw();
     pushScene();
@@ -560,6 +642,7 @@ export function createSubstructurePanel(o: {
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopImmediatePropagation();
       if (addMode) { setAdd(null); draw(); return; }
+      if (!chooser.hidden) { hideChooser(); return; }
       if (sel) { sel = null; builtKey = ''; draw(); pushScene(); return; }
       setActive(false);
       return;
@@ -581,7 +664,7 @@ export function createSubstructurePanel(o: {
         const prev = drawing.pts[drawing.pts.length - 1] ?? null;
         if (prev && Math.hypot(r.p[0] - prev[0], r.p[1] - prev[1]) < SUB.minSeg) return true;
         drawing.pts.push(r.p);
-        if (prev) drawing.dir = r.dir;
+        if (prev) drawing.axis = r.axis;
         drawing.hover = null;
         drawPreview(e.clientX, e.clientY);
         return true;
@@ -610,14 +693,20 @@ export function createSubstructurePanel(o: {
         window.addEventListener('pointerup', onDragUp, true);
         return true;
       }
-      const hit = partAt(ray, machineAt);
-      if (!hit) { setActive(false); return false; }
+      let hit = partAt(ray, machineAt);
+      if (!hit && s0 && (!pop.hidden || active)) {
+        // 0.332: Linie anklicken (auch offene Abschnitte ohne 3D)
+        const k = lineAt(s0, ray);
+        if (k !== null) hit = { id: s0.id, sel: { part: s0.segs[k].kind === 'steel' ? 'beam' : 'fund', seg: k } };
+      }
+      if (!hit) { hideChooser(); setActive(false); return false; }
+      hideChooser();
       if (hit.id !== selId) selId = hit.id;
       sel = hit.sel;
       o.clearMachine();
       active = false;
       setActive(true);
-      const s = list().find((x) => x.id === hit.id)!;
+      const s = list().find((x) => x.id === hit!.id)!;
       const q = planeHit(ray, topOf(s));
       const base = { id: hit.id, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
       if ((hit.sel.part === 'post' || hit.sel.part === 'cross') && hit.sel.idx !== undefined) drag = { kind: hit.sel.part, idx: hit.sel.idx, ...base };
@@ -654,7 +743,9 @@ export function createSubstructurePanel(o: {
       if (drag?.moved) return 'grabbing';
       if ((!pop.hidden || active) && handleAt(ray) !== null) return 'move';
       const h = partAt(ray, Infinity);
-      return h ? (active && h.id === selId ? 'grab' : 'pointer') : null;
+      if (h) return active && h.id === selId ? 'grab' : 'pointer';
+      const s1 = cur();
+      return s1 && (!pop.hidden || active) && lineAt(s1, ray) !== null ? 'pointer' : null;
     },
     dblclick(_e, ray) {
       if (drawing) { stopDraw(true); return true; }
@@ -675,7 +766,6 @@ export function createSubstructurePanel(o: {
   const profSel = (k: string, v: string, label: string) =>
     `<label>${label} <select data-sub-prof="${k}"${ro()}>${PROFILES.map((p) => `<option${p.name === v ? ' selected' : ''}>${p.name}</option>`).join('')}</select></label>`;
   const chk = (attr: string, on: boolean, label: string) => `<label class="hall-check"><input type="checkbox" ${attr}${on ? ' checked' : ''}${ro()} /> ${label}</label>`;
-  const letter = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : `P${i + 1}`);
 
   function segRows(s: Substructure, l: SubLayout): string {
     const R = ro();
@@ -688,7 +778,7 @@ export function createSubstructurePanel(o: {
             <label class="sub-len" title="Länge ändern – die folgenden Punkte wandern mit"><input type="number" step="50" data-sub-len="${i}" value="${Math.round(g.length)}"${R} /><span class="muted small">mm</span></label></div>
           <div class="sub-seg-kinds">${kinds}
             <button type="button" class="icon-btn" data-sub-split="${i}"${R} title="Abschnitt in der Mitte teilen">✂</button>
-            <button type="button" class="icon-btn" data-sub-segdel="${i}"${s.pts.length <= 2 ? ' disabled' : R} title="Abschnitt entfernen (Linienzug wird an dieser Stelle verbunden)">✕</button></div>
+            <button type="button" class="icon-btn" data-sub-segdel="${i}"${s.pts.length <= 2 || (i > 0 && i < s.segs.length - 1) ? ' disabled' : R} title="${i > 0 && i < s.segs.length - 1 ? 'Nur am Anfang oder Ende – in der Mitte „Lücke“ wählen' : 'Abschnitt entfernen'}">✕</button></div>
         </div>`;
     }).join('');
   }
@@ -702,7 +792,7 @@ export function createSubstructurePanel(o: {
     else if (sel.part === 'cross' && sel.idx !== undefined) what = `Querlage ${sel.idx + 1} · ${fmt(l.cross[sel.idx]?.st ?? 0)} mm ab A · Oberkante ${fmt(l.cross[sel.idx]?.top ?? 0)} mm`;
     else what = `${KIND_TEXT[s.segs[sel.seg]?.kind ?? 'fund']} ${letter(sel.seg)}–${letter(sel.seg + 1)}`;
     const del = sel.part === 'post' || sel.part === 'cross' ? 'löschen' : 'herausnehmen (Lücke)';
-    return `<div class="sub-sel"><span><b>Gewählt:</b> ${esc(what)}<br><span class="muted small">ziehen = verschieben${sel.part === 'fund' || sel.part === 'beam' ? ' (entlang der Linie, Umschalt = frei)' : ''} · Entf = ${del} · Esc = abwählen</span></span>
+    return `<div class="sub-sel"><span><b>Gewählt:</b> ${esc(what)}<br><span class="muted small">ziehen = verschieben${sel.part === 'fund' || sel.part === 'beam' ? ' (bleibt gerade)' : ''} · Entf = ${del} · Esc = abwählen</span></span>
       <button type="button" class="btn small ghost" data-sub-seldel${R}>${del === 'löschen' ? 'Löschen' : 'Herausnehmen'}</button></div>`;
   }
 
@@ -713,16 +803,21 @@ export function createSubstructurePanel(o: {
     const ss = list();
     const s = cur();
     const R = ro();
-    const drawBtn = `<div class="walk-draw sub-draw"><button type="button" class="btn${drawing ? ' accent' : ''}" data-sub-draw${R} title="In der Draufsicht Punkte klicken, Doppelklick oder Enter = fertig">${drawing ? '■ Fertig' : '✎ Unterbau zeichnen'}</button></div>
-      ${drawing ? '<p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Rastet an Maschinen-Ecken und -Kanten ein. Doppelklick oder Enter = fertig, Esc = abbrechen. Die Richtung bleibt gerade, bis du deutlich zur Seite ziehst (dann in 45°-Schritten). Neue Abschnitte sind Fundamente – danach je Abschnitt umstellen.</p>' : ''}`;
+    const drawBtn = drawing
+      ? `<div class="walk-draw sub-draw"><button type="button" class="btn accent" data-sub-draw="stop"${R}>■ Linie fertig</button></div>
+        <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
+      : `<div class="walk-draw sub-draw sub-draw2"><button type="button" class="btn" data-sub-draw="top"${R} title="In der Draufsicht Punkte klicken">✎ Linie von oben</button>
+          <button type="button" class="btn" data-sub-draw="side"${R} title="In der Seitenansicht Punkte entlang der Förderrichtung klicken">✎ Linie von der Seite</button></div>`;
+    const hint = s && !drawing && s.segs.every((g) => g.kind === 'none')
+      ? '<p class="sub-hint"><b>Schritt 2:</b> Abschnitt auf der blauen Linie anklicken und <b>Fundament</b>, <b>Stahlträger</b> oder <b>Lücke</b> wählen – oder unten je Abschnitt.</p>' : '';
     const tabs = ss.length > 1 ? `<div class="hall-tabs">${ss.map((x) => `<button type="button" class="hall-tab${x.id === s?.id ? ' on' : ''}" data-sub-pick="${esc(x.id)}" aria-pressed="${x.id === s?.id}">${esc(subName(ss, x.id))}<span class="muted small">${x.segs.length} Abschnitt${x.segs.length === 1 ? '' : 'e'}</span></button>`).join('')}</div>` : '';
     let body: string;
     if (!s) {
-      body = `${drawBtn}<p class="bd-empty muted">Noch kein Unterbau. Zeichne einen Linienzug unter den Maschinen – jeder Abschnitt wird ein Fundament (zwei Wandscheiben, je nach Länge mit Öffnungen) oder ein Stahlträger-Verbinder mit Stützen. Die Querlage (HEB 240) kommt automatisch auf die Stahlträger.</p>`;
+      body = `${drawBtn}<p class="bd-empty muted"><b>Schritt 1:</b> Linie unter den Maschinen zeichnen – nur Punkte anklicken, gerade Strecken. <b>Schritt 2:</b> je Abschnitt Fundament (zwei Wandscheiben, je nach Länge mit Öffnungen), Stahlträger (mit Stützen und Querlage) oder Lücke wählen.</p>`;
     } else {
       const l = layoutOf(s);
       const t = (x: number) => (x / 1000).toLocaleString('de-DE', { maximumFractionDigits: 2 });
-      body = `${drawBtn}${tabs}
+      body = `${drawBtn}${tabs}${hint}
         <div class="bd-grid">
           <label>Name <input type="text" maxlength="60" data-sub-name value="${esc(s.name ?? '')}" placeholder="${esc(subName(ss, s.id))}"${R} /></label>
           <label title="Oberkante Scheiben und Träger = Unterkante Maschine. Leer = aus den Verkaufs-Infos (Oberkante Sägeboden − Höhe Stahlträger − Höhe Sägeboden)">Oberkante <input type="number" step="10" data-sub-top value="${s.top ?? ''}" placeholder="${fmt(topOf())}"${R} /><span class="muted small">mm</span></label>
@@ -730,8 +825,9 @@ export function createSubstructurePanel(o: {
         ${selInfo(s, l)}
         <div class="fence-sub">Abschnitte</div>
         <div class="sub-segs">${segRows(s, l)}</div>
-        <div class="bd-btns"><button type="button" class="btn small" data-sub-extend${R} title="Am Ende einen Abschnitt (3 m) anhängen">＋ Abschnitt am Ende</button></div>
-        <p class="note">Abschnitt im 3D anklicken und ziehen = verschieben, weiße Griffe ziehen = Länge ändern. Bis ${fmt(s.closedMax)} mm geschlossen, bis ${fmt(s.oneOpenMax)} mm eine Öffnung, darüber zwei mit Mittelpfeiler.</p>
+        <div class="bd-btns"><button type="button" class="btn small" data-sub-extend${R} title="Am Ende einen Abschnitt (3 m) anhängen">＋ Abschnitt am Ende</button>
+          <button type="button" class="btn small ghost" data-sub-allkind="fund"${R} title="Alle Abschnitte auf Fundament stellen">Alle Fundament</button></div>
+        <p class="note">Linie anklicken = Abschnitt wählen (Fundament / Stahlträger / Lücke), ziehen = verschieben, weiße Griffe ziehen = Länge ändern – alles bleibt gerade. Bis ${fmt(s.closedMax)} mm geschlossen, bis ${fmt(s.oneOpenMax)} mm eine Öffnung, darüber zwei mit Mittelpfeiler.</p>
         <div class="fence-sub">Fundament</div>
         <div class="bd-grid">
           ${numIn('clear', s.clear, 'Lichte Weite', 'Abstand zwischen den beiden Scheiben (innen)')}
@@ -786,7 +882,7 @@ export function createSubstructurePanel(o: {
 
   function show(on: boolean) {
     pop.hidden = !on;
-    if (!on) { stopDraw(false); setAdd(null); }
+    if (!on) { stopDraw(false); setAdd(null); hideChooser(); }
     builtKey = '';
     draw();
     pushScene();
@@ -796,7 +892,8 @@ export function createSubstructurePanel(o: {
   pop.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('[data-sub-close]')) { show(false); return; }
-    if (t.closest('[data-sub-draw]')) { if (drawing) stopDraw(true); else startDraw(); return; }
+    const db = t.closest<HTMLElement>('[data-sub-draw]');
+    if (db) { if (drawing) stopDraw(true); else startDraw(db.dataset.subDraw === 'side'); return; }
     const pick = t.closest<HTMLElement>('[data-sub-pick]');
     if (pick) { selId = pick.dataset.subPick!; sel = null; builtKey = ''; draw(); pushScene(); return; }
     const s = cur();
@@ -807,6 +904,8 @@ export function createSubstructurePanel(o: {
     if (t.closest('[data-sub-seldel]')) { deleteSel(); return; }
     const sp = t.closest<HTMLElement>('[data-sub-segpick]');
     if (sp) { sel = { part: s.segs[Number(sp.dataset.subSegpick)]?.kind === 'steel' ? 'beam' : 'fund', seg: Number(sp.dataset.subSegpick) }; setActive(true); builtKey = ''; draw(); pushScene(); return; }
+    const ak = t.closest<HTMLElement>('[data-sub-allkind]');
+    if (ak) { hideChooser(); patch(s, { segs: s.segs.map(() => ({ kind: ak.dataset.subAllkind as SubKind })) }); return; }
     const kb = t.closest<HTMLElement>('[data-sub-kind]');
     if (kb) {
       const i = Number(kb.dataset.seg), k = kb.dataset.subKind as SubKind;
@@ -823,6 +922,7 @@ export function createSubstructurePanel(o: {
       const i = segOf('data-sub-segdel');
       // erster/letzter Abschnitt: Endpunkt weg; sonst Endpunkt dieses Abschnitts weg (Nachbar rückt nach)
       sel = null;
+      hideChooser();
       change(s.id, removePoint(s, i === 0 ? 0 : i + 1));
       return;
     }
@@ -884,6 +984,7 @@ export function createSubstructurePanel(o: {
       for (const [, b] of built) disposeSub(b.obj);
       pop.remove();
       tip.remove();
+      chooser.remove();
     },
   };
 }
