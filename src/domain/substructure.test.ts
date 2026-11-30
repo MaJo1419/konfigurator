@@ -41,9 +41,10 @@ describe('Unterbau (0.330)', () => {
     const s = mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 12000 }], segs: [{ kind: 'steel' }] });
     const l = subLayout(s, { x: 0, y: 0 }, 3710);
     expect(l.bars.filter((b) => b.part === 'beam')).toHaveLength(2);
-    const posts = l.segs[0].posts;
-    expect(posts.length).toBe(4);
-    for (let i = 1; i < posts.length; i++) expect(posts[i] - posts[i - 1]).toBeLessThanOrEqual(5000);
+    const ys = [...new Set(l.posts.map((q) => q.y))].sort((a, b) => a - b);
+    expect(l.posts.length).toBe(8); // 4 je Träger
+    for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeLessThanOrEqual(5000);
+    expect(l.posts[0].top).toBe(3710 - 240);
     const beam = l.bars.find((b) => b.part === 'beam')!;
     expect(beam.a[2] + beam.prof.h / 2).toBeCloseTo(3710); // bündig Oberkante
   });
@@ -51,10 +52,11 @@ describe('Unterbau (0.330)', () => {
     expect(autoPosts(4000, 'fund', 'fund', { postSpan: 5000, post: 'HEB 220' })).toEqual([]);
     expect(autoPosts(8000, 'fund', 'fund', { postSpan: 5000, post: 'HEB 220' })).toEqual([4000]);
   });
-  it('Querlage automatisch über Fundament und Stahl, nicht über Lücken', () => {
+  it('Querlage automatisch nur über Stahlträgern (Basti 0.331)', () => {
     const s = mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 3000 }, { x: 0, y: 6000 }, { x: 0, y: 9000 }], segs: [{ kind: 'fund' }, { kind: 'none' }, { kind: 'steel' }] });
     const l = subLayout(s, { x: 0, y: 0 }, 3710);
-    expect(l.cross.every((st) => st < 3000 || st > 6000)).toBe(true);
+    expect(l.cross.length).toBeGreaterThan(0);
+    expect(l.cross.every((c) => c.st > 6000)).toBe(true);
     const c = l.bars.filter((b) => b.part === 'cross');
     expect(c.length).toBe(l.cross.length);
     expect(c[0].a[2] - c[0].prof.h / 2).toBeCloseTo(3710); // liegt auf
@@ -66,6 +68,19 @@ describe('Unterbau (0.330)', () => {
     const all = l.solids.flatMap((x) => x.pts);
     // Außenecke links oben bei (-1800, 5800)
     expect(all.some((p) => Math.abs(p[0] + 1800) < 1 && Math.abs(p[1] - 5800) < 1)).toBe(true);
+  });
+  it('eigene Stütze/Querlage an Asset-Kante: Aufbau nach unten', () => {
+    const s = mk({ segs: [{ kind: 'steel' }], posts: [{ x: 500, y: 2000, top: 3000 }], crosses: [{ st: 2500, top: 3500 }] });
+    const l = subLayout(s, { x: 0, y: 0 }, 3710);
+    const p = l.bars.find((b) => b.part === 'post')!;
+    expect(p.a[2]).toBe(0);
+    expect(p.b[2]).toBe(3000);
+    const c = l.bars.find((b) => b.part === 'cross')!;
+    expect(c.a[2] + c.prof.h / 2).toBeCloseTo(3500);
+  });
+  it('alte Querlage-Stationen (0.330) werden übernommen', () => {
+    const s = cleanSub({ id: 'x', pts: [{ x: 0, y: 0 }, { x: 0, y: 3000 }], crossAt: [100, 900] } as never);
+    expect(s.crosses).toEqual([{ st: 100 }, { st: 900 }]);
   });
   it('Teilen, Punkt entfernen, Länge setzen', () => {
     const s = mk({ segs: [{ kind: 'steel' }] });

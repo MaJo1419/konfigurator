@@ -22,9 +22,18 @@ export type SubKind = 'fund' | 'steel' | 'none';
 
 export interface SubSeg {
   kind: SubKind;
-  /** Stützen (nur Stahlträger): Mitte ab Anfang des Abschnitts in mm; fehlt = automatisch */
-  posts?: number[];
 }
+
+/**
+ * 0.331 (Basti): Stütze als freies Element – Lage relativ zum Nullpunkt des ersten Elements, `top` = Oberkante (Welt-Z);
+ * fehlt = unter dem Längsträger (Oberkante Unterbau − Trägerhöhe). Steht immer auf dem Boden (Z 0).
+ */
+export interface SubPost { x: number; y: number; top?: number }
+/**
+ * 0.331 (Basti): Querlage-Element – Mitte als Station entlang des Linienzugs (mm ab A), quer zur Linie;
+ * `top` = Oberkante (Welt-Z), Aufbau nach unten; fehlt = liegt auf Scheiben/Trägern.
+ */
+export interface SubCross { st: number; top?: number }
 
 export interface Substructure {
   id: string;
@@ -58,8 +67,10 @@ export interface Substructure {
   crossLen: number;
   /** Abstand Querlage höchstens (automatisch verteilt) */
   crossGap: number;
-  /** Querlage: Mitte als Station entlang des ganzen Linienzugs (mm ab Punkt A); fehlt = automatisch */
-  crossAt?: number[];
+  /** Querlage-Elemente; fehlt = automatisch (nur über Stahlträgern) */
+  crosses?: SubCross[];
+  /** Stützen; fehlt = automatisch unter den Stahlträgern */
+  posts?: SubPost[];
   /** Oberkante Scheiben/Träger (Welt-Z); fehlt = Unterkante Maschine aus den Verkaufs-Infos */
   top?: number;
   hide3d?: boolean;
@@ -111,9 +122,7 @@ export function cleanSub(s: Partial<Substructure> & { id: string; pts: SXY[] }):
   const segs: SubSeg[] = Array.from({ length: n }, (_, i) => {
     const g = s.segs?.[i];
     const kind: SubKind = g?.kind === 'steel' || g?.kind === 'none' ? g.kind : 'fund';
-    const out: SubSeg = { kind };
-    if (kind === 'steel' && Array.isArray(g?.posts)) out.posts = g!.posts.filter((x) => Number.isFinite(x)).map((x) => Math.round(x)).sort((a, b) => a - b);
-    return out;
+    return { kind };
   });
   const wall = Math.max(50, num(s.wall, d.wall, 1));
   const out: Substructure = {
@@ -134,7 +143,12 @@ export function cleanSub(s: Partial<Substructure> & { id: string; pts: SXY[] }):
     crossGap: Math.max(200, num(s.crossGap, d.crossGap, 1)),
   };
   if (s.name?.trim()) out.name = s.name.trim().slice(0, 60);
-  if (Array.isArray(s.crossAt)) out.crossAt = s.crossAt.filter((x) => Number.isFinite(x)).map((x) => Math.round(x)).sort((a, b) => a - b);
+  const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  // 0.330 hatte nur Stationen (crossAt) – werden zu Elementen
+  const old = (s as { crossAt?: unknown }).crossAt;
+  const cr: SubCross[] | null = Array.isArray(s.crosses) ? s.crosses : Array.isArray(old) ? (old as number[]).map((st) => ({ st })) : null;
+  if (cr) out.crosses = cr.filter((c) => c && fin(c.st)).map((c) => (fin(c.top) ? { st: Math.round(c.st), top: Math.round(c.top!) } : { st: Math.round(c.st) })).sort((a, b) => a.st - b.st);
+  if (Array.isArray(s.posts)) out.posts = s.posts.filter((q) => q && fin(q.x) && fin(q.y)).map((q) => (fin(q.top) ? { x: Math.round(q.x), y: Math.round(q.y), top: Math.round(q.top!) } : { x: Math.round(q.x), y: Math.round(q.y) }));
   if (typeof s.top === 'number' && Number.isFinite(s.top) && s.top > 0) out.top = Math.round(s.top);
   if (s.hide3d) out.hide3d = true;
   if (s.hideDrawing) out.hideDrawing = true;
@@ -188,10 +202,10 @@ export interface SubSolid { pts: V2[]; z0: number; z1: number; seg: number }
  * Stahlprofil von a nach b (Achse = Mitte des Querschnitts). `up` = Richtung des Stegs (Profilhöhe), waagrecht liegende
  * Träger: Z; Stützen: quer zur Linie (Flansche längs).
  */
-export interface SubBar { a: [number, number, number]; b: [number, number, number]; prof: Profile; up: [number, number, number]; part: 'beam' | 'post' | 'cross'; seg: number; /** Stütze: Index im Abschnitt; Querlage: Index */ idx: number }
+export interface SubBar { a: [number, number, number]; b: [number, number, number]; prof: Profile; up: [number, number, number]; part: 'beam' | 'post' | 'cross'; seg: number; /** Träger: Seite ±1; Stütze/Querlage: Index in posts/cross */ idx: number }
 
 export type FundShape = 'closed' | 'one' | 'two';
-export interface SegInfo { kind: SubKind; length: number; shape?: FundShape; posts: number[]; auto: boolean }
+export interface SegInfo { kind: SubKind; length: number; shape?: FundShape }
 
 export interface SubLayout {
   top: number;
@@ -202,9 +216,14 @@ export interface SubLayout {
   segs: SegInfo[];
   solids: SubSolid[];
   bars: SubBar[];
-  /** Querlage-Stationen (ab A) */
-  cross: number[];
+  /** Querlage (Station ab A, Oberkante Welt-Z) */
+  cross: { st: number; top: number }[];
   crossAuto: boolean;
+  /** Stützen in Welt-mm mit Oberkante */
+  posts: { x: number; y: number; top: number }[];
+  postsAuto: boolean;
+  /** Achsen der Längsträger (Welt) – zum Fangen beim Setzen von Stützen */
+  beamAxes: [V2, V2][];
   /** Welt-Punkte der Mittellinie */
   world: V2[];
   /** Mengen für die Übersicht */
@@ -243,7 +262,7 @@ export function autoPosts(L: number, prevKind: SubKind | null, nextKind: SubKind
   return out.map((x) => Math.round(x));
 }
 
-/** Querlage automatisch: je zusammenhängendem Stück (ohne Lücken) von Ende zu Ende gleichmäßig ≤ crossGap */
+/** Querlage automatisch: 0.331 (Basti) erst mal nur über Stahlträger-Abschnitten – je zusammenhängendem Stück gleichmäßig ≤ crossGap */
 export function autoCross(s: Substructure, lengths: number[]): number[] {
   const half = profileOf(s.cross).b / 2;
   const out: number[] = [];
@@ -258,12 +277,25 @@ export function autoCross(s: Substructure, lengths: number[]): number[] {
     runStart = null;
   };
   s.segs.forEach((g, i) => {
-    if (g.kind === 'none') flush(st);
+    if (g.kind !== 'steel') flush(st);
     else if (runStart === null) runStart = st;
     st += lengths[i];
   });
   flush(st);
   return out;
+}
+
+/** Index des nächsten Abschnitts zum Punkt q (−1 = keiner) */
+export function nearestSeg(world: V2[], q: V2): number {
+  let best = -1, bd = Infinity;
+  for (let i = 0; i + 1 < world.length; i++) {
+    const a = world[i], b = world[i + 1];
+    const d = sub2(b, a), L2 = dot2(d, d) || 1;
+    const t = Math.max(0, Math.min(1, dot2(sub2(q, a), d) / L2));
+    const e = len2(sub2(add2(a, mul2(d, t)), q));
+    if (e < bd) { bd = e; best = i; }
+  }
+  return best;
 }
 
 /** Station (ab A) → Abschnitt und Stelle im Abschnitt */
@@ -306,6 +338,8 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
   const beamP = profileOf(s.beam), postP = profileOf(s.post), crossP = profileOf(s.cross);
   let concrete = 0;
   const kg = { beam: 0, post: 0, cross: 0 };
+  const beamAxes: [V2, V2][] = [];
+  const autoP: { x: number; y: number; top: number; dir: V2 }[] = [];
 
   for (let i = 0; i < n; i++) {
     const k = kind(i)!;
@@ -314,7 +348,7 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
     const nn = left2(d);
     if (k === 'fund') {
       const shape = fundShape(s, L);
-      segInfos.push({ kind: k, length: L, shape, posts: [], auto: true });
+      segInfos.push({ kind: k, length: L, shape });
       for (const side of [1, -1]) {
         const o1 = side * (axis - s.wall / 2), o2 = side * (axis + s.wall / 2);
         const quad: V2[] = [jointPt(i, i, o1), jointPt(i + 1, i, o1), jointPt(i + 1, i, o2), jointPt(i, i, o2)];
@@ -338,45 +372,55 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
         }
       }
     } else if (k === 'steel') {
-      const auto = !s.segs[i].posts;
-      const posts = s.segs[i].posts ?? autoPosts(L, kind(i - 1), kind(i + 1), s);
-      segInfos.push({ kind: k, length: L, posts, auto });
+      segInfos.push({ kind: k, length: L });
+      const st = autoPosts(L, kind(i - 1), kind(i + 1), s);
       for (const side of [1, -1]) {
         const off = side * axis;
         const a = jointPt(i, i, off), b = jointPt(i + 1, i, off);
+        beamAxes.push([a, b]);
         const zc = top - beamP.h / 2;
         bars.push({ a: [a[0], a[1], zc], b: [b[0], b[1], zc], prof: beamP, up: [0, 0, 1], part: 'beam', seg: i, idx: side });
         kg.beam += len2(sub2(b, a)) / 1000 * beamP.kg;
-        const pTop = top - beamP.h;
-        posts.forEach((t, idx) => {
-          const c = add2(add2(world[i], mul2(d, t)), mul2(nn, off));
-          bars.push({ a: [c[0], c[1], 0], b: [c[0], c[1], pTop], prof: postP, up: [nn[0], nn[1], 0], part: 'post', seg: i, idx });
-          kg.post += pTop / 1000 * postP.kg;
-        });
+        for (const t of st) { const c = add2(add2(world[i], mul2(d, t)), mul2(nn, off)); autoP.push({ x: c[0], y: c[1], top: top - beamP.h, dir: nn }); }
       }
-    } else segInfos.push({ kind: k, length: L, posts: [], auto: true });
+    } else segInfos.push({ kind: k, length: L });
   }
 
-  const crossAuto = !s.crossAt;
-  const cross = n ? (s.crossAt ?? autoCross(s, lengths)) : [];
-  cross.forEach((st, idx) => {
-    const { seg, t } = segAt(stations, Math.min(Math.max(st, 0), stations[n]));
+  // Stützen: automatisch unter den Stahlträgern oder eigene (frei gesetzt, auch unter Asset-Kanten)
+  const postsAuto = !s.posts;
+  const posts = s.posts
+    ? s.posts.map((q) => ({ x: origin.x + q.x, y: origin.y + q.y, top: q.top ?? top - beamP.h }))
+    : autoP.map(({ x, y, top: t }) => ({ x, y, top: t }));
+  posts.forEach((q, idx) => {
+    if (q.top <= 0) return;
+    // Flansche längs der nächsten Linie
+    const near = nearestSeg(world, [q.x, q.y]);
+    const nn = near >= 0 ? left2(dirs[near]) : [1, 0] as V2;
+    bars.push({ a: [q.x, q.y, 0], b: [q.x, q.y, q.top], prof: postP, up: [nn[0], nn[1], 0], part: 'post', seg: Math.max(0, near), idx });
+    kg.post += q.top / 1000 * postP.kg;
+  });
+
+  // Querlage: liegt auf (Oberkante + Profilhöhe) oder hängt unter einer gewählten Oberkante (Asset-Kante)
+  const crossAuto = !s.crosses;
+  const cross = n ? (s.crosses ?? autoCross(s, lengths).map((st): SubCross => ({ st }))).map((c) => ({ st: c.st, top: c.top ?? top + crossP.h })) : [];
+  cross.forEach((c, idx) => {
+    const { seg, t } = segAt(stations, Math.min(Math.max(c.st, 0), stations[n]));
     const d = dirs[seg], nn = left2(d);
-    const c = add2(world[seg], mul2(d, t));
-    const a = add2(c, mul2(nn, s.crossLen / 2)), b = add2(c, mul2(nn, -s.crossLen / 2));
-    const zc = top + crossP.h / 2;
+    const m = add2(world[seg], mul2(d, t));
+    const a = add2(m, mul2(nn, s.crossLen / 2)), b = add2(m, mul2(nn, -s.crossLen / 2));
+    const zc = c.top - crossP.h / 2;
     bars.push({ a: [a[0], a[1], zc], b: [b[0], b[1], zc], prof: crossP, up: [0, 0, 1], part: 'cross', seg, idx });
     kg.cross += s.crossLen / 1000 * crossP.kg;
   });
 
-  return { top, lengths, stations, segs: segInfos, solids, bars, cross, crossAuto, world, concreteM3: concrete / 1e9, steelKg: kg };
+  return { top, lengths, stations, segs: segInfos, solids, bars, cross, crossAuto, posts, postsAuto, beamAxes, world, concreteM3: concrete / 1e9, steelKg: kg };
 }
 
 /** Kurzinfo eines Abschnitts, z. B. „Fundament 5400 mm · 1 Öffnung“ */
 export function segText(g: SegInfo): string {
   const l = Math.round(g.length).toLocaleString('de-DE');
   if (g.kind === 'fund') return `Fundament ${l} mm · ${g.shape === 'closed' ? 'geschlossen' : g.shape === 'one' ? '1 Öffnung' : '2 Öffnungen'}`;
-  if (g.kind === 'steel') return `Stahlträger ${l} mm · ${g.posts.length * 2} Stützen`;
+  if (g.kind === 'steel') return `Stahlträger ${l} mm`;
   return `Lücke ${l} mm`;
 }
 

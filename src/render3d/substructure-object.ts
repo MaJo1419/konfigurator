@@ -41,6 +41,21 @@ function materials(glass: boolean) {
   return glass ? glassMats! : mats;
 }
 
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+/** Viereck mit rechten Winkeln → Mitte, Achsen und Kantenlängen (sonst null) */
+function rectOf(p: [number, number][]): { c: THREE.Vector2; u: THREE.Vector3; v: THREE.Vector3; lu: number; lv: number } | null {
+  if (p.length !== 4) return null;
+  const e = (i: number) => new THREE.Vector2(p[(i + 1) % 4][0] - p[i][0], p[(i + 1) % 4][1] - p[i][1]);
+  const a = e(0), b = e(1), c = e(2);
+  const la = a.length(), lb = b.length();
+  if (la < 1e-6 || lb < 1e-6) return null;
+  if (Math.abs(a.dot(b)) > 1e-3 * la * lb || a.clone().add(c).length() > 1e-3 * la) return null;
+  const ctr = new THREE.Vector2((p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2);
+  const u = new THREE.Vector3(a.x / la, a.y / la, 0);
+  const v = new THREE.Vector3(-u.y, u.x, 0); // rechtshändig, Breite über |b|
+  return { c: ctr, u, v, lu: la, lv: lb };
+}
+
 const A = new THREE.Vector3(), B = new THREE.Vector3(), AX = new THREE.Vector3(), UP = new THREE.Vector3(), LAT = new THREE.Vector3();
 
 export interface SubSel { part: 'fund' | 'beam' | 'post' | 'cross'; seg: number; idx?: number }
@@ -60,15 +75,28 @@ export function buildSubObject(l: SubLayout, o: { id: string; name: string; glas
     return c;
   };
   const fund = kid('fund', 'Fundament'), steel = kid('steel', 'Stahlbau'), cross = kid('cross', 'Querlage');
-  const isSel = (part: SubSel['part'], seg: number, idx?: number) => !!o.sel && o.sel.part === part && o.sel.seg === seg && (o.sel.idx === undefined || o.sel.idx === idx);
+  // Abschnitte über `seg`, Stützen/Querlage über ihren Index
+  const isSel = (part: SubSel['part'], seg: number, idx?: number) => !!o.sel && o.sel.part === part
+    && (part === 'post' || part === 'cross' ? o.sel.idx === idx : o.sel.seg === seg);
 
   for (const s of l.solids) {
-    const shape = new THREE.Shape(s.pts.map(([x, y]) => new THREE.Vector2(x, y)));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, s.z1 - s.z0), bevelEnabled: false });
-    geo.translate(0, 0, s.z0);
-    const m = new THREE.Mesh(geo, ghost ?? (isSel('fund', s.seg) ? M.sel : M.fund));
+    const mat = ghost ?? (isSel('fund', s.seg) ? M.sel : M.fund);
+    // 0.331: Rechteck (gerade Scheibe, der Normalfall) = geteilter Würfel, nur Gehrungen als eigene Form → baut schnell
+    const rect = rectOf(s.pts);
+    let m: THREE.Mesh;
+    if (rect) {
+      m = new THREE.Mesh(BOX, mat);
+      m.matrixAutoUpdate = false;
+      m.matrix.makeBasis(rect.u, rect.v, new THREE.Vector3(0, 0, 1)).scale(new THREE.Vector3(rect.lu, rect.lv, Math.max(1, s.z1 - s.z0)))
+        .setPosition(rect.c.x, rect.c.y, (s.z0 + s.z1) / 2);
+    } else {
+      const shape = new THREE.Shape(s.pts.map(([x, y]) => new THREE.Vector2(x, y)));
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, s.z1 - s.z0), bevelEnabled: false });
+      geo.translate(0, 0, s.z0);
+      m = new THREE.Mesh(geo, mat);
+      m.userData.ownGeo = true;
+    }
     m.name = 'Wandscheibe';
-    m.userData.ownGeo = true;
     m.userData.sub = { part: 'fund', seg: s.seg };
     m.castShadow = m.receiveShadow = true;
     fund.add(m);
