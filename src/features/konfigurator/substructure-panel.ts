@@ -700,15 +700,23 @@ export function createSubstructurePanel(o: {
     if (dir && sel) { e.preventDefault(); e.stopImmediatePropagation(); nudge(dir[0], dir[1]); }
   };
   /** Pfeiltaste auf dem Bildschirm → Richtung in der Welt (X oder Y, was dort am meisten zeigt) */
-  function screenAxis(sx: number, sy: number, z: number): V2 {
+  function screenAxis(sx: number, sy: number): V2 {
     const r = o.host.getBoundingClientRect();
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     if (scene) {
-      const a = planeHit(scene.rayAt(cx, cy), z), b = planeHit(scene.rayAt(cx + sx * 40, cy - sy * 40), z);
-      if (a && b) {
-        const vx = b[0] - a[0], vy = b[1] - a[1];
-        if (Math.hypot(vx, vy) > 1e-6) return Math.abs(vx) >= Math.abs(vy) ? [Math.sign(vx), 0] : [0, Math.sign(vy)];
-      }
+      // 0.336 (Basti): Bildschirmrichtung in der Welt über Punkte gleicher Tiefe – klappt auch in der Seitenansicht,
+      // wo die Bodenebene fast flach angeschaut wird. Oben/unten zeigt dort senkrecht → dann „vom Betrachter weg/zu ihm hin“.
+      // immer mit der positiven Richtung rechnen und danach umdrehen – sonst springt links/rechts bei schräger Ansicht auf eine andere Achse
+      const k = sx + sy < 0 ? -1 : 1;
+      sx *= k; sy *= k;
+      const r0 = scene.rayAt(cx, cy), r1 = scene.rayAt(cx + sx * 40, cy - sy * 40);
+      const D = 10000;
+      const p0 = r0.origin.clone().addScaledVector(r0.direction, D), p1 = r1.origin.clone().addScaledVector(r1.direction, D);
+      let vx = p1.x - p0.x, vy = p1.y - p0.y;
+      const vz = p1.z - p0.z;
+      if (sy !== 0 && Math.hypot(vx, vy) < Math.abs(vz) * 0.5) { vx = r0.direction.x * sy; vy = r0.direction.y * sy; }
+      if (Math.hypot(vx, vy) > 1e-9) return Math.abs(vx) >= Math.abs(vy) ? [k * Math.sign(vx), 0] : [0, k * Math.sign(vy)];
+      return [k * sx, k * sy];
     }
     return [sx, sy];
   }
@@ -720,7 +728,7 @@ export function createSubstructurePanel(o: {
     const s = cur();
     if (!s || !sel || !guard()) return;
     hideChooser();
-    const v = screenAxis(sx, sy, topOf(s));
+    const v = screenAxis(sx, sy);
     const d = step();
     const dx = v[0] * d, dy = v[1] * d;
     if (sel.part === 'post' && sel.idx !== undefined) {
