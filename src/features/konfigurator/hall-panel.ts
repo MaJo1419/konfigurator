@@ -39,6 +39,16 @@ export function createHallPanel(o: {
   let builtKey = '';
   /** gewählte Halle im Fenster */
   let selId: string | null = null;
+  /**
+   * 0.328 (Basti): Kran-Schieberegler wird gerade gezogen – solange das Fenster nicht neu aufbauen und das 3D
+   * nicht auf den gespeicherten Stand zurücksetzen (sonst reißt das Ziehen ab, z. B. wenn die Speicher-Rückmeldung kommt).
+   * `held` = in der Zeit kam ein Neuaufbau, der beim Loslassen nachgeholt wird.
+   */
+  let dragging = false;
+  let held = false;
+  /** Vorschau beim Ziehen: höchstens einmal je Bild neu bauen */
+  let previewList: Hall[] | null = null;
+  let previewRaf = 0;
 
   const pop = document.createElement('div');
   pop.className = 'bd-pop hall-pop';
@@ -147,8 +157,12 @@ export function createHallPanel(o: {
   const summary = (h: Hall) => `${fmt(hallLength(h))} × ${fmt(h.left + h.right)} mm`;
 
   function draw() {
+    if (dragging) { held = true; return; }
     const active = pop.ownerDocument.activeElement;
     if (active && pop.contains(active) && active.matches('input[type=number], select')) return; // beim Tippen / offenen Auswahlfeld nicht neu aufbauen
+    // 0.328: Schieberegler mit Fokus (Pfeiltasten) nach dem Neuaufbau wieder fokussieren
+    const keep = active && pop.contains(active) && active instanceof HTMLInputElement && active.dataset.craneRange
+      ? { id: active.dataset.craneId ?? '', k: active.dataset.craneRange } : null;
     const list = o.halls();
     const h = cur();
     const fl = o.floor();
@@ -196,6 +210,9 @@ export function createHallPanel(o: {
     pop.innerHTML = `<div class="bd-head"><strong>Halle</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-hall-close aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-body">${body}</div>`;
+    if (keep) {
+      [...pop.querySelectorAll<HTMLInputElement>('[data-crane-range]')].find((x) => x.dataset.craneId === keep.id && x.dataset.craneRange === keep.k)?.focus({ preventScroll: true });
+    }
     o.button.classList.toggle('on', !pop.hidden);
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
   }
@@ -233,6 +250,24 @@ export function createHallPanel(o: {
     if (cdel) { change(h.id, withCrane(h, cdel.dataset.craneDel!, null)); return; }
   });
   // 0.312: Schieberegler – beim Ziehen nur das 3D nachführen, beim Loslassen speichern
+  // 0.328: Ziehen merken (kein Neuaufbau dazwischen), Loslassen auch außerhalb des Fensters
+  const endDrag = () => {
+    if (!dragging) return;
+    // erst nach dem „change“ des Schiebereglers (kommt nach dem Loslassen) – der speichert und baut neu
+    setTimeout(() => {
+      if (!dragging) return;
+      dragging = false;
+      if (held) { held = false; api.sync(); }
+    }, 0);
+  };
+  pop.addEventListener('pointerdown', (e) => {
+    if (!(e.target as HTMLElement).closest?.('[data-crane-range]') || o.readOnly()) return;
+    dragging = true;
+    held = false;
+    const w = pop.ownerDocument.defaultView ?? window;
+    w.addEventListener('pointerup', endDrag, { once: true, capture: true });
+    w.addEventListener('pointercancel', endDrag, { once: true, capture: true });
+  });
   pop.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
     const h = cur();
@@ -241,7 +276,14 @@ export function createHallPanel(o: {
     const num = t.parentElement?.querySelector<HTMLInputElement>('[data-crane-num]');
     if (num) num.value = String(n);
     const next = cleanHall({ ...h, ...withCrane(h, t.dataset.craneId!, { [t.dataset.craneRange]: n }) });
-    pushScene(o.halls().map((x) => (x.id === h.id ? next : x)));
+    previewList = o.halls().map((x) => (x.id === h.id ? next : x));
+    if (!previewRaf) {
+      previewRaf = requestAnimationFrame(() => {
+        previewRaf = 0;
+        if (previewList) pushScene(previewList);
+        previewList = null;
+      });
+    }
   });
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
@@ -264,6 +306,11 @@ export function createHallPanel(o: {
     }
     const ck = t.dataset.craneRange || t.dataset.craneNum;
     if (ck && t.dataset.craneId) {
+      // 0.328: Ziehen ist zu Ende – Vorschau verwerfen, jetzt speichern und neu aufbauen
+      dragging = false;
+      held = false;
+      if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+      previewList = null;
       const n = Number(t.value.replace(',', '.'));
       if (!Number.isFinite(n)) { draw(); return; }
       if (t.dataset.craneNum) t.blur();
@@ -276,8 +323,9 @@ export function createHallPanel(o: {
     if (e.key === 'Enter' && (t.dataset.hallNum || t.dataset.craneNum)) { e.preventDefault(); t.blur(); }
   });
 
-  return {
+  const api: HallPanel = {
     sync() {
+      if (dragging) { held = true; return; } // 0.328: beim Ziehen nicht zurücksetzen, beim Loslassen nachholen
       pushScene();
       if (!pop.hidden) draw();
     },
@@ -323,6 +371,7 @@ export function createHallPanel(o: {
       const auto = `Halle ${o.halls().indexOf(h) + 1}`;
       change(h.id, { name: v && v !== auto ? v : undefined });
     },
-    dispose() { pop.remove(); },
+    dispose() { if (previewRaf) cancelAnimationFrame(previewRaf); pop.remove(); },
   };
+  return api;
 }
