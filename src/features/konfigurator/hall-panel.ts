@@ -40,7 +40,7 @@ export function createHallPanel(o: {
   /** gewählte Halle im Fenster */
   let selId: string | null = null;
   /**
-   * 0.328 (Basti): Kran-Schieberegler wird gerade gezogen – solange das Fenster nicht neu aufbauen und das 3D
+   * 0.329 (Basti): Kran-Schieberegler wird gerade gezogen – solange das Fenster nicht neu aufbauen und das 3D
    * nicht auf den gespeicherten Stand zurücksetzen (sonst reißt das Ziehen ab, z. B. wenn die Speicher-Rückmeldung kommt).
    * `held` = in der Zeit kam ein Neuaufbau, der beim Loslassen nachgeholt wird.
    */
@@ -160,7 +160,7 @@ export function createHallPanel(o: {
     if (dragging) { held = true; return; }
     const active = pop.ownerDocument.activeElement;
     if (active && pop.contains(active) && active.matches('input[type=number], select')) return; // beim Tippen / offenen Auswahlfeld nicht neu aufbauen
-    // 0.328: Schieberegler mit Fokus (Pfeiltasten) nach dem Neuaufbau wieder fokussieren
+    // 0.329: Schieberegler mit Fokus (Pfeiltasten) nach dem Neuaufbau wieder fokussieren
     const keep = active && pop.contains(active) && active instanceof HTMLInputElement && active.dataset.craneRange
       ? { id: active.dataset.craneId ?? '', k: active.dataset.craneRange } : null;
     const list = o.halls();
@@ -250,7 +250,7 @@ export function createHallPanel(o: {
     if (cdel) { change(h.id, withCrane(h, cdel.dataset.craneDel!, null)); return; }
   });
   // 0.312: Schieberegler – beim Ziehen nur das 3D nachführen, beim Loslassen speichern
-  // 0.328: Ziehen merken (kein Neuaufbau dazwischen), Loslassen auch außerhalb des Fensters
+  // 0.329: Ziehen merken (kein Neuaufbau dazwischen), Loslassen auch außerhalb des Fensters
   const endDrag = () => {
     if (!dragging) return;
     // erst nach dem „change“ des Schiebereglers (kommt nach dem Loslassen) – der speichert und baut neu
@@ -306,7 +306,7 @@ export function createHallPanel(o: {
     }
     const ck = t.dataset.craneRange || t.dataset.craneNum;
     if (ck && t.dataset.craneId) {
-      // 0.328: Ziehen ist zu Ende – Vorschau verwerfen, jetzt speichern und neu aufbauen
+      // 0.329: Ziehen ist zu Ende – Vorschau verwerfen, jetzt speichern und neu aufbauen
       dragging = false;
       held = false;
       if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
@@ -325,7 +325,7 @@ export function createHallPanel(o: {
 
   const api: HallPanel = {
     sync() {
-      if (dragging) { held = true; return; } // 0.328: beim Ziehen nicht zurücksetzen, beim Loslassen nachholen
+      if (dragging) { held = true; return; } // 0.329: beim Ziehen nicht zurücksetzen, beim Loslassen nachholen
       pushScene();
       if (!pop.hidden) draw();
     },
