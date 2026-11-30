@@ -35,6 +35,8 @@ import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
 import { createWalkwayPanel } from './walkway-panel';
+import { createSubstructurePanel } from './substructure-panel';
+import { subName } from '@/domain/substructure';
 import { laufArtOf, walkAssets, walkTags, type Box2 } from '@/domain/walkway';
 import { withWalkways, walkName } from '@/domain/walkway-offer';
 import { hallLayout } from '@/domain/hall';
@@ -173,7 +175,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
         <button type="button" class="pill-btn round" data-action="offer" title="Angebot (PDF) herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}</button>
         <button type="button" class="pill-btn round" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}</button>
-        <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge) oder IFC (Tekla) – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC">${UI_ICONS.cadExport}</button>
+        <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge), IFC (Tekla) oder GLB – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC/GLB">${UI_ICONS.cadExport}</button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
         <span class="spacer"></span>
@@ -228,6 +230,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
         <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
+        <button type="button" class="pill-btn round" data-sub aria-expanded="false" title="Fundament &amp; Stahlunterbau: Linienzug in der Draufsicht zeichnen – je Abschnitt Fundament (Wandscheiben) oder Stahlträger mit Stützen, Querlage obendrauf" aria-label="Fundament und Stahlunterbau">${UI_ICONS.sub}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
@@ -382,6 +385,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
     save: (list) => { if (project && !readOnly) persist({ ...project, walkways: list }); },
     onReadOnlyTry: () => readOnlyHint(),
   });
+  // 0.330 (Basti): Fundament & Stahlunterbau – Linienzug wie der Zaun; wandert mit dem ersten Element
+  const sub = createSubstructurePanel({
+    button: $<HTMLButtonElement>('[data-sub]'), host: plant,
+    readOnly: () => readOnly,
+    subs: () => project?.subs ?? [],
+    origin: () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : null; },
+    // Oberkante Scheiben/Träger = Unterkante Maschine (erstes Element bzw. aus den Verkaufs-Infos)
+    top: () => { const r = chainRoot(); return r && r.place.z > 0 ? r.place.z : machineBaseZ(project?.line, catalog?.lineFields); },
+    machines: walkMachines,
+    snapPts: () => {
+      if (!project) return [];
+      const og = walkOrigin();
+      return hallsOf(project).flatMap((h) => hallLayout(h, og, sawFloorZ(project!.line), sawFloorT(project!.line)).posts)
+        .flatMap((b) => [[b.min[0], b.min[1]], [b.max[0], b.min[1]], [b.max[0], b.max[1]], [b.min[0], b.max[1]]] as [number, number][]);
+    },
+    grid: () => grid,
+    clearMachine: () => scene?.select(null),
+    save: (list) => { if (project && !readOnly) persist({ ...project, subs: list }); },
+    onReadOnlyTry: () => readOnlyHint(),
+  });
   /** Zäune mit Eckpunkten wie heute (mit dem ersten Element mitgewandert) */
   const worldFences = (p: Project): Fence[] => {
     const a = p === project ? chainRoot() : null;
@@ -444,7 +467,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['fence', 'Sicherheitszaun', UI_ICONS.fence, '.fence-pop', '[data-fence]', 380],
     ['hall', 'Halle', UI_ICONS.hall, '.hall-pop', '[data-hall]', 360],
     ['walk', 'Übergänge und Laufwege', UI_ICONS.walk, '.walk-pop', '[data-walk]', 400],
-    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop)', '[data-backdrops]', 360],
+    ['sub', 'Fundament & Stahlunterbau', UI_ICONS.sub, '.sub-pop', '[data-sub]', 420],
+    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop)', '[data-backdrops]', 360],
   ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
   // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.318: acht Knöpfe (+ Halle, Übergänge/Laufwege).
@@ -1880,6 +1904,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fences.sync(project?.fences);
     hall.sync();
     walk.sync();
+    sub.sync();
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -2343,6 +2368,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fences.attach(scene);
     hall.attach(scene);
     walk.attach(scene);
+    sub.attach(scene);
     if (selected) scene.select(selected);
     syncScene();
   });
@@ -2768,6 +2794,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         if (uid.startsWith('fence:')) { const id = uid.slice(6); return { tag: tagLine(fTags.get(id) ?? 'SZ'), name: 'Sicherheitszaun' }; }
         if (uid.startsWith('hall:')) return { tag: '', name: hallName(hallsOf(p), uid.slice(5)) };
         if (uid.startsWith('walk:')) { const w = (p.walkways ?? []).find((x) => x.id === uid.slice(5)); return { tag: tagLine(walkTags(p.walkways ?? []).get(uid.slice(5)) ?? 'LS'), name: w ? walkName(w) : 'Laufsteg' }; }
+        // 0.330: Unterbau – eigene Objekte „Fundament“, „Stahlbau“, „Querlage“
+        if (uid.startsWith('sub:')) { const [, id, part] = uid.split(':'); return { tag: '', name: `${({ fund: 'Fundament', steel: 'Stahlbau', cross: 'Querlage' } as Record<string, string>)[part] ?? 'Unterbau'} ${subName(p.subs ?? [], id)}` }; }
         const it = items.get(uid);
         const a = it ? byId.get(it.assetId) : undefined;
         return it ? { tag: tagLine(labels.get(uid) ?? ''), name: a ? firstLine(displayName(a)) : '' } : null;
@@ -2789,7 +2817,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.subs ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2812,7 +2840,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]),
       // 0.320 Zäune mit Namen in „Elemente“ der Zeichnung
       ...(p.fences ?? []).map((f) => [`fence:${f.id}`, `${fNames.get(f.id) ?? ''} Sicherheitszaun`.trim()] as [string, string]),
-      ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${walkName(w)}`] as [string, string]), ...(p.backdrops ?? []).flatMap((b) => [
+      ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${walkName(w)}`] as [string, string]),
+      ...(p.subs ?? []).flatMap((u) => (['fund', 'steel', 'cross'] as const).map((k) => [`sub:${u.id}:${k}`, `${({ fund: 'Fundament', steel: 'Stahlbau', cross: 'Querlage' })[k]} ${subName(p.subs ?? [], u.id)}`] as [string, string])), ...(p.backdrops ?? []).flatMap((b) => [
       [`bg:${b.id}`, b.name] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ])]);
@@ -3254,6 +3283,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fences.dispose();
     hall.dispose();
     walk.dispose();
+    sub.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();

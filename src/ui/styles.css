@@ -3529,6 +3529,31 @@ input, select, textarea { min-height: var(--touch); }
   .plant:has(> .walk-pop:not([hidden])) .plant-host .viewcube { right: calc(min(460px, 100vw - 24px) + 24px); }
 }
 
+/* 0.330 Fundament & Stahlunterbau */
+.sub-pop { width: min(480px, calc(100vw - 24px)); }
+.sub-pop .bd-body { grid-template-columns: minmax(0, 1fr); }
+.sub-pop .sub-draw { grid-template-columns: 1fr; }
+.sub-segs { display: grid; gap: 6px; }
+.sub-seg { display: grid; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-left: 3px solid #b9bdc3; border-radius: var(--r-sm); }
+.sub-seg.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sub-seg-head { display: flex; align-items: center; gap: 8px; }
+.sub-seg-name { flex: 1; min-width: 0; display: flex; justify-content: flex-start; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.sub-len { display: flex; align-items: center; gap: 4px; }
+.sub-len input { width: 88px; min-height: 0; height: 30px; padding: 0 6px; }
+.sub-seg-kinds { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.seg-k { min-height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; cursor: pointer; }
+.seg-k.on { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+.seg-k[data-sub-kind="steel"].on { background: #5b7fa6; border-color: #5b7fa6; }
+.seg-k[data-sub-kind="none"].on { background: var(--muted, #6b7280); border-color: var(--muted, #6b7280); }
+.sub-seg-kinds .icon-btn:first-of-type { margin-left: auto; }
+.sub-seg-steel { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sub-seg-steel .btn { min-height: 0; }
+.sub-sel { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-size: .88rem; }
+.sub-sel > span { flex: 1; }
+@media (min-width: 901px) {
+  .plant:has(> .sub-pop:not([hidden])) .plant-host .viewcube { right: calc(min(480px, 100vw - 24px) + 24px); }
+}
+
 /* 0.317: zusätzliche Abgänge am Treppenpodest */
 .walk-exits { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; }
 .walk-exits .hall-check { margin: 0; }

@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { autoPosts, cleanSub, fundShape, removePoint, setSegLength, splitSeg, subLayout, type Substructure } from './substructure';
+
+const mk = (p: Partial<Substructure> = {}): Substructure =>
+  cleanSub({ id: 'u1', pts: [{ x: 0, y: 0 }, { x: 0, y: 5000 }], ...p });
+
+describe('Unterbau (0.330)', () => {
+  it('Vorgaben Basti: lichte Weite 2800, Scheiben 400, Pfeiler 1000, Öffnung 2710', () => {
+    const s = mk();
+    expect([s.clear, s.wall, s.pier, s.openH, s.closedMax, s.oneOpenMax]).toEqual([2800, 400, 1000, 2710, 2400, 7000]);
+    expect(s.segs).toEqual([{ kind: 'fund' }]);
+  });
+  it('Öffnungsregel nach Länge', () => {
+    const s = mk();
+    expect(fundShape(s, 2400)).toBe('closed');
+    expect(fundShape(s, 2401)).toBe('one');
+    expect(fundShape(s, 7000)).toBe('one');
+    expect(fundShape(s, 7001)).toBe('two');
+  });
+  it('Scheiben stehen außen 3600 auseinander, von Z 0 bis Oberkante', () => {
+    const l = subLayout(mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 2000 }] }), { x: 0, y: 0 }, 3710);
+    expect(l.solids).toHaveLength(2);
+    const xs = l.solids.flatMap((s) => s.pts.map((p) => p[0]));
+    expect(Math.min(...xs)).toBeCloseTo(-1800);
+    expect(Math.max(...xs)).toBeCloseTo(1800);
+    expect(l.solids[0].z0).toBe(0);
+    expect(l.solids[0].z1).toBe(3710);
+  });
+  it('eine Öffnung: zwei Pfeiler + Sturz je Scheibe', () => {
+    const l = subLayout(mk(), { x: 0, y: 0 }, 3710);
+    expect(l.segs[0].shape).toBe('one');
+    expect(l.solids).toHaveLength(6);
+    const lintel = l.solids.find((s) => s.z0 === 2710);
+    expect(lintel?.z1).toBe(3710);
+  });
+  it('zwei Öffnungen: drei Pfeiler + Sturz je Scheibe', () => {
+    const l = subLayout(mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 9000 }] }), { x: 0, y: 0 }, 3710);
+    expect(l.solids).toHaveLength(8);
+  });
+  it('Stahlträger: zwei Träger, Stützen an freien Enden, Abstand ≤ 5000', () => {
+    const s = mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 12000 }], segs: [{ kind: 'steel' }] });
+    const l = subLayout(s, { x: 0, y: 0 }, 3710);
+    expect(l.bars.filter((b) => b.part === 'beam')).toHaveLength(2);
+    const posts = l.segs[0].posts;
+    expect(posts.length).toBe(4);
+    for (let i = 1; i < posts.length; i++) expect(posts[i] - posts[i - 1]).toBeLessThanOrEqual(5000);
+    const beam = l.bars.find((b) => b.part === 'beam')!;
+    expect(beam.a[2] + beam.prof.h / 2).toBeCloseTo(3710); // bündig Oberkante
+  });
+  it('Stahlträger zwischen zwei Fundamenten: keine Endstützen', () => {
+    expect(autoPosts(4000, 'fund', 'fund', { postSpan: 5000, post: 'HEB 220' })).toEqual([]);
+    expect(autoPosts(8000, 'fund', 'fund', { postSpan: 5000, post: 'HEB 220' })).toEqual([4000]);
+  });
+  it('Querlage automatisch über Fundament und Stahl, nicht über Lücken', () => {
+    const s = mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 3000 }, { x: 0, y: 6000 }, { x: 0, y: 9000 }], segs: [{ kind: 'fund' }, { kind: 'none' }, { kind: 'steel' }] });
+    const l = subLayout(s, { x: 0, y: 0 }, 3710);
+    expect(l.cross.every((st) => st < 3000 || st > 6000)).toBe(true);
+    const c = l.bars.filter((b) => b.part === 'cross');
+    expect(c.length).toBe(l.cross.length);
+    expect(c[0].a[2] - c[0].prof.h / 2).toBeCloseTo(3710); // liegt auf
+    expect(Math.abs(c[0].a[0] - c[0].b[0])).toBeCloseTo(3600);
+  });
+  it('Gehrung an der Ecke: Scheiben treffen sich', () => {
+    const s = mk({ pts: [{ x: 0, y: 0 }, { x: 0, y: 4000 }, { x: 4000, y: 4000 }], segs: [{ kind: 'fund' }, { kind: 'fund' }] });
+    const l = subLayout(s, { x: 0, y: 0 }, 3710);
+    const all = l.solids.flatMap((x) => x.pts);
+    // Außenecke links oben bei (-1800, 5800)
+    expect(all.some((p) => Math.abs(p[0] + 1800) < 1 && Math.abs(p[1] - 5800) < 1)).toBe(true);
+  });
+  it('Teilen, Punkt entfernen, Länge setzen', () => {
+    const s = mk({ segs: [{ kind: 'steel' }] });
+    const t = splitSeg(s, 0, 2000);
+    expect(t.pts).toHaveLength(3);
+    expect(t.segs.map((g) => g.kind)).toEqual(['steel', 'steel']);
+    expect(removePoint(t, 1).pts).toHaveLength(2);
+    const u = setSegLength(t, 0, 2500);
+    expect(u.pts[1].y).toBe(2500);
+    expect(u.pts[2].y).toBe(5500);
+  });
+  it('Oberkante ohne Verkaufs-Infos = 3710', () => {
+    expect(subLayout(mk(), { x: 0, y: 0 }, 0).top).toBe(3710);
+  });
+});

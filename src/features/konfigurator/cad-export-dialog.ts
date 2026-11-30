@@ -15,11 +15,11 @@ export interface CadExportOptions {
 }
 
 const CHOICE_KEY = 'konfigurator.cad-export';
-type Choice = { format: 'step' | 'ifc'; detail: 'box' | 'mesh' };
+type Choice = { format: 'step' | 'ifc' | 'glb'; detail: 'box' | 'mesh' };
 function loadChoice(): Choice {
   try {
     const c = JSON.parse(localStorage.getItem(CHOICE_KEY) ?? '{}') as Partial<Choice>;
-    return { format: c.format === 'ifc' ? 'ifc' : 'step', detail: c.detail === 'mesh' ? 'mesh' : 'box' };
+    return { format: c.format === 'ifc' || c.format === 'glb' ? c.format : 'step', detail: c.detail === 'mesh' ? 'mesh' : 'box' };
   } catch { return { format: 'step', detail: 'box' }; }
 }
 
@@ -41,6 +41,7 @@ export function openCadExport(o: CadExportOptions): void {
         <legend><b>Format</b></legend>
         ${radio('format', 'step', c.format === 'step', 'STEP (.step)', 'Für Solid Edge und andere CAD-Programme – Baugruppe, je Maschine ein Teil')}
         ${radio('format', 'ifc', c.format === 'ifc', 'IFC (.ifc)', 'Für Tekla und BIM-Programme – als Referenzmodell, Kollisionsprüfung, Montagepläne')}
+        ${radio('format', 'glb', c.format === 'glb', 'GLB (.glb)', 'Für Viewer, Blender, Web – Form wie im Konfigurator mit Farben, je Teil ein Objekt (in Metern, Y oben)')}
       </fieldset>
       <fieldset style="border:0;padding:0;margin:0 0 .8rem">
         <legend><b>Detailstufe</b></legend>
@@ -48,18 +49,30 @@ export function openCadExport(o: CadExportOptions): void {
         ${radio('detail', 'mesh', c.detail === 'mesh', '3D-Modell (Dreiecksflächen)', 'Form wie im Konfigurator, vereinfacht (STEP grob, IFC feiner) – größere Datei, keine runden CAD-Flächen')}
       </fieldset>
       <p class="muted small">Einheit <b>mm</b> · Nullpunkt = Nullpunkt der Anlage („Basis“) · <b>Y</b> = Förderrichtung · <b>Z</b> = oben.
-        Jedes Teil heißt wie sein Kurzzeichen (z. B. „RT1 Rollentisch“). Ausgeblendete Positionen kommen nicht mit, Sicherheitszäune schon.</p>`,
+        Jedes Teil heißt wie sein Kurzzeichen (z. B. „RT1 Rollentisch“). Ausgeblendete Positionen kommen nicht mit, Sicherheitszäune schon. Fundament, Stahlbau und Querlage sind je eigene Objekte. Die Detailstufe gilt nur für STEP/IFC.</p>`,
     onSubmit: async (form) => {
       const val = (n: string) => (form.querySelector<HTMLInputElement>(`input[name="${n}"]:checked`)?.value ?? '');
-      const choice: Choice = { format: val('format') === 'ifc' ? 'ifc' : 'step', detail: val('detail') === 'mesh' ? 'mesh' : 'box' };
+      const fv = val('format');
+      const choice: Choice = { format: fv === 'ifc' || fv === 'glb' ? fv : 'step', detail: val('detail') === 'mesh' ? 'mesh' : 'box' };
       try { localStorage.setItem(CHOICE_KEY, JSON.stringify(choice)); } catch { /* egal */ }
-      const { buildCadInput, writeCad } = await import('@/render3d/cad-export');
+      const { buildCadInput, writeCad, writeGlb } = await import('@/render3d/cad-export');
       const objs = await o.scene.exportObjects();
       const parts = objs.map((x) => {
         const l = o.labelOf(x.uid);
-        return { ...x, tag: l?.tag ?? '', name: l?.name ?? '', forceMesh: x.uid.startsWith('fence:') };
+        return { ...x, tag: l?.tag ?? '', name: l?.name ?? '', forceMesh: x.uid.startsWith('fence:') || x.uid.startsWith('sub:') };
       });
       if (!parts.length) throw new Error('Die Anlage ist leer – nichts zu exportieren.');
+      if (choice.format === 'glb') {
+        const fileName = `${safeName(o.plantName)}.glb`;
+        const buf = await writeGlb(parts, o.plantName);
+        const url = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = fileName;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        toast(`${fileName} gespeichert (${parts.length} Teile, ${(buf.byteLength / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB)`);
+        return;
+      }
       const ext = choice.format === 'ifc' ? 'ifc' : 'step';
       const fileName = `${safeName(o.plantName)}${choice.detail === 'mesh' ? ' 3D' : ''}.${ext}`;
       const input = await buildCadInput(parts, { name: o.plantName, format: choice.format, detail: choice.detail, system: `Anlagen-Konfigurator ${__APP_VERSION__}`, fileName });
