@@ -3752,3 +3752,21 @@ input, select, textarea { min-height: var(--touch); }
 .drw-vcol input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
 .drw-vcol-x { position: absolute; top: -6px; right: -6px; box-sizing: border-box; width: 15px; min-width: 0; height: 15px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--fg); color: var(--surface); font-size: 10px; line-height: 14px; cursor: pointer; }
 .drw-vis-h .drw-vcol + .drw-vst, .drw-vrow .drw-vcol + .drw-vst { margin-left: 12px; }
+/* 0.335 gemeinsame Farbauswahl */
+.cpick { box-sizing: border-box; flex: none; width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; border: 3px solid var(--surface); border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border); background: var(--c); color: transparent; font-size: 0; cursor: pointer; }
+.cpick.empty { background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 50% / 10px 10px; }
+.cpick:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--accent); }
+.cpick:disabled { cursor: default; opacity: .6; }
+.cpick.sm { width: 20px; height: 20px; border-width: 2px; }
+.cpick-pop { position: fixed; z-index: 200; }
+.cpick-pop .cpick-none { display: block; width: calc(100% - 16px); margin: 2px 8px; text-align: left; }
+.cpick-pop .cpick-none.on { font-weight: 700; }
+.cpick-pop label.own { display: flex; align-items: center; gap: 10px; padding: 6px 10px; font-size: .9rem; cursor: pointer; }
+.cpick-pop label.own input { width: 40px; height: 32px; min-height: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+/* 0.335 Admin: Standardfarben */
+.col-list { display: grid; gap: 6px; max-width: 640px; }
+.col-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+.col-row input[type="color"] { box-sizing: border-box; width: 36px; min-width: 0; height: 30px; min-height: 0; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: none; cursor: pointer; }
+.col-row code { font-size: 12px; min-width: 62px; }
+.col-row input[type="text"] { flex: 1; min-width: 0; }

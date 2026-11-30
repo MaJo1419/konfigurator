@@ -1,3 +1,4 @@
+import { cleanColors, type NamedColor } from '@/domain/colors';
 import {
   collection, deleteField as fsDeleteField, doc,
 } from 'firebase/firestore';
@@ -160,6 +161,12 @@ export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e
     (snap) => cb(snap.exists() ? (snap.data() as LineLayout) : null), (e) => onError?.(e));
 }
 export const saveLineLayout = (l: LineLayout) => setDoc(ref(COLLECTIONS.settings, 'lineLayout'), l);
+/** 0.335 Standardfarben (Admin, mit Namen) – settings/colors { list }; null = noch nicht festgelegt */
+export function watchColors(cb: (list: NamedColor[] | null) => void, onError?: (e: Error) => void): () => void {
+  return onSnapshot(doc(getFirebase().db, COLLECTIONS.settings, 'colors'),
+    (snap) => cb(snap.exists() ? cleanColors((snap.data() as { list?: unknown }).list) : null), (e) => onError?.(e));
+}
+export const saveColors = (list: NamedColor[]) => setDoc(ref(COLLECTIONS.settings, 'colors'), { list: cleanColors(list), updatedAt: Date.now() });
 export const saveLineField = (f: LineFieldDef) => setDoc(ref(COLLECTIONS.lineFields, f.key), f);
 export const deleteLineField = (key: string) => deleteDoc(ref(COLLECTIONS.lineFields, key));
 /** 0.087: NGO-Vorlage einer Maschinenart speichern (nur dieses Feld) */

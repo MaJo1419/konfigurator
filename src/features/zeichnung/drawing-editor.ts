@@ -2,7 +2,7 @@ import { errorText } from '@/core/errors';
 import { helpButtonHtml } from '@/features/hilfe/help';
 import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
-  autoRot, autoViewCenter, bestScale, COLOR_MODES, DRAW_COLORS, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
+  autoRot, autoViewCenter, bestScale, COLOR_MODES, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
   VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind, type ShapeDraw, normalizeDrawing, markBox, symLeaderSvg, type SheetMark, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
@@ -12,6 +12,7 @@ import { autoKind, DIM_DECS, DIM_KINDS, DIM_PREFIXES, DIM_SIZES, DIM_SUFFIXES, D
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
 import { esc, toast } from '@/ui/dom';
+import { bindColorPicks, colorPick } from '@/ui/color-picker';
 import { ICONS } from './drawing-icons';
 import { createShapeTool, DRAW_TOOLS, type ShapeToolKind } from './drawing-shape-tool';
 import { shapesToSymbol } from './symbol-svg';
@@ -693,7 +694,6 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
   /** Lage/Größe/Farbe – für alle (uid „*“) oder eine Maschine; nur Zahlenfelder und Knöpfe (keine Auswahllisten) */
   function symFields(uid: string, c: ProcSymCfg): string {
-    const color = c.color ?? PROC_SYM_COLOR;
     const num = (k: 'x' | 'y' | 'z', label: string, hint: string) =>
       `<label class="drw-psym-n" title="${esc(hint)}"><span>${label}</span><span class="drw-psym-in"><input type="number" step="100" data-drw-psym-num="${k}" data-uid="${esc(uid)}" value="${Math.round(c[k])}"${dis()} /><i>mm</i></span></label>`;
     return `<div class="drw-psym-set">
@@ -702,8 +702,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         ${symHint()}
         <div class="drw-psym-row2">
           <label class="drw-psym-n drw-psym-size" title="Größe auf dem Blatt"><span>Größe</span><span class="drw-psym-in"><input type="number" min="3" max="100" step="1" data-drw-psym-size data-uid="${esc(uid)}" value="${c.size}"${dis()} /><i>mm</i></span></label>
-          <div class="drw-psym-col"><span>Farbe</span><div class="drw-swatches">${[[PROC_SYM_COLOR, 'Orange'], ['#000000', 'Schwarz'], ...DRAW_COLORS.filter(([x]) => x !== PROC_SYM_COLOR).slice(0, 5)].map(([x, nm]) =>
-            `<button type="button" class="drw-sw${color === x ? ' on' : ''}" style="--c:${x}" data-drw-psym-col="${esc(uid)}" data-c="${x}" title="${esc(nm)}" aria-label="${esc(nm)}"${dis()}></button>`).join('')}</div></div>
+          <div class="drw-psym-col"><span>Farbe</span>${colorPick(`data-drw-psym-col="${esc(uid)}"`, c.color, { title: 'Farbe der Prozesssymbole', none: 'Standard (Orange)', disabled: o.readOnly })}</div>
         </div>
         ${uid === '*' ? `<button type="button" class="btn small" data-drw="psym-reset"${dis()}>↺ Standard: mittig, 500 mm darüber</button>` : ''}</div>`;
   }
@@ -1142,7 +1141,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
           .filter(([st]) => !(flat && st === 'glass'))
           .map(([st, ic, t]) => `<button type="button" ${attr} data-st="${st}" class="${cur === st ? 'on' : ''}" title="${esc(`${what}: ${t}`)}" aria-pressed="${cur === st}"${dis()}>${ICONS[ic]}</button>`).join('')}</span>`;
     // 0.334 (Basti): Farbe je Element (und je Gruppe auf einmal)
-    const colIn = (attr: string, c: string | undefined, what: string) => `<span class="drw-vcol${c ? ' set' : ''}"><input type="color" ${attr} value="${esc(c ?? '#000000')}" title="${esc(`${what}: Farbe in dieser Ansicht`)}" aria-label="${esc(`Farbe ${what}`)}"${dis()} />${c ? `<button type="button" class="drw-vcol-x" ${attr.replace('data-drw-vcol', 'data-drw-vcolx').replace('data-drw-vgcol', 'data-drw-vgcolx')} title="Eigene Farbe entfernen" aria-label="Farbe entfernen"${dis()}>×</button>` : ''}</span>`;
+    const colIn = (attr: string, c: string | undefined, what: string) => `<span class="drw-vcol${c ? ' set' : ''}">${colorPick(attr, c, { title: `${what}: Farbe in dieser Ansicht`, none: 'keine eigene Farbe', disabled: o.readOnly, cls: 'sm' })}</span>`;
     const row = (x: typeof list[number]) => {
       const st = visState(v, x.u);
       return `<div class="drw-vrow ${st}"><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span>${colIn(`data-drw-vcol="${esc(x.u)}"`, v.tint?.[x.u], x.text)}${stBtns(`data-drw-vstate="${esc(x.u)}"`, st, x.bg, x.text)}</div>`;
@@ -1193,8 +1192,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const rows = [...o.marks.entries()].map(([uid, m]) => {
         const cur = doc.colors[uid];
         return `<div class="drw-pcol"><span class="drw-pcol-name"><b>${esc(m.pos)}</b> ${esc(m.tag)}</span>
-          <div class="drw-swatches">${DRAW_COLORS.map(([c, n]) => `<button type="button" class="drw-sw${cur === c ? ' on' : ''}" style="--c:${c}" data-drw-pcol="${esc(uid)}" data-c="${c}" title="${esc(n)}" aria-label="${esc(n)}"${dis()}></button>`).join('')}
-          <button type="button" class="drw-sw none${cur ? '' : ' on'}" data-drw-pcol="${esc(uid)}" data-c="" title="schwarz (nicht eingefärbt)" aria-label="schwarz"${dis()}></button></div></div>`;
+          ${colorPick(`data-drw-pcol="${esc(uid)}"`, cur, { title: `Farbe ${m.pos} ${m.tag}`, none: 'schwarz (nicht eingefärbt)', disabled: o.readOnly })}</div>`;
       }).join('');
       body = `<p class="muted small">Farbe je Position (gilt für alle Ansichten mit „je Position“).</p>
         <div class="drw-actions">${hasAreas ? `<button type="button" class="btn small" data-drw="colors-area"${dis()} title="Jede Position bekommt die Farbe ihres Bereichs">Wie Bereiche</button>` : ''}
@@ -1316,7 +1314,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     return `<div class="drw-pad">
       <div class="drw-row"><span>Linienart</span>${seg('data-drw-shp-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), dash ?? '~')}</div>
       <div class="drw-row"><span>Stärke (mm)</span>${seg<number>('data-drw-shp-w', LINE_WIDTHS.map((x) => ({ v: x, label: x.toLocaleString('de-DE') })), w ?? -1)}</div>
-      <div class="drw-row"><span>Farbe</span><div class="drw-swatches"><button type="button" class="drw-sw${col === '' ? ' on' : ''}" style="--c:#000000" data-drw-shp-color="" title="Schwarz" aria-label="Schwarz"${dis()}></button>${DRAW_COLORS.map(([c, n]) => `<button type="button" class="drw-sw${col === c ? ' on' : ''}" style="--c:${c}" data-drw-shp-color="${c}" title="${esc(n)}" aria-label="${esc(n)}"${dis()}></button>`).join('')}</div></div>
+      <div class="drw-row"><span>Farbe</span>${colorPick('data-drw-shp-color', col || undefined, { title: 'Linienfarbe', none: 'Schwarz', disabled: o.readOnly })}</div>
     </div>`;
   }
   function shapePanel(sh: SheetShape): string {
@@ -1654,6 +1652,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   }
 
   // ---------- Bedienung ----------
+  bindColorPicks(el);
   el.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     // 0.237: gewählt → Liste loslassen, damit Leiste/Eigenschaften gleich den neuen Stand zeigen
@@ -1664,8 +1663,23 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-linew]')) { v.line = { ...v.line, w: Number(t.value) }; changed(); }
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
-    else if (v && t.matches('[data-drw-vcol]')) setTint(v, [t.dataset.drwVcol!], t.value);
-    else if (v && t.matches('[data-drw-vgcol]')) setTint(v, [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === t.dataset.drwVgcol), t.value);
+    else if (v && t.matches('[data-drw-vcol]')) setTint(v, [t.dataset.drwVcol!], t.value || null);
+    else if (v && t.matches('[data-drw-vgcol]')) setTint(v, [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === t.dataset.drwVgcol), t.value || null);
+    // 0.335 gemeinsame Farbauswahl
+    else if (t.matches('[data-drw-pcol]')) {
+      const u = t.dataset.drwPcol!;
+      if (t.value) doc.colors[u] = t.value; else delete doc.colors[u];
+      const keep = side.querySelector('.drw-pcols')?.scrollTop ?? 0;
+      const sideScroll = side.scrollTop;
+      changed();
+      side.scrollTop = sideScroll;
+      const pc = side.querySelector('.drw-pcols'); if (pc) pc.scrollTop = keep;
+    }
+    else if (t.matches('[data-drw-psym-col]')) { for (const c of symTargets(t.dataset.drwPsymCol!)) { if (!t.value) delete c.color; else c.color = t.value; } keepScroll(() => changed()); }
+    else if (t.matches('[data-drw-shp-color]')) {
+      for (const id of pickedShapes()) { const sh = shapeList().find((x) => x.id === id); if (sh) { if (t.value) sh.color = t.value; else delete sh.color; } }
+      keepScroll(() => changed());
+    }
     else if (v && t.matches('[data-drw-vname]')) { const n = t.value.trim(); if (n && n !== viewLabel(v.kind, v.section)) v.name = n; else delete v.name; keepScroll(() => changed()); }
     else if (t.matches('[data-drw-stamp-w], [data-drw-stamp-rot]')) {
       const st = sel?.type === 'stamp' ? stampList().find((x) => x.id === sel!.id) : undefined;
@@ -1798,13 +1812,6 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       changed(); return;
     }
     if (d.drwVscale !== undefined && v) { if (d.drwVscale) v.scale = Number(d.drwVscale); else delete v.scale; keepScroll(() => changed()); return; }
-    // 0.334 eigene Farbe entfernen – je Element oder ganze Gruppe
-    if ((d.drwVcolx || d.drwVgcolx) && v) {
-      e.preventDefault();
-      const uids = d.drwVcolx ? [d.drwVcolx] : [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === d.drwVgcolx);
-      setTint(v, uids, null);
-      return;
-    }
     // 0.320 sichtbar / gläsern / ausgeblendet – je Element oder ganze Gruppe
     if ((d.drwVstate || d.drwVgrp) && v && d.st) {
       e.preventDefault();
@@ -1827,16 +1834,6 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       return;
     }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
-    if (d.drwPcol) {
-      if (d.c) doc.colors[d.drwPcol] = d.c; else delete doc.colors[d.drwPcol];
-      const keep = side.querySelector('.drw-pcols')?.scrollTop ?? 0;
-      const sideScroll = side.scrollTop;
-      changed();
-      side.scrollTop = sideScroll;
-      const pc = side.querySelector('.drw-pcols'); if (pc) pc.scrollTop = keep;
-      return;
-    }
-    if (d.drwPsymCol) { for (const c of symTargets(d.drwPsymCol)) { if (d.c === PROC_SYM_COLOR) delete c.color; else c.color = d.c; } keepScroll(() => changed()); return; }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
     // 0.245 Einheit, Vor-/Nachzeichen
@@ -1881,13 +1878,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (d.drwAddView) { void addView(d.drwAddView as ViewKind); return; }
     if (d.drwShp) { setShapeTool(d.drwShp as ShapeToolKind); return; }
     if (d.drw && shapeTool.action(d.drw)) return;
-    if (d.drwShpW || d.drwShpDash || d.drwShpColor !== undefined) {
+    if (d.drwShpW || d.drwShpDash) {
       for (const id of pickedShapes()) {
         const sh = shapeList().find((x) => x.id === id);
         if (!sh) continue;
         if (d.drwShpW) sh.w = Number(d.drwShpW);
         if (d.drwShpDash) { if (d.drwShpDash === 'solid') delete sh.dash; else sh.dash = d.drwShpDash as SheetShape['dash']; }
-        if (d.drwShpColor !== undefined) { if (d.drwShpColor) sh.color = d.drwShpColor; else delete sh.color; }
       }
       keepScroll(() => changed());
       return;
