@@ -313,7 +313,9 @@ export function createSubstructurePanel(o: {
     } else q = planeHit(ray, drawing.z);
     if (!q) return null;
     const r = snapPt(q, cx, cy, drawing.z);
-    if (!prev) return { p: r.p, how: r.how, axis: drawing.axis };
+    // 0.333 (Basti): Startpunkt liegt immer genau auf der Förderachse (X = 0 der Anlage) – längs bleibt die Linie dort,
+    // das 3D wird symmetrisch nach X+ und X− aufgebaut (Linie = Mitte zwischen den Scheiben)
+    if (!prev) return { p: [org().x, r.p[1]], how: r.how ? `${r.how} · X = 0` : 'Förderachse X = 0', axis: drawing.axis };
     const k = orthoPt(prev, r.p, drawing.axis, !!r.how);
     return { p: k.p, how: r.how, axis: k.axis };
   }
@@ -796,6 +798,17 @@ export function createSubstructurePanel(o: {
       <button type="button" class="btn small ghost" data-sub-seldel${R}>${del === 'löschen' ? 'Löschen' : 'Herausnehmen'}</button></div>`;
   }
 
+  // 0.333 (Basti): Bereiche im Fenster auf- und zuklappen (gemerkt je Browser); Abschnitte anfangs offen
+  const FOLD_KEY = 'konfigurator.subFold';
+  const folds: Set<string> = (() => {
+    try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) ?? 'null'); if (Array.isArray(v)) return new Set(v.map(String)); } catch { /* egal */ }
+    return new Set(['segs']);
+  })();
+  const fold = (k: string, title: string, sum: string, inner: string) => {
+    const on = folds.has(k);
+    return `<section class="sub-fold${on ? ' open' : ''}"><button type="button" class="sub-fold-h" data-sub-fold="${k}" aria-expanded="${on}"><span class="sub-fold-ar" aria-hidden="true">▸</span><b>${title}</b>${sum ? `<span class="muted small">${esc(sum)}</span>` : ''}</button>${on ? `<div class="sub-fold-b">${inner}</div>` : ''}</section>`;
+  };
+
   let lastHtml = '';
   function draw() {
     const act = pop.ownerDocument.activeElement;
@@ -805,7 +818,7 @@ export function createSubstructurePanel(o: {
     const R = ro();
     const drawBtn = drawing
       ? `<div class="walk-draw sub-draw"><button type="button" class="btn accent" data-sub-draw="stop"${R}>■ Linie fertig</button></div>
-        <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
+        <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Punkt A liegt immer auf der Förderachse X = 0, das Fundament wird symmetrisch nach X+ und X− aufgebaut. Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
       : `<div class="walk-draw sub-draw sub-draw2"><button type="button" class="btn" data-sub-draw="top"${R} title="In der Draufsicht Punkte klicken">✎ Linie von oben</button>
           <button type="button" class="btn" data-sub-draw="side"${R} title="In der Seitenansicht Punkte entlang der Förderrichtung klicken">✎ Linie von der Seite</button></div>`;
     const hint = s && !drawing && s.segs.every((g) => g.kind === 'none')
@@ -823,12 +836,13 @@ export function createSubstructurePanel(o: {
           <label title="Oberkante Scheiben und Träger = Unterkante Maschine. Leer = aus den Verkaufs-Infos (Oberkante Sägeboden − Höhe Stahlträger − Höhe Sägeboden)">Oberkante <input type="number" step="10" data-sub-top value="${s.top ?? ''}" placeholder="${fmt(topOf())}"${R} /><span class="muted small">mm</span></label>
         </div>
         ${selInfo(s, l)}
-        <div class="fence-sub">Abschnitte</div>
+        ${fold('segs', 'Abschnitte', `${s.segs.length} Stück`, `
         <div class="sub-segs">${segRows(s, l)}</div>
         <div class="bd-btns"><button type="button" class="btn small" data-sub-extend${R} title="Am Ende einen Abschnitt (3 m) anhängen">＋ Abschnitt am Ende</button>
           <button type="button" class="btn small ghost" data-sub-allkind="fund"${R} title="Alle Abschnitte auf Fundament stellen">Alle Fundament</button></div>
         <p class="note">Linie anklicken = Abschnitt wählen (Fundament / Stahlträger / Lücke), ziehen = verschieben, weiße Griffe ziehen = Länge ändern – alles bleibt gerade. Bis ${fmt(s.closedMax)} mm geschlossen, bis ${fmt(s.oneOpenMax)} mm eine Öffnung, darüber zwei mit Mittelpfeiler.</p>
-        <div class="fence-sub">Fundament</div>
+        `)}
+        ${fold('fund', 'Fundament', `lichte Weite ${fmt(s.clear)} · ${fmt(s.wall)} dick`, `
         <div class="bd-grid">
           ${numIn('clear', s.clear, 'Lichte Weite', 'Abstand zwischen den beiden Scheiben (innen)')}
           ${numIn('wall', s.wall, 'Scheibendicke')}
@@ -837,7 +851,8 @@ export function createSubstructurePanel(o: {
           ${numIn('closedMax', s.closedMax, 'Geschlossen bis', 'Bis zu dieser Länge ist die Scheibe geschlossen', 100)}
           ${numIn('oneOpenMax', s.oneOpenMax, 'Eine Öffnung bis', 'Bis zu dieser Länge eine Öffnung, darüber zwei mit Mittelpfeiler', 100)}
         </div>
-        <div class="fence-sub">Stahlbau</div>
+        `)}
+        ${fold('steel', 'Stahlbau', `${s.beam} · ${l.posts.length} Stütze${l.posts.length === 1 ? '' : 'n'}`, `
         <div class="bd-grid">
           ${profSel('beam', s.beam, 'Träger')}
           ${profSel('post', s.post, 'Stützen')}
@@ -846,7 +861,8 @@ export function createSubstructurePanel(o: {
         <div class="bd-btns"><span class="muted small">${l.posts.length} Stütze${l.posts.length === 1 ? '' : 'n'}${l.postsAuto ? ' (automatisch)' : ''}</span>
           <button type="button" class="btn small${addMode === 'post' ? ' accent' : ''}" data-sub-addpost${R} title="Danach im 3D klicken – unter den Trägern oder an Asset-Kanten">＋ Stütze</button>
           ${l.postsAuto ? '' : `<button type="button" class="btn small ghost" data-sub-autoposts${R} title="Stützen wieder automatisch setzen">↺ automatisch</button>`}</div>
-        <div class="fence-sub">Querlage</div>
+        `)}
+        ${fold('cross', 'Querlage', `${s.cross} · ${l.cross.length} Stück`, `
         <div class="bd-grid">
           ${profSel('cross', s.cross, 'Profil')}
           ${numIn('crossLen', s.crossLen, 'Länge', 'Länge der Querträger, mittig auf der Linie')}
@@ -855,15 +871,18 @@ export function createSubstructurePanel(o: {
         <div class="bd-btns"><span class="muted small">${l.cross.length} Stück${l.crossAuto ? ' (automatisch)' : ''}</span>
           <button type="button" class="btn small${addMode === 'cross' ? ' accent' : ''}" data-sub-addcross${R} title="Danach im 3D klicken – auf der Linie oder an Asset-Kanten">＋ Querlage</button>
           ${l.crossAuto ? '' : `<button type="button" class="btn small ghost" data-sub-autocross${R}>↺ neu verteilen</button>`}</div>
-        <div class="fence-sub">Mengen</div>
+        `)}
+        ${fold('bom', 'Mengen', `${l.concreteM3.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m³ · ${t(l.steelKg.beam + l.steelKg.post + l.steelKg.cross)} t`, `
         <div class="walk-bom">
           <div><span>Beton (Scheiben)</span><span>${l.concreteM3.toLocaleString('de-DE', { maximumFractionDigits: 1 })} m³</span></div>
           <div><span>Stahl Träger + Stützen</span><span>${t(l.steelKg.beam + l.steelKg.post)} t</span></div>
           <div><span>Stahl Querlage</span><span>${t(l.steelKg.cross)} t</span></div>
         </div>
-        <div class="fence-sub">Anzeigen</div>
+        `)}
+        ${fold('show', 'Anzeigen', ``, `
         ${chk('data-sub-show="hide3d"', !s.hide3d, 'Im 3D')}${chk('data-sub-show="hideDrawing"', !s.hideDrawing, 'In der Zeichnung')}${chk('data-sub-glass', !!s.glass, 'Gläsern (durchsichtig)')}
         <p class="note">3D-Export (STEP/IFC/GLB): je Unterbau eigene Objekte „Fundament“, „Stahlbau“ und „Querlage“.</p>
+        `)}
         <div class="bd-btns"><button type="button" class="btn ghost small" data-sub-del${R}>${esc(subName(ss, s.id))} löschen</button></div>`;
     }
     const html = `<div class="bd-head"><strong>Fundament &amp; Stahlunterbau</strong><span class="spacer"></span>
@@ -892,6 +911,14 @@ export function createSubstructurePanel(o: {
   pop.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('[data-sub-close]')) { show(false); return; }
+    const fb = t.closest<HTMLElement>('[data-sub-fold]');
+    if (fb) {
+      const k = fb.dataset.subFold!;
+      if (folds.has(k)) folds.delete(k); else folds.add(k);
+      try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folds])); } catch { /* egal */ }
+      draw();
+      return;
+    }
     const db = t.closest<HTMLElement>('[data-sub-draw]');
     if (db) { if (drawing) stopDraw(true); else startDraw(db.dataset.subDraw === 'side'); return; }
     const pick = t.closest<HTMLElement>('[data-sub-pick]');
