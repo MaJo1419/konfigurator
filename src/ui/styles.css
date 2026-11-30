@@ -3493,7 +3493,7 @@ input, select, textarea { min-height: var(--touch); }
 .hall-crane-head { display: flex; align-items: center; gap: 6px; }
 .hall-crane-head .spacer { flex: 1; }
 .hall-slide { display: grid; grid-template-columns: 1fr 96px auto; gap: 4px 8px; align-items: center; }
-/* 0.328: Schieberegler über die ganze Breite (feiner einstellbar), Name + Zahl darüber */
+/* 0.329: Schieberegler über die ganze Breite (feiner einstellbar), Name + Zahl darüber */
 .hall-slide input[type=range] { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; }
 .hall-slide input[type=number] { width: 96px; min-width: 96px; }
 .hall-attach .btn { min-height: 0; }
