@@ -447,6 +447,30 @@ export function removePoint(s: Substructure, j: number): Substructure {
   return cleanSub({ ...s, pts, segs });
 }
 
+/** 0.334: Punkt j löschbar, ohne dass eine Schräge entsteht (Endpunkt, oder Nachbarn liegen auf einer Achse) */
+export function canRemovePoint(s: Substructure, j: number): boolean {
+  if (s.pts.length <= 2 || j < 0 || j >= s.pts.length) return false;
+  if (j === 0 || j === s.pts.length - 1) return true;
+  const a = s.pts[j - 1], b = s.pts[j + 1];
+  return Math.abs(a.x - b.x) < 1 || Math.abs(a.y - b.y) < 1;
+}
+
+/**
+ * 0.334: Strecke g herauslöschen – am Anfang/Ende wird der Linienzug kürzer, in der Mitte zerfällt der Unterbau
+ * in zwei (der zweite bekommt `id2`). Eigene Stützen/Querlagen werden wieder automatisch.
+ */
+export function deleteSeg(s: Substructure, g: number, id2: string): Substructure[] {
+  const n = s.segs.length;
+  if (g < 0 || g >= n) return [s];
+  if (n === 1) return [];
+  if (g === 0) return [removePoint(s, 0)];
+  if (g === n - 1) return [removePoint(s, s.pts.length - 1)];
+  const base = { ...s, posts: undefined, crosses: undefined };
+  const a = cleanSub({ ...base, pts: s.pts.slice(0, g + 1), segs: s.segs.slice(0, g) });
+  const b = cleanSub({ ...base, id: id2, name: undefined, pts: s.pts.slice(g + 1), segs: s.segs.slice(g + 1) });
+  return [a, b];
+}
+
 /**
  * Länge von Abschnitt i setzen: der Endpunkt wandert entlang der Richtung, alle folgenden Punkte wandern mit
  * (der Rest des Linienzugs bleibt gleich).

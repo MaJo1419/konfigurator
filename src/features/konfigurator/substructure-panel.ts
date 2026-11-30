@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  cleanSub, removePoint, segText, setSegLength, splitSeg, subLayout, subName, KIND_TEXT, PROFILES, SUB, SUB_DEFAULT,
+  canRemovePoint, cleanSub, deleteSeg, removePoint, segText, setSegLength, splitSeg, subLayout, subName, KIND_TEXT, PROFILES, SUB, SUB_DEFAULT,
   profileOf, type SubCross, type SubKind, type SubLayout, type SubPost, type Substructure, type SXY, type V2,
 } from '@/domain/substructure';
 import type { Box2 } from '@/domain/walkway';
@@ -48,6 +48,8 @@ export function createSubstructurePanel(o: {
   let active = false;
   /** „＋ Stütze“ / „＋ Querlage“: nächster Klick setzt eins */
   let addMode: 'post' | 'cross' | null = null;
+  /** 0.334: angeklickter Punkt (weißer Griff) – Entf löscht ihn */
+  let selPt: number | null = null;
   const root = new THREE.Group();
   root.name = 'substructures';
   const handles = new THREE.Group();
@@ -256,7 +258,7 @@ export function createSubstructurePanel(o: {
    * von oben (Draufsicht) oder von der Seite. Kein 3D beim Zeichnen; danach je Abschnitt Fundament / Stahlträger / Lücke.
    */
   type Axis = 'x' | 'y';
-  let drawing: { pts: V2[]; hover: V2 | null; axis: Axis; z: number; side: boolean; line: THREE.Line | null; dots: THREE.Points | null; key: string } | null = null;
+  let drawing: { pts: V2[]; hover: V2 | null; axis: Axis; z: number; side: boolean; line: THREE.Line | null; dots: THREE.Points | null; key: string; /** 0.334: Weiterzeichnen an diesem Unterbau */ editId?: string; base: number } | null = null;
   /** Richtung wechseln erst, wenn quer deutlich mehr gezogen wird als längs (und mind. 300 mm) */
   const TURN_RATIO = 1.5, TURN_MM = 300;
 
@@ -326,15 +328,24 @@ export function createSubstructurePanel(o: {
     const { id: _i, pts: _p, segs: _s, name: _n, crosses: _c, posts: _q, hide3d: _h, hideDrawing: _d, glass: _g, ...rest } = b;
     return rest;
   }
-  function startDraw(side: boolean) {
+  function startDraw(side: boolean, editId?: string) {
     if (!guard() || !scene) return;
     stopDraw();
     setAdd(null);
     hideChooser();
     sel = null;
-    drawing = { pts: [], hover: null, axis: 'y', z: topOf(cur()), side, line: null, dots: null, key: '' };
-    if (side) scene.lookFrom(new THREE.Vector3(1, 0, 0)); // von rechts auf die Förderrichtung
-    else scene.setView('plan');
+    selPt = null;
+    const ed = editId ? list().find((x) => x.id === editId) : undefined;
+    const og = org();
+    const pts: V2[] = ed ? ed.pts.map((p) => [og.x + p.x, og.y + p.y] as V2) : [];
+    const n = pts.length;
+    const axis: Axis = n >= 2 && Math.abs(pts[n - 1][0] - pts[n - 2][0]) > Math.abs(pts[n - 1][1] - pts[n - 2][1]) ? 'x' : 'y';
+    drawing = { pts, hover: null, axis, z: topOf(ed ?? cur()), side, line: null, dots: null, key: '', editId: ed?.id, base: n };
+    // Weiterzeichnen: in der Ansicht, die gerade eingestellt ist (von oben oder von der Seite)
+    if (!ed) {
+      if (side) scene.lookFrom(new THREE.Vector3(1, 0, 0)); // von rechts auf die Förderrichtung
+      else scene.setView('plan');
+    }
     window.addEventListener('keydown', onDrawKey, true);
     draw();
     pushScene();
@@ -348,7 +359,15 @@ export function createSubstructurePanel(o: {
     showTip(null);
     window.removeEventListener('keydown', onDrawKey, true);
     const pts = d.pts.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) >= SUB.minSeg);
-    if (finish && pts.length >= 2) {
+    const ed = d.editId ? list().find((x) => x.id === d.editId) : undefined;
+    if (ed) {
+      // 0.334: angehängte Strecken sind offen (Lücke), die vorhandenen bleiben wie sie sind
+      if (finish && pts.length > ed.pts.length) {
+        const og = org();
+        const next = cleanSub({ ...ed, pts: pts.map((p) => ({ x: p[0] - og.x, y: p[1] - og.y })), segs: [...ed.segs, ...pts.slice(ed.pts.length).map(() => ({ kind: 'none' as SubKind }))] });
+        change(ed.id, next);
+      }
+    } else if (finish && pts.length >= 2) {
       const og = org();
       const id = newId();
       // 0.332: Abschnitte sind erst offen (Lücke) – danach anklicken und Fundament / Stahlträger wählen
@@ -367,6 +386,7 @@ export function createSubstructurePanel(o: {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stopDraw(drawing.pts.length >= 2); }
     else if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault(); e.stopImmediatePropagation();
+      if (drawing.pts.length <= drawing.base) return; // vorhandene Punkte bleiben (löschen: Punkt anklicken, Entf)
       drawing.pts.pop();
       const n = drawing.pts.length;
       drawing.axis = n >= 2 && Math.abs(drawing.pts[n - 1][0] - drawing.pts[n - 2][0]) > Math.abs(drawing.pts[n - 1][1] - drawing.pts[n - 2][1]) ? 'x' : 'y';
@@ -590,6 +610,7 @@ export function createSubstructurePanel(o: {
     } else {
       draw(); pushScene();
       if (d.kind === 'seg') showChooser(d.seg, d.sx, d.sy);
+      if (d.kind === 'pt') { selPt = d.i; sel = null; hideChooser(); active = false; setActive(true); draw(); }
     }
   };
 
@@ -626,13 +647,37 @@ export function createSubstructurePanel(o: {
     patch(s, { segs: s.segs.map((x, k) => (k === g ? { kind: 'none' } : x)) });
   }
 
+  /** 0.334: Punkt löschen – Endpunkte immer, sonst nur wenn die Linie gerade bleibt */
+  function deletePoint(j: number) {
+    const s = cur();
+    if (!s || !guard()) return;
+    if (!canRemovePoint(s, j)) { lastNote = s.pts.length <= 2 ? 'Ein Unterbau braucht mindestens zwei Punkte – sonst ganzen Unterbau löschen.' : `Punkt ${letter(j)} ist eine Ecke – löschen würde eine Schräge ergeben. Stattdessen die Strecke davor oder danach löschen.`; draw(); return; }
+    selPt = null;
+    sel = null;
+    lastNote = '';
+    change(s.id, removePoint(s, j));
+  }
+  /** 0.334: Strecke löschen – in der Mitte entstehen zwei Unterbauten */
+  function removeSeg(g: number) {
+    const s = cur();
+    if (!s || !guard()) return;
+    hideChooser();
+    sel = null;
+    selPt = null;
+    const parts = deleteSeg(s, g, newId());
+    const ss = list();
+    const i = ss.findIndex((x) => x.id === s.id);
+    o.save([...ss.slice(0, i), ...parts, ...ss.slice(i + 1)]);
+  }
+  let lastNote = '';
+
   let tipTimer = 0;
 
   function setActive(on: boolean) {
     if (active === on) return;
     active = on;
     if (on) window.addEventListener('keydown', onKey, true);
-    else { window.removeEventListener('keydown', onKey, true); sel = null; setAdd(null); hideChooser(); }
+    else { window.removeEventListener('keydown', onKey, true); sel = null; selPt = null; setAdd(null); hideChooser(); }
     builtKey = '';
     draw();
     pushScene();
@@ -645,12 +690,69 @@ export function createSubstructurePanel(o: {
       e.preventDefault(); e.stopImmediatePropagation();
       if (addMode) { setAdd(null); draw(); return; }
       if (!chooser.hidden) { hideChooser(); return; }
-      if (sel) { sel = null; builtKey = ''; draw(); pushScene(); return; }
+      if (sel || selPt !== null) { sel = null; selPt = null; builtKey = ''; draw(); pushScene(); return; }
       setActive(false);
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); e.stopImmediatePropagation(); deleteSel(); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selPt !== null) { e.preventDefault(); e.stopImmediatePropagation(); deletePoint(selPt); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); e.stopImmediatePropagation(); deleteSel(); return; }
+    const dir = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] } as Record<string, [number, number]>)[e.key];
+    if (dir && sel) { e.preventDefault(); e.stopImmediatePropagation(); nudge(dir[0], dir[1]); }
   };
+  /** Pfeiltaste auf dem Bildschirm → Richtung in der Welt (X oder Y, was dort am meisten zeigt) */
+  function screenAxis(sx: number, sy: number, z: number): V2 {
+    const r = o.host.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (scene) {
+      const a = planeHit(scene.rayAt(cx, cy), z), b = planeHit(scene.rayAt(cx + sx * 40, cy - sy * 40), z);
+      if (a && b) {
+        const vx = b[0] - a[0], vy = b[1] - a[1];
+        if (Math.hypot(vx, vy) > 1e-6) return Math.abs(vx) >= Math.abs(vy) ? [Math.sign(vx), 0] : [0, Math.sign(vy)];
+      }
+    }
+    return [sx, sy];
+  }
+  /**
+   * 0.334 (Basti): Pfeiltasten verschieben um das eingestellte Raster.
+   * Fundament/Stahlträger gewählt → der ganze Unterbau geht mit; Stütze/Querlage → nur dieses Teil, der Rest bleibt stehen.
+   */
+  function nudge(sx: number, sy: number) {
+    const s = cur();
+    if (!s || !sel || !guard()) return;
+    hideChooser();
+    const v = screenAxis(sx, sy, topOf(s));
+    const d = step();
+    const dx = v[0] * d, dy = v[1] * d;
+    if (sel.part === 'post' && sel.idx !== undefined) {
+      const ps = postsOf(s);
+      const q = ps[sel.idx];
+      if (!q) return;
+      ps[sel.idx] = { ...q, x: q.x + dx, y: q.y + dy };
+      change(s.id, cleanSub({ ...s, posts: ps }));
+      return;
+    }
+    if (sel.part === 'cross' && sel.idx !== undefined) {
+      // Querlage wandert entlang der Linie – Pfeil in Linienrichtung vor, dagegen zurück
+      const l = layoutOf(s);
+      const cs = crossesOf(s);
+      const c = cs[sel.idx];
+      if (!c) return;
+      const n = nearestOnPath(l, (() => { const a = Math.max(0, Math.min(c.st, l.stations[l.stations.length - 1])); let i = 0; while (i + 1 < l.stations.length - 1 && l.stations[i + 1] < a) i++; const p0 = l.world[i], p1 = l.world[i + 1], L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1, t = a - l.stations[i]; return [p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L] as V2; })());
+      if (!n) return;
+      const p0 = l.world[n.seg], p1 = l.world[n.seg + 1];
+      const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+      const along = (v[0] * (p1[0] - p0[0]) + v[1] * (p1[1] - p0[1])) / L;
+      if (Math.abs(along) < 0.5) return; // quer zur Linie: Querlage bleibt auf der Linie
+      const el: SubCross = { ...c, st: Math.round(Math.max(0, Math.min(l.stations[l.stations.length - 1], c.st + Math.sign(along) * d))) };
+      cs[sel.idx] = el;
+      const next = cleanSub({ ...s, crosses: cs });
+      sel = { part: 'cross', seg: 0, idx: next.crosses!.findIndex((x) => x.st === el.st && x.top === el.top) };
+      change(s.id, next);
+      return;
+    }
+    // Fundament / Stahlträger: ganzer Unterbau (Linie und eigene Stützen; Querlage hängt an der Linie)
+    change(s.id, cleanSub({ ...s, pts: s.pts.map((p) => ({ x: p.x + dx, y: p.y + dy })), ...(s.posts ? { posts: s.posts.map((q) => ({ ...q, x: q.x + dx, y: q.y + dy })) } : {}) }));
+  }
 
   const input: SceneInput = {
     down(e, ray, machineAt) {
@@ -705,6 +807,7 @@ export function createSubstructurePanel(o: {
       hideChooser();
       if (hit.id !== selId) selId = hit.id;
       sel = hit.sel;
+      selPt = null;
       o.clearMachine();
       active = false;
       setActive(true);
@@ -780,22 +883,29 @@ export function createSubstructurePanel(o: {
             <label class="sub-len" title="Länge ändern – die folgenden Punkte wandern mit"><input type="number" step="50" data-sub-len="${i}" value="${Math.round(g.length)}"${R} /><span class="muted small">mm</span></label></div>
           <div class="sub-seg-kinds">${kinds}
             <button type="button" class="icon-btn" data-sub-split="${i}"${R} title="Abschnitt in der Mitte teilen">✂</button>
-            <button type="button" class="icon-btn" data-sub-segdel="${i}"${s.pts.length <= 2 || (i > 0 && i < s.segs.length - 1) ? ' disabled' : R} title="${i > 0 && i < s.segs.length - 1 ? 'Nur am Anfang oder Ende – in der Mitte „Lücke“ wählen' : 'Abschnitt entfernen'}">✕</button></div>
+            <button type="button" class="icon-btn" data-sub-segdel="${i}"${s.pts.length <= 2 ? ' disabled' : R} title="${i > 0 && i < s.segs.length - 1 ? 'Strecke löschen – der Unterbau wird hier in zwei geteilt' : 'Strecke löschen'}">✕</button></div>
         </div>`;
     }).join('');
   }
 
   function selInfo(s: Substructure, l: SubLayout): string {
     if (addMode) return `<div class="sub-sel"><span><b>${addMode === 'post' ? '＋ Stütze' : '＋ Querlage'}</b>: im 3D klicken – ${addMode === 'post' ? 'rastet unter den Stahlträgern ein' : 'rastet auf der Linie ein'}. Auf eine Asset-Kante klicken = Oberkante dort, Aufbau nach unten. Mehrmals klicken = mehrere.</span> <button type="button" class="btn small ghost" data-sub-addoff>Fertig</button></div>`;
-    if (!sel) return '';
     const R = ro();
+    const note = lastNote ? `<p class="sub-hint">${esc(lastNote)}</p>` : '';
+    if (selPt !== null && selPt < s.pts.length) {
+      const ok = canRemovePoint(s, selPt);
+      return `${note}<div class="sub-sel"><span><b>Gewählt:</b> Punkt ${letter(selPt)}<br><span class="muted small">ziehen = verschieben (bleibt gerade) · Entf = ${ok ? 'löschen' : 'geht nicht (Ecke)'} · Esc = abwählen</span></span>
+        <button type="button" class="btn small ghost" data-sub-ptdel${ok ? R : ' disabled'}>Punkt löschen</button></div>`;
+    }
+    if (!sel) return note;
     let what = '';
     if (sel.part === 'post' && sel.idx !== undefined) what = `Stütze ${sel.idx + 1} · Oberkante ${fmt(l.posts[sel.idx]?.top ?? 0)} mm`;
     else if (sel.part === 'cross' && sel.idx !== undefined) what = `Querlage ${sel.idx + 1} · ${fmt(l.cross[sel.idx]?.st ?? 0)} mm ab A · Oberkante ${fmt(l.cross[sel.idx]?.top ?? 0)} mm`;
     else what = `${KIND_TEXT[s.segs[sel.seg]?.kind ?? 'fund']} ${letter(sel.seg)}–${letter(sel.seg + 1)}`;
     const del = sel.part === 'post' || sel.part === 'cross' ? 'löschen' : 'herausnehmen (Lücke)';
-    return `<div class="sub-sel"><span><b>Gewählt:</b> ${esc(what)}<br><span class="muted small">ziehen = verschieben${sel.part === 'fund' || sel.part === 'beam' ? ' (bleibt gerade)' : ''} · Entf = ${del} · Esc = abwählen</span></span>
-      <button type="button" class="btn small ghost" data-sub-seldel${R}>${del === 'löschen' ? 'Löschen' : 'Herausnehmen'}</button></div>`;
+    return `<div class="sub-sel"><span><b>Gewählt:</b> ${esc(what)}<br><span class="muted small">ziehen = verschieben${sel.part === 'fund' || sel.part === 'beam' ? ' (bleibt gerade) · Pfeiltasten = ganzen Unterbau um das Raster verschieben' : ' · Pfeiltasten = nur dieses Teil um das Raster verschieben'} · Entf = ${del} · Esc = abwählen</span></span>
+      <span class="sub-sel-btns"><button type="button" class="btn small ghost" data-sub-seldel${R}>${del === 'löschen' ? 'Löschen' : 'Herausnehmen'}</button>
+      ${sel.part === 'fund' || sel.part === 'beam' ? `<button type="button" class="btn small ghost" data-sub-segdel="${sel.seg}"${s.pts.length <= 2 ? ' disabled' : R} title="Strecke ganz löschen – in der Mitte wird der Unterbau in zwei geteilt">Strecke löschen</button>` : ''}</span></div>`;
   }
 
   // 0.333 (Basti): Bereiche im Fenster auf- und zuklappen (gemerkt je Browser); Abschnitte anfangs offen
@@ -820,7 +930,8 @@ export function createSubstructurePanel(o: {
       ? `<div class="walk-draw sub-draw"><button type="button" class="btn accent" data-sub-draw="stop"${R}>■ Linie fertig</button></div>
         <p class="note">Punkte A → B → C … klicken (Mitte zwischen den Scheiben). Punkt A liegt immer auf der Förderachse X = 0, das Fundament wird symmetrisch nach X+ und X− aufgebaut. Nur gerade Strecken, längs oder quer – zum Abbiegen deutlich zur Seite ziehen. Rastet an Maschinen-Punkten und -Kanten ein. Doppelklick oder Enter = fertig, ⌫ = letzten Punkt weg, Esc = abbrechen.</p>`
       : `<div class="walk-draw sub-draw sub-draw2"><button type="button" class="btn" data-sub-draw="top"${R} title="In der Draufsicht Punkte klicken">✎ Linie von oben</button>
-          <button type="button" class="btn" data-sub-draw="side"${R} title="In der Seitenansicht Punkte entlang der Förderrichtung klicken">✎ Linie von der Seite</button></div>`;
+          <button type="button" class="btn" data-sub-draw="side"${R} title="In der Seitenansicht Punkte entlang der Förderrichtung klicken">✎ Linie von der Seite</button>
+          ${s ? `<button type="button" class="btn sub-draw-more" data-sub-draw="more"${R} title="${esc(subName(ss, s.id))} am Ende (Punkt ${letter(s.pts.length - 1)}) weiterzeichnen – in der Ansicht, die gerade eingestellt ist">✎ ${esc(subName(ss, s.id))} weiterzeichnen</button>` : ''}</div>`;
     const hint = s && !drawing && s.segs.every((g) => g.kind === 'none')
       ? '<p class="sub-hint"><b>Schritt 2:</b> Abschnitt auf der blauen Linie anklicken und <b>Fundament</b>, <b>Stahlträger</b> oder <b>Lücke</b> wählen – oder unten je Abschnitt.</p>' : '';
     const tabs = ss.length > 1 ? `<div class="hall-tabs">${ss.map((x) => `<button type="button" class="hall-tab${x.id === s?.id ? ' on' : ''}" data-sub-pick="${esc(x.id)}" aria-pressed="${x.id === s?.id}">${esc(subName(ss, x.id))}<span class="muted small">${x.segs.length} Abschnitt${x.segs.length === 1 ? '' : 'e'}</span></button>`).join('')}</div>` : '';
@@ -920,7 +1031,7 @@ export function createSubstructurePanel(o: {
       return;
     }
     const db = t.closest<HTMLElement>('[data-sub-draw]');
-    if (db) { if (drawing) stopDraw(true); else startDraw(db.dataset.subDraw === 'side'); return; }
+    if (db) { if (drawing) stopDraw(true); else startDraw(db.dataset.subDraw === 'side', db.dataset.subDraw === 'more' ? cur()?.id : undefined); return; }
     const pick = t.closest<HTMLElement>('[data-sub-pick]');
     if (pick) { selId = pick.dataset.subPick!; sel = null; builtKey = ''; draw(); pushScene(); return; }
     const s = cur();
@@ -929,6 +1040,7 @@ export function createSubstructurePanel(o: {
     if (t.closest('[data-sub-del]')) { change(s.id, null); selId = null; sel = null; return; }
     if (t.closest('[data-sub-addoff]')) { setAdd(null); draw(); return; }
     if (t.closest('[data-sub-seldel]')) { deleteSel(); return; }
+    if (t.closest('[data-sub-ptdel]')) { if (selPt !== null) deletePoint(selPt); return; }
     const sp = t.closest<HTMLElement>('[data-sub-segpick]');
     if (sp) { sel = { part: s.segs[Number(sp.dataset.subSegpick)]?.kind === 'steel' ? 'beam' : 'fund', seg: Number(sp.dataset.subSegpick) }; setActive(true); builtKey = ''; draw(); pushScene(); return; }
     const ak = t.closest<HTMLElement>('[data-sub-allkind]');
@@ -947,10 +1059,7 @@ export function createSubstructurePanel(o: {
     }
     if (t.closest('[data-sub-segdel]')) {
       const i = segOf('data-sub-segdel');
-      // erster/letzter Abschnitt: Endpunkt weg; sonst Endpunkt dieses Abschnitts weg (Nachbar rückt nach)
-      sel = null;
-      hideChooser();
-      change(s.id, removePoint(s, i === 0 ? 0 : i + 1));
+      removeSeg(i);
       return;
     }
     if (t.closest('[data-sub-extend]')) {
