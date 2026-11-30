@@ -189,6 +189,8 @@ export interface PlantScene {
   /** 0.078: Werkzeuge/Lage am gewählten Element auf-/zuklappen */
   setPanels(p: ScenePanels): void;
   setView(v: '3d' | 'plan'): void;
+  /** 0.332: 3D-Ansicht aus dieser Richtung (z. B. Seitenansicht +X) */
+  lookFrom(dir: THREE.Vector3): void;
   /** Bereiche (0.046) */
   setAreas(list: SceneArea[]): void;
   /** alles zeigen; `extra` = zusätzlich diesen Bereich mit ins Bild nehmen (0.219: Hintergrund) */
@@ -2910,6 +2912,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setDisplay(d) { display = structuredClone({ ...DEFAULT_DISPLAY, ...d }); gridLabels.visible = display.gridLabels; gridArea.visible = display.gridArea; updateSelection(); drawGhostPorts(); drawAxes(); },
     setPanels(p) { Object.assign(panels, p); updateSelection(); },
     setView(v) { setView(v); },
+    lookFrom(dir) { setView('3d', false); turnTo(dir); },
     setAreas,
     fitAll,
     setActivePlus(t) { activePlus = t; drawPlus(); },
