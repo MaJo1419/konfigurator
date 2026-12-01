@@ -669,6 +669,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       el: $('[data-pane=cut]'),
       get: () => ({ s, stations: path?.stations ?? [], proc: lineProc }),
       labelOf: o.labelOf,
+      allMachines: o.allMachines,
       readOnly: o.readOnly,
       updateShown(patch) {
         s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, ...patch } : e)) };
