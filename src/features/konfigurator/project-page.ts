@@ -2820,12 +2820,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           const tag = project && catalog ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
           return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
         },
-        allMachines: () => {
-          if (!project) return [];
-          const byId = maps().byId;
-          const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
-          return project.items.filter((it) => byId.has(it.assetId)).map((it) => ({ uid: it.uid, pos: nums.get(it.uid)?.pos ?? '' }));
-        },
+        allMachines: () => (project ? machineList(project) : []),
         readOnly: () => readOnly,
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
@@ -3016,16 +3011,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     return { marks, bom, procSyms: await procSymData(p) };
   }
+  /** 0.347/0.348: alle Maschinen in Reihenfolge der Positionsliste mit Positionsnummer (📋 Maschinen, Stammweg nach Positionsnummer) */
+  function machineList(p: Project): { uid: string; pos: string }[] {
+    const byId = maps().byId;
+    const nums = positionNumbers(p.items, (it) => byId.has(it.assetId));
+    return p.items.filter((it) => byId.has(it.assetId)).map((it) => ({ uid: it.uid, pos: nums.get(it.uid)?.pos ?? '' }));
+  }
   /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Lage mittig über der Maschine */
   async function procSymData(p: Project) {
     const sc = scene;
     if (!sc) return undefined;
-    const [{ mainLine, buildPath, cleanSim }, { itemProcess }, { processSymbols }] = await Promise.all([
+    const [{ simLine, buildPath, cleanSim }, { itemProcess }, { processSymbols }] = await Promise.all([
       import('@/domain/simulation/flow'), import('@/domain/simulation/process'), import('@/domain/simulation/process-symbol')]);
     // 0.235: erst rechnen, wenn alle Modelle stehen – sonst bricht die Linie an der ersten noch ladenden Maschine ab
     await sc.whenBuilt();
     const items = sc.flowItems();
-    const line = mainLine(items);
+    const line = simLine(items, cleanSim(p.sim, p.line), machineList(p).map((m) => m.uid));
     const path = buildPath(line);
     const byId = maps().byId;
     const procOf = (uid: string) => { const it = p.items.find((x) => x.uid === uid); return itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined); };

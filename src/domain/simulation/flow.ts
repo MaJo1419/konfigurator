@@ -111,6 +111,20 @@ export function mainLine(items: FlowItem[]): Station[] {
   return out;
 }
 
+/**
+ * 0.348 (Basti): Stammweg nach Positionsnummer – jede Maschine folgt auf die mit der Nummer davor, egal wie sie angedockt ist.
+ * `order` = uids in Reihenfolge der Positionsliste; Maschinen ohne 3D-Modell fallen weg.
+ */
+export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
+  const by = new Map(items.map((i) => [i.uid, i]));
+  const list = order.map((u) => by.get(u)).filter((i): i is FlowItem => !!i);
+  return mainLine(list.map((it, k) => ({ ...it, parent: k ? list[k - 1].uid : null, parentPort: undefined })));
+}
+
+/** Stammweg je nach Einstellung: nach Verbindung (Standard) oder nach Positionsnummer */
+export const simLine = (items: FlowItem[], s: Pick<SimSettings, 'byPos'>, order: string[]): Station[] =>
+  (s.byPos ? lineByOrder(items, order) : mainLine(items));
+
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {
   pts: V3[];
@@ -180,6 +194,8 @@ export interface SimSettings {
   shown?: string;
   /** 0.179: Master-Abtransport (je Position) für alle Schnittbilder ohne eigenen Abtransport */
   transportMaster?: TransportSet;
+  /** 0.348 (Basti): Stammweg nach Positionsnummer – alle Maschinen der Reihe nach, egal wie verbunden; fehlt = nach Verbindung */
+  byPos?: boolean;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -205,6 +221,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.spread === false) s.spread = false;
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
+  if (v?.byPos === true) s.byPos = true;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   const pats = cleanEntries(v?.patterns, s);
