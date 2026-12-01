@@ -66,7 +66,7 @@ export function positionNumbers(items: ProjectItem[], counts: (it: ProjectItem) 
 }
 
 /**
- * 0.342 (Basti): Position in der Liste verschieben – `uid` kommt vor (oder mit `after` hinter) `target`.
+ * 0.343 (Basti): Position in der Liste verschieben – `uid` kommt vor (oder mit `after` hinter) `target`.
  * Nur die Reihenfolge ändert sich: die automatischen Positionsnummern werden danach neu vergeben,
  * Nummern von Hand bleiben. Die Lage in der Anlage bleibt – dafür wird der Vorgänger jeder Position
  * vorher fest gespeichert (sonst würde eine Position ohne gespeicherten Vorgänger an die neue Nachbarin rücken).

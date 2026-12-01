@@ -37,7 +37,7 @@ describe('Positionsnummern', () => {
   });
 });
 
-describe('Positionen verschieben (0.342)', () => {
+describe('Positionen verschieben (0.343)', () => {
   const list = (): ProjectItem[] => ['a', 'b', 'c', 'd'].map((u) => ({ uid: u, assetId: 'x', selections: {} }));
   const order = (l: ProjectItem[]) => l.map((x) => x.uid).join('');
   it('vor / hinter eine andere Position', () => {

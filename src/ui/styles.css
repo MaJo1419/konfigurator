@@ -865,7 +865,7 @@ button.measure-val:hover { border-color: currentColor; }
 .pos-cut:hover button, .pos-cut:hover::before, .pos-cut:focus-within button, .pos-cut:focus-within::before { opacity: 1; }
 .pos-grip { align-self: center; color: var(--muted); cursor: grab; padding: 0 2px; touch-action: none; user-select: none; }
 .pos-row.dragging { opacity: .5; }
-/* 0.342 (Basti): Position per ⠿ in der Liste verschieben – Linie zeigt, wo sie landet; Nummern laufen danach neu */
+/* 0.343 (Basti): Position per ⠿ in der Liste verschieben – Linie zeigt, wo sie landet; Nummern laufen danach neu */
 .pos-row.drop-before, .pos-row.drop-after { position: relative; }
 .pos-row.drop-before::before, .pos-row.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 3px; background: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); pointer-events: none; z-index: 2; }

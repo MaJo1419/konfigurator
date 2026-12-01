@@ -2205,7 +2205,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (anchor) colorMenu(id, anchor);
   });
 
-  // Griff ⠿: ziehen = Position in der Liste verschieben (0.342, Nummern laufen neu) oder auf eine Bereichs-Überschrift
+  // Griff ⠿: ziehen = Position in der Liste verschieben (0.343, Nummern laufen neu) oder auf eine Bereichs-Überschrift
   // in einen anderen Bereich hängen; antippen = Menü. Die Lage in der Anlage bleibt in jedem Fall.
   type Slot = { uid: string; after: boolean; el: HTMLElement };
   let grip: { uid: string; x: number; y: number; pid: number; moved: boolean; over: string | null; slot: Slot | null; lastY: number } | null = null;
@@ -2219,7 +2219,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const r = el?.closest<HTMLElement>('[data-row]');
     return r && project ? areaOf(project.items, project.areas ?? []).get(r.dataset.row!) ?? null : null;
   };
-  /** 0.342: Lücke zwischen zwei Maschinen, die der Finger/die Maus gerade am nächsten ist (Optionszeilen gehören zur Maschine darüber) */
+  /** 0.343: Lücke zwischen zwei Maschinen, die der Finger/die Maus gerade am nächsten ist (Optionszeilen gehören zur Maschine darüber) */
   const slotAt = (y: number): Slot | null => {
     let best: Slot | null = null, bestD = Infinity;
     for (const r of itemsEl.querySelectorAll<HTMLElement>('[data-row]')) {
@@ -2279,7 +2279,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       grip.over = over;
       markDrop(grip.over);
     } else {
-      // 0.342: auf einer Bereichs-Überschrift → in diesen Bereich hängen (wie bisher); sonst in der Liste verschieben
+      // 0.343: auf einer Bereichs-Überschrift → in diesen Bereich hängen (wie bisher); sonst in der Liste verschieben
       const head = (itemsEl.ownerDocument.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-area-head]');
       grip.over = head && over && over !== 'fence' ? over : null;
       markDrop(grip.over);
@@ -2313,7 +2313,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!project) return;
     const cur = areaOf(project.items, project.areas ?? []).get(g.uid);
     if (g.over) { if (g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber'))); return; }
-    // 0.342 (Basti): an die neue Stelle der Liste – im Bereich der Maschine, neben der sie landet
+    // 0.343 (Basti): an die neue Stelle der Liste – im Bereich der Maschine, neben der sie landet
     if (!g.slot || !slotChanges(g.uid, g.slot)) return;
     const st0 = normalizeAreas(areaState()); // Bereiche fest gespeichert, damit die Nachbarn ihren Bereich behalten
     const area = st0.areas.length ? areaOf(st0.items, st0.areas).get(g.slot.uid) : undefined;
