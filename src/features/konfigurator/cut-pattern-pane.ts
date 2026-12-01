@@ -14,6 +14,8 @@ export interface CutPaneOpts {
   /** aktuelle Werte: Einstellungen, Maschinen der Linie (Durchlauf) und ihre Bearbeitung */
   get(): { s: SimSettings; stations: { uid: string; s0: number }[]; proc: Map<string, ProcessDef | undefined> };
   labelOf(uid: string): string;
+  /** 0.352 (Basti): alle Maschinen der Anlage nach Positionsnummer – für die Auswahl „erzeugt an“ / „Profiliert an“ */
+  allMachines?(): { uid: string; pos: string }[];
   readOnly(): boolean;
   /** 0.175: Schnittbild bzw. Stamm des gezeigten Eintrags ändern (speichern macht der Aufrufer, verzögert) */
   updateShown(patch: Partial<PatternEntry>): void;
@@ -52,14 +54,28 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   /** 0.307 (Basti): „Erzeugt an“ – Block fest an eine Maschine der Linie, sonst automatisch */
   const KEY_GROUP: Record<OpKey, OpGroup> = { spLR: 'spaner', spTB: 'spaner', prLR: 'profilieren', prTB: 'profilieren', swLR: 'seitenware', swTB: 'seitenware', sU: 'saege', sV: 'saege' };
   const GROUP_TXT: Record<OpGroup, string> = { spaner: 'Spaner', profilieren: 'Profilieraggregat', seitenware: 'Seitenwaresäge', saege: 'Säge', eindrehen: 'Eindrehen' };
+  /**
+   * 0.352 (Basti): Auswahl zeigt alle Maschinen nach Positionsnummer (wie 📋 Maschinen). Wählbar sind die im Stammweg –
+   * die anderen stehen ausgegraut da („nicht im Stammweg“), damit man sieht, dass sie fehlen und warum.
+   */
+  function machineOpts(cur: string, has: (uid: string) => boolean, hasTxt: string): string {
+    const { stations } = o.get();
+    const inLine = new Set(stations.map((s) => s.uid));
+    const all = o.allMachines?.() ?? stations.map((s) => ({ uid: s.uid, pos: '' }));
+    const listed = new Set(all.map((m) => m.uid));
+    // Maschinen im Stammweg, die (noch) nicht in der Positionsliste stehen, hinten anhängen
+    const rows = [...all, ...stations.filter((s) => !listed.has(s.uid)).map((s) => ({ uid: s.uid, pos: '' }))];
+    return rows.map(({ uid, pos }) => {
+      const ok = inLine.has(uid);
+      const txt = `${pos ? `${pos} · ` : ''}${o.labelOf(uid)}${ok ? (has(uid) ? ` · hat ${hasTxt}` : '') : ' – nicht im Stammweg'}`;
+      return `<option value="${esc(uid)}" ${cur === uid ? 'selected' : ''}${ok ? '' : ' disabled'}>${esc(txt)}</option>`;
+    }).join('');
+  }
   function toSel(k: OpKey, label: string): string {
     const { stations, proc } = o.get();
     const g = KEY_GROUP[k];
     const cur = p.to?.[k] && stations.some((s) => s.uid === p.to![k]) ? p.to[k] : '';
-    const opts = stations.map((st) => {
-      const has = (proc.get(st.uid)?.steps ?? []).some((x) => groupOf(x.kind) === g);
-      return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ` · hat ${GROUP_TXT[g]}` : ''}</option>`;
-    }).join('');
+    const opts = machineOpts(cur, (uid) => (proc.get(uid)?.steps ?? []).some((x) => groupOf(x.kind) === g), GROUP_TXT[g]);
     return `<label class="anim-num cut-to" title="An welcher Maschine das passiert. Automatisch = passende Funktion in der Linie suchen. Fest gewählt: fehlt der Maschine die Funktion (${GROUP_TXT[g]}), bekommt sie sie beim Übertragen dazu."><span>${esc(label)}</span>
       <select data-to="${k}" ${ro || !stations.length ? 'disabled' : ''}><option value="">Automatisch</option>${opts}</select></label>`;
   }
@@ -67,10 +83,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   function boardSel(k: 'lr' | 'tb', i: number, b: PatBoard): string {
     const { stations, proc } = o.get();
     const cur = b.pr && stations.some((s) => s.uid === b.pr) ? b.pr : '';
-    const opts = stations.map((st) => {
-      const has = (proc.get(st.uid)?.steps ?? []).some((x) => x.kind === 'profilieren');
-      return `<option value="${esc(st.uid)}" ${cur === st.uid ? 'selected' : ''}>${esc(o.labelOf(st.uid))}${has ? ' · hat Profilieraggregat' : ''}</option>`;
-    }).join('');
+    const opts = machineOpts(cur, (uid) => (proc.get(uid)?.steps ?? []).some((x) => x.kind === 'profilieren'), 'Profilieraggregat');
     return `<label class="anim-num cut-to" title="An welchem Profilieraggregat dieses Brett entsteht. Automatisch = passendes Profilieraggregat in der Linie suchen. Fehlt der gewählten Maschine das Profilieraggregat, bekommt sie es beim Übertragen dazu."><span>Profiliert an</span>
       <select data-bat="${k}" data-i="${i}" ${ro || !stations.length ? 'disabled' : ''}><option value="">Automatisch</option>${opts}</select></label>`;
   }
@@ -147,7 +160,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   /** 0.346: Maschinen der Linie (Reihenfolge, Name, Funktionen) – ändert sich das, werden die Auswahlfelder „erzeugt an“ neu gebaut */
   const lineSig = () => {
     const { stations, proc } = o.get();
-    return stations.map((st) => `${st.uid}|${o.labelOf(st.uid)}|${(proc.get(st.uid)?.steps ?? []).map((x) => x.kind).join(',')}`).join('\n');
+    return stations.map((st) => `${st.uid}|${o.labelOf(st.uid)}|${(proc.get(st.uid)?.steps ?? []).map((x) => x.kind).join(',')}`).join('\n')
+      + '#' + (o.allMachines?.() ?? []).map((m) => `${m.uid}|${m.pos}|${o.labelOf(m.uid)}`).join('\n');
   };
   let drawnSig = '';
   function draw() {
