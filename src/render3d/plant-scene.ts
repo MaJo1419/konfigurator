@@ -3162,7 +3162,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     flowItems() {
       const out: FlowItem[] = [];
       for (const n of nodes.values()) {
-        if (!n.obj || !n.place || !n.local || n.off) continue;
+        // 0.347 (Basti): ausgeblendete Maschinen sind trotzdem verbaut – sonst reißt die Linie dort ab
+        if (!n.obj || !n.place || !n.local) continue;
         const ye = n.ports.find((p) => p.source === 'ins');
         const y0 = ye?.pos[1] ?? n.local.min.y, z0 = ye?.pos[2] ?? n.local.min.z;
         out.push({ uid: n.uid, parent: n.parent, parentPort: n.parentPort, ports: n.ports, place: n.place,

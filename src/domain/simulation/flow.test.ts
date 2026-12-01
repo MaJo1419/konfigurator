@@ -45,6 +45,18 @@ describe('Stammweg', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);
   });
+  it('0.347: Abzweig endet sofort – Linie geht über den anderen Nachfolger weiter', () => {
+    const st = mainLine([item('a', null, 0), item('s', 'a', 2000, 500, 'Vorne'), item('b', 'a', 1000, 2000, 'Links', -2500), item('c', 'b', 3000, 2000, 'Vorne', -2500)]);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
+  });
+  it('0.347: Anfang = Element mit der längsten Kette, fehlender Vorgänger zählt als Anfang', () => {
+    const st = mainLine([item('x', null, 50000), item('a', 'weg', 0), item('b', 'a', 2000, 2000, 'Vorne'), item('c', 'b', 4000, 2000, 'Vorne')]);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
+  });
+  it('0.347: lose Maschine direkt am Ende wird angehängt', () => {
+    const st = mainLine([item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('c', null, 4300, 2000), item('far', null, 20000)]);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
+  });
   it('Punkt und Richtung auf dem Weg', () => {
     const p = buildPath([{ uid: 'a', from: [0, 0, 0], to: [0, 1000, 0] }, { uid: 'b', from: [0, 1000, 0], to: [1000, 1000, 0] }]);
     expect(pointAt(p, 500)).toEqual({ pos: [0, 500, 0], dir: [0, 1, 0] });

@@ -2820,6 +2820,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
           const tag = project && catalog ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
           return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
         },
+        allMachines: () => {
+          if (!project) return [];
+          const byId = maps().byId;
+          const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
+          return project.items.filter((it) => byId.has(it.assetId)).map((it) => ({ uid: it.uid, pos: nums.get(it.uid)?.pos ?? '' }));
+        },
         readOnly: () => readOnly,
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts

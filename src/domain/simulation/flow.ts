@@ -40,15 +40,35 @@ export interface Station { uid: string; from: V3; to: V3 }
  */
 export function mainLine(items: FlowItem[]): Station[] {
   const out: Station[] = [];
-  let cur = items.find((i) => i.parent === null) ?? items[0];
+  // 0.347 (Basti „nur 3 Maschinen“): Linie robuster finden –
+  // Anfang = Element ohne (vorhandenen) Vorgänger mit der längsten Kette dahinter; an Abzweigen geht es geradeaus,
+  // außer dort endet es sofort und ein anderer Nachfolger führt weiter; lose (nicht angedockte) Maschine direkt am Ende wird angehängt
+  const ids = new Set(items.map((i) => i.uid));
+  const kids = new Map<string, FlowItem[]>();
+  for (const i of items) if (i.parent && ids.has(i.parent)) kids.set(i.parent, [...(kids.get(i.parent) ?? []), i]);
+  const depthMemo = new Map<string, number>();
+  const depth = (uid: string, path = new Set<string>()): number => {
+    const m = depthMemo.get(uid);
+    if (m !== undefined) return m;
+    if (path.has(uid)) return 0;
+    path.add(uid);
+    const d = 1 + Math.max(0, ...(kids.get(uid) ?? []).map((c) => depth(c.uid, path)));
+    path.delete(uid);
+    depthMemo.set(uid, d);
+    return d;
+  };
+  const roots = items.filter((i) => !i.parent || !ids.has(i.parent));
+  let cur = roots.reduce<FlowItem | undefined>((b, r) => (!b || depth(r.uid) > depth(b.uid) ? r : b), undefined) ?? items[0];
   const seen = new Set<string>();
   while (cur && !seen.has(cur.uid)) {
     seen.add(cur.uid);
     const from = refPoint(cur.ports, cur.place);
     const ahead = rotZ([0, 1, 0], cur.place.rot);
     let next: FlowItem | undefined, to: V3 | null = null, best = -Infinity;
-    for (const c of items) {
-      if (c.parent !== cur.uid || seen.has(c.uid)) continue;
+    const cands = (kids.get(cur.uid) ?? []).filter((c) => !seen.has(c.uid));
+    const goesOn = cands.some((c) => depth(c.uid) > 1);
+    for (const c of cands) {
+      if (goesOn && depth(c.uid) <= 1) continue;
       const a = anchorPoint(cur.ports, cur.place, c.parentPort, refPoint(c.ports, c.place));
       if (!a) continue;
       const d = sub(a.wp.pos, from);
@@ -56,7 +76,16 @@ export function mainLine(items: FlowItem[]): Station[] {
       const score = (d[0] * ahead[0] + d[1] * ahead[1]) / len;
       if (score > best) { best = score; next = c; to = a.wp.pos; }
     }
-    if (!to) to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
+    if (!to) {
+      to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
+      // lose Maschine, deren Einlauf nah am Ende liegt (bis 1,5 m), gehört auch zur Linie
+      let bd = 1500;
+      for (const r of roots) {
+        if (seen.has(r.uid) || r === cur) continue;
+        const d = dist(refPoint(r.ports, r.place), to);
+        if (d < bd) { bd = d; next = r; }
+      }
+    }
     // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
     const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
     let z = from[2] + (cur.cz ?? 0);
