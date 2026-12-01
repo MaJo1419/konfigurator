@@ -27,10 +27,19 @@ describe('Stammweg', () => {
     expect(st[1].from[1]).toBe(2100);
   });
   it('0.342: Höhenausgleich je Maschine (cz)', () => {
-    const st = mainLine([item('a', null, 0), { ...item('b', 'a', 2000, 3000, 'Vorne'), cz: -120 }]);
+    const st = mainLine([item('a', null, 0), { ...item('b', 'a', 2000, 3000, 'Vorne'), cz: -120, ownZ: true }]);
     expect(st[0].from[2]).toBe(0);
     expect(st[1].from[2]).toBe(-120);
     expect(st[1].to[2]).toBe(-120);
+  });
+  it('0.344: erstes Element gibt die Lage vor, gerade durch bis nach hinten', () => {
+    const st = mainLine([{ ...item('a', null, 0), cx: 50 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), cx: 400 }, { ...item('c', 'b', 5000, 1000, 'Vorne'), cx: -200, cz: 80 }]);
+    expect(st.map((s) => [s.from[0], s.to[0], s.from[2]])).toEqual([[50, 50, 0], [50, 50, 0], [50, 50, 0]]);
+    expect(st[2].to[1]).toBe(6000);
+  });
+  it('0.344: eigene Stammlage im Admin gibt die Lage neu vor', () => {
+    const st = mainLine([{ ...item('a', null, 0), cx: 50 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), cx: 0, ownX: true }, item('c', 'b', 5000, 1000, 'Vorne')]);
+    expect(st.map((s) => s.from[0])).toEqual([50, 0, 0]);
   });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);

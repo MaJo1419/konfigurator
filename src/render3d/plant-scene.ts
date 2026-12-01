@@ -3169,7 +3169,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0,
           // 0.341: eigener Wert aus dem Admin (Bearbeitung → Stammlage quer), sonst Mitte des Modells
           cx: typeof n.asset.logX === 'number' ? n.asset.logX : (n.local.min.x + n.local.max.x) / 2 - (ye?.pos[0] ?? 0),
-          ...(typeof n.asset.logZ === 'number' && n.asset.logZ ? { cz: n.asset.logZ } : {}) });
+          ...(typeof n.asset.logZ === 'number' && n.asset.logZ ? { cz: n.asset.logZ, ownZ: true } : {}),
+          ...(typeof n.asset.logX === 'number' ? { ownX: true } : {}) });
       }
       return out;
     },

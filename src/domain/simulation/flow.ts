@@ -26,6 +26,9 @@ export interface FlowItem {
   cx?: number;
   /** 0.342: Höhenausgleich des Stamms in dieser Maschine (mm, + = höher) – aus dem Admin „Stammlage Höhe“ */
   cz?: number;
+  /** 0.344: Quer-/Höhenlage im Admin eigens gesetzt – dann gibt diese Maschine die Lage neu vor (sonst läuft der Stamm gerade weiter) */
+  ownX?: boolean;
+  ownZ?: boolean;
 }
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
@@ -56,8 +59,24 @@ export function mainLine(items: FlowItem[]): Station[] {
     if (!to) to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
     // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
     const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
-    const z = from[2] + (cur.cz ?? 0);
-    out.push({ uid: cur.uid, from: [from[0] + off[0], from[1] + off[1], z], to: [to[0] + off[0], to[1] + off[1], z] });
+    let z = from[2] + (cur.cz ?? 0);
+    let a: V3 = [from[0] + off[0], from[1] + off[1], z], b: V3 = [to[0] + off[0], to[1] + off[1], z];
+    // 0.344 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten –
+    // solange die Richtung gleich bleibt und die Maschine keine eigene Stammlage hat (Admin → Bearbeitung)
+    const prev = out[out.length - 1];
+    if (prev) {
+      const d = sub(prev.to, prev.from), dl = Math.hypot(d[0], d[1]);
+      const u = dl > 1 ? [d[0] / dl, d[1] / dl] : null;
+      if (u && Math.abs(u[0] * ahead[0] + u[1] * ahead[1] - 1) < 1e-3) {
+        const keep = (p: V3): V3 => {
+          const k = (p[0] - prev.from[0]) * u[0] + (p[1] - prev.from[1]) * u[1];
+          return cur.ownX ? p : [prev.from[0] + u[0] * k, prev.from[1] + u[1] * k, p[2]];
+        };
+        if (!cur.ownZ) z = prev.to[2];
+        a = keep([a[0], a[1], z]); b = keep([b[0], b[1], z]);
+      }
+    }
+    out.push({ uid: cur.uid, from: a, to: b });
     cur = next as FlowItem;
   }
   return out;
