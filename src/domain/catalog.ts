@@ -298,6 +298,11 @@ export interface Asset {
   gen?: AssetGen;
   /** 0.144 Animation: Bearbeitung des Stamms in dieser Maschine (Hauptmaschinen), siehe domain/simulation/process.ts */
   process?: ProcessDef;
+  /**
+   * 0.341 (Basti): wo der Stamm in der Animation quer durch diese Maschine läuft – mm in X ab dem Einfügepunkt YE.
+   * Fehlt = Mitte des Modells (wie seit 0.154). Für Maschinen, die auf einer Seite mehr Aufbau haben, sonst springt der Stamm.
+   */
+  logX?: number;
   /** 0.271 (Basti): PDF mit Planungs-Infos – wird im Fenster „Einstellungen“ unter der 3D-Vorschau gezeigt */
   planPdf?: PdfRef;
   /** 0.272 (Basti): mehrere PDFs mit Planungs-Infos (ersetzt planPdf; das alte Feld wird beim nächsten Ändern übernommen) */
