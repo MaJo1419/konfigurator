@@ -14,7 +14,7 @@ export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string
     <legend>Anschlusspunkte</legend>
     <input type="hidden" name="ports-present" value="1" />
     <input type="hidden" name="auto-off" value="${esc(JSON.stringify(a.autoOffsets ?? {}))}" />
-    <p class="ports-drag-hint small">✋ <b>Punkte verschieben:</b> in der 3D-Ansicht den Punkt (Kugel am Pfeil) anfassen und ziehen – er rastet auf Ecken, Kantenmitten, Kreismitten und Kanten ein (der blaue Ring zeigt, wo). Loslassen = übernehmen, <kbd>Esc</kbd> = abbrechen. Geht für YE, die automatischen und die grünen Punkte; danach „Speichern“.</p>
+    <p class="ports-drag-hint small">✋ <b>Punkte verschieben:</b> bei den automatischen Punkten unten X/Y/Z eintragen (mm ab der Seitenmitte) – oder in der 3D-Ansicht den Punkt (Kugel am Pfeil) anfassen und ziehen – er rastet auf Ecken, Kantenmitten, Kreismitten und Kanten ein (der blaue Ring zeigt, wo). Loslassen = übernehmen, <kbd>Esc</kbd> = abbrechen. Geht für YE, die automatischen und die grünen Punkte; danach „Speichern“.</p>
     <p class="muted small">Hier docken in der Anlage andere Elemente an. Die Pfeile in der 3D-Ansicht zeigen nach außen:
       <span class="port-key ins">orange = Einfügepunkt YE</span> <span class="port-key auto ax-x">rot = automatisch rechts/links</span> <span class="port-key auto ax-y">gelb = vorne/hinten</span> <span class="port-key auto ax-z">grau = oben/unten</span> <span class="port-key cad">lila = aus Solid Edge</span> <span class="port-key hand">grün = von Hand</span>.</p>
     <h3>Einfügepunkt (YE)</h3>
@@ -149,12 +149,7 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     insEl.innerHTML = all.filter((p) => p.source === 'ins').map(line).join('');
     const auto = all.filter((p) => p.source === 'auto');
     const cad = all.filter((p) => p.source === 'cad');
-    autoEl.innerHTML = auto.map((p) => {
-      const d = autoSide(p.name);
-      const o = d && r.autoOffsets?.[d];
-      // 0.254: verschoben (im 3D gezogen) – anzeigen und zurücksetzen
-      return o ? line(p).replace(/<\/div>$/, `<span class="badge moved" title="Im 3D verschoben">verschoben X ${fmt(o[0])} · Y ${fmt(o[1])} · Z ${fmt(o[2])}</span><button type="button" class="btn small" data-auto-reset="${d}" title="Wieder in die Mitte der Seite">↺ Mitte</button></div>`) : line(p);
-    }).join('');
+    drawAuto(auto, r.autoOffsets);
     autoEl.hidden = !auto.length;
     drawCad(cad, r.portInfo ?? {});
     // hervorheben: Zeile mit Fokus
@@ -172,6 +167,51 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     viewer()?.showPorts(all, focused >= 0 ? offset + focused : -1);
     form.dispatchEvent(new Event('ports-changed'));
   }
+
+  /**
+   * 0.340 (Basti): automatische Punkte mit Feldern „Verschiebung X/Y/Z“ (mm ab der Seitenmitte), wie beim YE.
+   * Nur neu zeichnen, wenn sich die Seiten ändern – sonst ginge beim Tippen der Fokus verloren; Lage und Werte werden nachgeführt.
+   */
+  let autoSig = '';
+  function drawAuto(auto: Port[], offs: AutoOffsets | undefined) {
+    const sig = JSON.stringify(auto.map((p) => p.name));
+    if (sig !== autoSig) {
+      autoSig = sig;
+      autoEl.innerHTML = auto.map((p) => {
+        const d = autoSide(p.name);
+        if (!d) return line(p);
+        const fields = (['X', 'Y', 'Z'] as const).map((ax, k) => `<label class="xyz ${ax.toLowerCase()}">${ax}<input type="number" inputmode="decimal" step="any" data-auto-off="${d}" data-k="${k}" value="0" aria-label="Verschiebung ${esc(p.name)} ${ax} (mm)" /></label>`).join('');
+        return `<div class="port-line auto-line" data-auto-line="${d}"><span class="port-dot ${portClass(p)}"></span><strong>${esc(p.name)}</strong>
+    <span class="muted small" data-auto-pos></span><span data-auto-same></span>
+    <div class="auto-off"><span class="muted small">Verschiebung ab Seitenmitte (mm):</span>${fields}<button type="button" class="btn small" data-auto-reset="${d}" title="Wieder in die Mitte der Seite">↺ Mitte</button></div></div>`;
+      }).join('');
+    }
+    for (const p of auto) {
+      const d = autoSide(p.name);
+      const row = d && autoEl.querySelector<HTMLElement>(`[data-auto-line="${d}"]`);
+      if (!row) continue;
+      row.querySelector('[data-auto-pos]')!.textContent = `X ${fmt(p.pos[0])} · Y ${fmt(p.pos[1])} · Z ${fmt(p.pos[2])}`;
+      row.querySelector('[data-auto-same]')!.innerHTML = overlaps(p, all).map((n) => `<span class="badge same" title="Liegt an derselben Stelle">= ${esc(n)}</span>`).join('');
+      const o = offs?.[d] ?? [0, 0, 0];
+      row.querySelectorAll<HTMLInputElement>('[data-auto-off]').forEach((inp) => {
+        const v = o[Number(inp.dataset.k)];
+        // beim Tippen nicht dazwischenfunken (z. B. „-“ oder „12,“)
+        if (inp !== document.activeElement && num(inp.value) !== v) inp.value = String(v);
+      });
+      row.classList.toggle('moved', o.some((v) => v !== 0));
+      row.querySelector<HTMLElement>('[data-auto-reset]')!.hidden = !o.some((v) => v !== 0);
+    }
+  }
+  /** Felder → verstecktes Feld (Quelle für Speichern, 3D und Ziehen) */
+  const syncAutoOff = (e: Event) => {
+    if (!(e.target as HTMLElement).closest?.('[data-auto-off]')) return;
+    const o: Record<string, number[]> = {};
+    autoEl.querySelectorAll<HTMLInputElement>('[data-auto-off]').forEach((inp) => {
+      const d = inp.dataset.autoOff!;
+      (o[d] ??= [0, 0, 0])[Number(inp.dataset.k)] = num(inp.value);
+    });
+    setAutoOffsets(cleanAutoOffsets(o));
+  };
 
   /**
    * Solid-Edge-Punkte mit Info-Feld. Nur neu zeichnen, wenn sich Punkte geändert haben (sonst ginge beim Tippen der Fokus verloren).
@@ -233,6 +273,8 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   };
   box.addEventListener('input', syncWhere);
   box.addEventListener('change', syncWhere);
+  box.addEventListener('input', syncAutoOff);
+  box.addEventListener('change', syncAutoOff);
   box.addEventListener('input', refresh);
   box.addEventListener('change', refresh);
   box.addEventListener('focusin', refresh);
