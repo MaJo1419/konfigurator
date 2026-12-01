@@ -14,7 +14,7 @@ import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
 import { bindPriceFormulas, priceFormulasHtml } from './price-formulas';
 import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
-import { bindProcess, processTabHtml, readLogX, readProcess, showProcessTab } from './process-section';
+import { bindProcess, processTabHtml, readProcess, showProcessTab } from './process-section';
 import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
 import { bindPhoto, photoHtml } from './photo-section';
 import { bindInfo, infoHtml } from './info-section';
@@ -216,9 +216,9 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
-      const logX = group ? base.logX : readLogX(form, base.logX);
-      const logZ0 = group ? base.logZ : readLogX(form, base.logZ, 'log-z');
-      const logZ = logZ0 ? logZ0 : undefined;
+      // 0.350: Stammlage-Felder gibt es nicht mehr – alte Werte beim Speichern entfernen
+      const logX = undefined;
+      const logZ = undefined;
       await saveAsset({ ...base, ...data, gen, process, logX, logZ, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
       setDirty(false);
       toast('Gespeichert');

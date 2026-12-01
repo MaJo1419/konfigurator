@@ -3168,10 +3168,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const y0 = ye?.pos[1] ?? n.local.min.y, z0 = ye?.pos[2] ?? n.local.min.z;
         out.push({ uid: n.uid, parent: n.parent, parentPort: n.parentPort, ports: n.ports, place: n.place,
           length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0,
-          // 0.341: eigener Wert aus dem Admin (Bearbeitung → Stammlage quer), sonst Mitte des Modells
-          cx: typeof n.asset.logX === 'number' ? n.asset.logX : (n.local.min.x + n.local.max.x) / 2 - (ye?.pos[0] ?? 0),
-          ...(typeof n.asset.logZ === 'number' && n.asset.logZ ? { cz: n.asset.logZ, ownZ: true } : {}),
-          ...(typeof n.asset.logX === 'number' ? { ownX: true } : {}) });
+          // 0.350 (Basti): der Stamm läuft immer durch den Einfügepunkt YE (Stammmitte) – keine Modellmitte, keine Sonderwerte
+          cx: 0 });
       }
       return out;
     },
