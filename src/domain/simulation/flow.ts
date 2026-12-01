@@ -22,13 +22,6 @@ export interface FlowItem {
   length: number;
   /** Oberkante über dem Einfügepunkt (mm) – Fördertechnik: hier liegt der Stamm auf */
   top?: number;
-  /** 0.154: Mitte der Maschine quer zur Förderrichtung, gemessen ab dem Bezugspunkt (mm, lokal X) – dort läuft der Stamm */
-  cx?: number;
-  /** 0.342: Höhenausgleich des Stamms in dieser Maschine (mm, + = höher) – aus dem Admin „Stammlage Höhe“ */
-  cz?: number;
-  /** 0.344: Quer-/Höhenlage im Admin eigens gesetzt – dann gibt diese Maschine die Lage neu vor (sonst läuft der Stamm gerade weiter) */
-  ownX?: boolean;
-  ownZ?: boolean;
 }
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
@@ -86,16 +79,13 @@ export function mainLine(items: FlowItem[]): Station[] {
         if (d < bd) { bd = d; next = r; }
       }
     }
-    // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
-    const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
-    let z = from[2] + (cur.cz ?? 0);
-    let a: V3 = [from[0] + off[0], from[1] + off[1], z];
+    let z = from[2];
+    let a: V3 = [from[0], from[1], z];
     // 0.349 (Basti): innerhalb der Maschine immer geradeaus in Förderrichtung – egal, wo der Anschlusspunkt quer liegt
     // (unsymmetrische Maschine, verschobener Punkt „Vorne“); nur die Länge kommt vom Anschlusspunkt
     const along = Math.max(1, (to[0] - from[0]) * ahead[0] + (to[1] - from[1]) * ahead[1]);
     let b: V3 = [a[0] + ahead[0] * along, a[1] + ahead[1] * along, z];
-    // 0.344 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten –
-    // solange die Richtung gleich bleibt und die Maschine keine eigene Stammlage hat (Admin → Bearbeitung)
+    // 0.344 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten (solange die Richtung gleich bleibt)
     const prev = out[out.length - 1];
     if (prev) {
       const d = sub(prev.to, prev.from), dl = Math.hypot(d[0], d[1]);
@@ -103,9 +93,9 @@ export function mainLine(items: FlowItem[]): Station[] {
       if (u && Math.abs(u[0] * ahead[0] + u[1] * ahead[1] - 1) < 1e-3) {
         const keep = (p: V3): V3 => {
           const k = (p[0] - prev.from[0]) * u[0] + (p[1] - prev.from[1]) * u[1];
-          return cur.ownX ? p : [prev.from[0] + u[0] * k, prev.from[1] + u[1] * k, p[2]];
+          return [prev.from[0] + u[0] * k, prev.from[1] + u[1] * k, p[2]];
         };
-        if (!cur.ownZ) z = prev.to[2];
+        z = prev.to[2];
         a = keep([a[0], a[1], z]); b = keep([b[0], b[1], z]);
       }
     }
@@ -113,16 +103,6 @@ export function mainLine(items: FlowItem[]): Station[] {
     cur = next as FlowItem;
   }
   return out;
-}
-
-/**
- * 0.348 (Basti): Stammweg nach Positionsnummer – jede Maschine folgt auf die mit der Nummer davor, egal wie sie angedockt ist.
- * `order` = uids in Reihenfolge der Positionsliste; Maschinen ohne 3D-Modell fallen weg.
- */
-export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
-  const by = new Map(items.map((i) => [i.uid, i]));
-  const list = order.map((u) => by.get(u)).filter((i): i is FlowItem => !!i);
-  return mainLine(list.map((it, k) => ({ ...it, parent: k ? list[k - 1].uid : null, parentPort: undefined })));
 }
 
 /**
@@ -172,7 +152,7 @@ export function straightLine(items: FlowItem[], order: string[] = []): Station[]
 }
 
 /** Stammweg (0.354): immer ein gerader Weg durch alle Maschinen der Linie – siehe straightLine */
-export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, order?: string[]): Station[] => straightLine(items, order);
+export const simLine = (items: FlowItem[], order?: string[]): Station[] => straightLine(items, order);
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {
@@ -243,8 +223,6 @@ export interface SimSettings {
   shown?: string;
   /** 0.179: Master-Abtransport (je Position) für alle Schnittbilder ohne eigenen Abtransport */
   transportMaster?: TransportSet;
-  /** 0.348 (Basti): Stammweg nach Positionsnummer – alle Maschinen der Reihe nach, egal wie verbunden; fehlt = nach Verbindung */
-  byPos?: boolean;
 }
 
 /** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
@@ -270,7 +248,6 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.spread === false) s.spread = false;
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
-  if (v?.byPos === true) s.byPos = true;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   const pats = cleanEntries(v?.patterns, s);

@@ -35,7 +35,7 @@ import type { FenceTagPt } from './fence-object';
  * Kette (0.041): jedes Element hängt an einem Vorgänger; die Maße X/Y/Z sind der Abstand
  * vom Anschlusspunkt des Vorgängers zum eigenen Einfügepunkt YE. Bewegt man ein Element, wandern alle Nachfolger mit.
  */
-export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo' | 'autoOffsets' | 'logX' | 'logZ'> & { model?: { frames?: ModelFrame[] } };
+export type PortAsset = Pick<Asset, 'noAutoPorts' | 'ports' | 'insert' | 'insertOffset' | 'portInfo' | 'autoOffsets'> & { model?: { frames?: ModelFrame[] } };
 
 /** Regel aus dem Regelwerk für einen Zielpunkt: mit welchem eigenen Punkt, welcher Abstand, bevorzugt? */
 export interface SceneRelation { own: string; gap: number; preferred: boolean; /** passt automatisch über den Punkt-Namen, z. B. „VZO“ */ byName?: string }
@@ -3201,9 +3201,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const ye = n.ports.find((p) => p.source === 'ins');
         const y0 = ye?.pos[1] ?? n.local.min.y, z0 = ye?.pos[2] ?? n.local.min.z;
         out.push({ uid: n.uid, parent: n.parent, parentPort: n.parentPort, ports: n.ports, place: n.place,
-          length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0,
-          // 0.350 (Basti): der Stamm läuft immer durch den Einfügepunkt YE (Stammmitte) – keine Modellmitte, keine Sonderwerte
-          cx: 0 });
+          length: Math.max(100, n.local.max.y - y0), top: n.local.max.z - z0 });
       }
       return out;
     },

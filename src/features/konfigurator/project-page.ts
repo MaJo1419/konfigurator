@@ -3139,7 +3139,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.235: erst rechnen, wenn alle Modelle stehen – sonst bricht die Linie an der ersten noch ladenden Maschine ab
     await sc.whenBuilt();
     const items = sc.flowItems();
-    const line = simLine(items, cleanSim(p.sim, p.line), machineList(p).map((m) => m.uid));
+    const line = simLine(items, machineList(p).map((m) => m.uid));
     const path = buildPath(line);
     const byId = maps().byId;
     const procOf = (uid: string) => { const it = p.items.find((x) => x.uid === uid); return itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined); };

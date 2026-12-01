@@ -291,7 +291,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
     const items = o.scene.flowItems();
-    const stations = simLine(items, s, o.allMachines().map((m) => m.uid));
+    const stations = simLine(items, o.allMachines().map((m) => m.uid));
     const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;

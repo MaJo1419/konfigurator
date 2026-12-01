@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Port } from '../ports';
-import { straightLine, buildPath, cleanSim, lineByOrder, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
+import { straightLine, buildPath, cleanSim, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
 
 const ye: Port = { name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] };
 const front = (len: number): Port => ({ name: 'Vorne', source: 'auto', pos: [0, len, 0], dir: [0, 1, 0] });
@@ -19,27 +19,6 @@ describe('Stammweg', () => {
     const p = buildPath(st);
     expect(p.length).toBe(5000);
     expect(p.stations).toEqual([{ uid: 'a', s0: 0, s1: 2000 }, { uid: 'b', s0: 2000, s1: 5000 }]);
-  });
-  it('Stamm läuft mittig auf der Maschine (cx), auch gedreht', () => {
-    const st = mainLine([{ ...item('a', null, 0), cx: 300 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), place: { x: 0, y: 2000, z: 0, rot: 90 }, cx: 100 }]);
-    expect(st[0]).toEqual({ uid: 'a', from: [300, 0, 0], to: [300, 2000, 0] });
-    expect(Math.abs(st[1].from[0])).toBe(0);
-    expect(st[1].from[1]).toBe(2100);
-  });
-  it('0.342: Höhenausgleich je Maschine (cz)', () => {
-    const st = mainLine([item('a', null, 0), { ...item('b', 'a', 2000, 3000, 'Vorne'), cz: -120, ownZ: true }]);
-    expect(st[0].from[2]).toBe(0);
-    expect(st[1].from[2]).toBe(-120);
-    expect(st[1].to[2]).toBe(-120);
-  });
-  it('0.344: erstes Element gibt die Lage vor, gerade durch bis nach hinten', () => {
-    const st = mainLine([{ ...item('a', null, 0), cx: 50 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), cx: 400 }, { ...item('c', 'b', 5000, 1000, 'Vorne'), cx: -200, cz: 80 }]);
-    expect(st.map((s) => [s.from[0], s.to[0], s.from[2]])).toEqual([[50, 50, 0], [50, 50, 0], [50, 50, 0]]);
-    expect(st[2].to[1]).toBe(6000);
-  });
-  it('0.344: eigene Stammlage im Admin gibt die Lage neu vor', () => {
-    const st = mainLine([{ ...item('a', null, 0), cx: 50 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), cx: 0, ownX: true }, item('c', 'b', 5000, 1000, 'Vorne')]);
-    expect(st.map((s) => s.from[0])).toEqual([50, 0, 0]);
   });
   it('0.349: verschobener Punkt „Vorne“ (unsymmetrische Maschine) – Stamm läuft trotzdem gerade', () => {
     const shifted: Port = { name: 'Vorne', source: 'auto', pos: [695, 2000, 0], dir: [0, 1, 0] };
@@ -64,13 +43,11 @@ describe('Stammweg', () => {
     const st = mainLine([item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('c', null, 4300, 2000), item('far', null, 20000)]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
   });
-  it('0.348: Stammweg nach Positionsnummer – egal wie verbunden', () => {
+  it('Kette nach Verbindung (Start) und gerader Stammweg durch alle Maschinen', () => {
     const items = [item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('d', null, 4000), item('c', 'a', 1000, 2000, 'Links', -2500)];
     expect(mainLine(items).map((s) => s.uid)).toEqual(['a', 'b', 'd']);
-    expect(lineByOrder(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'c', 'd']);
-    expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'c', 'b', 'd']); // 0.354: alle Maschinen, nach Lage in Förderrichtung
-    expect(cleanSim({ byPos: true }).byPos).toBe(true);
-    expect(cleanSim({}).byPos).toBeUndefined();
+    expect(simLine(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'c', 'b', 'd']); // 0.354: alle Maschinen, nach Lage in Förderrichtung
+    expect(cleanSim({ byPos: true } as never)).not.toHaveProperty('byPos'); // 0.355: alter Schalter wird nicht mehr übernommen
   });
   it('0.354: ein gerader Stammweg durch alle Maschinen – Nummern, Andocken, Anschlusspunkte und Seitenlage egal', () => {
     const shifted: Port = { name: 'Vorne', source: 'auto', pos: [695, 2000, 0], dir: [0, 1, 0] };
@@ -84,7 +61,7 @@ describe('Stammweg', () => {
     expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'weit', 'c']);
     expect(st.every((s) => s.from[0] === 0 && s.to[0] === 0 && s.from[2] === 0 && s.to[2] === 0)).toBe(true);
     expect(st.map((s) => [s.from[1], s.to[1]])).toEqual([[0, 2000], [2000, 4000], [4000, 5000], [5000, 7000]]);
-    expect(simLine(items, {}, []).length).toBe(4);
+    expect(simLine(items, []).length).toBe(4);
   });
   it('0.354: gleiche Lage in Förderrichtung → Positionsnummer entscheidet', () => {
     const st = straightLine([item('x', null, 0), item('y', null, 0, 2000, undefined, 500)], ['y', 'x']);
