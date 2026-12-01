@@ -23,7 +23,7 @@ export function processTabHtml(a: Asset): string {
       Das hier ist der <b>Vorschlag</b> für jede neue Anlage – in der Anlage selbst lässt es sich unter
       🪵 Animation → 📋 Maschinen für genau diese Anlage ändern.</p>
     <p class="muted small">Der Stamm läuft in der Animation durch den <span class="port-key ins">Einfügepunkt YE</span> der ersten Maschine
-      (quer und Höhe) und von dort gerade durch die ganze Linie, nach Positionsnummer. Der YE gehört also in die Stammmitte am Einlauf.</p>
+      (quer und Höhe) und von dort gerade durch die ganze Linie, so wie die Maschinen im 3D stehen. Der YE gehört also in die Stammmitte am Einlauf.</p>
     <div data-proc-editor></div>
   </fieldset>`;
 }
