@@ -1,4 +1,5 @@
 import { errorText } from '@/core/errors';
+import { expandZips, isZip } from '@/core/unzip';
 import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
 import { isBasisFrame, ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
@@ -49,13 +50,13 @@ export function modelFileHtml(): string {
     <legend>3D-Modell</legend>
     <div class="row wrap">
       <label class="btn accent file-btn">3D-Modell hochladen
-        <input type="file" accept=".glb,.step,.stp" multiple data-file hidden />
+        <input type="file" accept=".glb,.step,.stp,.zip" multiple data-file hidden />
       </label>
       <button type="button" class="btn" data-take-dims hidden>Maße aus Modell übernehmen</button>
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
       <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „Basis“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei.</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „Basis“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei. Oder einfach eine <strong>ZIP</strong>-Datei mit GLB und STEP hochladen: Das GLB wird für die 3D-Ansicht genommen, das STEP wird automatisch mitgespeichert (für den STEP/IFC-Export).</p>
     <div data-model-info></div>
   </fieldset>`;
 }
@@ -276,8 +277,18 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   });
 
   input.addEventListener('change', async () => {
-    const files = Array.from(input.files ?? []);
+    const picked = Array.from(input.files ?? []);
     input.value = '';
+    const fromZip = picked.some(isZip);
+    let files: File[];
+    try {
+      if (fromZip) setStatus('ZIP wird entpackt …');
+      files = await expandZips(picked, /\.(glb|step|stp)$/i);
+    } catch (e) {
+      setStatus(`Fehler: ${errorText(e)}`, 'err');
+      return;
+    }
+    if (fromZip && !files.length) { setStatus('Fehler: In der ZIP-Datei wurde weder ein GLB noch eine STEP-Datei gefunden.', 'err'); return; }
     const glbFile = files.find((f) => /\.glb$/i.test(f.name));
     const stepFile = files.find((f) => /\.(step|stp)$/i.test(f.name));
     // GLB + STEP zusammen: Form aus dem GLB, Koordinatensysteme und Original aus der STEP-Datei
@@ -295,7 +306,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       const preview = await v.snapshot(480, 360, 'image/jpeg');
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
-        glb: imported.glb, preview, step: keepStep.checked ? step : undefined, fileName: glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name, measured, frames: imported.frames,
+        glb: imported.glb, preview, step: keepStep.checked || fromZip ? step : undefined, fileName: (fromZip ? `${picked.filter(isZip).map((f) => f.name).join(', ')}: ` : '') + (glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name), measured, frames: imported.frames,
         triangles: imported.triangles, ratio: imported.ratio,
       });
       // Maße übernehmen, wenn noch keine eingetragen sind

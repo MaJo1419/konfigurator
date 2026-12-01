@@ -1,4 +1,5 @@
 import { errorText } from '@/core/errors';
+import { expandZips, isZip } from '@/core/unzip';
 import type { Catalog } from '@/data/catalog-repo';
 import { savePart } from '@/data/catalog-repo';
 import { deletePart, fileUrl, MAX_FILE_BYTES, savePartBuild, uploadPartModel } from '@/data/model-storage';
@@ -67,7 +68,7 @@ function partDialog(c: Catalog, part: Part | null): void {
       <div class="viewer compact" data-viewer><span class="muted small">3D-Ansicht wird geladen …</span></div>
       <div class="row wrap">
         <label class="btn accent file-btn">3D-Modell hochladen (GLB oder STEP)
-          <input type="file" accept=".glb,.step,.stp" data-file hidden />
+          <input type="file" accept=".glb,.step,.stp,.zip" data-file hidden />
         </label>
       </div>
       <p class="small" data-status role="status"></p>
@@ -115,9 +116,19 @@ function partDialog(c: Catalog, part: Part | null): void {
   });
   const input = dlg.querySelector<HTMLInputElement>('[data-file]')!;
   input.addEventListener('change', async () => {
-    const file = input.files?.[0];
+    const picked = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!picked) return;
+    let file: File | undefined = picked;
+    if (isZip(picked)) {
+      // ZIP: das GLB nehmen (sonst die STEP-Datei)
+      try {
+        setStatus('ZIP wird entpackt …');
+        const inner = await expandZips([picked], /\.(glb|step|stp)$/i);
+        file = inner.find((f) => /\.glb$/i.test(f.name)) ?? inner[0];
+      } catch (e) { setStatus(`Fehler: ${errorText(e)}`, 'err'); return; }
+      if (!file) { setStatus('Fehler: In der ZIP-Datei wurde weder ein GLB noch eine STEP-Datei gefunden.', 'err'); return; }
+    }
     const name = dlg.querySelector<HTMLInputElement>('[name=name]')!;
     if (!name.value.trim()) name.value = file.name.replace(/\.(glb|step|stp)$/i, '');
     try {
