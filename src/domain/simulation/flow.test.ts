@@ -41,6 +41,13 @@ describe('Stammweg', () => {
     const st = mainLine([{ ...item('a', null, 0), cx: 50 }, { ...item('b', 'a', 2000, 3000, 'Vorne'), cx: 0, ownX: true }, item('c', 'b', 5000, 1000, 'Vorne')]);
     expect(st.map((s) => s.from[0])).toEqual([50, 0, 0]);
   });
+  it('0.349: verschobener Punkt „Vorne“ (unsymmetrische Maschine) – Stamm läuft trotzdem gerade', () => {
+    const shifted: Port = { name: 'Vorne', source: 'auto', pos: [695, 2000, 0], dir: [0, 1, 0] };
+    const a = { ...item('a', null, 0), ports: [ye, shifted] };
+    const st = mainLine([a, { ...item('b', 'a', 2000, 3000, 'Vorne'), place: { x: 695, y: 2000, z: 0, rot: 0 } }]);
+    expect(st.map((s) => [s.from[0], s.to[0]])).toEqual([[0, 0], [0, 0]]);
+    expect(st[1].to[1]).toBe(5000);
+  });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);

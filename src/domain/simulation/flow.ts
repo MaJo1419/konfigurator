@@ -89,7 +89,11 @@ export function mainLine(items: FlowItem[]): Station[] {
     // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
     const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
     let z = from[2] + (cur.cz ?? 0);
-    let a: V3 = [from[0] + off[0], from[1] + off[1], z], b: V3 = [to[0] + off[0], to[1] + off[1], z];
+    let a: V3 = [from[0] + off[0], from[1] + off[1], z];
+    // 0.349 (Basti): innerhalb der Maschine immer geradeaus in Förderrichtung – egal, wo der Anschlusspunkt quer liegt
+    // (unsymmetrische Maschine, verschobener Punkt „Vorne“); nur die Länge kommt vom Anschlusspunkt
+    const along = Math.max(1, (to[0] - from[0]) * ahead[0] + (to[1] - from[1]) * ahead[1]);
+    let b: V3 = [a[0] + ahead[0] * along, a[1] + ahead[1] * along, z];
     // 0.344 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten –
     // solange die Richtung gleich bleibt und die Maschine keine eigene Stammlage hat (Admin → Bearbeitung)
     const prev = out[out.length - 1];
