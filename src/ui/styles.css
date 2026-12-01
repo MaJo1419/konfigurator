@@ -1861,6 +1861,8 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .anim-mach.empty .mach-name strong { font-weight: 500; color: var(--muted); }
 .mach-nr { flex: 0 0 auto; min-width: 26px; height: 26px; border-radius: var(--r-pill); display: inline-grid; place-items: center; font-size: .78rem; font-weight: 700; background: var(--surface); color: var(--muted); }
 .anim-mach:not(.empty) .mach-nr { background: var(--accent); color: var(--accent-fg); }
+.mach-nr { min-width: 34px; padding: 0 6px; }
+.mach-off { display: block; color: var(--muted); font-size: .72rem; }
 .mach-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .mach-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mach-chips { display: flex; flex-wrap: wrap; gap: 4px; }

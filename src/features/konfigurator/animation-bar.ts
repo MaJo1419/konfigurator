@@ -33,6 +33,8 @@ export interface AnimationOpts {
   toCatalog(uid: string, p: ProcessDef): Promise<boolean>;
   /** Kurzzeichen und Name, z. B. „PS1 · VM45“ */
   labelOf(uid: string): string;
+  /** 0.347 (Basti): alle Maschinen der Anlage in Reihenfolge der Positionsliste, mit Positionsnummer – egal wie verbunden */
+  allMachines(): { uid: string; pos: string }[];
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
@@ -454,7 +456,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** 0.345: Zeilen-Anzeige (Funktionen, Herkunft) je Maschine – auch zugeklappte folgen dem Stand */
   let listMarks: (() => void)[] = [];
   /** 0.345: Liste neu, wenn sich Reihenfolge ODER die Maschine an einer Position (Tauschen) ändert */
-  const listSig = () => lineUids.map((uid) => `${uid}|${o.labelOf(uid)}`).join('\n');
+  const listSig = () => o.allMachines().map((m) => `${m.uid}|${m.pos}|${o.labelOf(m.uid)}`).join('\n') + `#${lineUids.join()}`;
   function syncEditors() {
     for (const [uid, x] of listEds) {
       const steps = stepsOf(uid), js = stableJson(steps);
@@ -517,31 +519,34 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     editors.forEach((e) => e.dispose()); editors = []; listEds = new Map(); listMarks = [];
     listKey = listSig();
     const ro = o.readOnly();
-    const withFn = lineUids.filter((uid) => stepsOf(uid).length).length;
+    // 0.347 (Basti): alle Maschinen nach Positionsnummer – egal wie sie verbunden sind
+    const all = o.allMachines(), inLine = new Set(lineUids);
+    const allUids = all.map((m) => m.uid);
+    const withFn = allUids.filter((uid) => stepsOf(uid).length).length;
     listEl.innerHTML = `
-      <p class="muted small">In der Reihenfolge, in der der Stamm durchläuft. Zum Bearbeiten eine Maschine aufklappen.
+      <p class="muted small">Alle Maschinen der Anlage nach Positionsnummer. Zum Bearbeiten eine Maschine aufklappen.
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      ${lineUids.length ? `<div class="mach-tools">
+      ${allUids.length ? `<div class="mach-tools">
         <div class="anim-seg" role="group" aria-label="Filter">
           <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
-          <button type="button" data-mach-filter="alle" aria-pressed="${listFilter === 'alle'}">alle <b>${lineUids.length}</b></button>
+          <button type="button" data-mach-filter="alle" aria-pressed="${listFilter === 'alle'}">alle <b>${allUids.length}</b></button>
         </div><span class="spacer"></span>
         <button type="button" class="link small" data-mach-all="1">alle auf</button>
         <button type="button" class="link small" data-mach-all="0">alle zu</button>
         <button type="button" class="btn small ghost" data-mach-reload title="Maschinen der Linie neu einlesen">↻ neu laden</button></div>` : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
-      <div class="mach-list">${lineUids.map((uid, i) => {
+      <div class="mach-list">${all.map(({ uid, pos }) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
-        <summary><span class="mach-nr">${i + 1}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span></span>
+        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Liegt nicht auf dem Weg des Stamms (nicht angedockt oder Abzweig) – Funktionen hier wirken nicht in Animation/Kapazität">nicht im Stammweg</small>'}</span>
           <span class="badge" data-src></span></summary>
         <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
           <button type="button" class="btn small ghost" data-reset title="Eigene Werte verwerfen, Vorschlag aus dem Katalog nehmen">↺ wie im Katalog</button></div>
         <div data-ed></div></div></details>`;
       }).join('')}</div>
-      ${listFilter === 'mit' && withFn < lineUids.length ? `<p class="muted small">${lineUids.length - withFn} Maschinen ohne Funktion ausgeblendet – „alle“ zeigt sie, z. B. um dort eine Funktion anzulegen.</p>` : ''}`;
+      ${listFilter === 'mit' && withFn < allUids.length ? `<p class="muted small">${allUids.length - withFn} Maschinen ohne Funktion ausgeblendet – „alle“ zeigt sie, z. B. um dort eine Funktion anzulegen.</p>` : ''}`;
     trHint();
     listEl.querySelectorAll<HTMLButtonElement>('[data-mach-filter]').forEach((bt) => bt.addEventListener('click', () => {
       listFilter = bt.dataset.machFilter === 'alle' ? 'alle' : 'mit';
