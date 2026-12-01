@@ -528,7 +528,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      <p class="muted small">Stammweg: ${lineUids.length} von ${allUids.length} Maschinen, so wie sie im 3D in der Linie stehen (Positionsnummern egal), gerade durch den Einfügepunkt YE der ersten Maschine.</p>
+      <p class="muted small">Stammweg: ein gerader Weg durch alle Maschinen, der Reihe nach in Förderrichtung – ab dem Einfügepunkt YE der vordersten Maschine. Positionsnummern, Andocken und Anschlusspunkte spielen keine Rolle.</p>
       ${allUids.length ? `<div class="mach-tools">
         <div class="anim-seg" role="group" aria-label="Filter">
           <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
@@ -540,7 +540,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <div class="mach-list">${all.map(({ uid, pos }) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
-        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Der Stamm läuft hier nicht durch – die Maschine steht nicht in der Linie (z. B. daneben oder Abzweig) oder hat noch kein 3D-Modell">nicht im Stammweg</small>'}</span>
+        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Das 3D-Modell dieser Maschine ist noch nicht geladen – sobald es da ist, gehört sie zur Linie">3D lädt noch</small>'}</span>
           <span class="badge" data-src></span></summary>
         <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
@@ -694,7 +694,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           list = list.map((e) => (e.id === shown ? { ...e, procs: lineSnapshot(target) } : e));
           s = { ...s, patterns: list, shown, length: ne.length, diaButt: ne.diaButt, diaTop: ne.diaTop };
           key = ''; rebuild(); fill();
-          cutPane?.reload();
+          cutPane?.reload(true);
         } else {
           // 0.179: gezeigtes Schnittbild von „eigen“ auf Master umgestellt → Maschinen bekommen den Master-Abtransport
           const was = (s.patterns ?? []).find((e) => e.id === shown), now = list.find((e) => e.id === shown);
@@ -703,7 +703,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             if (s.transportMaster) { setMachines(masterApplied(new Map())); key = ''; rebuild(); }
             else syncMaster();
           }
-          if (sizeChanged) cutPane?.reload();
+          if (sizeChanged) cutPane?.reload(true);
         }
         drawCapaResult();
         trHint();

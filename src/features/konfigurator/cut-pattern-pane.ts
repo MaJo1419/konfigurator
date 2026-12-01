@@ -26,7 +26,8 @@ export interface CutPaneOpts {
   /** 0.346 (Basti): Knopf „Maschinen neu laden“ – Linie sofort neu einlesen */
   reloadLine?(): void;
 }
-export interface CutPane { refresh(): void; reload(): void; dispose(): void }
+/** reload(true) = sofort (eigene Aktion), reload() = Stand von außen, wartet bis kein Feld mehr bearbeitet wird */
+export interface CutPane { refresh(): void; reload(force?: boolean): void; dispose(): void }
 
 const fmt = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -67,7 +68,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     const rows = [...all, ...stations.filter((s) => !listed.has(s.uid)).map((s) => ({ uid: s.uid, pos: '' }))];
     return rows.map(({ uid, pos }) => {
       const ok = inLine.has(uid);
-      const txt = `${pos ? `${pos} · ` : ''}${o.labelOf(uid)}${ok ? (has(uid) ? ` · hat ${hasTxt}` : '') : ' – nicht im Stammweg'}`;
+      const txt = `${pos ? `${pos} · ` : ''}${o.labelOf(uid)}${ok ? (has(uid) ? ` · hat ${hasTxt}` : '') : ' – 3D lädt noch'}`;
       return `<option value="${esc(uid)}" ${cur === uid ? 'selected' : ''}${ok ? '' : ' disabled'}>${esc(txt)}</option>`;
     }).join('');
   }
@@ -402,14 +403,29 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   }
 
   draw();
+  /**
+   * 0.354 (Basti „das Feld schließt sich immer“): solange in einem Auswahl-/Eingabefeld gewählt oder getippt wird,
+   * nichts neu zeichnen – auch nicht, wenn der gespeicherte Stand zurückkommt. Erst beim Verlassen des Felds nachholen.
+   */
+  const busy = () => { const act = o.el.ownerDocument.activeElement; return !!act && o.el.contains(act) && act.matches('input, select, textarea'); };
+  let pending: 'draw' | 'reload' | null = null;
+  const doReload = () => { p = cleanPattern(shownEntry()?.pattern); result = ''; draw(); };
+  const onLeave = (e: FocusEvent) => {
+    if (!pending || (e.relatedTarget instanceof Node && o.el.contains(e.relatedTarget) && (e.relatedTarget as Element).matches?.('input, select, textarea'))) return;
+    const what = pending; pending = null;
+    // nach dem Wechsel kurz warten, damit ein Klick auf einen Knopf noch ankommt
+    setTimeout(() => { if (busy()) { pending = what; return; } if (what === 'reload') doReload(); else draw(); }, 0);
+  };
+  o.el.addEventListener('focusout', onLeave);
   return {
     refresh: () => {
       // 0.346 (Basti): Linie geändert (getauscht, eingefügt …) → Auswahlfelder neu, aber nicht während dort gerade gewählt/getippt wird
-      const act = o.el.ownerDocument.activeElement;
-      if (lineSig() !== drawnSig && !(act && o.el.contains(act) && act.matches('input, select'))) draw(); else drawLive();
+      if (lineSig() === drawnSig) { drawLive(); return; }
+      if (busy()) { pending = pending ?? 'draw'; drawLive(); return; }
+      draw();
     },
-    reload: () => { p = cleanPattern(shownEntry()?.pattern); result = ''; draw(); },
-    dispose: () => { o.el.oninput = null; o.el.onchange = null; o.el.onclick = null; o.el.innerHTML = ''; },
+    reload: (force?: boolean) => { if (!force && busy()) { pending = 'reload'; return; } pending = null; doReload(); },
+    dispose: () => { o.el.removeEventListener('focusout', onLeave); o.el.oninput = null; o.el.onchange = null; o.el.onclick = null; o.el.innerHTML = ''; },
   };
 }
 
