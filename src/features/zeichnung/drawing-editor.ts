@@ -11,6 +11,8 @@ import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulati
 import { autoKind, DIM_DECS, DIM_KINDS, DIM_PREFIXES, DIM_SIZES, DIM_SUFFIXES, DIM_UNITS, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText, mergeDimFmt, type DimDraw, type DimFmt, type DimKind, type DimUnit, type P2, type SheetDim } from '@/domain/drawing-dims';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
+import { TWIN_SHOWS, twinSetName, twinViewOverride, type TwinSet, type TwinShow } from '@/domain/twin';
+type TwinItem = Parameters<typeof twinViewOverride>[0][number];
 import { esc, toast } from '@/ui/dom';
 import { bindColorPicks, colorPick } from '@/ui/color-picker';
 import { ICONS } from './drawing-icons';
@@ -40,6 +42,8 @@ export interface DrawingEditorOptions {
   ownerNames?: Map<string, string>;
   /** 0.338 (Basti): Spiegelungen der Linie (id → Name) – je Spiegelung eine eigene Gruppe unter „Elemente“ */
   mirrorNames?: Map<string, string>;
+  /** 0.356 (Basti): Spiegel-Varianten (Namen, Stand im 3D) und welche Positionen dazugehören – je Ansicht umschaltbar */
+  twins?: { sets: TwinSet[]; items: TwinItem[] };
   /** 0.233 Prozesssymbole: Querschnitt je Maschine der Hauptlinie (Reihenfolge = Durchlauf) und Mitte oben jeder Maschine (0.234) */
   procSyms?: ProcSymData;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
@@ -125,7 +129,7 @@ export type DrawingEditorApi = (() => void) & {
   focus: () => void;
   isOpen: () => boolean;
   /** 0.228: Kurzzeichen/Positionen/Stückliste haben sich in der Anlage geändert (Zeichnung bleibt offen, z. B. im eigenen Fenster) */
-  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames'>) => void;
+  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames' | 'twins'>) => void;
 };
 
 export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
@@ -184,16 +188,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   const proj = new Map<string, ProjectedView | null>();
   const kindKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind);
   /** 0.320: ausgeblendete (ohne Hintergründe – die verdecken nichts) und gläserne Elemente ändern die Verdeckung */
-  const offModel = (v: SheetView) => (v.off ?? []).filter((u) => !u.startsWith('bg:')).sort();
+  /** 0.356 Spiegel-Varianten: was diese Ansicht anders zeigt als das 3D */
+  const twinOv = (v: SheetView) => (o.twins && v.twins ? twinViewOverride(o.twins.items, o.twins.sets, v.twins) : { on: [], off: [] });
+  const offModel = (v: SheetView) => [...new Set([...(v.off ?? []).filter((u) => !u.startsWith('bg:')), ...twinOv(v).off])].sort();
   const glassOf = (v: SheetView) => (v.glass ?? []).filter((u) => !(v.off ?? []).includes(u)).sort();
   const viewKey = (v: SheetView) => {
-    const off = offModel(v), gl = glassOf(v);
-    return `${kindKey(v)}${off.length ? `~o:${off.join(',')}` : ''}${gl.length ? `~g:${gl.join(',')}` : ''}`;
+    const off = offModel(v), gl = glassOf(v), on = twinOv(v).on.sort();
+    // Stand der Spiegel-Varianten im 3D gehört dazu (umschalten → Ansicht neu berechnen)
+    const tw = (o.twins?.sets ?? []).map((t) => `${t.id}=${t.show}`).join(',');
+    return `${kindKey(v)}${off.length ? `~o:${off.join(',')}` : ''}${gl.length ? `~g:${gl.join(',')}` : ''}${on.length ? `~t:${on.join(',')}` : ''}${tw ? `~s:${tw}` : ''}`;
   };
   const specOf = (v: SheetView): ViewSpec => {
     const b = viewBase(v.kind, v.section);
-    const off = offModel(v), gl = glassOf(v);
-    const extra = { ...(off.length ? { off } : {}), ...(gl.length ? { glass: gl } : {}) };
+    const off = offModel(v), gl = glassOf(v), on = twinOv(v).on;
+    const extra = { ...(off.length ? { off } : {}), ...(gl.length ? { glass: gl } : {}), ...(on.length ? { on } : {}) };
     return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip, ...extra } : { d: b.d, u: b.u, ...extra };
   };
   /** 0.320 zuletzt berechnete Ansicht je Art – wird gezeigt, bis die neue (nach Ausblenden/Gläsern) fertig ist */
@@ -1140,7 +1148,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   function visBody(v: SheetView): { badge: string; body: string } | null {
     const b = baseOf(v);
     if (!b) return null;
-    const uids = [...new Set(b.p.uids)];
+    // 0.356: Seite einer Spiegel-Variante, die diese Ansicht nicht zeigt, steht nicht in der Liste (Umschalter oben)
+    const twinOff = new Set(twinOv(v).off);
+    const uids = [...new Set(b.p.uids)].filter((u) => !twinOff.has(u));
     if (!uids.length) return null;
     const list = uids.map((u) => ({ u, ...ownerLabel(u) })).sort((a, c) => a.text.localeCompare(c.text, 'de', { numeric: true }));
     // Maschinen in Listen-Reihenfolge (wie Positionsliste)
@@ -1177,9 +1187,23 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     return {
       badge: `${shown} / ${uids.length}${glassN ? ` · ${glassN} ◇` : ''}`,
       body: `<div class="drw-actions"><button type="button" class="btn small" data-drw="vis-all"${dis()}>Alle normal zeigen</button></div>
+        ${twinPicker(v)}
         ${groups}
         <p class="muted small">${ICONS.eye} sichtbar · ${ICONS.glass} gläsern (was dahinter liegt, erscheint gestrichelt) · ${ICONS['eye-off']} ausgeblendet (Kanten darunter werden sichtbar). Gilt nur für diese Ansicht. Zeile einer Gruppe = alle auf einmal.</p>`,
     };
+  }
+
+  /** 0.356 (Basti): je Spiegel-Variante wählen, was diese Ansicht zeigt (wie 3D / Ursprung / Spiegelung / beide) */
+  function twinPicker(v: SheetView): string {
+    const sets = o.twins?.sets ?? [];
+    if (!sets.length) return '';
+    const in3d = (id: TwinShow) => TWIN_SHOWS.find((x) => x.id === id)?.label ?? '';
+    return `<div class="drw-twins">${sets.map((t) => {
+      const cur = v.twins?.[t.id];
+      const b = (val: string, label: string, title: string) => `<button type="button" data-drw-twin="${esc(t.id)}" data-show="${val}" class="${(cur ?? '') === val ? 'on' : ''}" aria-pressed="${(cur ?? '') === val}" title="${esc(title)}"${dis()}>${esc(label)}</button>`;
+      return `<div class="drw-twin"><span class="drw-twin-n" title="Spiegel-Variante">⇋ ${esc(twinSetName(sets, t.id))}</span>
+        <span class="drw-seg" role="group" aria-label="${esc(`Spiegel-Variante ${twinSetName(sets, t.id)} in dieser Ansicht`)}">${b('', 'wie 3D', `Wie im 3D eingestellt (gerade: ${in3d(t.show)})`)}${TWIN_SHOWS.map((x) => b(x.id, x.label, `${x.title} – nur in dieser Ansicht`)).join('')}</span></div>`;
+    }).join('')}</div>`;
   }
 
   /** 0.134: Lage, Blickrichtung und Buchstabe eines Schnitts */
@@ -1827,6 +1851,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       changed(); return;
     }
     if (d.drwVscale !== undefined && v) { if (d.drwVscale) v.scale = Number(d.drwVscale); else delete v.scale; keepScroll(() => changed()); return; }
+    // 0.356 Spiegel-Variante in dieser Ansicht
+    if (d.drwTwin && v && d.show !== undefined) {
+      e.preventDefault();
+      const t = { ...(v.twins ?? {}) };
+      if (d.show) t[d.drwTwin] = d.show as TwinShow; else delete t[d.drwTwin];
+      if (Object.keys(t).length) v.twins = t; else delete v.twins;
+      visChanged(v);
+      return;
+    }
     // 0.320 sichtbar / gläsern / ausgeblendet – je Element oder ganze Gruppe
     if ((d.drwVstate || d.drwVgrp) && v && d.st) {
       e.preventDefault();
@@ -3182,10 +3215,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     o.onClose?.();
   }
   /** 0.226 schon offen? → nach vorne holen (im eigenen Fenster: dieses Fenster) */
-  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames'>) => {
+  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames' | 'twins'>) => {
     if (closed) return;
     o.marks = d.marks;
     if (d.mirrorNames) o.mirrorNames = d.mirrorNames;
+    if (d.twins) o.twins = d.twins;
     o.bom = d.bom;
     o.procSyms = d.procSyms;
     drawSheet();

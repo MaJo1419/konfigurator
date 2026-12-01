@@ -3807,3 +3807,29 @@ input, select, textarea { min-height: var(--touch); }
 .port-line .auto-off .xyz input { flex: 1; min-width: 0; }
 .port-line.auto-line.moved { border-color: color-mix(in srgb, #f59e0b 55%, var(--border)); }
 @media (max-width: 520px) { .port-line .auto-off { grid-template-columns: repeat(3, minmax(0, 1fr)); } .port-line .auto-off > span, .port-line .auto-off > button { grid-column: 1 / -1; } }
+
+/* 0.356 (Basti): Teile spiegeln – Spiegel-Varianten */
+.pos-twin { color: #db2777; font-weight: 700; font-size: .95rem; padding: 0 5px 0 0; cursor: pointer; flex: none; }
+.pos-twin:hover { color: color-mix(in srgb, #db2777 70%, var(--text)); }
+.pos-row.twin-mir { box-shadow: inset 3px 0 0 #db2777; }
+.pos-row.twin-mir .pos-nr[readonly], .pos-row.twin-mir .pos-kurz[readonly] { cursor: default; color: var(--muted); }
+.pos-row.twin-idle .pos-main, .pos-row.twin-idle .pos-nr, .pos-row.twin-idle .pos-kurz { opacity: .4; }
+.pos-row.twin-idle .pos-main .grow { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.pos-row.twin-ghost .pos-main .grow { font-style: italic; }
+.twin-row { gap: 6px; flex-wrap: wrap; }
+.twin-row .twin-ico { color: #db2777; font-weight: 700; width: 22px; text-align: center; flex: none; }
+.twin-row .pos-hall-name { flex: 1 1 120px; min-width: 0; }
+.twin-seg { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: var(--r-pill); overflow: hidden; background: var(--surface); }
+.twin-seg button { border: 0; background: none; color: var(--text); padding: 4px 9px; font: inherit; font-size: .8rem; cursor: pointer; min-height: 0; }
+.twin-seg button + button { border-left: 1px solid var(--border); }
+.twin-seg button:hover:not(:disabled) { background: var(--surface-2); }
+.twin-seg button.on, .twin-seg button.on:hover:not(:disabled) { background: #db2777; color: #fff; }
+.twin-seg button:focus-visible { box-shadow: var(--focus); }
+.drw-twins { display: grid; gap: 6px; margin: 4px 0 8px; }
+.drw-twin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .85rem; }
+.drw-twin-n { flex: 1 1 100px; min-width: 0; font-weight: 600; color: #db2777; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drw-seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
+.drw-seg button { border: 0; background: none; color: var(--muted); padding: 3px 7px; font: inherit; font-size: .78rem; cursor: pointer; }
+.drw-seg button + button { border-left: 1px solid var(--border); }
+.drw-seg button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.drw-seg button.on, .drw-seg button.on:hover:not(:disabled) { background: color-mix(in srgb, #db2777 16%, transparent); color: #db2777; }

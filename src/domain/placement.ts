@@ -4,6 +4,7 @@
  */
 import type { Asset, NgoSource, ProjectItem } from './catalog';
 import { itemOptions, optTagId } from './option-tags';
+import { TWIN_MARK, twinStates } from './twin';
 
 /** Raster beim Ziehen (mm) */
 export const GRID_STEPS = [10, 25, 50, 100, 250, 500, 1000] as const;
@@ -37,13 +38,29 @@ export function normalizeKurz(raw: string): string {
 export function itemLabels(items: ProjectItem[], byId: Map<string, Asset>, src?: NgoSource): Map<string, string> {
   // 0.250 (Basti): Optionen (GO/NGO) mit eigenem Kurzzeichen zählen in derselben Logik mit – direkt hinter ihrer Maschine,
   // Kennung „<uid>#<Option>“ (siehe option-tags.ts)
+  // 0.356 (Basti): Spiegelung einer Spiegel-Variante zählt nicht selbst – sie bekommt das Kurzzeichen ihres Ursprungs
+  // (bei „beide“ mit Strich: Ar1′), siehe domain/twin.ts
+  const twins = twinStates(items);
   const slots: { id: string; tag?: string; prefix: string }[] = [];
   for (const it of items) {
+    if (twins.get(it.uid)?.mirror) continue;
     const a = byId.get(it.assetId);
     slots.push({ id: it.uid, tag: it.tag, prefix: kurzPrefix(a) });
     for (const o of itemOptions(it, a, src)) slots.push({ id: optTagId(it.uid, o.key), tag: it.optTags?.[o.key], prefix: o.kurz });
   }
-  return slotLabels(slots);
+  const out = slotLabels(slots);
+  for (const it of items) {
+    const st = twins.get(it.uid);
+    if (!st?.mirror) continue;
+    const mark = st.mode === 'ghost' ? TWIN_MARK : '';
+    const own = out.get(st.partner);
+    if (own !== undefined) out.set(it.uid, own + mark);
+    for (const o of itemOptions(it, byId.get(it.assetId), src)) {
+      const l = out.get(optTagId(st.partner, o.key));
+      out.set(optTagId(it.uid, o.key), (l ?? o.kurz) + (l ? mark : ''));
+    }
+  }
+  return out;
 }
 
 /** Zählweise für Maschinen und Optionen gemeinsam (siehe itemLabels) */

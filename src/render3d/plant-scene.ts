@@ -10,6 +10,7 @@ import { createPlantMeasure } from './plant-measure';
 import { anchorPoint, carry, chainDims, followers, refPoint, shiftPlace } from '@/domain/chain';
 import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/domain/ports';
 import { assetPorts, portClass, turnPorts } from './ports';
+import { swapLR } from '@/domain/twin';
 import { createViewCube } from './view-cube';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { boxHits, isCrossing, rectFrom } from './box-select';
@@ -65,6 +66,10 @@ export interface SceneItem {
   params?: boolean;
   /** 0.304 (Basti): Maschine hat Datenblatt/Clip im Katalog – ⓘ-Bubble neben dem Kurzzeichen */
   info?: boolean;
+  /** 0.356 (Basti): Modell in X gespiegelt (Teile spiegeln, siehe domain/twin.ts) – Punkte werden mitgespiegelt */
+  flip?: boolean;
+  /** 0.356: nur wegen einer Spiegel-Variante ausgeblendet – die Zeichnung darf es je Ansicht trotzdem zeigen */
+  offByTwin?: boolean;
   build(): Promise<THREE.Object3D>;
 }
 
@@ -94,7 +99,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass' | 'twin';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -178,7 +183,7 @@ export interface PlantSceneOptions {
   /** 0.298 Markierung per Rahmen geändert (Anzahl) */
   onMarked?(uids: string[]): void;
   /** 0.298 (Basti): Aktion für alle markierten Elemente (Knöpfe am Hinweis „N markiert“, Entf) */
-  onMulti?(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect): void;
+  onMulti?(action: 'delete' | 'glass' | 'area' | 'twin', uids: string[], anchor: DOMRect): void;
   /**
    * 0.303 (Basti): echter Linksklick ins 3D (leerer Grund oder Element, ohne Ziehen/Drehen) im normalen Modus –
    * nicht beim Messen, Rahmen, Zaun zeichnen/Zaun anklicken, Hintergrund schieben oder Setzen eines neuen Elements.
@@ -352,6 +357,10 @@ interface Node {
   /** 0.273: gläsern gezeigt */
   glass?: boolean;
   off?: boolean;
+  /** 0.356: Modell in X gespiegelt */
+  flip?: boolean;
+  /** 0.356: nur wegen Spiegel-Variante ausgeblendet */
+  offByTwin?: boolean;
   /** 0.102: parametrisches Bauteil */
   params?: boolean;
   tag: HTMLElement;
@@ -363,6 +372,15 @@ interface Node {
 }
 
 interface Target { uid: string; port: number; wp: WorldPort; show: THREE.Vector3; title: string }
+
+/** 0.356: Anschlusspunkt einer in X gespiegelten Maschine (Links/Rechts tauschen die Seite) */
+const FLIP_WHERE: Record<string, string> = { links: 'rechts', rechts: 'links' };
+function flipPort(p: Port): Port {
+  const q: Port = { ...p, pos: [-p.pos[0] + 0, p.pos[1], p.pos[2]], dir: [-p.dir[0] + 0, p.dir[1], p.dir[2]] };
+  if (p.source === 'auto') q.name = swapLR(p.name) ?? p.name;
+  if (p.where) q.where = p.where.map((w) => (FLIP_WHERE[w] ?? w) as typeof w);
+  return q;
+}
 
 const css = (name: string, fallback: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -811,7 +829,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       await new Promise((r) => setTimeout(r, 250));
     }
     for (const n of nodes.values()) n.group.position.copy(n.group.userData.to ?? n.group.position);
-    const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
+    // 0.356 (Basti): Spiegel-Variante – die Ansicht darf die im 3D gerade nicht gezeigte Seite zeigen
+    const twinOn = new Set(spec.on ?? []);
+    const twinWas = new Map<THREE.Object3D, boolean>();
+    for (const n of nodes.values()) if (n.off && n.offByTwin && twinOn.has(n.uid) && n.obj && n.place) { twinWas.set(n.group, n.group.visible); n.group.visible = true; }
+    const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && (!n.off || twinWas.has(n.group)) && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
     // 0.280: Zäune (Pfosten, Rahmen, Platten, Sturz) wie Maschinen; Türbogen kommt als Linie dazu
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) items.push({ uid: c.userData.uid as string, obj: c });
     for (let i = 0; i < 120 && (backdrop?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
@@ -851,6 +873,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const walkKids = (walkRoot?.children ?? []).filter((c) => c.userData.uid && c.userData.uid !== '__draw');
     const subKids = (subRoot?.children ?? []).filter((u) => u.userData.subId && u.userData.subId !== '__draw');
     const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids, ...subKids].map((c) => [c, c.visible]));
+    for (const [g, v] of twinWas) hallWas.set(g, v);
     for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.314: Laufwege (Haken „In der Zeichnung“)
     for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
@@ -1406,6 +1429,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     let obj: THREE.Object3D;
     try { obj = await build(); } catch { obj = new THREE.Group(); }
     if (ticket !== n.building || n.group.parent !== world) { disposeTree(obj); return false; }
+    // 0.356 (Basti): gespiegelte Maschine – Modell in X spiegeln (three.js dreht die Flächen selbst um)
+    const inner = obj;
+    if (n.flip) { const w = new THREE.Group(); w.scale.x = -1; w.add(inner); w.userData.flip = true; obj = w; }
     if (n.obj) { n.group.remove(n.obj); setGlassObj(n.obj, false); disposeTree(n.obj); }
     n.obj = obj;
     obj.traverse((c) => { c.userData.uid = n.uid; });
@@ -1419,10 +1445,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     n.local = new THREE.Box3().setFromObject(obj, true);
     if (n.local.isEmpty()) n.local.set(new THREE.Vector3(-500, -500, 0), new THREE.Vector3(500, 500, 1000));
     // 0.102: parametrische Bauteile haben einen eigenen Bezugskasten für die Punkte (ohne seitlichen Antrieb)
-    const pb = obj.userData.portBox as THREE.Box3 | null | undefined;
-    n.ports = turnPorts(assetPorts(n.asset, pb && !pb.isEmpty() ? pb : n.local, (obj.userData.toAsset as THREE.Matrix4 | null) ?? null,
-      (obj.userData.handPorts as PortDef[] | null | undefined) ?? undefined, undefined, undefined, (obj.userData.portPivot as V3 | null | undefined) ?? null),
-      (obj.userData.portTurn as THREE.Matrix4 | null | undefined) ?? null);
+    const pb = inner.userData.portBox as THREE.Box3 | null | undefined;
+    // Punkte wie beim ungespiegelten Modell rechnen, dann mitspiegeln
+    const ownBox = n.flip ? new THREE.Box3(new THREE.Vector3(-n.local.max.x, n.local.min.y, n.local.min.z), new THREE.Vector3(-n.local.min.x, n.local.max.y, n.local.max.z)) : n.local;
+    n.ports = turnPorts(assetPorts(n.asset, pb && !pb.isEmpty() ? pb : ownBox, (inner.userData.toAsset as THREE.Matrix4 | null) ?? null,
+      (inner.userData.handPorts as PortDef[] | null | undefined) ?? undefined, undefined, undefined, (inner.userData.portPivot as V3 | null | undefined) ?? null),
+      (inner.userData.portTurn as THREE.Matrix4 | null | undefined) ?? null);
+    if (n.flip) n.ports = n.ports.map(flipPort);
     applyPlace(n, true);
     return true;
   }
@@ -1578,6 +1607,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       n.parentPort = it.parentPort;
       n.locked = !!it.locked;
       n.off = !!it.off;
+      n.offByTwin = !!it.offByTwin;
+      n.flip = !!it.flip;
       n.params = !!it.params;
       setInfo(n, !!it.info && it.uid !== '__new');
       if (n.glass !== !!it.glass) { n.glass = !!it.glass; if (n.obj) setGlassObj(n.obj, n.glass); }
@@ -1714,6 +1745,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'swap', icon: '⇄', text: 'Tauschen' },
     { a: 'rotate', icon: '⟲', text: 'Drehen' },
     { a: 'duplicate', icon: '⧉', text: 'Kopie' },
+    // 0.356 (Basti): Teile spiegeln – Spiegel-Variante (Seite wechseln an der Förderachse)
+    { a: 'twin', icon: '⇋', text: 'Spiegeln' },
     // 0.273: durchsichtig schalten (dieses, alle dieser Art, alle der Kategorie)
     { a: 'glass', icon: '◇', text: 'Gläsern' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
@@ -2334,7 +2367,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const t = e.target as HTMLElement;
     if (t.closest('[data-unmark]')) { setMulti([]); return; }
     const b = t.closest<HTMLElement>('[data-multi]');
-    if (b && multi.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area', [...multi], b.getBoundingClientRect());
+    if (b && multi.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area' | 'twin', [...multi], b.getBoundingClientRect());
   });
   container.append(markChip);
   function setBoxMode(on: boolean) {
@@ -2367,6 +2400,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     markChip.innerHTML = multi.length < 2 ? '' : `<span class="pm-count"><b>${multi.length}</b> markiert</span>
       <button type="button" class="pm-act" data-multi="glass" aria-pressed="${allGlass}" title="${allGlass ? 'Alle markierten wieder normal zeigen' : 'Alle markierten gläsern (durchsichtig) zeigen'}">◇ Gläsern</button>
       <button type="button" class="pm-act" data-multi="area" title="Alle markierten in einen Bereich legen">▦ Bereich</button>
+      <button type="button" class="pm-act" data-multi="twin" title="Alle markierten spiegeln (Seite wechseln an der Förderachse) – als Spiegel-Variante: Ursprung, Spiegelung oder beide zeigen">⇋ Spiegeln</button>
       <button type="button" class="pm-act pm-del" data-multi="delete" title="Alle markierten löschen (Entf) – Strg+Z holt sie zurück">🗑 Löschen</button>
       <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>
       <span class="pm-hint">Ziehen an einem markierten Element oder Pfeiltasten = alle zusammen verschieben</span>`;
