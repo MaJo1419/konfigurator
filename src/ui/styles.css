@@ -3789,3 +3789,9 @@ input, select, textarea { min-height: var(--touch); }
 /* 0.338: Spiegelungen in „Elemente“ der Zeichnung – Name ganz lesbar (umbrechen statt abschneiden), mit Farbstrich */
 .drw-vis-g[data-vis-grp^="mir:"] .drw-vis-ht { white-space: normal; overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; font-size: .8rem; color: var(--fg);
   border-left: 3px solid #db2777; padding-left: 6px; }
+/* 0.340 (Basti): automatische Punkte – Verschiebung X/Y/Z je Seite */
+.port-line .auto-off { flex: 1 1 100%; display: grid; grid-template-columns: auto repeat(3, minmax(0, 7rem)) auto; align-items: center; gap: 6px 8px; }
+.port-line .auto-off .xyz { display: flex; align-items: center; gap: 6px; }
+.port-line .auto-off .xyz input { flex: 1; min-width: 0; }
+.port-line.auto-line.moved { border-color: color-mix(in srgb, #f59e0b 55%, var(--border)); }
+@media (max-width: 520px) { .port-line .auto-off { grid-template-columns: repeat(3, minmax(0, 1fr)); } .port-line .auto-off > span, .port-line .auto-off > button { grid-column: 1 / -1; } }
