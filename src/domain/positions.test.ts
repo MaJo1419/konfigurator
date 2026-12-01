@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectItem } from './catalog';
-import { moveItem, normalizePos, positionNumbers } from './positions';
+import { moveItem, normalizePos, positionNumbers, targetForNumber } from './positions';
 
 const items = (...pos: (string | undefined)[]): ProjectItem[] =>
   pos.map((p, i) => ({ uid: `u${i}`, assetId: 'a', selections: {}, ...(p !== undefined ? { pos: p } : {}) }));
@@ -67,5 +67,25 @@ describe('Positionen verschieben (0.343)', () => {
     const m = moveItem(list(), 'a', 'd', false, 'B2');
     expect(order(m)).toBe('bcad');
     expect(m[2].area).toBe('B2');
+  });
+});
+
+describe('Positionsnummer eintippen sortiert um (0.343)', () => {
+  const list = (): ProjectItem[] => ['a', 'b', 'c', 'd', 'e'].map((u) => ({ uid: u, assetId: 'x', selections: {} }));
+  const go = (l: ProjectItem[], uid: string, n: number) => {
+    const t = targetForNumber(l, uid, n)!;
+    return moveItem(l, uid, t.target, t.after).map((x) => x.uid).join('');
+  };
+  it('genaue Nummer: nimmt diesen Platz ein, die anderen rücken nach', () => {
+    expect(go(list(), 'e', 20)).toBe('aebcd');
+    expect(go(list(), 'a', 40)).toBe('bcdae');
+    expect(go(list(), 'e', 10)).toBe('eabcd');
+  });
+  it('Zwischennummer und zu große Nummer', () => {
+    expect(go(list(), 'e', 25)).toBe('abecd');
+    expect(go(list(), 'b', 999)).toBe('acdeb');
+  });
+  it('eigene Nummer: bleibt', () => {
+    expect(go(list(), 'c', 30)).toBe('abcde');
   });
 });

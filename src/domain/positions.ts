@@ -90,3 +90,22 @@ export function moveItem(items: ProjectItem[], uid: string, target: string, afte
   out.splice(at, 0, newArea ? { ...m, area } : m);
   return out;
 }
+
+/**
+ * 0.343 (Basti): Positionsnummer eintippen = Position wandert an die Stelle, an die diese Nummer gehört,
+ * danach laufen alle automatischen Nummern (und Kurzzeichen) neu. Die eingetippte Nummer selbst wird nicht
+ * als Nummer von Hand gespeichert. Beispiel 010 A, 020 B, 030 C, 040 D: bei D „020“ → A, D, B, C (010–040);
+ * „025“ landet vor C. Steht keine Nummer höher, kommt die Position ans Ende.
+ * Gibt das Ziel zurück (vor welcher Position, oder hinter welcher am Ende) – null, wenn es keine andere gibt.
+ */
+export function targetForNumber(items: ProjectItem[], uid: string, n: number, counts: (it: ProjectItem) => boolean = () => true): { target: string; after: boolean } | null {
+  const others = items.filter((x) => x.uid !== uid);
+  if (!others.length) return null;
+  const nums = positionNumbers(others, counts);
+  for (const it of others) {
+    const p = nums.get(it.uid);
+    const v = p ? lead(p.pos) : null;
+    if (v !== null && v >= n) return { target: it.uid, after: false };
+  }
+  return { target: others[others.length - 1].uid, after: true };
+}

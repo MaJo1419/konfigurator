@@ -13,7 +13,7 @@ import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, format
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
-import { moveItem, normalizePos, positionNumbers } from '@/domain/positions';
+import { moveItem, normalizePos, positionNumbers, targetForNumber } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
 import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
@@ -670,6 +670,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
     let v = normalizePos(el.value);
     if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
+    // 0.343 (Basti): reine Zahl eingetippt → Position wandert an diese Stelle, Nummern und Kurzzeichen laufen neu.
+    // Nummern mit Buchstaben/Punkt (z. B. „A5“, „120.1“) bleiben wie bisher Nummern von Hand.
+    if (/^\d+$/.test(v)) {
+      const t = targetForNumber(project.items, uid, Number(v), (x) => maps().byId.has(x.assetId));
+      const st0 = normalizeAreas(areaState());
+      const area = t && st0.areas.length ? areaOf(st0.items, st0.areas).get(t.target) : undefined;
+      let items = t ? moveItem(st0.items, uid, t.target, t.after, area) : st0.items;
+      if (items === st0.items && !it.pos) { drawProject(); return; }
+      items = items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x));
+      const st = normalizeAreas({ items, areas: st0.areas });
+      persist({ ...project, items: st.items, areas: st.areas });
+      return;
+    }
     if (v === (it.pos ?? '')) { drawProject(); return; }
     updateItem(uid, { pos: v || undefined });
   });
@@ -1988,7 +2001,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
-            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
+            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – andere Nummer eintippen + Enter: Maschine wandert dorthin, alle Nummern laufen neu'}" />
           <textarea class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" rows="${tagRows(labels.get(it.uid))}" maxlength="24" autocomplete="off" spellcheck="false"
             aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · ${TAG_NEWLINE_HINT}">${esc(labels.get(it.uid))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
