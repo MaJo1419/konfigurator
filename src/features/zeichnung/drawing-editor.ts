@@ -38,6 +38,8 @@ export interface DrawingEditorOptions {
   fixedColors?: Map<string, string>;
   /** 0.221 Anzeigename je Linien-Besitzer, der keine Maschine ist (z. B. „bg:…“ → Hintergrund) */
   ownerNames?: Map<string, string>;
+  /** 0.338 (Basti): Spiegelungen der Linie (id → Name) – je Spiegelung eine eigene Gruppe unter „Elemente“ */
+  mirrorNames?: Map<string, string>;
   /** 0.233 Prozesssymbole: Querschnitt je Maschine der Hauptlinie (Reihenfolge = Durchlauf) und Mitte oben jeder Maschine (0.234) */
   procSyms?: ProcSymData;
   /** Lesemodus (Soft Lock): ansehen und PDF ja, ändern nein */
@@ -72,10 +74,12 @@ interface ViewGeo {
 }
 const BLACK = '#000000';
 /** 0.320 Gruppen unter „Elemente“ einer Ansicht */
-type VisGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'bg';
+type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'bg';
+/** feste Gruppe oder 0.338 Spiegelung „mir:<id>“ */
+type VisGroup = FixedGroup | `mir:${string}`;
 type VisState = 'show' | 'glass' | 'off';
-const VIS_GROUPS: Record<VisGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
-const visGroupOf = (u: string): VisGroup => (u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : 'mach');
+const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
+const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : 'mach');
 /** 0.320 aufgeklappte Gruppen (Maschinen standardmäßig zu) – je Browser gemerkt */
 const visOpen = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('drw-vis-open') ?? '[]') as string[]; } catch { return []; } })());
 /** 0.263 Hilfetexte der Werkzeuge für Formen */
@@ -121,7 +125,7 @@ export type DrawingEditorApi = (() => void) & {
   focus: () => void;
   isOpen: () => boolean;
   /** 0.228: Kurzzeichen/Positionen/Stückliste haben sich in der Anlage geändert (Zeichnung bleibt offen, z. B. im eigenen Fenster) */
-  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms'>) => void;
+  update: (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames'>) => void;
 };
 
 export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
@@ -1091,14 +1095,21 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.221 Name eines Linien-Besitzers (Maschine oder Hintergrund); 0.320 mit Gruppe */
   function ownerLabel(uid: string): { text: string; sub: string; bg: boolean; grp: VisGroup } {
     const grp = visGroupOf(uid);
+    // 0.338: gespiegeltes Element – Name wie das Original, Gruppe = Spiegelung
+    if (grp.startsWith('mir:')) return { ...ownerLabel(uid.slice(grp.length + 1)), grp };
     const extra = o.ownerNames?.get(uid);
     if (grp === 'bg') return { text: extra ?? 'Hintergrund', sub: 'DWG/DXF', bg: true, grp };
-    if (grp !== 'mach') return { text: extra ?? VIS_GROUPS[grp], sub: '', bg: false, grp };
+    if (grp !== 'mach') return { text: extra ?? groupTitle(grp), sub: '', bg: false, grp };
     const m = o.marks.get(uid);
     const name = o.bom.rows.find((r) => r.uid === uid)?.name ?? '';
     return { text: [m?.pos, m?.tag].filter(Boolean).join(' ') || name || uid, sub: m?.pos || m?.tag ? name : '', bg: false, grp };
   }
 
+  /** Überschrift einer Gruppe unter „Elemente“ (0.338: Spiegelung mit ihrem Namen) */
+  function groupTitle(grp: VisGroup): string {
+    if (grp.startsWith('mir:')) return o.mirrorNames?.get(grp.slice(4)) ?? 'Spiegelung';
+    return VIS_GROUPS[grp as FixedGroup];
+  }
   /** 0.320 Zustand eines Elements in einer Ansicht: sichtbar, gläsern oder ausgeblendet */
   const visState = (v: SheetView, u: string): VisState => (v.off?.includes(u) ? 'off' : v.glass?.includes(u) ? 'glass' : 'show');
   function setVisState(v: SheetView, uids: string[], st: VisState) {
@@ -1146,16 +1157,20 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const st = visState(v, x.u);
       return `<div class="drw-vrow ${st}"><span class="drw-vis-t"><b>${esc(x.text)}</b> <span class="muted">${esc(x.sub)}</span></span>${colIn(`data-drw-vcol="${esc(x.u)}"`, v.tint?.[x.u], x.text)}${stBtns(`data-drw-vstate="${esc(x.u)}"`, st, x.bg, x.text)}</div>`;
     };
-    const groups = (Object.keys(VIS_GROUPS) as VisGroup[]).map((grp) => {
+    // 0.338: nach den festen Gruppen je Spiegelung eine Gruppe (Reihenfolge wie im Spiegeln-Fenster)
+    const mirGroups = [...new Set(list.map((x) => x.grp).filter((g) => g.startsWith('mir:')))]
+      .sort((a, c) => [...(o.mirrorNames?.keys() ?? [])].indexOf(a.slice(4)) - [...(o.mirrorNames?.keys() ?? [])].indexOf(c.slice(4)));
+    const groups = [...(Object.keys(VIS_GROUPS) as VisGroup[]), ...mirGroups].map((grp) => {
       const items = list.filter((x) => x.grp === grp);
-      if (grp === 'mach') items.sort((a, c) => (order.get(a.u) ?? 1e9) - (order.get(c.u) ?? 1e9) || a.text.localeCompare(c.text, 'de', { numeric: true }));
+      const ord = (u: string) => order.get(grp === 'mach' ? u : u.slice(grp.length + 1)) ?? 1e9;
+      if (grp === 'mach' || grp.startsWith('mir:')) items.sort((a, c) => ord(a.u) - ord(c.u) || a.text.localeCompare(c.text, 'de', { numeric: true }));
       if (!items.length) return '';
       const sts = new Set(items.map((x) => visState(v, x.u)));
       const all = sts.size === 1 ? [...sts][0] : null;
       const badge = `${items.filter((x) => visState(v, x.u) !== 'off').length} / ${items.length}`;
-      const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht">${VIS_GROUPS[grp]}</span><span class="drw-acc-b">${badge}</span>
-          ${(() => { const cs = new Set(items.map((x) => v.tint?.[x.u] ?? '')); const one = cs.size === 1 ? [...cs][0] : ''; return colIn(`data-drw-vgcol="${grp}"`, one || undefined, `Alle ${VIS_GROUPS[grp]}`); })()}
-          ${stBtns(`data-drw-vgrp="${grp}"`, all, grp === 'bg', `Alle ${VIS_GROUPS[grp]}`)}</summary>`;
+      const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht"${grp.startsWith('mir:') ? ` title="${esc(`Spiegelung „${groupTitle(grp)}“ – gespiegelte Linie`)}"` : ''}>${esc(groupTitle(grp))}</span><span class="drw-acc-b">${badge}</span>
+          ${(() => { const cs = new Set(items.map((x) => v.tint?.[x.u] ?? '')); const one = cs.size === 1 ? [...cs][0] : ''; return colIn(`data-drw-vgcol="${esc(grp)}"`, one || undefined, `Alle ${groupTitle(grp)}`); })()}
+          ${stBtns(`data-drw-vgrp="${esc(grp)}"`, all, grp === 'bg', `Alle ${groupTitle(grp)}`)}</summary>`;
       const open = visOpen.has(grp) || (grp !== 'mach' && items.length <= 3);
       return `<details class="drw-vis-g" data-vis-grp="${grp}"${open ? ' open' : ''}>${head}<div class="drw-vis-list">${items.map(row).join('')}</div></details>`;
     }).join('');
@@ -3167,9 +3182,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     o.onClose?.();
   }
   /** 0.226 schon offen? → nach vorne holen (im eigenen Fenster: dieses Fenster) */
-  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms'>) => {
+  const update = (d: Pick<DrawingEditorOptions, 'marks' | 'bom' | 'procSyms' | 'mirrorNames'>) => {
     if (closed) return;
     o.marks = d.marks;
+    if (d.mirrorNames) o.mirrorNames = d.mirrorNames;
     o.bom = d.bom;
     o.procSyms = d.procSyms;
     drawSheet();
