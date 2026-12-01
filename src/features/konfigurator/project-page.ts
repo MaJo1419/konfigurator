@@ -13,7 +13,7 @@ import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, format
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
-import { normalizePos, positionNumbers } from '@/domain/positions';
+import { moveItem, normalizePos, positionNumbers, targetForNumber } from '@/domain/positions';
 import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
 import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
@@ -670,6 +670,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const auto = positionNumbers(project.items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x)), (x) => maps().byId.has(x.assetId)).get(uid)?.pos;
     let v = normalizePos(el.value);
     if (v === auto) v = ''; // die automatische Nummer eingetippt = bleibt automatisch
+    // 0.343 (Basti): reine Zahl eingetippt → Position wandert an diese Stelle, Nummern und Kurzzeichen laufen neu.
+    // Nummern mit Buchstaben/Punkt (z. B. „A5“, „120.1“) bleiben wie bisher Nummern von Hand.
+    if (/^\d+$/.test(v)) {
+      const t = targetForNumber(project.items, uid, Number(v), (x) => maps().byId.has(x.assetId));
+      const st0 = normalizeAreas(areaState());
+      const area = t && st0.areas.length ? areaOf(st0.items, st0.areas).get(t.target) : undefined;
+      let items = t ? moveItem(st0.items, uid, t.target, t.after, area) : st0.items;
+      if (items === st0.items && !it.pos) { drawProject(); return; }
+      items = items.map((x) => (x.uid === uid ? { ...x, pos: undefined } : x));
+      const st = normalizeAreas({ items, areas: st0.areas });
+      persist({ ...project, items: st.items, areas: st.areas });
+      return;
+    }
     if (v === (it.pos ?? '')) { drawProject(); return; }
     updateItem(uid, { pos: v || undefined });
   });
@@ -1970,7 +1983,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const row = (it: ProjectItem) => {
       const a = byId.get(it.assetId);
       const check = `<input type="checkbox" class="pos-check" data-show-uid="${esc(it.uid)}"${it.off ? '' : ' checked'} title="${it.off ? 'Ausgeblendet – anhaken: in 3D wieder zeigen' : 'In 3D zeigen – Haken weg: ausblenden (bleibt in der Anlage)'}" aria-label="In 3D zeigen" />`;
-      const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in einen anderen Bereich · Antippen: Menü (Bereich)" aria-label="Bereich wählen">⠿</span>`;
+      const grip = `<span class="pos-grip" data-grip="${esc(it.uid)}" role="button" tabindex="0" title="Ziehen: in der Liste verschieben (Positionsnummern laufen neu) · auf eine Bereichs-Überschrift ziehen: in diesen Bereich · Antippen: Menü (Bereich)" aria-label="Verschieben oder Bereich wählen">⠿</span>`;
       if (!a) return `<div class="pos-row" data-row="${esc(it.uid)}">${check}${grip}<span class="grow err small">${esc(it.assetId)} gibt es nicht mehr im Katalog</span>
         <button type="button" class="icon-btn" data-action="remove" data-uid="${esc(it.uid)}" aria-label="Entfernen">✕</button></div>`;
       const set = itemSetOf(it, a);
@@ -1988,7 +2001,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
-            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – zum Ändern hineinklicken'}" />
+            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – andere Nummer eintippen + Enter: Maschine wandert dorthin, alle Nummern laufen neu'}" />
           <textarea class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" rows="${tagRows(labels.get(it.uid))}" maxlength="24" autocomplete="off" spellcheck="false"
             aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · ${TAG_NEWLINE_HINT}">${esc(labels.get(it.uid))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
@@ -2205,8 +2218,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (anchor) colorMenu(id, anchor);
   });
 
-  // Griff ⠿: ziehen = in einen anderen Bereich hängen (Lage in der Anlage bleibt), antippen = Menü
-  let grip: { uid: string; x: number; y: number; pid: number; moved: boolean; over: string | null } | null = null;
+  // Griff ⠿: ziehen = Position in der Liste verschieben (0.343, Nummern laufen neu) oder auf eine Bereichs-Überschrift
+  // in einen anderen Bereich hängen; antippen = Menü. Die Lage in der Anlage bleibt in jedem Fall.
+  type Slot = { uid: string; after: boolean; el: HTMLElement };
+  let grip: { uid: string; x: number; y: number; pid: number; moved: boolean; over: string | null; slot: Slot | null; lastY: number } | null = null;
+  let scrollTimer = 0;
   const areaUnder = (x: number, y: number): string | null => {
     const el = itemsEl.ownerDocument.elementFromPoint(x, y) as HTMLElement | null;
     const head = el?.closest<HTMLElement>('[data-area-head]');
@@ -2216,27 +2232,83 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const r = el?.closest<HTMLElement>('[data-row]');
     return r && project ? areaOf(project.items, project.areas ?? []).get(r.dataset.row!) ?? null : null;
   };
+  /** 0.343: Lücke zwischen zwei Maschinen, die der Finger/die Maus gerade am nächsten ist (Optionszeilen gehören zur Maschine darüber) */
+  const slotAt = (y: number): Slot | null => {
+    let best: Slot | null = null, bestD = Infinity;
+    for (const r of itemsEl.querySelectorAll<HTMLElement>('[data-row]')) {
+      if (!r.offsetParent) continue; // in einem zugeklappten Bereich
+      let last: HTMLElement = r;
+      for (let n = r.nextElementSibling as HTMLElement | null; n?.matches('[data-opt-row]'); n = n.nextElementSibling as HTMLElement | null) last = n;
+      const top = r.getBoundingClientRect().top, bottom = last.getBoundingClientRect().bottom;
+      const d = y < top ? top - y : y > bottom ? y - bottom : 0;
+      if (d < bestD) {
+        bestD = d;
+        const after = y > (top + bottom) / 2;
+        best = { uid: r.dataset.row!, after, el: after ? last : r };
+      }
+    }
+    return best;
+  };
   const rowOfGrip = (uid: string) => itemsEl.querySelector(uid.startsWith('fence:') ? `[data-fence-row="${CSS.escape(uid.slice(6))}"]` : `[data-row="${CSS.escape(uid)}"]`);
   const markDrop = (id: string | null) => itemsEl.querySelectorAll<HTMLElement>('[data-area-head]').forEach((h) => h.classList.toggle('drop', h.dataset.areaHead === id));
+  const markSlot = (s: Slot | null) => {
+    itemsEl.querySelectorAll('.drop-before, .drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+    if (s) s.el.classList.add(s.after ? 'drop-after' : 'drop-before');
+  };
+  /** liegt die Lücke direkt an der gezogenen Maschine, ändert sich nichts → keine Linie */
+  const slotChanges = (uid: string, s: Slot | null): boolean => {
+    if (!s || !project || s.uid === uid) return false;
+    const list = project.items, i = list.findIndex((x) => x.uid === uid), j = list.findIndex((x) => x.uid === s.uid);
+    const sameArea = !(project.areas ?? []).length || areaOf(list, project.areas ?? []).get(uid) === areaOf(list, project.areas ?? []).get(s.uid);
+    return !sameArea || !(s.after ? j === i - 1 : j === i + 1);
+  };
+  const stopScroll = () => { if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = 0; } };
+  /** beim Ziehen an den oberen/unteren Rand der Liste: Liste rollt mit */
+  const autoScroll = () => {
+    if (scrollTimer) return;
+    scrollTimer = (itemsEl.ownerDocument.defaultView ?? window).setInterval(() => {
+      if (!grip?.moved) { stopScroll(); return; }
+      const r = itemsEl.getBoundingClientRect(), edge = 40, y = grip.lastY;
+      const v = y < r.top + edge ? -Math.ceil((r.top + edge - y) / 3) : y > r.bottom - edge ? Math.ceil((y - (r.bottom - edge)) / 3) : 0;
+      if (!v) { stopScroll(); return; }
+      itemsEl.scrollTop += v;
+      if (!grip.uid.startsWith('fence:') && !grip.over) { grip.slot = slotAt(y); markSlot(slotChanges(grip.uid, grip.slot) ? grip.slot : null); }
+    }, 16);
+  };
   itemsEl.addEventListener('pointerdown', (e) => {
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
     if (!g || e.button > 0) return;
     e.preventDefault();
-    grip = { uid: g.dataset.grip!, x: e.clientX, y: e.clientY, pid: e.pointerId, moved: false, over: null };
+    grip = { uid: g.dataset.grip!, x: e.clientX, y: e.clientY, pid: e.pointerId, moved: false, over: null, slot: null, lastY: e.clientY };
     try { g.setPointerCapture(e.pointerId); } catch { /* egal */ }
   });
   itemsEl.addEventListener('pointermove', (e) => {
     if (!grip || e.pointerId !== grip.pid) return;
     if (!grip.moved && Math.hypot(e.clientX - grip.x, e.clientY - grip.y) < 6) return;
-    if (!grip.moved) { grip.moved = true; rowOfGrip(grip.uid)?.classList.add('dragging'); }
-    grip.over = groups().length ? areaUnder(e.clientX, e.clientY) : null;
-    markDrop(grip.over);
+    if (!grip.moved) { grip.moved = true; rowOfGrip(grip.uid)?.classList.add('dragging'); itemsEl.classList.add('reordering'); }
+    grip.lastY = e.clientY;
+    const over = groups().length ? areaUnder(e.clientX, e.clientY) : null;
+    if (grip.uid.startsWith('fence:')) {
+      grip.over = over;
+      markDrop(grip.over);
+    } else {
+      // 0.343: auf einer Bereichs-Überschrift → in diesen Bereich hängen (wie bisher); sonst in der Liste verschieben
+      const head = (itemsEl.ownerDocument.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-area-head]');
+      grip.over = head && over && over !== 'fence' ? over : null;
+      markDrop(grip.over);
+      grip.slot = grip.over ? null : slotAt(e.clientY);
+      markSlot(slotChanges(grip.uid, grip.slot) ? grip.slot : null);
+    }
+    autoScroll();
   });
   const gripEnd = (e: PointerEvent) => {
     if (!grip || e.pointerId !== grip.pid) return;
     const g = grip;
     grip = null;
+    stopScroll();
     markDrop(null);
+    markSlot(null);
+    itemsEl.classList.remove('reordering');
     rowOfGrip(g.uid)?.classList.remove('dragging');
     if (e.type === 'pointercancel') return;
     // 0.290: Zaun-Zeile → in den Bereich einsortieren („fence“ = zurück in den Block Sicherheitszaun)
@@ -2251,8 +2323,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (el) rowMenu(g.uid, el.getBoundingClientRect());
       return;
     }
-    const cur = project && areaOf(project.items, project.areas ?? []).get(g.uid);
-    if (g.over && g.over !== 'fence' && g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber')));
+    if (!project) return;
+    const cur = areaOf(project.items, project.areas ?? []).get(g.uid);
+    if (g.over) { if (g.over !== cur) setAreas(moveToArea(areaState(), g.uid, g.over, () => newId('ber'))); return; }
+    // 0.343 (Basti): an die neue Stelle der Liste – im Bereich der Maschine, neben der sie landet
+    if (!g.slot || !slotChanges(g.uid, g.slot)) return;
+    const st0 = normalizeAreas(areaState()); // Bereiche fest gespeichert, damit die Nachbarn ihren Bereich behalten
+    const area = st0.areas.length ? areaOf(st0.items, st0.areas).get(g.slot.uid) : undefined;
+    const items = moveItem(st0.items, g.uid, g.slot.uid, g.slot.after, area);
+    if (items === st0.items) return;
+    const st = normalizeAreas({ items, areas: st0.areas });
+    persist({ ...project, items: st.items, areas: st.areas });
   };
   itemsEl.addEventListener('pointerup', gripEnd);
   itemsEl.addEventListener('pointercancel', gripEnd);
