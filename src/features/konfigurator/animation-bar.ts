@@ -528,14 +528,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      <div class="mach-way" role="group" aria-label="Stammweg">
-        <span class="small">Stammweg</span>
-        <div class="anim-seg">
-          <button type="button" data-way="link" aria-pressed="${!s.byPos}" title="Der Stamm läuft von Maschine zu Maschine, so wie sie aneinander angedockt sind" ${ro ? 'disabled' : ''}>nach Verbindung</button>
-          <button type="button" data-way="pos" aria-pressed="${!!s.byPos}" title="Der Stamm läuft durch alle Maschinen der Reihe nach (Positionsnummer), egal wie sie verbunden sind" ${ro ? 'disabled' : ''}>nach Positionsnummer</button>
-        </div>
-        <small class="muted">${lineUids.length} von ${allUids.length} Maschinen im Stammweg</small>
-      </div>
+      <p class="muted small">Stammweg: ${lineUids.length} von ${allUids.length} Maschinen, der Reihe nach (Positionsnummer), gerade durch den Einfügepunkt YE der ersten Maschine.</p>
       ${allUids.length ? `<div class="mach-tools">
         <div class="anim-seg" role="group" aria-label="Filter">
           <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
@@ -547,7 +540,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <div class="mach-list">${all.map(({ uid, pos }) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
-        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Der Stamm läuft hier nicht durch (nicht angedockt oder Abzweig) – Funktionen wirken erst in Animation/Kapazität, wenn oben „Stammweg nach Positionsnummer“ gewählt ist">nicht im Stammweg – oben „nach Positionsnummer“ wählen</small>'}</span>
+        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Der Stamm läuft hier nicht durch (noch kein 3D-Modell geladen)">nicht im Stammweg</small>'}</span>
           <span class="badge" data-src></span></summary>
         <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
@@ -562,16 +555,6 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       drawList();
     }));
     listEl.querySelector<HTMLButtonElement>('[data-mach-reload]')?.addEventListener('click', reloadMachines);
-    // 0.348 (Basti): Stammweg nach Verbindung oder nach Positionsnummer
-    listEl.querySelectorAll<HTMLButtonElement>('[data-way]').forEach((bt) => bt.addEventListener('click', () => {
-      if (o.readOnly()) return;
-      const on = bt.dataset.way === 'pos';
-      if (!!s.byPos === on) return;
-      s = { ...s };
-      if (on) s.byPos = true; else delete s.byPos;
-      saveNow();
-      reloadMachines();
-    }));
     listEl.querySelectorAll<HTMLButtonElement>('[data-mach-all]').forEach((bt) => bt.addEventListener('click', () => {
       const on = bt.dataset.machAll === '1';
       listEl!.querySelectorAll<HTMLDetailsElement>('.anim-mach').forEach((d) => { if (!d.hidden) d.open = on; });

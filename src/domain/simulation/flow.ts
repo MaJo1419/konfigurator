@@ -126,8 +126,9 @@ export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
 }
 
 /** Stammweg je nach Einstellung: nach Verbindung (Standard) oder nach Positionsnummer */
-export const simLine = (items: FlowItem[], s: Pick<SimSettings, 'byPos'>, order: string[]): Station[] =>
-  (s.byPos ? lineByOrder(items, order) : mainLine(items));
+// 0.350 (Basti): immer nach Positionsnummer (Umschalter weg) – nur ohne Reihenfolge nach Verbindung
+export const simLine = (items: FlowItem[], _s: Pick<SimSettings, 'byPos'>, order: string[]): Station[] =>
+  (order.length ? lineByOrder(items, order) : mainLine(items));
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {

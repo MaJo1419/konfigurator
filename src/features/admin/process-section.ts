@@ -22,14 +22,8 @@ export function processTabHtml(a: Asset): string {
       <b>Werkzeugebene</b>: Abstand vom Einlauf (<span class="port-key ins">Einfügepunkt YE</span>) in Förderrichtung, in mm.
       Das hier ist der <b>Vorschlag</b> für jede neue Anlage – in der Anlage selbst lässt es sich unter
       🪵 Animation → 📋 Maschinen für genau diese Anlage ändern.</p>
-    <label class="proc-logx">Stammlage quer (X) ab Einfügepunkt YE, mm
-      <input name="log-x" type="number" inputmode="decimal" step="any" placeholder="leer = gerade weiter" value="${a.logX ?? ''}" /></label>
-    <label class="proc-logx">Stammlage Höhe (Z) – Ausgleich in mm, + = höher
-      <input name="log-z" type="number" inputmode="decimal" step="any" placeholder="leer = gerade weiter" value="${a.logZ ?? ''}" /></label>
-    <p class="muted small">Die Lage des Stamms gibt das <b>erste Element der Linie</b> vor, danach läuft er gerade durch bis nach hinten
-      (solange die Linie nicht abknickt). Beide Felder leer lassen = so soll es sein. Nur wenn diese Maschine die Lage <b>neu vorgeben</b> soll,
-      hier etwas eintragen: quer <b>0</b> = genau durch den Einfügepunkt YE (+ = Richtung X), Höhe z. B. <b>-120</b> = 120 mm tiefer als der YE.
-      Beim ersten Element gilt leer quer = Mitte des Modells.</p>
+    <p class="muted small">Der Stamm läuft in der Animation durch den <span class="port-key ins">Einfügepunkt YE</span> der ersten Maschine
+      (quer und Höhe) und von dort gerade durch die ganze Linie, nach Positionsnummer. Der YE gehört also in die Stammmitte am Einlauf.</p>
     <div data-proc-editor></div>
   </fieldset>`;
 }
@@ -54,12 +48,3 @@ export function readProcess(form: HTMLFormElement, before: ProcessDef | undefine
   try { return cleanProcess(JSON.parse(v)); } catch { return before; }
 }
 
-/** 0.341 Beim Speichern: Stammlage quer (leer = Mitte der Maschine; fehlt das Feld = unverändert) */
-export function readLogX(form: HTMLFormElement, before: number | undefined, name = 'log-x'): number | undefined {
-  const el = form.querySelector<HTMLInputElement>(`[name=${name}]`);
-  if (!el) return before;
-  const t = el.value.trim().replace(',', '.');
-  if (!t) return undefined;
-  const n = Number(t);
-  return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : before;
-}
