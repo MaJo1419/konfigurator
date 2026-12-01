@@ -27,6 +27,10 @@ export function processTabHtml(a: Asset): string {
     <p class="muted small">Leer: Der Stamm läuft in der Animation durch die Mitte des Modells. Hat die Maschine auf einer Seite mehr Aufbau
       (Motoren, Bühne …), liegt diese Mitte daneben und der Stamm springt quer. Dann hier <b>0</b> eintragen: Der Stamm läuft genau
       durch den Einfügepunkt YE (oder einen anderen Wert, + = Richtung X).</p>
+    <label class="proc-logx">Stammlage Höhe (Z) – Ausgleich in mm, + = höher
+      <input name="log-z" type="number" inputmode="decimal" step="any" placeholder="leer = 0" value="${a.logZ ?? ''}" /></label>
+    <p class="muted small">Liegt der Stamm in dieser Maschine zu hoch oder zu tief (Sprung nach oben/unten), hier den Unterschied eintragen,
+      z. B. <b>-120</b> = 120 mm tiefer.</p>
     <div data-proc-editor></div>
   </fieldset>`;
 }
@@ -52,8 +56,8 @@ export function readProcess(form: HTMLFormElement, before: ProcessDef | undefine
 }
 
 /** 0.341 Beim Speichern: Stammlage quer (leer = Mitte der Maschine; fehlt das Feld = unverändert) */
-export function readLogX(form: HTMLFormElement, before: number | undefined): number | undefined {
-  const el = form.querySelector<HTMLInputElement>('[name=log-x]');
+export function readLogX(form: HTMLFormElement, before: number | undefined, name = 'log-x'): number | undefined {
+  const el = form.querySelector<HTMLInputElement>(`[name=${name}]`);
   if (!el) return before;
   const t = el.value.trim().replace(',', '.');
   if (!t) return undefined;
