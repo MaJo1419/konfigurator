@@ -26,6 +26,12 @@ describe('Stammweg', () => {
     expect(Math.abs(st[1].from[0])).toBe(0);
     expect(st[1].from[1]).toBe(2100);
   });
+  it('0.342: Höhenausgleich je Maschine (cz)', () => {
+    const st = mainLine([item('a', null, 0), { ...item('b', 'a', 2000, 3000, 'Vorne'), cz: -120 }]);
+    expect(st[0].from[2]).toBe(0);
+    expect(st[1].from[2]).toBe(-120);
+    expect(st[1].to[2]).toBe(-120);
+  });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);

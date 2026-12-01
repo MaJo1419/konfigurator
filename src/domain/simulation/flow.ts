@@ -24,6 +24,8 @@ export interface FlowItem {
   top?: number;
   /** 0.154: Mitte der Maschine quer zur Förderrichtung, gemessen ab dem Bezugspunkt (mm, lokal X) – dort läuft der Stamm */
   cx?: number;
+  /** 0.342: Höhenausgleich des Stamms in dieser Maschine (mm, + = höher) – aus dem Admin „Stammlage Höhe“ */
+  cz?: number;
 }
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
@@ -54,7 +56,8 @@ export function mainLine(items: FlowItem[]): Station[] {
     if (!to) to = [from[0] + ahead[0] * cur.length, from[1] + ahead[1] * cur.length, from[2]];
     // 0.154 (Basti): Stamm mittig auf der Maschine, auch wenn YE (oder der Nullpunkt) nicht in der Mitte sitzt
     const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
-    out.push({ uid: cur.uid, from: [from[0] + off[0], from[1] + off[1], from[2]], to: [to[0] + off[0], to[1] + off[1], from[2]] });
+    const z = from[2] + (cur.cz ?? 0);
+    out.push({ uid: cur.uid, from: [from[0] + off[0], from[1] + off[1], z], to: [to[0] + off[0], to[1] + off[1], z] });
     cur = next as FlowItem;
   }
   return out;
