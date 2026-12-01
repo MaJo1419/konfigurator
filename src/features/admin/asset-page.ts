@@ -217,7 +217,9 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
       const logX = group ? base.logX : readLogX(form, base.logX);
-      await saveAsset({ ...base, ...data, gen, process, logX, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
+      const logZ0 = group ? base.logZ : readLogX(form, base.logZ, 'log-z');
+      const logZ = logZ0 ? logZ0 : undefined;
+      await saveAsset({ ...base, ...data, gen, process, logX, logZ, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {

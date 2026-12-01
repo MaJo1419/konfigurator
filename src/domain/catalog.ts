@@ -303,6 +303,8 @@ export interface Asset {
    * Fehlt = Mitte des Modells (wie seit 0.154). Für Maschinen, die auf einer Seite mehr Aufbau haben, sonst springt der Stamm.
    */
   logX?: number;
+  /** 0.342 (Basti): Höhenausgleich des Stamms in der Animation für diese Maschine – mm in Z (+ = höher). Fehlt = 0. */
+  logZ?: number;
   /** 0.271 (Basti): PDF mit Planungs-Infos – wird im Fenster „Einstellungen“ unter der 3D-Vorschau gezeigt */
   planPdf?: PdfRef;
   /** 0.272 (Basti): mehrere PDFs mit Planungs-Infos (ersetzt planPdf; das alte Feld wird beim nächsten Ändern übernommen) */
