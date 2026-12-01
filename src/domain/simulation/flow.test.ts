@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Port } from '../ports';
-import { lineByWalk, buildPath, cleanSim, lineByOrder, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
+import { straightLine, buildPath, cleanSim, lineByOrder, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
 
 const ye: Port = { name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] };
 const front = (len: number): Port => ({ name: 'Vorne', source: 'auto', pos: [0, len, 0], dir: [0, 1, 0] });
@@ -48,12 +48,6 @@ describe('Stammweg', () => {
     expect(st.map((s) => [s.from[0], s.to[0]])).toEqual([[0, 0], [0, 0]]);
     expect(st[1].to[1]).toBe(5000);
   });
-  it('0.351: Stammweg folgt der Linie im 3D – Positionsnummern und Andocken egal', () => {
-    const items = [item('c', null, 5000), item('a', null, 0), { ...item('b', null, 2000), place: { x: 300, y: 2000, z: 0, rot: 0 } }, item('side', null, 2000, 2000, undefined, 5000)];
-    const st = simLine(items, {}, ['c', 'b', 'a', 'side']);
-    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
-    expect(st.every((s) => s.from[0] === 0 && s.to[0] === 0)).toBe(true);
-  });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);
@@ -74,15 +68,27 @@ describe('Stammweg', () => {
     const items = [item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('d', null, 4000), item('c', 'a', 1000, 2000, 'Links', -2500)];
     expect(mainLine(items).map((s) => s.uid)).toEqual(['a', 'b', 'd']);
     expect(lineByOrder(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'c', 'd']);
-    expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'd']); // 0.351: Abzweig daneben gehört nicht zur Linie
+    expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'c', 'b', 'd']); // 0.354: alle Maschinen, nach Lage in Förderrichtung
     expect(cleanSim({ byPos: true }).byPos).toBe(true);
     expect(cleanSim({}).byPos).toBeUndefined();
   });
-  it('0.353: bricht die Linie ab, geht es mit der nächsten Positionsnummer weiter', () => {
-    // c steht 10 m seitlich (nicht voraus, nicht angedockt), d wieder dahinter
-    const items = [item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('c', null, 4000, 2000, undefined, 10000), item('d', null, 6000, 2000, undefined, 10000)];
-    expect(lineByWalk(items).map((s) => s.uid)).toEqual(['a', 'b']);
-    expect(lineByWalk(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'c', 'd']);
+  it('0.354: ein gerader Stammweg durch alle Maschinen – Nummern, Andocken, Anschlusspunkte und Seitenlage egal', () => {
+    const shifted: Port = { name: 'Vorne', source: 'auto', pos: [695, 2000, 0], dir: [0, 1, 0] };
+    const items = [
+      item('c', null, 5000),
+      { ...item('a', null, 0), ports: [ye, shifted] },
+      { ...item('b', 'zzz', 2000), place: { x: 300, y: 2000, z: 120, rot: 0 } },
+      item('weit', null, 4000, 2000, undefined, 10000),
+    ];
+    const st = straightLine(items, ['c', 'weit', 'b', 'a']);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'weit', 'c']);
+    expect(st.every((s) => s.from[0] === 0 && s.to[0] === 0 && s.from[2] === 0 && s.to[2] === 0)).toBe(true);
+    expect(st.map((s) => [s.from[1], s.to[1]])).toEqual([[0, 2000], [2000, 4000], [4000, 5000], [5000, 7000]]);
+    expect(simLine(items, {}, []).length).toBe(4);
+  });
+  it('0.354: gleiche Lage in Förderrichtung → Positionsnummer entscheidet', () => {
+    const st = straightLine([item('x', null, 0), item('y', null, 0, 2000, undefined, 500)], ['y', 'x']);
+    expect(st.map((s) => s.uid)).toEqual(['y', 'x']);
   });
   it('Punkt und Richtung auf dem Weg', () => {
     const p = buildPath([{ uid: 'a', from: [0, 0, 0], to: [0, 1000, 0] }, { uid: 'b', from: [0, 1000, 0], to: [1000, 1000, 0] }]);

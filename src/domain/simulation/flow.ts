@@ -125,66 +125,54 @@ export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
   return mainLine(list.map((it, k) => ({ ...it, parent: k ? list[k - 1].uid : null, parentPort: undefined })));
 }
 
-/** Stammweg je nach Einstellung: nach Verbindung (Standard) oder nach Positionsnummer */
 /**
- * 0.351 (Basti): Stammweg folgt einfach der Linie im 3D – egal welche Positionsnummern und ob sauber angedockt.
- * Start wie bisher (Anfang der Kette); dann jeweils die nächste Maschine, deren Einfügepunkt YE in Förderrichtung voraus
- * auf der Linie liegt (quer bis 2 m daneben). Liegt keine voraus, geht es am angedockten Nachfolger weiter (Kurve/Drehung).
+ * 0.354 (Basti): EIN gerader Stammweg durch die ganze Linie – grundsätzlich neu, ohne Sonderfälle.
+ * „Ich möchte einfach einen Stamm durch die Linie schicken, an bestimmten Maschinen bearbeiten und abtransportieren;
+ *  solange nichts abtransportiert wird, läuft alles geradeaus.“
+ *
+ * Regeln (bewusst einfach, damit verschobene Anschluss-/Nullpunkte nichts mehr durcheinanderbringen):
+ *  1. Förderrichtung = Richtung, in die die meisten Maschinen zeigen (Drehung im 3D).
+ *  2. Zur Linie gehört JEDE Maschine der Anlage (mit 3D) – egal ob angedockt, welche Positionsnummer,
+ *     wie weit seitlich und wo ihre Anschlusspunkte sitzen. „Nicht im Stammweg“ gibt es nicht mehr.
+ *  3. Reihenfolge = Lage in Förderrichtung (YE), bei Gleichstand nach Positionsnummer.
+ *  4. Der Stamm startet im YE der vordersten Maschine (quer und Höhe) und läuft schnurgerade bis zum Ende der letzten.
+ *     Jede Maschine beginnt dort, wo ihr YE auf der Linie liegt; die Funktionen sitzen in mm ab diesem Punkt.
  */
-export function lineByWalk(items: FlowItem[], order: string[] = []): Station[] {
+export function straightLine(items: FlowItem[], order: string[] = []): Station[] {
   if (!items.length) return [];
+  // 1. Förderrichtung: häufigste Drehung (bei Gleichstand die des Kettenanfangs)
   const startUid = mainLine(items)[0]?.uid;
-  let cur = items.find((i) => i.uid === startUid) ?? items[0];
-  // Liegt noch eine Maschine weiter vorne in derselben Linie (vor dem Einlauf), beginnt der Stamm dort
-  {
-    const p0 = refPoint(cur.ports, cur.place), u0 = rotZ([0, 1, 0], cur.place.rot);
-    let back = 0;
-    for (const c of items) {
-      const v = sub(refPoint(c.ports, c.place), p0);
-      const along = v[0] * u0[0] + v[1] * u0[1], lat = Math.abs(v[0] * u0[1] - v[1] * u0[0]);
-      if (along < back - 1 && lat < 2000 && Math.abs(v[2]) < 3000) { back = along; cur = c; }
-    }
-  }
-  const chain: FlowItem[] = [];
-  const seen = new Set<string>();
-  let p = refPoint(cur.ports, cur.place);
-  let u = rotZ([0, 1, 0], cur.place.rot);
-  while (cur && !seen.has(cur.uid)) {
-    seen.add(cur.uid);
-    chain.push(cur);
-    let next: FlowItem | undefined, best = Infinity;
-    for (const c of items) {
-      if (seen.has(c.uid)) continue;
-      const v = sub(refPoint(c.ports, c.place), p);
-      const along = v[0] * u[0] + v[1] * u[1], lat = Math.abs(v[0] * u[1] - v[1] * u[0]);
-      if (along > 1 && lat < 2000 && Math.abs(v[2]) < 3000 && along < best) { best = along; next = c; }
-    }
-    if (!next) next = items.find((c) => !seen.has(c.uid) && c.parent === cur.uid);
-    // 0.353 (Basti „da bricht die Animation ab“): liegt nichts voraus und hängt nichts an, geht es mit der
-    // nächsten Positionsnummer weiter, die weiter vorne steht – egal wie weit seitlich und wie sie verbunden ist
-    if (!next && order.length) {
-      const by = new Map(items.map((i) => [i.uid, i]));
-      const k = order.indexOf(cur.uid);
-      // nur nach vorne (in Förderrichtung, seitlich egal) – was hinter dem Ende steht, gehört nicht zur Linie
-      next = order.slice(k + 1).map((u) => by.get(u)).find((c): c is FlowItem => {
-        if (!c || seen.has(c.uid)) return false;
-        const v = sub(refPoint(c.ports, c.place), p);
-        return v[0] * u[0] + v[1] * u[1] > 1;
-      });
-    }
-    if (!next) break;
-    const np = refPoint(next.ports, next.place), nu = rotZ([0, 1, 0], next.place.rot);
-    if (Math.abs(nu[0] * u[0] + nu[1] * u[1] - 1) < 1e-3) {
-      const k = (np[0] - p[0]) * u[0] + (np[1] - p[1]) * u[1];
-      p = [p[0] + u[0] * k, p[1] + u[1] * k, p[2]];
-    } else { p = np; u = nu; }
-    cur = next;
-  }
-  return mainLine(chain.map((it, k) => ({ ...it, parent: k ? chain[k - 1].uid : null, parentPort: undefined })));
+  const rotKey = (r: number) => ((Math.round(r) % 360) + 360) % 360;
+  const count = new Map<number, number>();
+  for (const i of items) count.set(rotKey(i.place.rot), (count.get(rotKey(i.place.rot)) ?? 0) + 1);
+  const startRot = rotKey(items.find((i) => i.uid === startUid)?.place.rot ?? 0);
+  let rot = startRot;
+  for (const [r, n] of count) if (n > (count.get(rot) ?? 0)) rot = r;
+  const u = rotZ([0, 1, 0], rot);
+  const along = (p: V3) => p[0] * u[0] + p[1] * u[1];
+  const across = (p: V3) => p[0] * u[1] - p[1] * u[0];
+  // 2. Bezug quer/Höhe: Kettenanfang (falls in Förderrichtung gedreht), sonst die vorderste Maschine
+  const ye = new Map(items.map((i) => [i.uid, refPoint(i.ports, i.place)]));
+  const aligned = items.filter((i) => rotKey(i.place.rot) === rot);
+  const ref = (aligned.find((i) => i.uid === startUid) ?? aligned.reduce((b, i) => (along(ye.get(i.uid)!) < along(ye.get(b.uid)!) ? i : b)));
+  const refP = ye.get(ref.uid)!;
+  const pos = (uid: string) => { const k = order.indexOf(uid); return k < 0 ? 1e9 : k; };
+  const line = [...items].sort((a, b) => along(ye.get(a.uid)!) - along(ye.get(b.uid)!) || pos(a.uid) - pos(b.uid));
+  // 3./4. gerade Linie: Punkt auf der Linie bei Länge `a` (in Förderrichtung)
+  const first = ye.get(line[0].uid)!;
+  const a0 = along(first), c0 = across(refP), z0 = refP[2];
+  const at = (a: number): V3 => [u[0] * a + u[1] * c0, u[1] * a - u[0] * c0, z0];
+  const out: Station[] = [];
+  line.forEach((it, k) => {
+    const s = Math.max(along(ye.get(it.uid)!), k ? along(out[k - 1].to) : a0);
+    const e = k < line.length - 1 ? Math.max(s, along(ye.get(line[k + 1].uid)!)) : s + Math.max(100, it.length);
+    out.push({ uid: it.uid, from: at(s), to: at(e) });
+  });
+  return out;
 }
 
-/** Stammweg: 0.351 immer der Linie nach (Positionsnummern spielen keine Rolle) */
-export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, order?: string[]): Station[] => lineByWalk(items, order);
+/** Stammweg (0.354): immer ein gerader Weg durch alle Maschinen der Linie – siehe straightLine */
+export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, order?: string[]): Station[] => straightLine(items, order);
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {
