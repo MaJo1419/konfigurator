@@ -38,6 +38,7 @@ import { createHallPanel } from './hall-panel';
 import { createWalkwayPanel } from './walkway-panel';
 import { createMirrorPanel } from './mirror-panel';
 import { mirrorName } from '@/domain/mirror';
+import { activeTwinSets, applyTwinShow, dropMirrors, makeTwins, replaceOrigins, TWIN_SHOWS, twinCounts, twinSetName, twinStates, type TwinSet, type TwinShow } from '@/domain/twin';
 import { createSubstructurePanel } from './substructure-panel';
 import { subName } from '@/domain/substructure';
 import { laufArtOf, walkAssets, walkTags, type Box2 } from '@/domain/walkway';
@@ -1950,6 +1951,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const nums = positionNumbers(project.items, (it) => byId.has(it.assetId));
     const parents = chainParents(project.items);
+    const twins = twinStates(project.items);
+    const tSets = activeTwinSets(project.twins, project.items);
     // 0.302: Statusleiste
     const selIt = selected ? project.items.find((x) => x.uid === selected) : undefined;
     const selA = selIt ? byId.get(selIt.assetId) : undefined;
@@ -1997,14 +2000,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const glassBtn = `<button type="button" class="icon-btn pos-glass${it.glass ? ' on' : ''}" data-action="glass-one" data-uid="${esc(it.uid)}" aria-pressed="${!!it.glass}"
             title="${it.glass ? 'Gläsern (durchsichtig im 3D) – antippen: wieder normal' : 'Antippen: im 3D gläsern (durchsichtig) zeigen – Zeichnung bleibt normal'}" aria-label="Gläsern">${it.glass ? '◆' : '◇'}</button>`;
       const nrTitle = nr.dup ? 'Diese Positionsnummer gibt es mehrfach. ' : '';
+      // 0.356 (Basti): Spiegel-Variante – Spiegelung hat Nummer/Kurzzeichen des Ursprungs (nur dort änderbar)
+      const tw = twins.get(it.uid);
+      const twName = tw ? twinSetName(tSets, tw.set) : '';
+      const twCls = tw ? ` twin${tw.mirror ? ' twin-mir' : ''}${tw.mode === 'off' ? ' twin-idle' : tw.mode === 'ghost' ? ' twin-ghost' : ''}` : '';
+      const twRo = tw?.mirror ? ` readonly title="Nummer und Kurzzeichen kommen vom Ursprung – dort ändern"` : '';
+      const twBadge = tw ? `<span class="pos-twin" role="button" tabindex="0" data-action="twin-menu" data-set="${esc(tw.set)}" title="${esc(`${tw.mirror ? 'Spiegelung' : 'Ursprung'} der Spiegel-Variante „${twName}“${tw.mode === 'off' ? ' – gerade nicht gezeigt, zählt nicht' : tw.mode === 'ghost' ? ' – nur zum Vergleichen, zählt nicht im Angebot' : ''} · antippen: Ursprung / Spiegelung / beide, Ursprung ersetzen`)}" aria-label="Spiegel-Variante">⇋</span>` : '';
       return `
-        <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}" data-row="${esc(it.uid)}">
+        <div class="pos-row${it.uid === selected ? ' on' : ''}${it.off ? ' off' : ''}${twCls}" data-row="${esc(it.uid)}">
           ${check}${grip}
           <input class="pos-nr${nr.manual ? ' manual' : ''}${nr.dup ? ' dup' : ''}" data-pos-nr="${esc(it.uid)}" value="${esc(nr.pos)}" inputmode="numeric" maxlength="10"
-            aria-label="Positionsnummer" title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – andere Nummer eintippen + Enter: Maschine wandert dorthin, alle Nummern laufen neu'}" />
+            aria-label="Positionsnummer" ${twRo || `title="${nrTitle}${nr.manual ? 'Von Hand vergeben – leeren und Enter: wieder automatisch' : 'Positionsnummer (automatisch) – andere Nummer eintippen + Enter: Maschine wandert dorthin, alle Nummern laufen neu'}"`} />
           <textarea class="kurz pos-kurz${it.tag ? ' manual' : ''}" data-pos-kurz="${esc(it.uid)}" rows="${tagRows(labels.get(it.uid))}" maxlength="24" autocomplete="off" spellcheck="false"
-            aria-label="Kurzzeichen" title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · ${TAG_NEWLINE_HINT}">${esc(labels.get(it.uid))}</textarea>
+            aria-label="Kurzzeichen" ${twRo || `title="${it.tag ? 'Kurzzeichen von Hand – leeren und Enter: wieder automatisch' : 'Kurzzeichen (automatisch) – zum Ändern hineinklicken, z. B. Ar7'} · ${TAG_NEWLINE_HINT}"`}>${esc(labels.get(it.uid))}</textarea>
           <button type="button" class="pos-main" data-action="select" data-uid="${esc(it.uid)}" title="${esc([a.id, specsOf(it, a), opts].filter(Boolean).join(' · '))}">
+            ${twBadge}
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
           </button>
@@ -2028,7 +2038,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }).join('');
     for (const it of project.items) {
       const a = byId.get(it.assetId);
-      if (!a) continue;
+      if (!a || !twinCounts(twins.get(it.uid))) continue; // 0.356: nicht gezählte Seite einer Spiegel-Variante
       sum += itemPrice(a, it.selections, byId, itemSetOf(it, a), it);
     }
     // 0.280: Zäune nach den Maschinen (eigene Überschrift), Nummern laufen weiter
@@ -2054,10 +2064,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
     else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length && !project.mirrors?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
-    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml();
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml() + twinListHtml(tSets);
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
@@ -2081,7 +2091,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
-    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml();
+    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml() + twinListHtml(tSets);
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
@@ -2137,7 +2147,86 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ${gs.map((g) => `<button type="button" class="pop-item${g.area.id === cur ? ' on' : ''}" data-action="area-move" data-uid="${esc(uid)}" data-area="${esc(g.area.id)}" style="--c:${esc(g.area.color)}"><span class="dot"></span>${esc(g.title)}${g.area.id === cur ? ' ✓' : ''}</button>`).join('')}
       ${gs.length ? '<hr />' : ''}
       <button type="button" class="pop-item" data-action="area-move" data-uid="${esc(uid)}" data-area="">＋ Neuer Bereich (nur diese Maschine)</button>
-      ${first && !gs.length ? '' : `<button type="button" class="pop-item" data-action="area-split" data-uid="${esc(uid)}">✂ Neuer Bereich ab hier</button>`}`, anchor);
+      ${first && !gs.length ? '' : `<button type="button" class="pop-item" data-action="area-split" data-uid="${esc(uid)}">✂ Neuer Bereich ab hier</button>`}
+      ${twinStates(project.items).has(uid) ? '' : `<hr /><button type="button" class="pop-item" data-action="twin-make" data-uid="${esc(uid)}" title="Seite wechseln an der Förderachse – als Spiegel-Variante (Ursprung, Spiegelung oder beide zeigen)">⇋ Spiegeln</button>`}`, anchor);
+  }
+
+  // ---------- 0.356 (Basti): Teile spiegeln (Spiegel-Varianten, siehe domain/twin.ts) ----------
+  function makeTwin(uids: string[]) {
+    if (!project || !catalog) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const setId = newId('spv');
+    const r = makeTwins(project.items, uids, { set: setId, show: 'mirror', byId: maps().byId, newUid: () => newId('pos'), copyFor: (b) => ({ ...ngoCopy(b), ...genCopy(b) }) });
+    if (!r) { toast('Nichts zu spiegeln – die Maschine ist schon Teil einer Spiegel-Variante.'); return; }
+    // Name aus den Kurzzeichen der gespiegelten Maschinen, z. B. „Ks1 gespiegelt“ (änderbar in der Positionsliste)
+    const tags = itemLabels(project.items, maps().byId, catalog ?? undefined);
+    const src = r.items.filter((x) => x.twin?.set === setId && !x.twin.of).map((x) => tags.get(x.uid) ?? '').filter(Boolean);
+    const auto = src.length ? `${src.length > 3 ? `${src[0]} … ${src[src.length - 1]}` : src.join(', ')} gespiegelt` : '';
+    const sets = [...activeTwinSets(project.twins, project.items), { id: setId, show: 'mirror' as TwinShow, ...(auto ? { name: tagLine(auto) } : {}) }];
+    persist({ ...project, items: r.items, twins: sets });
+    const name = twinSetName(sets, setId);
+    toast(`${name}: ${r.count === 1 ? '1 Maschine' : `${r.count} Maschinen`} gespiegelt${r.swapped ? ` (${r.swapped}× WW-Gegenstück aus dem Katalog)` : ''}. Umschalten in der Positionsliste unter „Spiegel-Varianten“.`, 'ok');
+  }
+  function saveTwinSets(items: ProjectItem[], f: (list: TwinSet[]) => TwinSet[]) {
+    if (!project) return;
+    persist({ ...project, items, twins: f(activeTwinSets(project.twins, project.items)) });
+  }
+  function setTwinShow(id: string, show: TwinShow) {
+    if (!project) return;
+    saveTwinSets(applyTwinShow(project.items, id, show), (l) => l.map((x) => (x.id === id ? { ...x, show } : x)));
+  }
+  function twinRename(id: string, raw: string) {
+    if (!project) return;
+    const list = activeTwinSets(project.twins, project.items);
+    const v = raw.trim();
+    const auto = `Spiegel-Variante ${list.findIndex((x) => x.id === id) + 1}`;
+    saveTwinSets(project.items, (l) => l.map((x) => (x.id === id ? { ...x, name: v && v !== auto ? v : undefined } : x)).map((x) => (x.name ? x : { id: x.id, show: x.show })));
+  }
+  function twinReplace(id: string) {
+    if (!project) return;
+    const name = twinSetName(activeTwinSets(project.twins, project.items), id);
+    saveTwinSets(replaceOrigins(project.items, id), (l) => l.filter((x) => x.id !== id));
+    toast(`${name}: Ursprung ersetzt – die Spiegelung hat jetzt Nummer und Kurzzeichen. Strg+Z holt den Ursprung zurück.`, 'ok');
+  }
+  function twinDrop(id: string) {
+    if (!project) return;
+    const name = twinSetName(activeTwinSets(project.twins, project.items), id);
+    saveTwinSets(dropMirrors(project.items, id), (l) => l.filter((x) => x.id !== id));
+    toast(`${name}: Spiegelung verworfen – der Ursprung bleibt. Strg+Z holt sie zurück.`, 'ok');
+  }
+  const twinSeg = (t: TwinSet, ro: string) => `<span class="twin-seg" role="group" aria-label="Was zeigen">${TWIN_SHOWS.map((x) =>
+    `<button type="button" data-action="twin-show" data-set="${esc(t.id)}" data-show="${x.id}" class="${t.show === x.id ? 'on' : ''}" aria-pressed="${t.show === x.id}" title="${esc(x.title)}"${ro}>${x.label}</button>`).join('')}</span>`;
+  /** Block „Spiegel-Varianten“ am Ende der Positionsliste */
+  function twinListHtml(sets: TwinSet[]): string {
+    if (!sets.length || !project) return '';
+    const ro = readOnly ? ' disabled' : '';
+    const st = twinStates(project.items);
+    const rows = sets.map((t) => {
+      const name = twinSetName(sets, t.id);
+      const n = [...st.values()].filter((x) => x.set === t.id && x.mirror).length;
+      return `<div class="pos-row twin-row" data-twin-row="${esc(t.id)}">
+          <span class="twin-ico" aria-hidden="true">⇋</span>
+          <input class="pos-hall-name" data-twin-name="${esc(t.id)}" value="${esc(name)}" maxlength="60" autocomplete="off" spellcheck="false"${ro} title="Name der Spiegel-Variante (${n === 1 ? '1 Maschine' : `${n} Maschinen`}) – hineinklicken und ändern, Enter übernimmt" aria-label="Name der Spiegel-Variante" />
+          ${twinSeg(t, ro)}
+          <button type="button" class="icon-btn" data-action="twin-menu" data-set="${esc(t.id)}" title="Ursprung ersetzen oder Spiegelung verwerfen" aria-label="${esc(name)}: weitere Aktionen">⋯</button>
+        </div>`;
+    }).join('');
+    return `<div class="area-head hall-head" data-area-head="twin" style="--c:#db2777"><span class="area-name">Spiegel-Varianten</span><span class="spacer"></span></div>${rows}`;
+  }
+  function twinMenu(id: string, anchor: DOMRect) {
+    if (!project) return;
+    const sets = activeTwinSets(project.twins, project.items);
+    const t = sets.find((x) => x.id === id);
+    if (!t) return;
+    const ro = readOnly ? ' disabled' : '';
+    openPop(`
+      <div class="pop-title">⇋ ${esc(twinSetName(sets, id))}</div>
+      <div class="pop-sub">Zeigen</div>
+      <div style="padding:2px 10px 8px">${twinSeg(t, ro)}</div>
+      <hr />
+      <button type="button" class="pop-item" data-action="twin-replace" data-set="${esc(id)}"${ro} title="Ursprung löschen – die Spiegelung rückt an seine Stelle (Nummer, Kurzzeichen, Bereich)">⇥ Ursprung ersetzen</button>
+      <button type="button" class="pop-item" data-action="twin-drop" data-set="${esc(id)}"${ro} title="Spiegelung löschen – der Ursprung bleibt wie vorher">✕ Spiegelung verwerfen</button>
+      <p class="muted small" style="margin:2px 10px 6px">Die Animation stellt sich nicht um – Bearbeitung, Drehung und Abtransport an der Spiegelung bitte von Hand einstellen.</p>`, anchor);
   }
 
   function colorMenu(id: string, anchor: DOMRect) {
@@ -2359,9 +2448,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
   itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement) || mirror.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   // 0.313 (Basti): Halle in der Positionsliste umbenennen
-  itemsEl.addEventListener('change', (e) => { if (!walk.onListChange(e.target as HTMLElement) && !mirror.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement); });
+  itemsEl.addEventListener('change', (e) => {
+    // 0.356: Name einer Spiegel-Variante
+    const tn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-twin-name]');
+    if (tn) { twinRename(tn.dataset.twinName!, tn.value); return; }
+    if (!walk.onListChange(e.target as HTMLElement) && !mirror.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement);
+  });
   itemsEl.addEventListener('keydown', (e) => {
-    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname]');
+    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
     if (hn && e.key === 'Enter') { e.preventDefault(); hn.blur(); return; }
     if (hn && e.key === 'Escape') { e.preventDefault(); hn.value = hn.defaultValue; hn.blur(); return; }
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
@@ -2373,17 +2467,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const { byId } = maps();
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const parents = chainParents(project.items);
+    const twins = twinStates(project.items);
     const items: SceneItem[] = [];
     for (const it of project.items) {
       const a = byId.get(it.assetId);
       if (!a) continue;
+      // 0.356: Spiegel-Variante – nicht gezeigte Seite ist im 3D aus (die Zeichnung darf sie je Ansicht zeigen)
+      const twinOff = twins.get(it.uid)?.mode === 'off';
       items.push({
         uid: it.uid,
         assetId: a.id,
         label: labels.get(it.uid) ?? '',
         // 0.250: Kurzzeichen der eingeschalteten Optionen (GO/NGO) neben dem Schild
         opts: itemOptions(it, a, catalog).map((o) => { const id = optTagId(it.uid, o.key); return { id, label: labels.get(id) ?? o.kurz, name: o.name }; }),
-        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}`,
+        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}${it.flip ? '|flip' : ''}`,
         asset: a,
         place: it.place,
         params: !!genOf(a, it),
@@ -2392,7 +2489,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
         parentPort: it.parentPort,
         // erstes Element: fixiert, solange es nicht entsperrt ist (0.051); alle anderen lose, außer man fixiert sie (0.098)
         locked: isItemFixed(it, (parents.get(it.uid) ?? null) === null),
-        off: !!it.off,
+        off: !!it.off || twinOff,
+        offByTwin: !it.off && twinOff,
+        flip: !!it.flip,
         glass: !!it.glass,
         build: async () => (await import('@/render3d/asset-object')).buildAssetObject(a, it),
       });
@@ -2601,12 +2700,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- 0.298 (Basti): Aktionen für mehrere per Rahmen markierte Elemente ----------
   let multiUids: string[] = [];
-  function multiAction(action: 'delete' | 'glass' | 'area', uids: string[], anchor: DOMRect) {
+  function multiAction(action: 'delete' | 'glass' | 'area' | 'twin', uids: string[], anchor: DOMRect) {
     if (!project) return;
     if (readOnly) { readOnlyHint(); return; }
     const set = new Set(uids.filter((u) => project!.items.some((x) => x.uid === u)));
     if (!set.size) return;
-    if (action === 'glass') {
+    if (action === 'twin') makeTwin([...set]);
+    else if (action === 'glass') {
       const all = project.items.filter((x) => set.has(x.uid)).every((x) => x.glass);
       setGlassFor((it) => set.has(it.uid), !all);
     } else if (action === 'area') {
@@ -2660,7 +2760,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined, twin: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -2679,6 +2779,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
+    } else if (action === 'twin') {
+      makeTwin([uid]);
     } else if (action === 'group') {
       const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="group"]');
       groupMenu(uid, (b ?? root).getBoundingClientRect());
@@ -2764,6 +2866,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'area-dissolve': (el) => { closePop(); setAreas(dissolveArea(areaState(), el.dataset.area!)); },
     // 0.251 Maschinengruppe in der Anlage
     'group-menu': (el) => groupMenu(el.dataset.uid!, el.getBoundingClientRect()),
+    // 0.356 (Basti): Spiegel-Varianten
+    'twin-make': (el) => { closePop(); makeTwin([el.dataset.uid!]); },
+    'twin-menu': (el) => twinMenu(el.dataset.set!, el.getBoundingClientRect()),
+    'twin-show': (el) => { if (readOnly) { readOnlyHint(); return; } const keep = !popEl.hidden; setTwinShow(el.dataset.set!, el.dataset.show as TwinShow); if (keep) closePop(); },
+    'twin-replace': (el) => { closePop(); if (readOnly) { readOnlyHint(); return; } twinReplace(el.dataset.set!); },
+    'twin-drop': (el) => { closePop(); if (readOnly) { readOnlyHint(); return; } twinDrop(el.dataset.set!); },
     'group-delete': (el) => { closePop(); deleteGroup(el.dataset.run!); },
     'group-swap': (el) => {
       closePop();
@@ -2927,7 +3035,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.subs ?? [], p.mirrors ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.subs ?? [], p.mirrors ?? [], p.twins ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  /** 0.356: Spiegel-Varianten für die Zeichnung (je Ansicht umschaltbar) */
+  const drawingTwins = (p: Project) => ({ sets: activeTwinSets(p.twins, p.items), items: p.items.map((x) => ({ uid: x.uid, twin: x.twin })) });
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2958,6 +3068,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawingKey = drawingKeyOf(p);
     drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
       mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])),
+      twins: drawingTwins(p),
       // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
       symbols: () => catalog?.drawSymbols ?? [], ...(isAdmin() ? { saveSymbol: (sym: DrawSymbol) => saveDrawSymbol(sym) } : {}),
       onClose: () => { drawingApi = null; } });
@@ -2975,7 +3086,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     for (const g of groups()) for (const uid of g.uids) areaBy.set(uid, { id: g.area.id, title: g.title, color: g.area.color });
     // 0.250: Kurzzeichen der Optionen (GO/NGO) stehen in der Zeichnung unter dem der Maschine
     const optsOf = (it: ProjectItem) => itemOptions(it, maps().byId.get(it.assetId), cat).map((o) => { const id = optTagId(it.uid, o.key); return { id, tag: tags.get(id) ?? o.kurz }; });
-    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? '', area: areaBy.get(it.uid), opts: optsOf(it) }]));
+    // 0.356: nicht gezählte Seite einer Spiegel-Variante steht nicht im Angebot – Nummer wie in der Positionsliste
+    const nums = positionNumbers(p.items, (it) => maps().byId.has(it.assetId));
+    const marks = new Map(p.items.map((it) => [it.uid, { tag: tags.get(it.uid) ?? '', pos: pos.get(it.uid) ?? nums.get(it.uid)?.pos ?? '', area: areaBy.get(it.uid), opts: optsOf(it) }]));
     // 0.314: Laufwege mit Kurzzeichen (LS1 …) und Positionsnummer
     for (const [wid, t] of walkTags(p.walkways ?? [])) marks.set(`walk:${wid}`, { tag: t, pos: pos.get(`walk:${wid}`) ?? '', area: undefined, opts: [] });
     // 0.280: Zäune bekommen ihr Kurzzeichen (SZ1 …) und ihre Positionsnummer in der Zeichnung
@@ -3057,7 +3170,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (key === drawingKey) return;
     drawingKey = key;
     const p = project, cat = catalog;
-    void drawingData(p, cat).then((d) => { if (drawingKey === key) drawingApi?.update({ ...d, mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])) }); });
+    void drawingData(p, cat).then((d) => { if (drawingKey === key) drawingApi?.update({ ...d, mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])), twins: drawingTwins(p) }); });
   }
 
   function loadOfferChoice(): OfferChoice {

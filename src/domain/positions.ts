@@ -14,6 +14,7 @@
  */
 import type { ProjectItem } from './catalog';
 import { withParents } from './chain';
+import { TWIN_MARK, twinStates } from './twin';
 
 export interface PosNumber {
   /** angezeigte Nummer, z. B. „010“ */
@@ -45,9 +46,11 @@ const lead = (s: string): number | null => {
 /** Nummern aller Positionen; `counts` sagt, ob eine Position mitgezählt wird (Standard: alle) */
 export function positionNumbers(items: ProjectItem[], counts: (it: ProjectItem) => boolean = () => true): Map<string, PosNumber> {
   const out = new Map<string, PosNumber>();
+  // 0.356 (Basti): Spiegelung einer Spiegel-Variante bekommt die Nummer ihres Ursprungs (bei „beide“ mit Strich: 030′)
+  const twins = twinStates(items);
   let last = 0;
   for (const it of items) {
-    if (!counts(it)) continue;
+    if (!counts(it) || twins.get(it.uid)?.mirror) continue;
     const own = it.pos?.trim();
     if (own) {
       out.set(it.uid, { pos: own, manual: true, dup: false });
@@ -61,6 +64,11 @@ export function positionNumbers(items: ProjectItem[], counts: (it: ProjectItem) 
   }
   const seen = new Map<string, number>();
   for (const p of out.values()) seen.set(p.pos, (seen.get(p.pos) ?? 0) + 1);
+  for (const it of items) {
+    const st = twins.get(it.uid);
+    const o = st?.mirror ? out.get(st.partner) : undefined;
+    if (o && counts(it)) out.set(it.uid, { pos: o.pos + (st!.mode === 'ghost' ? TWIN_MARK : ''), manual: o.manual, dup: false });
+  }
   for (const p of out.values()) p.dup = (seen.get(p.pos) ?? 0) > 1;
   return out;
 }

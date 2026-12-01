@@ -636,6 +636,10 @@ export interface ProjectItem {
    * damit lässt sich die ganze Gruppe tauschen oder löschen. Sonst ganz normale Einzelmaschine.
    */
   groupRun?: { run: string; group: string; name: string };
+  /** 0.356 (Basti): 3D-Modell in X gespiegelt (Teile spiegeln ohne WW-Gegenstück im Katalog), siehe domain/twin.ts */
+  flip?: boolean;
+  /** 0.356 (Basti): gehört zu einer Spiegel-Variante (Ursprung oder Spiegelung), siehe domain/twin.ts */
+  twin?: import('./twin').ItemTwin;
 }
 
 /** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
@@ -782,6 +786,8 @@ export interface Project {
   subs?: import('./substructure').Substructure[];
   /** 0.338 (Basti): Spiegelungen der ganzen Linie (über X/Y, verschiebbar, mit Namen), siehe domain/mirror.ts */
   mirrors?: import('./mirror').Mirror[];
+  /** 0.356 (Basti): Spiegel-Varianten einzelner Maschinen (Ursprung / Spiegelung / beide), siehe domain/twin.ts */
+  twins?: import('./twin').TwinSet[];
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */

@@ -7,6 +7,7 @@
  *  - Zubehör = gewählte NGO; aufgeführt wird nur die Bezeichnung (mehrzeilig), ohne Einzelpreis
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
+import { twinCounts, twinStates } from './twin';
 import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, selectedChoice, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { optTagId } from './option-tags';
@@ -121,7 +122,10 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
   const nums = positionNumbers(items, (it) => byId.has(it.assetId));
   const positions: OfferPosition[] = [];
   let missing = 0;
+  // 0.356 (Basti): Spiegel-Varianten – nur die gezählte Seite kommt ins Angebot (bei „beide“ der Ursprung)
+  const twins = twinStates(items);
   for (const it of items) {
+    if (!twinCounts(twins.get(it.uid))) continue;
     const a = byId.get(it.assetId);
     if (!a) { missing++; continue; }
     const set = itemNgoSet(it, a, c);

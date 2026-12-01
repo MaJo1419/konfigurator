@@ -22,6 +22,8 @@ export interface ViewSpec {
   off?: string[];
   /** 0.320 (Basti): gläserne Elemente (uid) – eigene Kanten normal, was dahinter liegt, gestrichelt */
   glass?: string[];
+  /** 0.356 (Basti): Spiegel-Variante – Elemente, die im 3D gerade nicht gezeigt werden, in dieser Ansicht zeigen */
+  on?: string[];
 }
 
 export interface ViewAnchor { uid: string; u: number; v: number }
