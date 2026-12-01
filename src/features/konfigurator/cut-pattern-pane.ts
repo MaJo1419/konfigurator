@@ -21,6 +21,8 @@ export interface CutPaneOpts {
   setList(list: PatternEntry[], shown: string): void;
   /** neue Bearbeitung je Position übernehmen (nur diese Anlage, rückgängig machbar) */
   apply(procs: Map<string, ProcessDef>): void;
+  /** 0.346 (Basti): Knopf „Maschinen neu laden“ – Linie sofort neu einlesen */
+  reloadLine?(): void;
 }
 export interface CutPane { refresh(): void; reload(): void; dispose(): void }
 
@@ -142,7 +144,14 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     </section>`;
   }
 
+  /** 0.346: Maschinen der Linie (Reihenfolge, Name, Funktionen) – ändert sich das, werden die Auswahlfelder „erzeugt an“ neu gebaut */
+  const lineSig = () => {
+    const { stations, proc } = o.get();
+    return stations.map((st) => `${st.uid}|${o.labelOf(st.uid)}|${(proc.get(st.uid)?.steps ?? []).map((x) => x.kind).join(',')}`).join('\n');
+  };
+  let drawnSig = '';
   function draw() {
+    drawnSig = lineSig();
     const sh = shownEntry();
     o.el.innerHTML = `${listHtml()}
       <div class="cut-left">
@@ -151,6 +160,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         <div class="cut-warns" data-warn></div>
       </div>
       <div class="cut-right">
+      <div class="cut-reload"><span class="muted small">${o.get().stations.length} Maschinen in der Linie</span>
+        <button type="button" class="btn small ghost" data-reload-line title="Maschinen der Linie neu einlesen (Auswahl „erzeugt an“ / „Profiliert an“)">↻ Maschinen neu laden</button></div>
       ${sh ? `<section class="anim-grp"><h4>Stamm für „${esc(sh.name)}“</h4><div class="anim-fields">
         ${numIn(`min="0.5" max="30" step="0.1" data-log="length" data-scale="1000"`, 'Länge', 'm', Math.round(sh.length / 100) / 10)}
         ${numIn('min="50" max="2000" step="1" data-log="diaButt"', 'Ø Stockende', 'mm', sh.diaButt)}
@@ -327,6 +338,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       p[k] = p[k].filter((_, i) => i !== Number(del.dataset.i));
       changed(true);
     } else if (t.closest('[data-apply]')) apply();
+    else if (t.closest('[data-reload-line]')) { o.reloadLine?.(); draw(); }
     else if (t.closest('[data-tr]')) {
       // 0.179: Abtransport Master ↔ eigen
       const id = t.closest<HTMLElement>('[data-entry]')?.dataset.entry;
@@ -377,7 +389,11 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
 
   draw();
   return {
-    refresh: () => drawLive(),
+    refresh: () => {
+      // 0.346 (Basti): Linie geändert (getauscht, eingefügt …) → Auswahlfelder neu, aber nicht während dort gerade gewählt/getippt wird
+      const act = o.el.ownerDocument.activeElement;
+      if (lineSig() !== drawnSig && !(act && o.el.contains(act) && act.matches('input, select'))) draw(); else drawLive();
+    },
     reload: () => { p = cleanPattern(shownEntry()?.pattern); result = ''; draw(); },
     dispose: () => { o.el.oninput = null; o.el.onchange = null; o.el.onclick = null; o.el.innerHTML = ''; },
   };

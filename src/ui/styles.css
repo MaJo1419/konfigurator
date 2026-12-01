@@ -1977,6 +1977,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .cut-warns:empty { display: none; }
 .cut-warns { display: grid; gap: 6px; }
 .cut-right { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.cut-reload { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .capa-kpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 @container (min-width: 620px) {
   .anim-set { grid-template-columns: repeat(2, minmax(0, 1fr)); }

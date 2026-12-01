@@ -467,6 +467,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       x.mark();
     }
   }
+  /** 0.346 (Basti): Knopf „Maschinen neu laden“ – Linie sofort neu einlesen, Liste und Schnittbild neu aufbauen */
+  function reloadMachines() {
+    key = ''; listKey = '';
+    rebuild();
+    if (listEl) drawList();
+  }
   function openList() {
     listEl = $('[data-pane=list]');
     drawList();
@@ -523,7 +529,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           <button type="button" data-mach-filter="alle" aria-pressed="${listFilter === 'alle'}">alle <b>${lineUids.length}</b></button>
         </div><span class="spacer"></span>
         <button type="button" class="link small" data-mach-all="1">alle auf</button>
-        <button type="button" class="link small" data-mach-all="0">alle zu</button></div>` : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
+        <button type="button" class="link small" data-mach-all="0">alle zu</button>
+        <button type="button" class="btn small ghost" data-mach-reload title="Maschinen der Linie neu einlesen">↻ neu laden</button></div>` : '<p class="muted">Noch keine Maschinen in der Linie.</p>'}
       <div class="mach-list">${lineUids.map((uid, i) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
@@ -541,6 +548,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       lsSet(LIST_FILTER_KEY, listFilter);
       drawList();
     }));
+    listEl.querySelector<HTMLButtonElement>('[data-mach-reload]')?.addEventListener('click', reloadMachines);
     listEl.querySelectorAll<HTMLButtonElement>('[data-mach-all]').forEach((bt) => bt.addEventListener('click', () => {
       const on = bt.dataset.machAll === '1';
       listEl!.querySelectorAll<HTMLDetailsElement>('.anim-mach').forEach((d) => { if (!d.hidden) d.open = on; });
@@ -694,6 +702,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         trHint();
         if (shown !== prev) saveNow(); else saveSoon();
       },
+      reloadLine: reloadMachines,
       apply(procs) {
         for (const [uid, proc] of procs) o.setOwnProcess(uid, cleanProcess(proc, true), true);
         s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, procs: lineSnapshot(procs) } : e)) };
