@@ -298,12 +298,9 @@ export interface Asset {
   gen?: AssetGen;
   /** 0.144 Animation: Bearbeitung des Stamms in dieser Maschine (Hauptmaschinen), siehe domain/simulation/process.ts */
   process?: ProcessDef;
-  /**
-   * 0.341 (Basti): wo der Stamm in der Animation quer durch diese Maschine läuft – mm in X ab dem Einfügepunkt YE.
-   * Fehlt = Mitte des Modells (wie seit 0.154). Für Maschinen, die auf einer Seite mehr Aufbau haben, sonst springt der Stamm.
-   */
+  /** @deprecated 0.341/0.342 „Stammlage quer/Höhe“ – seit 0.350 ohne Wirkung; steht nur noch hier, damit alte Werte beim Speichern gelöscht werden */
   logX?: number;
-  /** 0.342 (Basti): Höhenausgleich des Stamms in der Animation für diese Maschine – mm in Z (+ = höher). Fehlt = 0. */
+  /** @deprecated siehe logX */
   logZ?: number;
   /** 0.271 (Basti): PDF mit Planungs-Infos – wird im Fenster „Einstellungen“ unter der 3D-Vorschau gezeigt */
   planPdf?: PdfRef;
