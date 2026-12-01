@@ -22,6 +22,11 @@ export function processTabHtml(a: Asset): string {
       <b>Werkzeugebene</b>: Abstand vom Einlauf (<span class="port-key ins">Einfügepunkt YE</span>) in Förderrichtung, in mm.
       Das hier ist der <b>Vorschlag</b> für jede neue Anlage – in der Anlage selbst lässt es sich unter
       🪵 Animation → 📋 Maschinen für genau diese Anlage ändern.</p>
+    <label class="proc-logx">Stammlage quer (X) ab Einfügepunkt YE, mm
+      <input name="log-x" type="number" inputmode="decimal" step="any" placeholder="leer = Mitte der Maschine" value="${a.logX ?? ''}" /></label>
+    <p class="muted small">Leer: Der Stamm läuft in der Animation durch die Mitte des Modells. Hat die Maschine auf einer Seite mehr Aufbau
+      (Motoren, Bühne …), liegt diese Mitte daneben und der Stamm springt quer. Dann hier <b>0</b> eintragen: Der Stamm läuft genau
+      durch den Einfügepunkt YE (oder einen anderen Wert, + = Richtung X).</p>
     <div data-proc-editor></div>
   </fieldset>`;
 }
@@ -44,4 +49,14 @@ export function readProcess(form: HTMLFormElement, before: ProcessDef | undefine
   const v = form.querySelector<HTMLInputElement>('[name=process-json]')?.value;
   if (v === undefined) return before;
   try { return cleanProcess(JSON.parse(v)); } catch { return before; }
+}
+
+/** 0.341 Beim Speichern: Stammlage quer (leer = Mitte der Maschine; fehlt das Feld = unverändert) */
+export function readLogX(form: HTMLFormElement, before: number | undefined): number | undefined {
+  const el = form.querySelector<HTMLInputElement>('[name=log-x]');
+  if (!el) return before;
+  const t = el.value.trim().replace(',', '.');
+  if (!t) return undefined;
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.round(n * 10) / 10 + 0 : before;
 }

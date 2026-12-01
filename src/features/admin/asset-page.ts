@@ -14,7 +14,7 @@ import { bindGen, genTabHtml, paSelected, readGen } from './gen-section';
 import { bindPriceFormulas, priceFormulasHtml } from './price-formulas';
 import { genDerive, genValues, PA_FAMILY_ID } from '@/domain/generators';
 import { paPortDefs } from '@/domain/generators/pa';
-import { bindProcess, processTabHtml, readProcess, showProcessTab } from './process-section';
+import { bindProcess, processTabHtml, readLogX, readProcess, showProcessTab } from './process-section';
 import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
 import { bindPhoto, photoHtml } from './photo-section';
 import { bindInfo, infoHtml } from './info-section';
@@ -216,7 +216,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       const base = model?.latest() ?? asset; // enthält ein evtl. hochgeladenes Modell
       const gen = group ? undefined : readGen(form) ?? undefined;
       const process = group ? undefined : readProcess(form, base.process);
-      await saveAsset({ ...base, ...data, gen, process, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
+      const logX = group ? base.logX : readLogX(form, base.logX);
+      await saveAsset({ ...base, ...data, gen, process, logX, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
       setDirty(false);
       toast('Gespeichert');
     } catch (e) {
