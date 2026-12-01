@@ -222,6 +222,8 @@ export interface SheetView {
   glass?: string[];
   /** 0.334 (Basti): eigene Farbe je Element in dieser Ansicht (uid → #rrggbb), gilt in jeder Farbeinstellung */
   tint?: Record<string, string>;
+  /** 0.356 (Basti): Spiegel-Varianten in dieser Ansicht (id der Variante → was zeigen); fehlt = wie im 3D */
+  twins?: Record<string, import('./twin').TwinShow>;
   /** 0.221 Ausschnitt (Welt-mm in der Lage der Ansicht, nach dem Drehen); fehlt = ganze Ansicht */
   crop?: ModelBox;
   /** 0.233 Prozesssymbole in dieser Ansicht ausblenden (alt, wird zu sym = false) */
