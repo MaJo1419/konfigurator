@@ -26,7 +26,7 @@ export interface FlowItem {
   cx?: number;
   /** 0.342: Höhenausgleich des Stamms in dieser Maschine (mm, + = höher) – aus dem Admin „Stammlage Höhe“ */
   cz?: number;
-  /** 0.343: Quer-/Höhenlage im Admin eigens gesetzt – dann gibt diese Maschine die Lage neu vor (sonst läuft der Stamm gerade weiter) */
+  /** 0.344: Quer-/Höhenlage im Admin eigens gesetzt – dann gibt diese Maschine die Lage neu vor (sonst läuft der Stamm gerade weiter) */
   ownX?: boolean;
   ownZ?: boolean;
 }
@@ -61,7 +61,7 @@ export function mainLine(items: FlowItem[]): Station[] {
     const off = rotZ([cur.cx ?? 0, 0, 0], cur.place.rot);
     let z = from[2] + (cur.cz ?? 0);
     let a: V3 = [from[0] + off[0], from[1] + off[1], z], b: V3 = [to[0] + off[0], to[1] + off[1], z];
-    // 0.343 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten –
+    // 0.344 (Basti): die Lage gibt das erste Element vor und läuft gerade durch bis nach hinten –
     // solange die Richtung gleich bleibt und die Maschine keine eigene Stammlage hat (Admin → Bearbeitung)
     const prev = out[out.length - 1];
     if (prev) {
