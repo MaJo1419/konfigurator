@@ -36,6 +36,8 @@ import { createBackdropPanel } from './backdrop-panel';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
 import { createWalkwayPanel } from './walkway-panel';
+import { createMirrorPanel } from './mirror-panel';
+import { mirrorName } from '@/domain/mirror';
 import { createSubstructurePanel } from './substructure-panel';
 import { subName } from '@/domain/substructure';
 import { laufArtOf, walkAssets, walkTags, type Box2 } from '@/domain/walkway';
@@ -232,6 +234,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
         <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
         <button type="button" class="pill-btn round" data-sub aria-expanded="false" title="Fundament &amp; Stahlunterbau: Linienzug in der Draufsicht zeichnen – je Abschnitt Fundament (Wandscheiben) oder Stahlträger mit Stützen, Querlage obendrauf" aria-label="Fundament und Stahlunterbau">${UI_ICONS.sub}</button>
+        <button type="button" class="pill-btn round" data-mirror aria-expanded="false" title="Linie spiegeln: ganze Linie über die Y-Achse (Kopie daneben, verschiebbar in X) oder über die X-Achse (verschiebbar in Y) – mit Namen, in der Zeichnung je Ansicht wählbar" aria-label="Linie spiegeln">${UI_ICONS.mirror}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
@@ -406,6 +409,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     save: (list) => { if (project && !readOnly) persist({ ...project, subs: list }); },
     onReadOnlyTry: () => readOnlyHint(),
   });
+  // 0.338 (Basti): Linie spiegeln – Kopie der ganzen Linie über X/Y, frei verschiebbar, mit Namen für die Zeichnung
+  const mirror = createMirrorPanel({
+    button: $<HTMLButtonElement>('[data-mirror]'), host: plant,
+    readOnly: () => readOnly,
+    mirrors: () => project?.mirrors ?? [],
+    lineBox: () => {
+      const bs = scene ? [...scene.itemBoxes().values()] : [];
+      if (!bs.length) return null;
+      return { minX: Math.min(...bs.map((b) => b.min[0])), maxX: Math.max(...bs.map((b) => b.max[0])), minY: Math.min(...bs.map((b) => b.min[1])), maxY: Math.max(...bs.map((b) => b.max[1])) };
+    },
+    save: (list) => { if (project && !readOnly) persist({ ...project, mirrors: list }); },
+    onReadOnlyTry: () => readOnlyHint(),
+  });
   /** Zäune mit Eckpunkten wie heute (mit dem ersten Element mitgewandert) */
   const worldFences = (p: Project): Fence[] => {
     const a = p === project ? chainRoot() : null;
@@ -469,7 +485,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['hall', 'Halle', UI_ICONS.hall, '.hall-pop', '[data-hall]', 360],
     ['walk', 'Übergänge und Laufwege', UI_ICONS.walk, '.walk-pop', '[data-walk]', 400],
     ['sub', 'Fundament & Stahlunterbau', UI_ICONS.sub, '.sub-pop', '[data-sub]', 420],
-    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop)', '[data-backdrops]', 360],
+    ['mirror', 'Linie spiegeln', UI_ICONS.mirror, '.mir-pop', '[data-mirror]', 380],
+    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop):not(.mir-pop)', '[data-backdrops]', 360],
   ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
   // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.318: acht Knöpfe (+ Halle, Übergänge/Laufwege).
@@ -1911,6 +1928,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     hall.sync();
     walk.sync();
     sub.sync();
+    mirror.sync();
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -2023,10 +2041,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
-    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
-    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml();
+    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length && !project.mirrors?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml();
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
@@ -2050,7 +2068,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
-    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml();
+    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml();
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
@@ -2258,11 +2276,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
-  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
+  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement) || mirror.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   // 0.313 (Basti): Halle in der Positionsliste umbenennen
-  itemsEl.addEventListener('change', (e) => { if (!walk.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement); });
+  itemsEl.addEventListener('change', (e) => { if (!walk.onListChange(e.target as HTMLElement) && !mirror.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement); });
   itemsEl.addEventListener('keydown', (e) => {
-    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname]');
+    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname]');
     if (hn && e.key === 'Enter') { e.preventDefault(); hn.blur(); return; }
     if (hn && e.key === 'Escape') { e.preventDefault(); hn.value = hn.defaultValue; hn.blur(); return; }
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
@@ -2317,6 +2335,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
       onSelect: (uid) => { selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
       onCanvasClick: () => closeFloating(),
+      // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
+      onMirrorMove: (id, offset) => { if (project && !readOnly) persist({ ...project, mirrors: (project.mirrors ?? []).map((m) => (m.id === id ? { ...m, offset } : m)) }); },
+      onMirrorPick: (id) => mirror.open(id),
       onMove: (moves, link) => applyMoves(moves, link),
       // 0.102: Nachrücken nach geänderten Maßen gehört zum selben Rückgängig-Schritt wie die Maße
       onResize: (moves) => {
@@ -2375,6 +2396,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     hall.attach(scene);
     walk.attach(scene);
     sub.attach(scene);
+    mirror.attach(scene);
     if (selected) scene.select(selected);
     syncScene();
   });
@@ -2823,7 +2845,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.228: Stand, den die offene Zeichnung zuletzt bekommen hat (nur bei Änderung neu schicken) */
   let drawingKey = '';
   // 0.233: Animation (Schnittbild, Stamm) gehört dazu – daraus kommen die Prozesssymbole
-  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.subs ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
+  const drawingKeyOf = (p: Project) => JSON.stringify([p.items.map(({ place: _p, ...r }) => r), p.areas ?? [], p.sim ?? null, p.fences ?? [], hallsOf(p), p.walkways ?? [], p.subs ?? [], p.mirrors ?? [], p.line?.z ?? 0, p.line?.floorT ?? 0]);
   async function openDrawing() {
     if (drawingApi?.isOpen()) { drawingApi.focus(); return; }
     if (!project || !catalog || !scene) return;
@@ -2853,6 +2875,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ])]);
     drawingKey = drawingKeyOf(p);
     drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
+      mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])),
       // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
       symbols: () => catalog?.drawSymbols ?? [], ...(isAdmin() ? { saveSymbol: (sym: DrawSymbol) => saveDrawSymbol(sym) } : {}),
       onClose: () => { drawingApi = null; } });
@@ -2946,7 +2969,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (key === drawingKey) return;
     drawingKey = key;
     const p = project, cat = catalog;
-    void drawingData(p, cat).then((d) => { if (drawingKey === key) drawingApi?.update(d); });
+    void drawingData(p, cat).then((d) => { if (drawingKey === key) drawingApi?.update({ ...d, mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])) }); });
   }
 
   function loadOfferChoice(): OfferChoice {
@@ -3291,6 +3314,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fences.dispose();
     hall.dispose();
     walk.dispose();
+    mirror.dispose();
     sub.dispose();
     offUsage(); clearInterval(usageTimer);
     animBar?.close();

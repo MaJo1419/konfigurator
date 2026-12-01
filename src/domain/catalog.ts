@@ -773,6 +773,8 @@ export interface Project {
   walkways?: import('./walkway').Walkway[];
   /** 0.330 (Basti): Fundament & Stahlunterbau (Scheibenpaare, Stahlträger, Stützen, Querlage), siehe domain/substructure.ts */
   subs?: import('./substructure').Substructure[];
+  /** 0.338 (Basti): Spiegelungen der ganzen Linie (über X/Y, verschiebbar, mit Namen), siehe domain/mirror.ts */
+  mirrors?: import('./mirror').Mirror[];
   /** 0.251: diese „Anlage“ ist der 3D-Raum einer Maschinengruppe (nicht in der Anlagen-Übersicht) */
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */

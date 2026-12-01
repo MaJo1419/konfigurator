@@ -77,6 +77,12 @@ export interface SceneInput {
   dblclick?(e: MouseEvent, ray: THREE.Ray): boolean;
 }
 export interface SceneOptTag { id: string; label: string; name: string }
+/**
+ * 0.338 (Basti): Spiegelung der Linie – Kopie von Maschinen/Zaun/Laufwegen/Unterbau mit eigener Matrix
+ * (spiegeln + verschieben, siehe domain/mirror.ts). `axis` = Spiegelachse; verschoben wird quer dazu
+ * ('y' → in X, 'x' → in Y). `skip` = Teile, die nicht mitkommen ('mach' | 'fence' | 'walk' | 'sub').
+ */
+export interface SceneMirror { id: string; axis: 'x' | 'y'; offset: number; visible: boolean; inDrawing: boolean; glass: boolean; skip: string[] }
 
 /** Neue Lage eines Elements */
 export interface SceneMove { uid: string; place: Placement }
@@ -178,6 +184,10 @@ export interface PlantSceneOptions {
    * nicht beim Messen, Rahmen, Zaun zeichnen/Zaun anklicken, Hintergrund schieben oder Setzen eines neuen Elements.
    */
   onCanvasClick?(): void;
+  /** 0.338: Spiegelung im 3D verschoben (neue Verschiebung quer zur Spiegelachse, mm) */
+  onMirrorMove?(id: string, offset: number): void;
+  /** 0.338: Spiegelung im 3D angeklickt (ohne Ziehen) */
+  onMirrorPick?(id: string): void;
 }
 
 export interface PlantScene {
@@ -286,6 +296,11 @@ export interface PlantScene {
   setSubs(o: THREE.Object3D | null): void;
   /** 0.330: Zeiger-Bedienung des Unterbaus – kommt vor den Laufwegen dran */
   setSubInput(h: SceneInput | null): void;
+  /**
+   * 0.338 (Basti): Spiegelungen der ganzen Linie – je Spiegelung eine Kopie (teilt Geometrie/Material), folgt der Linie
+   * von selbst. Kommt in die Zeichnung (uid „mir:<id>:<Original>“), nicht ins Angebotsbild und nicht in den 3D-Export.
+   */
+  setMirrors(list: SceneMirror[]): void;
   /** 0.330: Fangpunkt an echten Maschinenkanten (Ecke, Kantenmitte, Kante …) unter dem Zeiger, Welt-mm; null = keiner */
   modelSnap(clientX: number, clientY: number): { p: THREE.Vector3; label: string } | null;
   /** 0.280: Bildschirmpunkt (clientX/Y) eines Weltpunkts */
@@ -448,6 +463,14 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let walkInput: SceneInput | null = null;
   let subRoot: THREE.Object3D | null = null;
   let subInput: SceneInput | null = null;
+  // 0.338 Spiegelungen
+  let mirrors: SceneMirror[] = [];
+  const mirRoot = new THREE.Group();
+  mirRoot.name = 'mirrors';
+  scene.add(mirRoot);
+  let mirSig = '';
+  let mirCheck = 0;
+  let mirDrag: { id: string; axis: 'x' | 'y'; start: number; off: number; p0: THREE.Vector3; plane: THREE.Plane; pointer: number; sx: number; sy: number; moved: boolean; g: THREE.Object3D } | null = null;
   /** 0.330: Teile des Unterbaus mit eigener uid (Fundament/Stahlbau/Querlage); `all` = auch im 3D ausgeblendete */
   const subParts = (all = false) => (subRoot?.children ?? []).filter((u) => u.userData.subId && u.userData.subId !== '__draw' && (all || u.visible)).flatMap((u) => u.children.filter((c) => c.userData.uid));
   let bgIdx: { at: number; idx: SnapIndex | null } | null = null;
@@ -527,18 +550,20 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   }
   const box3 = (b: WBox) => new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max));
 
-  function sceneBox(withHall = true): THREE.Box3 {
+  function sceneBox(withHall = true, withMirrors = false): THREE.Box3 {
     const b = new THREE.Box3();
     for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (withHall && hallRoot) for (const c of hallRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (walkRoot) for (const c of walkRoot.children) if (c.visible && c.userData.uid && c.userData.uid !== '__draw') b.union(new THREE.Box3().setFromObject(c));
     for (const c of subParts()) b.union(new THREE.Box3().setFromObject(c));
+    // 0.338: sichtbare Spiegelungen
+    if (withMirrors) for (const g of mirRoot.children) if (g.visible && g.children.length) b.union(new THREE.Box3().setFromObject(g));
     return b;
   }
 
   function fitAll(extra?: THREE.Box3) {
-    const box = sceneBox();
+    const box = sceneBox(true, true);
     if (extra && !extra.isEmpty()) box.union(extra);
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
     // Achsenkreuz sichtbar: den Nullpunkt der Anlage mit ins Bild nehmen (0.051)
@@ -624,6 +649,162 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
   }
 
+  // ---------- 0.338 (Basti): Spiegelungen der Linie ----------
+  /**
+   * Kopie ohne userData-Kopie (Object3D.clone kopiert userData per JSON – gläserne Teile tragen dort Materialien).
+   * Geometrie und Material werden geteilt, nichts davon darf beim Wegwerfen freigegeben werden.
+   */
+  function cloneLite(o: THREE.Object3D): THREE.Object3D | null {
+    if (o.userData.glow) return null;
+    let c: THREE.Object3D;
+    const im = o as THREE.InstancedMesh, m = o as THREE.Mesh;
+    if (im.isInstancedMesh) {
+      const x = new THREE.InstancedMesh(im.geometry, im.material, im.count);
+      x.instanceMatrix = im.instanceMatrix;
+      if (im.instanceColor) x.instanceColor = im.instanceColor;
+      x.frustumCulled = false;
+      c = x;
+    } else if (m.isMesh) c = new THREE.Mesh(m.geometry, m.material);
+    else if ((o as THREE.LineSegments).isLineSegments) c = new THREE.LineSegments((o as THREE.LineSegments).geometry, (o as THREE.LineSegments).material);
+    else if ((o as THREE.Line).isLine) c = new THREE.Line((o as THREE.Line).geometry, (o as THREE.Line).material);
+    else if ((o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) return null;
+    else c = new THREE.Group();
+    c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale);
+    c.matrixAutoUpdate = o.matrixAutoUpdate;
+    if (!o.matrixAutoUpdate) c.matrix.copy(o.matrix);
+    c.visible = o.visible;
+    c.renderOrder = o.renderOrder;
+    if (o.userData.toDrawing) c.userData.toDrawing = true;
+    for (const k of o.children) { const kc = cloneLite(k); if (kc) c.add(kc); }
+    return c;
+  }
+  /** was mitgespiegelt wird: Maschinen, Zaun, Laufwege, Unterbau (wie im 3D zu sehen) */
+  function mirrorSources(): { uid: string; part: string; obj: THREE.Object3D; matrix: THREE.Matrix4 }[] {
+    const out: { uid: string; part: string; obj: THREE.Object3D; matrix: THREE.Matrix4 }[] = [];
+    for (const n of nodes.values()) {
+      if (!n.obj || !n.place || n.off || !n.group.visible || n.uid === '__new') continue;
+      const to = (n.group.userData.to as THREE.Vector3 | undefined) ?? n.group.position;
+      out.push({ uid: n.uid, part: 'mach', obj: n.obj, matrix: new THREE.Matrix4().compose(to, n.group.quaternion, n.group.scale) });
+    }
+    const world = (c: THREE.Object3D) => { c.updateWorldMatrix(true, false); return c.matrixWorld.clone(); };
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) out.push({ uid: c.userData.uid as string, part: 'fence', obj: c, matrix: world(c) });
+    for (const c of walkRoot?.children ?? []) if (c.visible && String(c.userData.uid ?? '').startsWith('walk:')) out.push({ uid: c.userData.uid as string, part: 'walk', obj: c, matrix: world(c) });
+    for (const c of subParts()) out.push({ uid: c.userData.uid as string, part: 'sub', obj: c, matrix: world(c) });
+    return out;
+  }
+  /** Stand der Linie (billig): ändert er sich, werden die Spiegelungen neu aufgebaut */
+  function mirrorSig(): string {
+    if (!mirrors.length) return '';
+    const parts: string[] = [JSON.stringify(mirrors)];
+    for (const n of nodes.values()) {
+      if (!n.obj || !n.place || n.off || !n.group.visible) continue;
+      const to = (n.group.userData.to as THREE.Vector3 | undefined) ?? n.group.position;
+      parts.push(`${n.obj.uuid}@${Math.round(to.x)},${Math.round(to.y)},${Math.round(to.z)},${n.group.rotation.z.toFixed(4)},${n.glass ? 1 : 0}`);
+    }
+    for (const root of [fenceRoot, walkRoot, subRoot]) {
+      if (!root) continue;
+      parts.push(`${root.uuid}:${root.visible ? 1 : 0}`);
+      for (const c of root.children) parts.push(`${c.uuid}:${c.visible ? 1 : 0}:${c.children.length}`);
+    }
+    return parts.join('|');
+  }
+  const mirrorMat = (m: Pick<SceneMirror, 'axis' | 'offset'>) => (m.axis === 'y'
+    ? new THREE.Matrix4().set(-1, 0, 0, m.offset, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+    : new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, m.offset, 0, 0, 1, 0, 0, 0, 0, 1));
+  function rebuildMirrors() {
+    mirSig = mirrorSig();
+    for (const g of [...mirRoot.children]) mirRoot.remove(g);
+    if (!mirrors.length) return;
+    const src = mirrorSources();
+    for (const m of mirrors) {
+      const g = new THREE.Group();
+      g.matrixAutoUpdate = false;
+      g.matrix.copy(mirrorMat(m));
+      g.userData.mirrorId = m.id;
+      g.userData.inDrawing = m.inDrawing;
+      g.visible = m.visible;
+      for (const s of src) {
+        if (m.skip.includes(s.part)) continue;
+        const c = cloneLite(s.obj);
+        if (!c) continue;
+        c.matrixAutoUpdate = false;
+        c.matrix.copy(s.matrix);
+        c.visible = true;
+        c.userData.uid = `mir:${m.id}:${s.uid}`;
+        g.add(c);
+      }
+      if (m.glass) setGlassObj(g, true);
+      mirRoot.add(g);
+    }
+    mirRoot.updateMatrixWorld(true);
+  }
+  /** im Bild-Takt: Linie geändert → Spiegelungen nachziehen (höchstens alle 300 ms prüfen) */
+  function checkMirrors(now: number) {
+    if (!mirrors.length || mirDrag || now - mirCheck < 300) return;
+    mirCheck = now;
+    if (mirrorSig() !== mirSig) { rebuildMirrors(); updateGrid(); }
+  }
+  /** Spiegelung unter dem Zeiger (nur wenn keine Maschine davor liegt) */
+  function mirrorAt(cx: number, cy: number): { id: string; g: THREE.Object3D; point: THREE.Vector3 } | null {
+    const groups = mirRoot.children.filter((g) => g.visible);
+    if (!groups.length) return null;
+    const rc = rayAt(cx, cy);
+    const hit = rc.intersectObjects(groups, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    if (!hit) return null;
+    const mh = rc.intersectObjects([...nodes.values()].filter((n) => n.group.visible).map((n) => n.group), true).find((h) => h.object.userData.uid && (h.object as THREE.Mesh).isMesh);
+    if (mh && mh.distance < hit.distance) return null;
+    let g: THREE.Object3D | null = hit.object;
+    while (g && g.parent !== mirRoot) g = g.parent;
+    return g ? { id: g.userData.mirrorId as string, g, point: hit.point.clone() } : null;
+  }
+  function startMirrorDrag(e: PointerEvent, h: { id: string; g: THREE.Object3D; point: THREE.Vector3 }): boolean {
+    const m = mirrors.find((x) => x.id === h.id);
+    if (!m) return false;
+    // Ebene durch den Treffpunkt, die die Verschiebe-Achse enthält und möglichst zum Betrachter zeigt
+    const a = m.axis === 'y' ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const look = new THREE.Vector3();
+    camera.getWorldDirection(look);
+    const nrm = look.clone().addScaledVector(a, -look.dot(a));
+    if (nrm.lengthSq() < 1e-6) nrm.set(0, 0, 1);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(nrm.normalize(), h.point);
+    mirDrag = { id: m.id, axis: m.axis, start: m.offset, off: m.offset, p0: h.point, plane, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false, g: h.g };
+    controls.enabled = false;
+    window.addEventListener('pointermove', onMirrorMove);
+    window.addEventListener('pointerup', onMirrorUp);
+    window.addEventListener('pointercancel', onMirrorUp);
+    return true;
+  }
+  const onMirrorMove = (e: PointerEvent) => {
+    const d = mirDrag;
+    if (!d || e.pointerId !== d.pointer) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
+    d.moved = true;
+    dom.style.cursor = 'grabbing';
+    const p = new THREE.Vector3();
+    if (!rayAt(e.clientX, e.clientY).ray.intersectPlane(d.plane, p)) return;
+    const delta = d.axis === 'y' ? p.x - d.p0.x : p.y - d.p0.y;
+    // auf 10 mm (mit Strg auf ganze 100 mm)
+    const step = e.ctrlKey || e.metaKey ? 100 : 10;
+    d.off = Math.round((d.start + delta) / step) * step;
+    d.g.matrix.copy(mirrorMat({ axis: d.axis, offset: d.off }));
+    d.g.updateMatrixWorld(true);
+  };
+  const onMirrorUp = (e: PointerEvent) => {
+    const d = mirDrag;
+    if (!d || e.pointerId !== d.pointer) return;
+    mirDrag = null;
+    controls.enabled = true;
+    dom.style.cursor = '';
+    window.removeEventListener('pointermove', onMirrorMove);
+    window.removeEventListener('pointerup', onMirrorUp);
+    window.removeEventListener('pointercancel', onMirrorUp);
+    if (d.moved && d.off !== d.start) {
+      const m = mirrors.find((x) => x.id === d.id);
+      if (m) m.offset = d.off;
+      opts.onMirrorMove?.(d.id, d.off);
+    } else if (!d.moved) opts.onMirrorPick?.(d.id);
+  };
+
   async function viewOf(spec: ViewSpec): Promise<ProjectedView | null> {
     // bis zu 30 s warten, bis alle Modelle aufgebaut sind
     for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) {
@@ -675,6 +856,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.330: Unterbau (Haken „In der Zeichnung“)
     for (const u of subKids) if (u.userData.inDrawing) { u.visible = true; for (const c of u.children) if (c.userData.uid) items.push({ uid: c.userData.uid as string, obj: c }); }
+    // 0.338: Spiegelungen (Haken „In der Zeichnung“) – je gespiegeltes Element eine eigene uid „mir:<id>:<Original>“
+    if (mirrors.length) {
+      if (mirrorSig() !== mirSig) rebuildMirrors();
+      for (const g of mirRoot.children) {
+        hallWas.set(g, g.visible);
+        if (!g.userData.inDrawing) continue;
+        g.visible = true;
+        for (const c of g.children) items.push({ uid: c.userData.uid as string, obj: c });
+      }
+    }
     const items0 = items.length ? projectView(renderer, scene, items, spec) : null;
     for (const [c, v] of hallWas) c.visible = v;
     // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
@@ -811,7 +1002,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, hallRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, hallRoot, mirRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -980,7 +1171,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return l;
   }
   function updateGrid() {
-    const box = sceneBox();
+    const box = sceneBox(true, true);
     const out = (v: number, dir: -1 | 1) => (dir < 0 ? Math.floor((v - 5000) / 5000) : Math.ceil((v + 5000) / 5000)) * 5000;
     const x0 = box.isEmpty() ? GROUND.x0 : Math.min(GROUND.x0, out(box.min.x, -1));
     const x1 = box.isEmpty() ? GROUND.x1 : Math.max(GROUND.x1, out(box.max.x, 1));
@@ -2332,6 +2523,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     // 0.298 Rahmenauswahl: im Auswahlmodus (Knopf/Taste B) oder mit Umschalt + Ziehen – statt Drehen/Verschieben
     if (boxOn || (e.shiftKey && e.pointerType === 'mouse')) { startBox(e); return; }
+    // 0.338 (Basti): Spiegelung anfassen = quer zur Spiegelachse verschieben (antippen = Einstellungen)
+    if (mirrors.length && !opts.isReadOnly?.()) {
+      const mh = mirrorAt(e.clientX, e.clientY);
+      if (mh && startMirrorDrag(e, mh)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    }
     // zweiter Finger (Zoomen mit zwei Fingern) = kein Klick
     clickDown = clickDown && clickDown.id !== e.pointerId && performance.now() - clickDown.t < 2000 ? null
       : { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), touch: e.pointerType !== 'mouse' };
@@ -2378,7 +2574,9 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (meter.active || boxOn || boxDrag) { dom.style.cursor = 'crosshair'; return; }
       if (groupDrag) return;
       const fc = subInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? walkInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? fenceInput?.hover(e, rayAt(e.clientX, e.clientY).ray) ?? null;
-      dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab' : '');
+      if (mirDrag) return;
+      dom.style.cursor = fc ?? (layerInput?.hover(rayAt(e.clientX, e.clientY).ray) ? 'ew-resize' : pick(e.clientX, e.clientY) ? 'grab'
+        : mirrors.length && !opts.isReadOnly?.() && mirrorAt(e.clientX, e.clientY) ? 'move' : '');
     }
   };
   const onWheel = (e: WheelEvent) => {
@@ -2797,6 +2995,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     const dt = Math.min(0.1, (now - lastT) / 1000);
     lastT = now;
     if (frameCb) frameCb(dt);
+    checkMirrors(now);
     if (followAt && !drag?.active) {
       // weich hinterher: Blickpunkt und Kamera gemeinsam verschieben
       const d = followAt.clone().sub(controls.target).multiplyScalar(Math.min(1, dt * 4));
@@ -2995,6 +3194,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (o && !o.parent) scene.add(o);
     },
     setSubInput(h) { subInput = h; },
+    setMirrors(list) {
+      if (mirDrag) return;
+      mirrors = list.map((m) => ({ ...m, skip: [...m.skip] }));
+      rebuildMirrors();
+      updateGrid();
+    },
     modelSnap(cx, cy) { return meter.snapAt(cx, cy); },
     setHall(o) {
       if (hallRoot && hallRoot !== o) scene.remove(hallRoot); // Geometrie ist geteilt (ein Würfel), nichts freigeben
@@ -3042,6 +3247,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       fenceInput = null;
       walkInput = null;
       subInput = null;
+      window.removeEventListener('pointermove', onMirrorMove);
+      window.removeEventListener('pointerup', onMirrorUp);
+      window.removeEventListener('pointercancel', onMirrorUp);
+      scene.remove(mirRoot);
       dom.removeEventListener('dblclick', onDbl, { capture: true });
       document.removeEventListener('pointerdown', onInfoDown, true);
       if (drag) endDrag(true);

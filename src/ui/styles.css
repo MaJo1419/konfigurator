@@ -3618,6 +3618,7 @@ input, select, textarea { min-height: var(--touch); }
 .plant-top [data-hall]                 { --ic: #b45309; }
 .plant-top [data-walk]                 { --ic: #f97316; }
 .plant-top [data-sub]                  { --ic: #0d9488; } /* 0.333 Unterbau: Türkis (Basti: nicht weiß) */
+.plant-top [data-mirror]               { --ic: #db2777; } /* 0.338 Linie spiegeln */
 .plant-top [data-backdrops]            { --ic: #16a34a; }
 .plant-top [data-action="fit"]         { --ic: #4f46e5; }
 .plant-top [data-action="window"]      { --ic: #0284c7; }
@@ -3646,6 +3647,7 @@ input, select, textarea { min-height: var(--touch); }
 .plant-top .pill-btn[aria-pressed="true"], .plant-top .view-menu > .pill-btn[aria-expanded="true"],
 .plant-top .pill-btn[data-backdrops][aria-expanded="true"], .plant-top .pill-btn[data-fence][aria-expanded="true"],
 .plant-top .pill-btn[data-hall][aria-expanded="true"], .plant-top .pill-btn[data-walk][aria-expanded="true"], .plant-top .pill-btn[data-sub][aria-expanded="true"],
+.plant-top .pill-btn[data-mirror][aria-expanded="true"],
 .plant-top .pill-btn[data-action="boxsel"][aria-pressed="true"], .plant-top .pill-btn[data-action="measure"][aria-pressed="true"] {
   background: var(--ic-d); border-color: var(--ic-d); color: #fff; }
 .plant-top .pill-btn[aria-pressed="true"] .ui-ic, .plant-top .view-menu > .pill-btn[aria-expanded="true"] .ui-ic,
@@ -3770,3 +3772,20 @@ input, select, textarea { min-height: var(--touch); }
 .col-row input[type="color"] { box-sizing: border-box; width: 36px; min-width: 0; height: 30px; min-height: 0; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: none; cursor: pointer; }
 .col-row code { font-size: 12px; min-width: 62px; }
 .col-row input[type="text"] { flex: 1; min-width: 0; }
+
+/* ---------- 0.338 (Basti): Linie spiegeln ---------- */
+.mir-pop .mir-add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 10px; }
+.mir-pop .mir-add .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 0; padding: 8px 10px; text-align: left; white-space: normal; }
+.mir-pop .mir-add .btn .small { font-weight: 400; }
+.mir-pop .mir-axis { display: inline-flex; border: 1px solid var(--border); border-radius: var(--r-pill); overflow: hidden; }
+.mir-pop .mir-axis button { border: 0; background: var(--surface); color: var(--fg); padding: 5px 12px; font: inherit; cursor: pointer; }
+.mir-pop .mir-axis button.on { background: #db2777; color: #fff; }
+.mir-pop .mir-move { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mir-pop .mir-move input[type=number] { width: 110px; }
+.mir-pop .mir-move .btn.small { min-height: 0; padding: 4px 8px; }
+.mir-pop .mir-name { width: 100%; }
+.mir-pop .mir-parts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.mir-pop .hall-tab.on { border-color: #db2777; background: color-mix(in srgb, #db2777 12%, transparent); }
+/* 0.338: Spiegelungen in „Elemente“ der Zeichnung – Name ganz lesbar (umbrechen statt abschneiden), mit Farbstrich */
+.drw-vis-g[data-vis-grp^="mir:"] .drw-vis-ht { white-space: normal; overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; font-size: .8rem; color: var(--fg);
+  border-left: 3px solid #db2777; padding-left: 6px; }
