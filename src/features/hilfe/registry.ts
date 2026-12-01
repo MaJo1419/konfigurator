@@ -271,6 +271,8 @@ export const FEATURES: HelpFeature[] = [
     text: 'Kategorien und Maschinenarten pflegen.', steps: ['Admin → Reiter „Kategorien & Maschinenarten“.'], target: '[data-tab="categories"]', press: true },
   { id: 'anschlusspunkte', title: 'Anschlusspunkte eines Assets', place: 'asset', keywords: ['anschlusspunkt', 'punkt', 'grün', 'einfügepunkt', 'übertragen', 'ziehen'],
     text: 'Punkte im 3D ziehen und auf andere Maschinen übertragen.', steps: ['Admin → Assets → Maschine öffnen.', 'Abschnitt „Anschlusspunkte“.'] },
+  { id: '3d-modell-hochladen', title: '3D-Modell hochladen (GLB, STEP oder ZIP)', place: 'asset', keywords: ['3d', 'modell', 'glb', 'step', 'stp', 'zip', 'hochladen', 'upload', '3d-datei'],
+    text: 'GLB oder STEP hochladen – oder eine ZIP mit beiden: Das GLB wird angezeigt, das STEP automatisch für den STEP/IFC-Export mitgespeichert.', steps: ['Admin → Assets → Maschine öffnen.', 'Reiter „3D-Datei“ → „3D-Modell hochladen“.', 'GLB, STEP oder ZIP (mit GLB + STEP) wählen.'] },
   { id: 'planungs-pdf', title: 'Planungs-PDF hochladen', place: 'asset', keywords: ['planung', 'pdf', 'hochladen'],
     text: 'Mehrere Planungs-PDFs je Asset, sichtbar im Fenster Einstellungen.', steps: ['Admin → Assets → Maschine öffnen.', 'Abschnitt „Planungs-PDF“.'] },
   { id: 'prospektbild', title: 'Bild fürs Angebot', place: 'asset', keywords: ['bild', 'foto', 'prospekt', 'angebot', 'jpg', 'png'],
