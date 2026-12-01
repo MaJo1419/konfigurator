@@ -13,6 +13,7 @@
  *  - Positionen, deren Maschine es im Katalog nicht mehr gibt, bekommen keine Nummer.
  */
 import type { ProjectItem } from './catalog';
+import { withParents } from './chain';
 
 export interface PosNumber {
   /** angezeigte Nummer, z. B. „010“ */
@@ -61,5 +62,31 @@ export function positionNumbers(items: ProjectItem[], counts: (it: ProjectItem) 
   const seen = new Map<string, number>();
   for (const p of out.values()) seen.set(p.pos, (seen.get(p.pos) ?? 0) + 1);
   for (const p of out.values()) p.dup = (seen.get(p.pos) ?? 0) > 1;
+  return out;
+}
+
+/**
+ * 0.342 (Basti): Position in der Liste verschieben – `uid` kommt vor (oder mit `after` hinter) `target`.
+ * Nur die Reihenfolge ändert sich: die automatischen Positionsnummern werden danach neu vergeben,
+ * Nummern von Hand bleiben. Die Lage in der Anlage bleibt – dafür wird der Vorgänger jeder Position
+ * vorher fest gespeichert (sonst würde eine Position ohne gespeicherten Vorgänger an die neue Nachbarin rücken).
+ * `area`: Bereich, in den die Position dabei kommt (undefined = unverändert).
+ * Gibt dieselbe Liste zurück, wenn sich nichts ändert.
+ */
+export function moveItem(items: ProjectItem[], uid: string, target: string, after: boolean, area?: string): ProjectItem[] {
+  const from = items.findIndex((x) => x.uid === uid);
+  if (from < 0 || !items.some((x) => x.uid === target)) return items;
+  const moved = items[from];
+  const newArea = area !== undefined && area !== moved.area;
+  if (uid === target && !newArea) return items;
+  const rest = items.filter((x) => x.uid !== uid);
+  const at = uid === target ? from : rest.findIndex((x) => x.uid === target) + (after ? 1 : 0);
+  const same = at === from;
+  if (same && !newArea) return items;
+  const fixed = withParents(items);
+  const byUid = new Map(fixed.map((x) => [x.uid, x]));
+  const out = rest.map((x) => byUid.get(x.uid)!);
+  const m = byUid.get(uid)!;
+  out.splice(at, 0, newArea ? { ...m, area } : m);
   return out;
 }
