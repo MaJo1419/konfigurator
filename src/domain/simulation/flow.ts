@@ -126,9 +126,53 @@ export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
 }
 
 /** Stammweg je nach Einstellung: nach Verbindung (Standard) oder nach Positionsnummer */
-// 0.350 (Basti): immer nach Positionsnummer (Umschalter weg) – nur ohne Reihenfolge nach Verbindung
-export const simLine = (items: FlowItem[], _s: Pick<SimSettings, 'byPos'>, order: string[]): Station[] =>
-  (order.length ? lineByOrder(items, order) : mainLine(items));
+/**
+ * 0.351 (Basti): Stammweg folgt einfach der Linie im 3D – egal welche Positionsnummern und ob sauber angedockt.
+ * Start wie bisher (Anfang der Kette); dann jeweils die nächste Maschine, deren Einfügepunkt YE in Förderrichtung voraus
+ * auf der Linie liegt (quer bis 2 m daneben). Liegt keine voraus, geht es am angedockten Nachfolger weiter (Kurve/Drehung).
+ */
+export function lineByWalk(items: FlowItem[]): Station[] {
+  if (!items.length) return [];
+  const startUid = mainLine(items)[0]?.uid;
+  let cur = items.find((i) => i.uid === startUid) ?? items[0];
+  // Liegt noch eine Maschine weiter vorne in derselben Linie (vor dem Einlauf), beginnt der Stamm dort
+  {
+    const p0 = refPoint(cur.ports, cur.place), u0 = rotZ([0, 1, 0], cur.place.rot);
+    let back = 0;
+    for (const c of items) {
+      const v = sub(refPoint(c.ports, c.place), p0);
+      const along = v[0] * u0[0] + v[1] * u0[1], lat = Math.abs(v[0] * u0[1] - v[1] * u0[0]);
+      if (along < back - 1 && lat < 2000 && Math.abs(v[2]) < 3000) { back = along; cur = c; }
+    }
+  }
+  const chain: FlowItem[] = [];
+  const seen = new Set<string>();
+  let p = refPoint(cur.ports, cur.place);
+  let u = rotZ([0, 1, 0], cur.place.rot);
+  while (cur && !seen.has(cur.uid)) {
+    seen.add(cur.uid);
+    chain.push(cur);
+    let next: FlowItem | undefined, best = Infinity;
+    for (const c of items) {
+      if (seen.has(c.uid)) continue;
+      const v = sub(refPoint(c.ports, c.place), p);
+      const along = v[0] * u[0] + v[1] * u[1], lat = Math.abs(v[0] * u[1] - v[1] * u[0]);
+      if (along > 1 && lat < 2000 && Math.abs(v[2]) < 3000 && along < best) { best = along; next = c; }
+    }
+    if (!next) next = items.find((c) => !seen.has(c.uid) && c.parent === cur.uid);
+    if (!next) break;
+    const np = refPoint(next.ports, next.place), nu = rotZ([0, 1, 0], next.place.rot);
+    if (Math.abs(nu[0] * u[0] + nu[1] * u[1] - 1) < 1e-3) {
+      const k = (np[0] - p[0]) * u[0] + (np[1] - p[1]) * u[1];
+      p = [p[0] + u[0] * k, p[1] + u[1] * k, p[2]];
+    } else { p = np; u = nu; }
+    cur = next;
+  }
+  return mainLine(chain.map((it, k) => ({ ...it, parent: k ? chain[k - 1].uid : null, parentPort: undefined })));
+}
+
+/** Stammweg: 0.351 immer der Linie nach (Positionsnummern spielen keine Rolle) */
+export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, _order?: string[]): Station[] => lineByWalk(items);
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {

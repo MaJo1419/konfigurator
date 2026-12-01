@@ -528,7 +528,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      <p class="muted small">Stammweg: ${lineUids.length} von ${allUids.length} Maschinen, der Reihe nach (Positionsnummer), gerade durch den Einfügepunkt YE der ersten Maschine.</p>
+      <p class="muted small">Stammweg: ${lineUids.length} von ${allUids.length} Maschinen, so wie sie im 3D in der Linie stehen (Positionsnummern egal), gerade durch den Einfügepunkt YE der ersten Maschine.</p>
       ${allUids.length ? `<div class="mach-tools">
         <div class="anim-seg" role="group" aria-label="Filter">
           <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
@@ -540,7 +540,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <div class="mach-list">${all.map(({ uid, pos }) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
-        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Der Stamm läuft hier nicht durch (noch kein 3D-Modell geladen)">nicht im Stammweg</small>'}</span>
+        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Der Stamm läuft hier nicht durch – die Maschine steht nicht in der Linie (z. B. daneben oder Abzweig) oder hat noch kein 3D-Modell">nicht im Stammweg</small>'}</span>
           <span class="badge" data-src></span></summary>
         <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>

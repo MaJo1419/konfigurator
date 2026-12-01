@@ -48,6 +48,12 @@ describe('Stammweg', () => {
     expect(st.map((s) => [s.from[0], s.to[0]])).toEqual([[0, 0], [0, 0]]);
     expect(st[1].to[1]).toBe(5000);
   });
+  it('0.351: Stammweg folgt der Linie im 3D – Positionsnummern und Andocken egal', () => {
+    const items = [item('c', null, 5000), item('a', null, 0), { ...item('b', null, 2000), place: { x: 300, y: 2000, z: 0, rot: 0 } }, item('side', null, 2000, 2000, undefined, 5000)];
+    const st = simLine(items, {}, ['c', 'b', 'a', 'side']);
+    expect(st.map((s) => s.uid)).toEqual(['a', 'b', 'c']);
+    expect(st.every((s) => s.from[0] === 0 && s.to[0] === 0)).toBe(true);
+  });
   it('bei Abzweig geht es geradeaus weiter', () => {
     const st = mainLine([item('a', null, 0), item('s', 'a', 1000, 2000, 'Links', -2500), item('b', 'a', 2000, 2000, 'Vorne')]);
     expect(st.map((s) => s.uid)).toEqual(['a', 'b']);
@@ -68,7 +74,7 @@ describe('Stammweg', () => {
     const items = [item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('d', null, 4000), item('c', 'a', 1000, 2000, 'Links', -2500)];
     expect(mainLine(items).map((s) => s.uid)).toEqual(['a', 'b', 'd']);
     expect(lineByOrder(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'c', 'd']);
-    expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).length).toBe(4);
+    expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'd']); // 0.351: Abzweig daneben gehört nicht zur Linie
     expect(cleanSim({ byPos: true }).byPos).toBe(true);
     expect(cleanSim({}).byPos).toBeUndefined();
   });
