@@ -296,10 +296,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const proc = new Map(stations.map((st) => [st.uid,
       planeDrag?.uid === st.uid ? { steps: planeDrag.steps } : itemProcess(o.ownProcess(st.uid), o.catalogProcess(st.uid))]));
     lineUids = stations.map((st) => st.uid);
-    if (listEl && lineUids.join() !== listKey) drawList();
+    // 0.345 (Basti): Tauschen behält die Position (gleiche uid), bringt aber eine andere Maschine – Liste auch dann neu
+    if (listEl && listSig() !== listKey) drawList();
     const k = JSON.stringify([stations, s, autoHeight, [...proc]]);
     if (k === key) return;
     key = k;
+    listMarks.forEach((m) => m());
     path = buildPath(stations);
     anim.setLine(path, proc, s, s.height ?? autoHeight);
     lineProc = proc;
@@ -449,6 +451,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let editors: ProcessEditor[] = [];
   /** 0.328: offene Editoren je Maschine – zeigen den gespeicherten Stand, wenn er sich anderswo ändert (3D ziehen, Übertragen, anderes Fenster) */
   let listEds = new Map<string, { ed: ProcessEditor; json: string; el: HTMLElement; mark: () => void }>();
+  /** 0.345: Zeilen-Anzeige (Funktionen, Herkunft) je Maschine – auch zugeklappte folgen dem Stand */
+  let listMarks: (() => void)[] = [];
+  /** 0.345: Liste neu, wenn sich Reihenfolge ODER die Maschine an einer Position (Tauschen) ändert */
+  const listSig = () => lineUids.map((uid) => `${uid}|${o.labelOf(uid)}`).join('\n');
   function syncEditors() {
     for (const [uid, x] of listEds) {
       const steps = stepsOf(uid), js = stableJson(steps);
@@ -468,7 +474,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   function closeList() {
     editors.forEach((e) => e.dispose()); editors = []; listEds = new Map();
     if (listEl) listEl.innerHTML = '';
-    listEl = null; listKey = '';
+    listEl = null; listKey = ''; listMarks = [];
   }
   /** 0.182 (Basti): zeigt, welcher Abtransport hier gerade bearbeitet wird (Master oder eigener des gezeigten Schnittbilds) */
   function trHint() {
@@ -502,8 +508,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   }
   function drawList() {
     if (!listEl) return;
-    editors.forEach((e) => e.dispose()); editors = []; listEds = new Map();
-    listKey = lineUids.join();
+    editors.forEach((e) => e.dispose()); editors = []; listEds = new Map(); listMarks = [];
+    listKey = listSig();
     const ro = o.readOnly();
     const withFn = lineUids.filter((uid) => stepsOf(uid).length).length;
     listEl.innerHTML = `
@@ -556,7 +562,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         sec.classList.toggle('empty', !steps.length);
         reset.hidden = !own || ro;
         toCat.hidden = !own || ro;
+        if (listFilter === 'mit') sec.hidden = !steps.length && !sec.open;
       };
+      listMarks.push(mark);
       const build = () => {
         if (ed) return;
         const edEl = sec.querySelector<HTMLElement>('[data-ed]')!;
