@@ -131,7 +131,7 @@ export function lineByOrder(items: FlowItem[], order: string[]): Station[] {
  * Start wie bisher (Anfang der Kette); dann jeweils die nächste Maschine, deren Einfügepunkt YE in Förderrichtung voraus
  * auf der Linie liegt (quer bis 2 m daneben). Liegt keine voraus, geht es am angedockten Nachfolger weiter (Kurve/Drehung).
  */
-export function lineByWalk(items: FlowItem[]): Station[] {
+export function lineByWalk(items: FlowItem[], order: string[] = []): Station[] {
   if (!items.length) return [];
   const startUid = mainLine(items)[0]?.uid;
   let cur = items.find((i) => i.uid === startUid) ?? items[0];
@@ -160,6 +160,18 @@ export function lineByWalk(items: FlowItem[]): Station[] {
       if (along > 1 && lat < 2000 && Math.abs(v[2]) < 3000 && along < best) { best = along; next = c; }
     }
     if (!next) next = items.find((c) => !seen.has(c.uid) && c.parent === cur.uid);
+    // 0.353 (Basti „da bricht die Animation ab“): liegt nichts voraus und hängt nichts an, geht es mit der
+    // nächsten Positionsnummer weiter, die weiter vorne steht – egal wie weit seitlich und wie sie verbunden ist
+    if (!next && order.length) {
+      const by = new Map(items.map((i) => [i.uid, i]));
+      const k = order.indexOf(cur.uid);
+      // nur nach vorne (in Förderrichtung, seitlich egal) – was hinter dem Ende steht, gehört nicht zur Linie
+      next = order.slice(k + 1).map((u) => by.get(u)).find((c): c is FlowItem => {
+        if (!c || seen.has(c.uid)) return false;
+        const v = sub(refPoint(c.ports, c.place), p);
+        return v[0] * u[0] + v[1] * u[1] > 1;
+      });
+    }
     if (!next) break;
     const np = refPoint(next.ports, next.place), nu = rotZ([0, 1, 0], next.place.rot);
     if (Math.abs(nu[0] * u[0] + nu[1] * u[1] - 1) < 1e-3) {
@@ -172,7 +184,7 @@ export function lineByWalk(items: FlowItem[]): Station[] {
 }
 
 /** Stammweg: 0.351 immer der Linie nach (Positionsnummern spielen keine Rolle) */
-export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, _order?: string[]): Station[] => lineByWalk(items);
+export const simLine = (items: FlowItem[], _s?: Pick<SimSettings, 'byPos'>, order?: string[]): Station[] => lineByWalk(items, order);
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {

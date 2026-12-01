@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Port } from '../ports';
-import { buildPath, cleanSim, lineByOrder, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
+import { lineByWalk, buildPath, cleanSim, lineByOrder, logPeriod, logsAt, mainLine, pointAt, simLine, simDefaults, type FlowItem } from './flow';
 
 const ye: Port = { name: 'YE', source: 'ins', pos: [0, 0, 0], dir: [0, -1, 0] };
 const front = (len: number): Port => ({ name: 'Vorne', source: 'auto', pos: [0, len, 0], dir: [0, 1, 0] });
@@ -77,6 +77,12 @@ describe('Stammweg', () => {
     expect(simLine(items, { byPos: true }, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'd']); // 0.351: Abzweig daneben gehört nicht zur Linie
     expect(cleanSim({ byPos: true }).byPos).toBe(true);
     expect(cleanSim({}).byPos).toBeUndefined();
+  });
+  it('0.353: bricht die Linie ab, geht es mit der nächsten Positionsnummer weiter', () => {
+    // c steht 10 m seitlich (nicht voraus, nicht angedockt), d wieder dahinter
+    const items = [item('a', null, 0), item('b', 'a', 2000, 2000, 'Vorne'), item('c', null, 4000, 2000, undefined, 10000), item('d', null, 6000, 2000, undefined, 10000)];
+    expect(lineByWalk(items).map((s) => s.uid)).toEqual(['a', 'b']);
+    expect(lineByWalk(items, ['a', 'b', 'c', 'd']).map((s) => s.uid)).toEqual(['a', 'b', 'c', 'd']);
   });
   it('Punkt und Richtung auf dem Weg', () => {
     const p = buildPath([{ uid: 'a', from: [0, 0, 0], to: [0, 1000, 0] }, { uid: 'b', from: [0, 1000, 0], to: [1000, 1000, 0] }]);
