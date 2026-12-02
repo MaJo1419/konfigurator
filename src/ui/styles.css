@@ -3843,3 +3843,4 @@ input, select, textarea { min-height: var(--touch); }
 .area-pop .loop-row .loop-speed { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; margin: 0; font-size: .78rem; color: var(--muted); }
 .area-pop .loop-row .loop-speed input { width: 4.5em; }
 .loop-cands { max-height: 50vh; overflow: auto; }
+.area-pop .loop-link { display: inline; padding: 0 2px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }

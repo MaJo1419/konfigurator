@@ -53,7 +53,7 @@ import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from '.
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
-import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
+import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopAncestors, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
 import { createRadialMenu, type RadialItem } from './radial-menu';
@@ -1882,26 +1882,33 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="loop-rows">${rows}</div>
         ${roHint}
         <hr />
+        <button type="button" class="pop-item" data-action="loop-from-pick" data-uid="${esc(uid)}"${readOnly ? ' disabled' : ''}>↺ Anderes Element zum Rausgehen wählen …</button>
         <button type="button" class="pop-item" data-action="loop-pick" data-uid="${esc(uid)}"${readOnly ? ' disabled' : ''}>↺ Anderes Element zum Reinkommen wählen …</button>
         <button type="button" class="pop-item danger" data-action="loop-open" data-uid="${esc(uid)}"${readOnly ? ' disabled' : ''}>✕ Schleife öffnen</button>`, anchor);
       return;
     }
     loopPickAll = false;
-    const { branch } = loopPath(project.items, uid);
-    if (!branch) {
-      openPop(`
+    const pickFrom = loopFromAll;
+    loopFromAll = false;
+    const { branch } = loopPath(project.items, uid, undefined, it?.loopFrom);
+    if (!branch || pickFrom) {
+      // Basti 02.12.: kein Abzweig erkannt (oder neu wählen) – Element wählen, an dem der Stamm rausgeht
+      const ups = loopAncestors(project.items, uid).filter((u) => byId.has(byUid.get(u)?.assetId ?? ''));
+      openPop(ups.length ? `
+        <div class="pop-title">↺ Schleife schließen – wo geht der Stamm raus?</div>
+        <div class="pop-note muted small">Wähle das Element der Linie, an dem der Rückweg anfängt. Alles zwischen dort und hier ist der Rückweg. Oben steht das nächste.</div>
+        ${roHint}
+        <div class="loop-cands">${ups.map((u) => `<button type="button" class="pop-item${branch === u ? ' on' : ''}" data-action="loop-from" data-uid="${esc(uid)}" data-from="${esc(u)}"${readOnly ? ' disabled' : ''}>${esc(name(u))}${branch === u ? ' ✓' : ''}</button>`).join('')}</div>` : `
         <div class="pop-title">↺ Schleife schließen</div>
-        <div class="pop-note small">Dieses Element hängt noch an keinem <b>Abzweig</b>.<br />
-        So geht es: Den Rückweg seitlich an ein Element der Linie ansetzen (⊕ links oder rechts) – dort geht der Stamm raus.
-        Dann am <b>letzten</b> Element des Rückwegs auf ↺ Schleife tippen und wählen, wo der Stamm wieder reinkommt.</div>`, anchor);
+        <div class="pop-note small">Dieses Element hängt an keinem anderen Element. Bitte den Rückweg zuerst an einem ⊕ der Linie ansetzen, dann hier die Schleife schließen.</div>`, anchor);
       return;
     }
     const here = it?.place;
     const dist = (u: string) => { const p = byUid.get(u)?.place; return here && p ? Math.hypot(p.x - here.x, p.y - here.y) : 1e12; };
-    const cands = loopTargets(project.items, uid).filter((u) => byId.has(byUid.get(u)?.assetId ?? '')).sort((a, b) => dist(a) - dist(b));
+    const cands = loopTargets(project.items, uid, it?.loopFrom).filter((u) => byId.has(byUid.get(u)?.assetId ?? '')).sort((a, b) => dist(a) - dist(b));
     openPop(`
       <div class="pop-title">↺ Schleife schließen – wo kommt der Stamm wieder rein?</div>
-      <div class="pop-note muted small">Raus geht er bei <b>${esc(name(branch))}</b>. Am nächsten liegt das oberste Element.</div>
+      <div class="pop-note muted small">Raus geht er bei <b>${esc(name(branch))}</b> <button type="button" class="loop-link" data-action="loop-from-pick" data-uid="${esc(uid)}">ändern</button>. Am nächsten liegt das oberste Element.</div>
       ${roHint}
       <div class="loop-cands">${cands.map((u, i) => `<button type="button" class="pop-item${loop?.target === u ? ' on' : ''}" data-action="loop-set" data-uid="${esc(uid)}" data-target="${esc(u)}"${readOnly ? ' disabled' : ''}>${esc(name(u))}${i === 0 ? ' <span class="muted small">· am nächsten</span>' : ''}${loop?.target === u ? ' ✓' : ''}</button>`).join('')}</div>`, anchor);
   }
@@ -1933,6 +1940,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
   /** „Anderes Element wählen“ zeigt beim nächsten Öffnen die Liste statt des Kreises */
   let loopPickAll = false;
+  /** „Anderes Element zum Rausgehen“ zeigt beim nächsten Öffnen die Liste der Vorgänger */
+  let loopFromAll = false;
   /** Förderart/Tempo im Kreis-Fenster geändert */
   function setConveyor(uid: string, k: 'mode' | 'speed', raw: string) {
     const it = project?.items.find((x) => x.uid === uid);
@@ -2859,7 +2868,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined, twin: undefined, loopTo: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined, twin: undefined, loopTo: undefined, loopFrom: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -2877,7 +2886,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const by = new Map<string, Partial<ProjectItem>>();
       for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
       // Rundlauf: Schleife zum gelöschten Element ist offen
-      for (const x of project.items) if (x.loopTo === uid) by.set(x.uid, { ...by.get(x.uid), loopTo: undefined });
+      for (const x of project.items) if (x.loopTo === uid || x.loopFrom === uid) by.set(x.uid, { ...by.get(x.uid), loopTo: undefined, loopFrom: undefined });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
     } else if (action === 'twin') {
@@ -3007,8 +3016,20 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'loop-open': (el) => {
       closePop();
       if (readOnly) { readOnlyHint(); return; }
-      updateItem(el.dataset.uid!, { loopTo: undefined });
+      updateItem(el.dataset.uid!, { loopTo: undefined, loopFrom: undefined });
       toast('Schleife geöffnet – Strg+Z holt sie zurück.');
+    },
+    'loop-from': (el) => {
+      if (readOnly) { closePop(); readOnlyHint(); return; }
+      updateItem(el.dataset.uid!, { loopFrom: el.dataset.from! });
+      loopPickAll = true;
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="loop"]');
+      loopMenu(el.dataset.uid!, (b ?? root).getBoundingClientRect());
+    },
+    'loop-from-pick': (el) => {
+      loopFromAll = true;
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="loop"]');
+      loopMenu(el.dataset.uid!, (b ?? root).getBoundingClientRect());
     },
     'loop-pick': (el) => {
       loopPickAll = true;

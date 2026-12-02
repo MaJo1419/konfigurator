@@ -14,7 +14,7 @@
 import type { Asset, ProjectItem } from './catalog';
 import { chainParents } from './chain';
 
-type LoopItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'>;
+type LoopItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo' | 'loopFrom'>;
 
 export interface Loop {
   /** letztes Element des Rückwegs – hier ist „Schleife schließen“ eingestellt */
@@ -27,10 +27,14 @@ export interface Loop {
   members: string[];
 }
 
-/** Rückweg eines Schließers: er selbst und seine Vorgänger bis (ohne) zum Abzweig, in Fahrtrichtung */
-export function loopPath(items: LoopItem[], closer: string, parents = chainParents(items)): { branch: string | null; members: string[] } {
+/**
+ * Rückweg eines Schließers: er selbst und seine Vorgänger bis (ohne) zum Abzweig, in Fahrtrichtung.
+ * Abzweig = `from` (von Hand gewählt, muss ein Vorgänger sein), sonst das erste Element nach oben mit mehr als einem Nachfolger.
+ */
+export function loopPath(items: LoopItem[], closer: string, parents = chainParents(items), from?: string): { branch: string | null; members: string[] } {
   const kids = new Map<string, number>();
   for (const p of parents.values()) if (p) kids.set(p, (kids.get(p) ?? 0) + 1);
+  const useFrom = !!from && loopAncestors(items, closer, parents).includes(from);
   const members: string[] = [];
   const seen = new Set<string>();
   let cur: string | null = closer;
@@ -39,10 +43,21 @@ export function loopPath(items: LoopItem[], closer: string, parents = chainParen
     members.unshift(cur);
     const p: string | null = parents.get(cur) ?? null;
     if (!p) return { branch: null, members };
-    if ((kids.get(p) ?? 0) > 1) return { branch: p, members };
+    if (useFrom ? p === from : (kids.get(p) ?? 0) > 1) return { branch: p, members };
     cur = p;
   }
   return { branch: null, members };
+}
+
+/**
+ * Basti 02.12.: Vorgänger des Schließers (nächster zuerst) – zur Wahl „wo geht der Stamm raus?“, wenn kein Abzweig
+ * zu erkennen ist (z. B. Linie hinter dem Abzweig noch nicht angedockt).
+ */
+export function loopAncestors(items: LoopItem[], closer: string, parents = chainParents(items)): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([closer]);
+  for (let p = parents.get(closer) ?? null; p && !seen.has(p); p = parents.get(p) ?? null) { seen.add(p); out.push(p); }
+  return out;
 }
 
 /**
@@ -56,7 +71,7 @@ export function loops(items: LoopItem[]): Loop[] {
   for (const it of items) {
     const t = it.loopTo;
     if (!t || t === it.uid || !uids.has(t)) continue;
-    const { branch, members } = loopPath(items, it.uid, parents);
+    const { branch, members } = loopPath(items, it.uid, parents, it.loopFrom);
     if (!branch || members.includes(t)) continue;
     out.push({ closer: it.uid, target: t, branch, members });
   }
@@ -69,8 +84,8 @@ export function loopUids(items: LoopItem[]): Set<string> {
 }
 
 /** Kann `target` Ziel für den Schließer `closer` sein? (nicht er selbst, nicht auf dem eigenen Rückweg) */
-export function loopTargets(items: LoopItem[], closer: string): string[] {
-  const { branch, members } = loopPath(items, closer);
+export function loopTargets(items: LoopItem[], closer: string, from?: string): string[] {
+  const { branch, members } = loopPath(items, closer, undefined, from);
   if (!branch) return [];
   const own = new Set(members);
   return items.map((i) => i.uid).filter((u) => !own.has(u));

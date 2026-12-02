@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanConveyor, itemConveyor, loopPath, loops, loopTargets, loopUids, readSpeed } from './loop';
+import { cleanConveyor, itemConveyor, loopAncestors, loopPath, loops, loopTargets, loopUids, readSpeed } from './loop';
 import { placeGroupItems } from './machine-groups';
 import { simLine, type FlowItem } from './simulation/flow';
 
@@ -69,5 +69,30 @@ describe('Rundlauf – Förderart und Tempo', () => {
   it('Anlage vor Katalog, Feld für Feld', () => {
     expect(itemConveyor({ conveyor: { speed: 40 } }, { conveyor: { mode: 'quer', speed: 20 } })).toEqual({ mode: 'quer', speed: 40 });
     expect(itemConveyor({}, undefined)).toEqual({ mode: undefined, speed: undefined });
+  });
+});
+
+describe('Rundlauf – Raus von Hand (0.359)', () => {
+  // Basti 02.12.: Linie hinter dem Abzweig nicht angedockt → kein Abzweig erkennbar
+  const noBranch = [
+    { uid: 'arIn', parent: null },
+    { uid: 'hm', parent: 'arIn' },
+    { uid: 'arOut', parent: 'hm' },
+    { uid: 'q1', parent: 'arOut' },
+    { uid: 'band', parent: 'q1' },
+    { uid: 'q2', parent: 'band', loopTo: 'arIn' },
+  ];
+  it('ohne Abzweig: kein Kreis, aber Vorgänger zur Wahl (nächster zuerst)', () => {
+    expect(loops(noBranch)).toEqual([]);
+    expect(loopAncestors(noBranch, 'q2')).toEqual(['band', 'q1', 'arOut', 'hm', 'arIn']);
+  });
+  it('mit gewähltem „raus bei“ gilt der Kreis', () => {
+    const items = noBranch.map((x) => (x.uid === 'q2' ? { ...x, loopFrom: 'arOut' } : x));
+    expect(loops(items)).toEqual([{ closer: 'q2', target: 'arIn', branch: 'arOut', members: ['q1', 'band', 'q2'] }]);
+    expect(loopTargets(items, 'q2', 'arOut')).toEqual(['arIn', 'hm', 'arOut']);
+  });
+  it('„raus bei“, das kein Vorgänger ist, wird ignoriert', () => {
+    const items = noBranch.map((x) => (x.uid === 'q2' ? { ...x, loopFrom: 'fremd' } : x));
+    expect(loops(items)).toEqual([]);
   });
 });
