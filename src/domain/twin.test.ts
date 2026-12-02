@@ -93,3 +93,21 @@ describe('Teile spiegeln (0.356)', () => {
     expect(twinViewOverride(r.items, sets, undefined)).toEqual({ on: [], off: [] });
   });
 });
+
+describe('Spiegeln einer einzelnen Maschine (0.361)', () => {
+  it('Querförderer an der Seite der Rollbahn wechselt auf die andere Seite der Rollbahn', () => {
+    n = 0;
+    const items = [item('a', 'A', 0, 0, null), item('q', 'B', 1500, 1000, 'a', { parentPort: 'Rechts', place: { x: 1500, y: 1000, z: 0, rot: 90 } })];
+    const r = makeTwins(items, ['q'], { set: 's1', show: 'mirror', byId, newUid })!;
+    const m = r.items.find((x) => x.twin?.of === 'q')!;
+    // Achse = Förderachse der Rollbahn (x = 0), nicht die eigene Achse des Querförderers
+    expect(m.place).toEqual({ x: -1500, y: 1000, z: 0, rot: 270 });
+    expect(m).toMatchObject({ parent: 'a', parentPort: 'Links' });
+  });
+
+  it('erste Maschine ohne Vorgänger: eigene Achse wie bisher', () => {
+    n = 0;
+    const r = makeTwins([item('a', 'A', 200, 0, null)], ['a'], { set: 's1', show: 'mirror', byId, newUid })!;
+    expect(r.items.find((x) => x.twin?.of === 'a')!.place).toMatchObject({ x: 200, y: 0 });
+  });
+});
