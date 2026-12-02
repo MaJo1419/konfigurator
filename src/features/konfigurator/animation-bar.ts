@@ -330,7 +330,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = k;
     listMarks.forEach((m) => m());
     path = buildPath(stations);
-    anim.setLine(path, proc, s, s.height ?? autoHeight);
+    // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
+    anim.setLine(path, proc, s, viaRoute?.length ? (s.height !== undefined ? s.height - autoHeight : 0) : s.height ?? autoHeight);
     lineProc = proc;
     syncEditors();
     syncMaster();

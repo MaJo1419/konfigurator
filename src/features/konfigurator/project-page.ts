@@ -3139,11 +3139,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
             if (!steps.length) return null;
             const boxes = scene.itemBoxes(), byUid = new Map(project.items.map((x) => [x.uid, x]));
             const geo = new Map<string, RouteGeo>();
+            // 0.366 (Basti: Höhensprünge/schwebender Stamm im Rundlauf): der Stamm liegt auf der Oberkante JEDES Förderers,
+            // Maschinen ohne eigene Auflage bekommen die Höhe der Förderer davor/dahinter (Ersatz: mittlere Förderhöhe)
+            const isFT = (uid: string) => { const it = byUid.get(uid); return !!it && maps().byId.get(it.assetId)?.category === 'FT'; };
+            const tops = flow.filter((f) => isFT(f.uid) && (f.top ?? 0) > 0).map((f) => f.top!).sort((a, b) => a - b);
+            const midTop = tops.length ? tops[Math.floor(tops.length / 2)] : 800;
             for (const f of flow) {
               const b = boxes.get(f.uid), it = byUid.get(f.uid);
               if (!b || !it) continue;
               const ye = refPoint(f.ports, f.place);
+              const own = isFT(f.uid) && (f.top ?? 0) > 0;
               geo.set(f.uid, {
+                z: ye[2] + (own ? f.top! : midTop), ...(own ? {} : { zSoft: true }),
                 c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
                 rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
                 shift: shifts?.get(f.uid) ?? it.xferShift,
