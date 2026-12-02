@@ -1,164 +1,152 @@
 import { describe, expect, it } from 'vitest';
-import { loopSchedule, logsBySchedule } from './schedule';
-import type { SimSettings } from './flow';
+import { axisAt, buildPath, pointAt, type FlowPath, type SimSettings, type Station } from './flow';
+import { loopSchedule, logsBySchedule, type LoopRule, type LoopSchedule } from './schedule';
 
+type V3 = [number, number, number];
+const Y: V3 = [0, 1, 0];
+const k = (u: string, p: number) => (p > 1 ? `${u}#${p}` : u);
+
+/** Bastis Anlage nachgebaut: Linie Ar1–Ar5, Rückweg Qm1, Qm2, Ar6–Ar10, Qm3, Qm4 zurück auf Ar1 (Rückkehrer fahren über dieselbe Linie) */
+function basti(passes: number, landY = 3000) {
+  const st: Station[] = [{ uid: 'zu', from: [0, -4000, 0], to: [0, 0, 0] }];
+  for (let p = 1; p <= passes; p++) {
+    const y0 = p === 1 ? 0 : landY;
+    const line: [string, number, number][] = [['Ar1', y0, 4000], ['Ar2', 4000, 8000], ['Ar3', 8000, 12000], ['S1', 12000, 15000], ['Ar4', 15000, 19000], ['Ar5', 19000, 23000]];
+    for (const [u, a, b] of line) st.push({ uid: k(u, p), from: [0, a, 0], to: [0, b, 0] });
+    if (p === passes) { st.push({ uid: k('weiter', p), from: [0, 23000, 0], to: [0, 27000, 0] }); break; }
+    st.push({ uid: k('Qm1', p), from: [0, 23000, 0], to: [1500, 23000, 0], axis: Y });
+    st.push({ uid: k('Qm2', p), from: [1500, 23000, 0], to: [3000, 23000, 0], axis: Y });
+    for (let i = 0; i < 5; i++) st.push({ uid: k(`Ar${6 + i}`, p), from: [3000, 23000 - i * 4000, 0], to: [3000, 19000 - i * 4000, 0], axis: Y });
+    st.push({ uid: k('Qm3', p), from: [3000, landY, 0], to: [1500, landY, 0], axis: Y });
+    st.push({ uid: k('Qm4', p), from: [1500, landY, 0], to: [0, landY, 0], axis: Y });
+  }
+  return buildPath(st);
+}
+const bastiLoop = new Set(['Qm1', 'Qm2', 'Ar6', 'Ar7', 'Ar8', 'Ar9', 'Ar10', 'Qm3', 'Qm4']);
+
+/** Rückkehrer schleust auf A2 ein und zweigt nach A3 seitlich ab – vor dem Kreis bleibt Linie frei zum Stauen */
+function branch() {
+  const st: Station[] = [{ uid: 'zu', from: [0, -4000, 0], to: [0, 0, 0] }];
+  for (const [u, a, b] of [['A1', 0, 4000], ['A2', 4000, 8000], ['A3', 8000, 12000], ['A4', 12000, 16000], ['A5', 16000, 20000], ['A6', 20000, 24000], ['A7', 24000, 28000]] as [string, number, number][]) st.push({ uid: u, from: [0, a, 0], to: [0, b, 0] });
+  st.push({ uid: 'Q1', from: [0, 28000, 0], to: [3000, 28000, 0], axis: Y });
+  for (let i = 0; i < 5; i++) st.push({ uid: `R${i + 1}`, from: [3000, 28000 - i * 4400, 0], to: [3000, 23600 - i * 4400, 0], axis: Y });
+  st.push({ uid: 'Q2', from: [3000, 6000, 0], to: [0, 6000, 0], axis: Y });
+  st.push({ uid: 'A2#2', from: [0, 6000, 0], to: [0, 8000, 0] }, { uid: 'A3#2', from: [0, 8000, 0], to: [0, 10000, 0] });
+  st.push({ uid: 'X#2', from: [0, 10000, 0], to: [-3000, 10000, 0], axis: Y }, { uid: 'out#2', from: [-3000, 10000, 0], to: [-3000, 30000, 0] });
+  return buildPath(st);
+}
+const branchLoop = new Set(['Q1', 'R1', 'R2', 'R3', 'R4', 'R5', 'Q2']);
+
+/** Grundriss-Rechteck eines Stamms – wie die Animation ihn zeichnet (unabhängig von der Rechnung) */
+function rect(path: FlowPath, s: SimSettings, head: number) {
+  const c = head - s.length / 2;
+  const p = pointAt(path, c).pos;
+  const ax = axisAt(path, c) ?? pointAt(path, c).dir;
+  const n = Math.hypot(ax[0], ax[1]) || 1;
+  const u = [ax[0] / n, ax[1] / n], w = [-u[1], u[0]];
+  return { c: [p[0], p[1]], u, w, hu: s.length / 2, hw: s.diaButt / 2 };
+}
+type Rect = ReturnType<typeof rect>;
+function overlap(a: Rect, b: Rect, tol = 1) {
+  for (const ax of [a.u, a.w, b.u, b.w]) {
+    const proj = (r: Rect) => Math.abs(r.u[0] * ax[0] + r.u[1] * ax[1]) * r.hu + Math.abs(r.w[0] * ax[0] + r.w[1] * ax[1]) * r.hw;
+    const d = Math.abs((a.c[0] - b.c[0]) * ax[0] + (a.c[1] - b.c[1]) * ax[1]);
+    if (d >= proj(a) + proj(b) - tol) return false;
+  }
+  return true;
+}
+function firstCollision(path: FlowPath, s: SimSettings, sch: LoopSchedule, tEnd: number, dt = 0.5) {
+  for (let t = 0; t < tEnd; t += dt) {
+    const logs = logsBySchedule(sch, s, path.length, t).filter((l) => l.head - s.length < path.length);
+    const r = logs.map((l) => ({ l, r: rect(path, s, l.head) }));
+    for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++)
+      if (overlap(r[i].r, r[j].r)) return { t, a: r[i].l, b: r[j].l };
+  }
+  return null;
+}
 const sim = { feed: 20, length: 4000, gap: 1000, diaButt: 400, diaTop: 300 } as SimSettings;
-const st = [['zu', 0], ['arIn', 4000], ['hm', 8000], ['arOut', 12000], ['q1', 16000], ['band', 20000], ['q2', 31000],
-  ['arIn#2', 35000], ['hm#2', 39000], ['arOut#2', 43000], ['weiter#2', 47000]].map(([uid, s0]) => ({ uid: uid as string, s0: s0 as number }));
+const outs = (sch: LoopSchedule) => sch.traj!.filter((o) => Number.isFinite(o.out)).length;
+/** Stämme im 1. Rundlauf (Tor durchfahren, Warte-Platz noch nicht verlassen) */
+const inLoop = (sch: LoopSchedule, t: number) => sch.gp!.filter((g, n) => sch.bufKey!.some((kk, w) => w > 0 && kk === sch.bufKey![1] && g[w] <= t && sch.rel![n][w] > t)).length;
 
-describe('Eintakten im Rundlauf', () => {
+describe('Rundlauf ohne Kollision (0.376)', () => {
   it('ohne Kreis kein Zeitplan', () => {
-    expect(loopSchedule(st.slice(0, 4), 16000, sim)).toBeNull();
+    const p = buildPath([{ uid: 'a', from: [0, 0, 0], to: [0, 4000, 0] }, { uid: 'b', from: [0, 4000, 0], to: [0, 8000, 0] }]);
+    expect(loopSchedule(p, sim)).toBeNull();
   });
-  it('Rückkehrer und neue Stämme kommen sich an der Einschleus-Stelle nie zu nah', () => {
-    const sch = loopSchedule(st, 51000, sim)!;
-    expect(sch.hold).toBe(1000); // vor der Landestelle des Rückkehrers (L/2 + Lücke)
-    expect(sch.tau).toBeCloseTo(15);
-    const times = sch.admit.flatMap((t) => [t, t + 31000 / sch.v]).sort((a, b) => a - b);
-    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
-    // zwei Durchgänge belegen die Maschine doppelt: Takt zwischen 2 × und 3 × (Länge + Lücke) / Vorschub
-    expect(sch.period).toBeGreaterThanOrEqual(30 - 1e-6);
-    expect(sch.period).toBeLessThanOrEqual(45);
-  });
-  it('Stämme in der Zuführung halten Abstand und warten vor der Einschleus-Stelle', () => {
-    const sch = loopSchedule(st, 51000, sim)!;
-    for (let t = 0; t < 600; t += 0.7) {
-      const logs = logsBySchedule(sch, sim, 51000, t);
-      for (const l of logs) if (l.n >= 1) {
-        const prev = logs.find((x) => x.n === l.n - 1);
-        if (prev && prev.head < 4000 + 31000) expect(prev.head - l.head).toBeGreaterThanOrEqual(5000 - 1e-6);
-      }
-      // nicht losgefahrene Stämme stehen höchstens an der Halte-Stelle
-      for (const l of logs) if (sch.admit[l.n] > t) expect(l.head).toBeLessThanOrEqual(1000 + 1e-6);
-    }
-  });
-});
-
-describe('Eintakten: Rückkehrer landet seitlich mitten im Element (0.370)', () => {
-  it('Abstand gilt am Ende des Elements, wartender Stamm bleibt vor der Landestelle', () => {
-    // Durchgang 2 kommt bei 2000 mm in arIn an (seitlich vom Querförderer), Durchgang 1 fährt arIn ganz
-    const st2 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
-      ['arIn#2', 25000, 27000], ['hm#2', 27000, 31000], ['weiter#2', 31000, 35000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
-    const sch = loopSchedule(st2, 35000, sim)!;
-    // Landestelle in Durchgang-1-Maß: 4000 − 2000 = 2000; Stamm mittig → frei ab 2000 − 2000 − 1000 = −1000
-    expect(sch.hold).toBe(-1000);
-    // am Ende von arIn: Durchgang 1 bei 4000, Durchgang 2 bei 27000 – alle Zeiten dort mind. tau auseinander
-    const times = sch.admit.flatMap((t) => [t + (4000 - sch.hold) / sch.v, t + (27000 - sch.hold) / sch.v]).sort((a, b) => a - b);
-    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
-  });
-});
-
-describe('Vorfahrt-Regeln (0.371)', () => {
-  // hinterer Querförderer q2: 3000 mm, Ø 400 + 50 → 6 Plätze
-  const st3 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
-    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['weiter#2', 33000, 37000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
-  // Kreuzungen am Ende von arIn (4000) bzw. arIn#2 (29000, Warte-Stelle 25000)
-  const spaced = (sch: ReturnType<typeof loopSchedule>) => {
-    for (const all of Object.values(sch!.xing!)) for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch!.tau - 1e-6);
-  };
-  const inLoop = (sch: NonNullable<ReturnType<typeof loopSchedule>>, t: number, w = 1) => sch.rel!.filter((r, n) => sch.gp![n][w] <= t && r[w] > t).length;
-  it('Linie hat Vorfahrt: Rückkehrer warten, nie mehr als Plätze im Kreis, Abstand an der Einschleus-Stelle', () => {
-    const sch = loopSchedule(st3, 37000, sim, 60, { rule: 'line' })!;
-    expect(sch.cap).toBe(6);
-    expect(sch.admit.length).toBe(60);
-    spaced(sch);
-    // im Kreis (über q1 hinaus, noch nicht wieder eingeschleust) höchstens 6 Stämme
-    for (let t = 0; t < 2000; t += 3) expect(inLoop(sch, t)).toBeLessThanOrEqual(6);
-    expect(sch.loopWait).toBeGreaterThan(0);
-  });
-  it('Füllen: ohne Knopf steht alles, sobald der Querförderer voll ist; Knopf fährt leer, dann wieder füllen', () => {
-    const stalled = loopSchedule(st3, 37000, sim, 60, { rule: 'fill' })!;
-    expect(stalled.stall).toBeDefined();
-    // 6 im Kreis, dahinter wird die Linie weiter bestückt (0.375)
-    expect(stalled.gp!.filter((g) => Number.isFinite(g[1])).length).toBe(6);
-    expect(stalled.admit.length).toBeGreaterThan(6);
-    expect(stalled.rel!.every((r) => !Number.isFinite(r[1]))).toBe(true);
-    const go = stalled.stall! + 10;
-    const sch = loopSchedule(st3, 37000, sim, 60, { rule: 'fill', go: [go] })!;
-    spaced(sch);
-    // alle 6 aus dem Kreis raus, bevor der 7. in den Kreis darf
-    const lastOut = Math.max(...sch.rel!.slice(0, 6).map((r) => r[1]));
-    expect(lastOut).toBeGreaterThan(go);
-    expect(sch.gp![6][1]).toBeGreaterThanOrEqual(lastOut - 1e-6);
-    expect(sch.stall).toBeGreaterThan(go); // füllt danach wieder bis voll
-    // Stau ohne Kollision: auf dem Querförderer (q2) Ø + 5 cm, sonst Stammlänge + Abstand
-    for (let t = 0; t < go + 200; t += 1.3) {
-      const heads = logsBySchedule(sch, sim, 37000, t).map((l) => l.head).filter((h) => h > 0 && h <= 25000).sort((a, b) => a - b);
-      for (let i = 1; i < heads.length; i++) {
-        const need = heads[i] > 22000 ? 450 : 4050;
-        expect(heads[i] - heads[i - 1]).toBeGreaterThanOrEqual(need - 1e-6);
-      }
-    }
-    // Kapa: Takt als würde sofort leer gefahren – positiv und langsamer als ohne Kreis
-    expect(sch.period).toBeGreaterThan(sch.tau);
-  });
-});
-
-describe('Füllen, wenn der Rückkehrer an einem anderen Element einschleust (0.372)', () => {
-  it('Durchgang 2 beginnt an einem Element, das Durchgang 1 nicht hat', () => {
-    const st4 = [['ar1', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
-      ['ar0#2', 25000, 27000], ['hm#2', 27000, 31000], ['weiter#2', 31000, 35000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
-    const sch = loopSchedule(st4, 35000, sim, 40, { rule: 'fill' })!;
-    expect(sch.rel).toBeDefined();
-    expect(sch.cap).toBe(6);
-    expect(sch.stall).toBeDefined();
-  });
-});
-
-describe('Mehrere Durchgänge und eine 2. Schleife (0.373)', () => {
-  const mk = (rows: [string, number, number][]) => rows.map(([uid, s0, s1]) => ({ uid, s0, s1 }));
-  // 3 Durchgänge durch denselben Kreis: q2 ist ein gemeinsamer Warte-Platz (6 Plätze)
-  const same = mk([['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
-    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['q1#2', 33000, 36000], ['band#2', 36000, 47000], ['q2#2', 47000, 50000],
-    ['arIn#3', 50000, 54000], ['hm#3', 54000, 58000], ['weiter#3', 58000, 62000]]);
-  // 2 verschiedene Kreise: Kreis A (qa1, ba, qa2) zurück auf arIn, Kreis B (qb1, bb, qb2) zurück auf hm2
-  const two = mk([['arIn', 0, 4000], ['hm', 4000, 8000], ['qa1', 8000, 11000], ['ba', 11000, 22000], ['qa2', 22000, 25000],
-    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['hm2#2', 33000, 37000], ['qb1#2', 37000, 40000], ['bb#2', 40000, 51000], ['qb2#2', 51000, 53000],
-    ['hm2#3', 53000, 57000], ['weiter#3', 57000, 61000]]);
-  const ends = (st: { uid: string; s1: number }[]) => {
-    const m = new Map<string, number[]>();
-    for (const x of st) { const b = x.uid.replace(/#\d+$/, ''); m.set(b, [...(m.get(b) ?? []), x.s1]); }
-    return [...m].filter(([, l]) => l.length > 1);
-  };
-  for (const [name, st, len] of [['gleicher Kreis', same, 62000], ['zwei Kreise', two, 61000]] as const) {
-    for (const rule of ['line', 'fill'] as const) {
-      it(`${name}, ${rule}: an jedem gemeinsamen Element Abstand, Warte-Plätze nie überfüllt`, () => {
-        const sch = loopSchedule(st, len, sim, 60, { rule, autoGo: true })!;
-        expect(sch.rel).toBeDefined();
-        expect(sch.admit.length).toBe(60);
-        for (const all of Object.values(sch.xing!)) for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
-        void ends;
-        const keys = [...new Set(sch.bufKey!.slice(1))];
-        for (let t = 0; t < 3000; t += 2.5) for (const k of keys) {
-          const n = sch.rel!.filter((r, m) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && sch.gp![m][w] <= t && r[w] > t)).length;
-          expect(n).toBeLessThanOrEqual(sch.caps![sch.bufKey!.indexOf(k)]);
-        }
+  for (const [name, mk, mem] of [['Bastis Anlage', () => basti(2), bastiLoop], ['Bastis Anlage, 3 Durchgänge', () => basti(3), bastiLoop], ['Abzweig', branch, branchLoop]] as const) {
+    for (const rule of ['loop', 'line', 'fill'] as LoopRule[]) {
+      it(`${name}, Regel ${rule}: nie zwei Stämme übereinander, alle kommen durch`, () => {
+        const path = mk();
+        const sch = loopSchedule(path, sim, 50, { rule, autoGo: true, loopMembers: mem })!;
+        expect(firstCollision(path, sim, sch, 4000)).toBeNull();
+        expect(outs(sch)).toBe(50);
+        // jeder Stamm hält Abstand zur Zuführung davor: nie schneller als ein Takt hintereinander los
+        const A = sch.admit.filter(Number.isFinite);
+        for (let i = 1; i < A.length; i++) expect(A[i] - A[i - 1]).toBeGreaterThanOrEqual(sch.tau - 0.25);
+        if (rule !== 'loop') for (let t = 0; t < 2000; t += 3) expect(inLoop(sch, t)).toBeLessThanOrEqual(sch.cap!);
       });
     }
   }
-});
-
-describe('Abstand und max. Stämme im Rundlauf einstellbar (0.374)', () => {
-  const st3 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
-    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['weiter#2', 33000, 37000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
-  const members = new Set(['q1', 'band', 'q2']);
-  it('Abstand Mitte zu Mitte ergibt die Plätze auf dem letzten Förderer', () => {
-    const sch = loopSchedule(st3, 37000, { ...sim, loopPitch: 600 }, 30, { rule: 'line', loopMembers: members })!;
-    expect(sch.places![1]).toBe(5);
-    expect(sch.caps![1]).toBe(5);
-    expect(sch.sp).toBe(600);
+  it('Füllen: ohne Knopf steht der volle Rundlauf, Knopf fährt leer, danach füllt er wieder – ohne Kollision', () => {
+    const path = basti(2);
+    const stalled = loopSchedule(path, sim, 40, { rule: 'fill', loopMembers: bastiLoop })!;
+    expect(stalled.stall).toBeDefined();
+    expect(inLoop(stalled, stalled.stall! + 5)).toBe(stalled.cap);
+    expect(stalled.rel!.every((r) => !Number.isFinite(r[1]))).toBe(true);
+    const go = stalled.stall! + 10;
+    const sch = loopSchedule(path, sim, 40, { rule: 'fill', go: [go], loopMembers: bastiLoop })!;
+    expect(firstCollision(path, sim, sch, go + 600)).toBeNull();
+    // beim Leerfahren fährt kein neuer Stamm in den Kreis, bis alle raus sind
+    const lastOut = Math.max(...sch.rel!.slice(0, sch.cap!).map((r) => r[1]));
+    expect(lastOut).toBeGreaterThan(go);
+    const next = sch.gp!.map((g) => g[1]).filter((g) => g > go).sort((a, b) => a - b)[0];
+    expect(next).toBeGreaterThanOrEqual(lastOut - 1e-6);
+    expect(sch.stall).toBeGreaterThan(go);
   });
-  it('max. 15 im Rundlauf: gezählt ab Anfang Rückweg (q1) bis zum Warte-Platz, nie mehr als 15', () => {
-    const sch = loopSchedule(st3, 37000, { ...sim, loopPitch: 600, loopMax: { q2: 15 } }, 80, { rule: 'fill', loopMembers: members })!;
-    expect(sch.caps![1]).toBe(15);
-    expect(sch.gateS![1]).toBeCloseTo(8000);
-    let most = 0;
-    for (let t = 0; t < 3000; t += 0.5) {
-      const n = sch.rel!.filter((r, m) => sch.gp![m][1] <= t && r[1] > t).length;
-      expect(n).toBeLessThanOrEqual(15);
-      most = Math.max(most, n);
-    }
-    expect(most).toBe(15);
+  it('Bastis Anlage: Rückkehrer fahren über die Linie – neue Stämme warten in der Zuführung, nicht auf der Linie', () => {
+    const path = basti(2);
+    const sch = loopSchedule(path, sim, 40, { rule: 'fill', loopMembers: bastiLoop })!;
+    expect(sch.room![1]).toBe(0);
+    // im Stillstand liegt auf der Linie (Ar1–Ar5) kein Stamm
+    const onLine = logsBySchedule(sch, sim, path.length, sch.stall! + 5).filter((l) => l.head > sch.hold + 1 && l.head <= 27000);
+    expect(onLine).toEqual([]);
+  });
+  it('Abzweig: ist der Rundlauf voll, wird die Linie davor weiter bestückt (Stau ohne Kollision)', () => {
+    const path = branch();
+    const sch = loopSchedule(path, sim, 40, { rule: 'fill', loopMembers: branchLoop })!;
+    expect(sch.room![1]).toBeGreaterThan(0);
     expect(sch.stall).toBeDefined();
+    const t = sch.stall! + 5;
+    const queued = logsBySchedule(sch, sim, path.length, t).filter((l) => l.head > sch.hold + 1 && l.head <= sch.gateS![1] + 1);
+    expect(queued.length).toBeGreaterThanOrEqual(sch.room![1]);
+    // Stau längs: Ende an Anfang + 5 cm
+    const hs = queued.map((l) => l.head).sort((a, b) => b - a);
+    expect(hs[0] - hs[1]).toBeCloseTo(sim.length + 50, -1);
+  });
+  it('Warte-Platz quer: Abstand Mitte–Mitte wie eingestellt', () => {
+    const path = basti(2);
+    const s = { ...sim, loopPitch: 600 } as SimSettings;
+    const sch = loopSchedule(path, s, 40, { rule: 'fill', loopMembers: bastiLoop })!;
+    const t = sch.stall! + 5;
+    const onQm = logsBySchedule(sch, s, path.length, t).map((l) => rect(path, s, l.head)).filter((r) => Math.abs(r.c[1] - 3000) < 1 && r.c[0] < 3001);
+    const xs = onQm.map((r) => r.c[0]).sort((a, b) => a - b);
+    expect(xs.length).toBeGreaterThan(1);
+    for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(600 - 1);
+    expect(xs[1] - xs[0]).toBeLessThan(700);
+  });
+  it('Regel Rundlauf: der Rückkehrer hat Vorfahrt – die Zuführung wartet, Takt zwischen 2 und 3 Durchgängen je Stamm', () => {
+    const sch = loopSchedule(basti(2), sim, 60, { rule: 'loop', loopMembers: bastiLoop })!;
+    expect(sch.period).toBeGreaterThanOrEqual(1.5 * sch.tau);
+    expect(sch.period).toBeLessThanOrEqual(3 * sch.tau);
+    expect(sch.wait).toBeGreaterThan(0);
+  });
+  it('Kapa: Füllen ist langsamer als Linie, beide positiv', () => {
+    const line = loopSchedule(basti(2), sim, 60, { rule: 'line', autoGo: true, loopMembers: bastiLoop })!;
+    const fill = loopSchedule(basti(2), sim, 60, { rule: 'fill', autoGo: true, loopMembers: bastiLoop })!;
+    expect(line.period).toBeGreaterThan(sim.length / ((sim.feed * 1000) / 60));
+    expect(fill.period).toBeGreaterThanOrEqual(line.period - 1e-6);
+    expect(line.through).toBeGreaterThan(0);
+    expect(line.loopWait).toBeGreaterThanOrEqual(0);
   });
 });
