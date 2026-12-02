@@ -9,9 +9,10 @@
  */
 import type { ProjectItem } from './catalog';
 import { chainParents } from './chain';
+import { loopUids } from './loop';
 import type { V3 } from './ports';
 
-type RouteItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'>;
+type RouteItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'> & Partial<Pick<ProjectItem, 'loopFrom'>>;
 
 /** Ein Schritt des Fahrwegs */
 export interface RouteStep {
@@ -90,6 +91,28 @@ export function routePath(items: RouteItem[], taps: string[]): RouteStep[] {
     if (!way) { push(b, true, true); continue; }
     way.forEach((u, k) => push(u, k === way.length - 1, false));
   }
+  // Basti 02.12.: nach dem letzten Punkt läuft der Stamm den Rest der Linie bis zum Ende durch –
+  // an Abzweigen geradeaus weiter (nicht in einen Rückweg), dort wo es am längsten weitergeht
+  const kids = new Map<string, string[]>();
+  for (const [u, p] of chainParents(items)) if (p) kids.set(p, [...(kids.get(p) ?? []), u]);
+  const inLoop = loopUids(items);
+  // Zweige, die in einen Rückweg führen (Vorgänger eines Elements mit ↺) – nur nehmen, wenn es sonst nicht weitergeht
+  const parents = chainParents(items);
+  const toLoop = new Set<string>();
+  for (const it of items) if (it.loopTo) for (let u: string | null | undefined = it.uid; u && !toLoop.has(u); u = parents.get(u)) toLoop.add(u);
+  const depth = (u: string, guard = new Set<string>()): number => {
+    if (guard.has(u)) return 0;
+    guard.add(u);
+    return 1 + Math.max(0, ...(kids.get(u) ?? []).map((c) => depth(c, guard)));
+  };
+  for (let cur = out[out.length - 1].uid, n = 0; n < 500; n++) {
+    const all = (kids.get(cur) ?? []).filter((c) => !seen.has(c) && (inLoop.has(cur) || !inLoop.has(c)));
+    const line = all.filter((c) => !toLoop.has(c));
+    const cand = line.length ? line : all;
+    if (!cand.length) break;
+    cur = cand.reduce((b, c) => (depth(c) > depth(b) ? c : b));
+    push(cur, false, false);
+  }
   return out;
 }
 
@@ -148,7 +171,14 @@ const rotV = (v: [number, number], deg: number): V3 => {
 export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): RouteStation[] {
   const list = steps.filter((s) => geo.has(s.uid));
   if (!list.length) return [];
-  const G = list.map((s) => geo.get(s.uid)!);
+  // Längsförderer und Maschinen: der Stamm läuft durch den Einfügepunkt YE (Stammmitte), nicht durch die Mitte der Box –
+  // sonst knickt der Weg bei Maschinen mit einseitigem Aufbau (Motoren, Bühne)
+  const G = list.map((s) => {
+    const g = geo.get(s.uid)!;
+    if (g.quer) return g;
+    const y = rotV([0, 1], g.rot), k = dot2([g.c[0] - g.ye[0], g.c[1] - g.ye[1], 0], y);
+    return { ...g, c: [g.ye[0] + y[0] * k, g.ye[1] + y[1] * k, g.c[2]] as V3 };
+  });
   // Förderrichtung: Längsförderer = eigene Y-Achse (Solid Edge). Querförderer: die Achse (X oder Y), die quer zum Stamm liegt –
   // so egal, wie das Modell gezeichnet ist. `ld` = Richtung der Stammachse in diesem Element (für den Versatz der Abzug-Stelle)
   const fl = G.findIndex((g) => !g.quer);

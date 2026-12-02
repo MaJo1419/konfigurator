@@ -34,6 +34,11 @@ describe('Fahrweg je Schnittbild', () => {
   it('nach dem Kreis an ar6 rechts raus zur anderen Gruppe', () => {
     expect(ids(['ar1', 'ar1', 'gB2']).slice(8)).toEqual(['ar12', 'ar22', 's12', 'ar52', 'qm12', 'ar62', 'gB12', 'gB22']);
   });
+  it('nach der letzten Schleife läuft der Stamm den Rest der Linie durch', () => {
+    expect(ids(['ar1', 'ar1']).slice(8)).toEqual(['ar12', 'ar22', 's12', 'ar52', 'ende2']);
+    expect(ids(['ar1'])).toEqual(['ar11', 'ar21', 's11', 'ar51', 'ende1']);
+    expect(ids(['ar1', 'ar6']).slice(-2)).toEqual(['gB11', 'gB21']);
+  });
   it('angetippte Punkte sind markiert', () => {
     const r = routePath(plant, ['ar1', 'ar6']);
     expect(r.filter((s) => s.tap).map((s) => s.uid)).toEqual(['ar1', 'ar6']);
@@ -100,5 +105,33 @@ describe('Fahrweg als Stammweg (Animation)', () => {
     const r = routeStations([{ uid: 'a', pass: 1 }, { uid: 'e', pass: 1 }], m);
     expect(r[1].axis.map(Math.round)).toEqual([1, 0, 0]);
     expect(r[0].to.map(Math.round)).toEqual([0, 4600, 0]);
+  });
+});
+
+describe('Fahrweg: Maschine mit einseitigem Aufbau', () => {
+  it('Stamm läuft durch YE, nicht durch die Box-Mitte', () => {
+    const m = new Map<string, RouteGeo>([
+      ['a', { c: [0, 2000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 0, 0] }],
+      ['m', { c: [800, 5000, 0], hx: 1500, hy: 1000, rot: 0, ye: [0, 4000, 0] }],
+      ['b', { c: [0, 8000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 6000, 0] }],
+    ]);
+    const r = routeStations(['a', 'm', 'b'].map((uid) => ({ uid, pass: 1 })), m);
+    expect(r.every((x) => Math.round(x.from[0]) === 0 && Math.round(x.to[0]) === 0)).toBe(true);
+  });
+});
+
+describe('Fahrweg: zwei Querförderer hintereinander (Modell fördert in Y)', () => {
+  it('Stamm fährt gerade quer, ohne Zacken', () => {
+    const m = new Map<string, RouteGeo>([
+      ['a', { c: [0, 4000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 2000, 0] }],
+      ['q1', { c: [-1500, 6000, 0], hx: 1500, hy: 400, rot: 90, ye: [0, 6000, 0], quer: true }],
+      ['q2', { c: [-4500, 6000, 0], hx: 1500, hy: 400, rot: 90, ye: [-3000, 6000, 0], quer: true }],
+      ['r', { c: [-6600, 3000, 0], hx: 600, hy: 3000, rot: 180, ye: [-6600, 6000, 0] }],
+    ]);
+    const r = routeStations(['a', 'q1', 'q2', 'r'].map((uid) => ({ uid, pass: 1 })), m);
+    const q = r.filter((x) => x.uid.startsWith('q'));
+    expect(q.flatMap((x) => [x.from[1], x.to[1]]).map(Math.round)).toEqual([6000, 6000, 6000, 6000]);
+    expect(Math.round(r[0].to[1])).toBe(6000);
+    expect(r.every((x) => Math.round(x.axis[1]) === 1)).toBe(true);
   });
 });
