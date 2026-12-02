@@ -618,6 +618,8 @@ export interface ProjectItem {
   passProcess?: Record<string, ProcessDef>;
   /** Rundlauf (Basti 02.12.2026): Querförderer – Stelle, an der der Stamm quer abgezogen/eingeschoben wird, versetzt in Stammrichtung (mm); fehlt = Mitte */
   xferShift?: number;
+  /** 0.367 (Basti): Rundlauf – Stammhöhe auf diesem Förderer versetzt (mm, + = höher), per blauer Fläche gezogen */
+  zShift?: number;
   /**
    * Erstes Element (ohne Vorgänger) entsperrt (0.051): true = frei verschiebbar per Werte oder Ziehen;
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.

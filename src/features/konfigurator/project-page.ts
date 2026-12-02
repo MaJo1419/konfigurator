@@ -3133,7 +3133,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
             if (readOnly) return;
             updateItem(uid, { xferShift: mm ? Math.round(mm) : undefined }, { quiet: true, history: true });
           },
-          stations: (taps, flow, shifts) => {
+          setZShift: (uid, mm) => {
+            if (readOnly) return;
+            updateItem(uid, { zShift: mm ? Math.round(mm) : undefined }, { quiet: true, history: true });
+          },
+          stations: (taps, flow, shifts, zShifts) => {
             if (!project || !scene || !catalog) return null;
             const steps = routePath(project.items, taps);
             if (!steps.length) return null;
@@ -3149,8 +3153,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
               if (!b || !it) continue;
               const ye = refPoint(f.ports, f.place);
               const own = isFT(f.uid) && (f.top ?? 0) > 0;
+              const zShift = zShifts?.get(f.uid) ?? it.zShift ?? 0;
               geo.set(f.uid, {
-                z: ye[2] + (own ? f.top! : midTop), ...(own ? {} : { zSoft: true }),
+                z: ye[2] + (own ? f.top! : midTop) + zShift, ...(own ? {} : { zSoft: true }), ...(zShift ? { zShift } : {}),
                 c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
                 rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
                 shift: shifts?.get(f.uid) ?? it.xferShift,

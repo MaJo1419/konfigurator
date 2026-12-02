@@ -147,4 +147,15 @@ describe('Fahrweg: Höhe (0.366)', () => {
     expect(r.map((s) => [s.from[2], s.to[2]])).toEqual([[900, 800], [800, 600], [600, 500]]);
     for (let i = 1; i < r.length; i++) expect(r[i].from[2]).toBe(r[i - 1].to[2]);
   });
+  it('Höhen-Fläche je Förderer, nicht an Maschinen; von Hand versetzt macht die Maschine fest', () => {
+    const m = new Map<string, RouteGeo>([
+      ['a', { c: [0, 2000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 0, 0], z: 900 }],
+      ['m', { c: [0, 5000, 0], hx: 600, hy: 1000, rot: 0, ye: [0, 4000, 0], z: 800, zSoft: true }],
+      ['b', { c: [0, 8000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 6000, 0], z: 700, zShift: 200 }],
+    ]);
+    const r = routeStations(['a', 'm', 'b'].map((uid) => ({ uid, pass: 1 })), m);
+    expect(r.map((s) => s.lvl?.uid)).toEqual(['a', undefined, 'b']);
+    expect(r[2].lvl).toMatchObject({ shift: 200, c: [0, 8000, 700] });
+    expect(r[1].from[2]).toBe(850);
+  });
 });

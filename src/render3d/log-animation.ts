@@ -21,6 +21,8 @@ export interface LogAnimation {
   pickPlane(ray: THREE.Ray): { uid: string; stepId: string } | null;
   /** Rundlauf: Versatz der Abzug-Stelle am Querförderer `uid` (mm in Stammrichtung) unter dem Sichtstrahl */
   xferAlong(ray: THREE.Ray, uid: string): number | null;
+  /** 0.367: Höhe (Welt-Z) des Zeigers über der Höhen-Fläche dieses Förderers, minus `minus` */
+  levelAt(ray: THREE.Ray, uid: string, minus: number): number | null;
   /** 0.166: Stelle auf dem Weg (mm ab Anfang), die dem Sichtstrahl am nächsten liegt */
   sAlong(ray: THREE.Ray): number | null;
   /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
@@ -130,12 +132,14 @@ export function createLogAnimation(): LogAnimation {
   const mRing = new THREE.MeshStandardMaterial({ map: texs[2], roughness: 0.8 });
   const mTool = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   const mMess = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
-  const mXfer = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
+  const mXfer = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.9, depthTest: false });
+  const mLvl = new THREE.MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.9, depthTest: false });
+  const mGrip = new THREE.MeshBasicMaterial({ visible: false });
   const mDrop = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   /** 0.152: Rinde auf den Mantelflächen bearbeiteter Stücke (ohne Bild, Prismen sind in der Länge gestreckt) */
   const mBarkFlat = new THREE.MeshStandardMaterial({ color: 0x6f5237, roughness: 0.95 });
   const mPost = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.6 });
-  const mats = [mXfer, mPost, mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
+  const mats = [mXfer, mLvl, mGrip, mPost, mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
 
   let path: FlowPath | null = null;
   let sim: SimSettings | null = null;
@@ -246,7 +250,7 @@ export function createLogAnimation(): LogAnimation {
   }
 
   function drawTools() {
-    for (const c of [...tools.children]) { (c as THREE.Mesh).geometry.dispose(); tools.remove(c); }
+    for (const c of [...tools.children]) { c.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); tools.remove(c); }
     if (!path || !sim) return;
     const size = sim.diaButt * 1.5;
     const g = new THREE.PlaneGeometry(size, size);
@@ -267,29 +271,59 @@ export function createLogAnimation(): LogAnimation {
       // 0.166: jede Fläche weiß, zu welchem Werkzeug sie gehört (zum Ziehen)
       for (const c of tools.children.slice(n0)) { c.userData.mark = marks.indexOf(m); c.matrixWorldNeedsUpdate = true; }
     }
-    // Rundlauf: grüne Fläche je Querförderer-Stück – hier wird der Stamm quer abgezogen bzw. eingeschoben (ziehbar)
+    // Rundlauf, 0.367 (Basti): Steuerkreuz je Förderer – grüner Pfeil = Stamm seitlich (am Querförderer: Abzug-Stelle),
+    // blauer Pfeil = Höhe, auf der der Stamm dort liegt. Beide ziehbar.
+    const r = sim.diaButt / 2;
+    const arrow = (len: number, mat: THREE.Material, tag: Record<string, string>) => {
+      const a = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, len, 10), mat);
+      a.add(shaft);
+      for (const sgn of [1, -1]) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(80, 200, 14), mat);
+        cone.position.y = sgn * (len / 2 + 100);
+        if (sgn < 0) cone.rotation.z = Math.PI;
+        a.add(cone);
+      }
+      // dicker, unsichtbarer Griff – leichter zu treffen
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(120, 120, len + 400, 8), mGrip);
+      a.add(grip);
+      a.traverse((o) => { Object.assign(o.userData, tag); o.renderOrder = 30; });
+      return a;
+    };
     for (const st of path.stations) {
-      const x = st.xfer;
-      if (!x) continue;
-      const f = new THREE.Vector3(x.dir[0], x.dir[1], 0).normalize(), up = new THREE.Vector3(0, 0, 1);
-      const right = new THREE.Vector3().crossVectors(f, up).normalize();
-      const pos = new THREE.Vector3(x.c[0] + x.dir[0] * x.shift, x.c[1] + x.dir[1] * x.shift, x.c[2] + lift + sim.diaButt / 2);
-      const mesh = new THREE.Mesh(g.clone(), mXfer);
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.makeBasis(right, up, f).setPosition(pos);
-      mesh.userData.xfer = x.uid;
-      mesh.matrixWorldNeedsUpdate = true;
-      tools.add(mesh);
+      const x = st.xfer, l = st.lvl;
+      if (x) {
+        const pos = new THREE.Vector3(x.c[0] + x.dir[0] * x.shift, x.c[1] + x.dir[1] * x.shift, x.c[2] + lift + r);
+        const a = arrow(1000, mXfer, { xfer: x.uid });
+        a.position.copy(pos);
+        a.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x.dir[0], x.dir[1], 0).normalize());
+        tools.add(a);
+      }
+      if (l) {
+        const a = arrow(700, mLvl, { lvl: l.uid });
+        a.position.set(l.c[0], l.c[1], l.c[2] + lift + r);
+        a.rotation.x = Math.PI / 2;
+        tools.add(a);
+      }
     }
     g.dispose();
+  }
+
+  function levelAt(ray: THREE.Ray, uid: string, minus: number) {
+    const l = path?.stations.find((st) => st.lvl?.uid === uid)?.lvl;
+    if (!l) return null;
+    const a = new THREE.Vector3(l.c[0], l.c[1], -20000), b = new THREE.Vector3(l.c[0], l.c[1], 30000), on = new THREE.Vector3();
+    ray.distanceSqToSegment(a, b, undefined, on);
+    return on.z - minus;
   }
 
   function pickPlane(ray: THREE.Ray) {
     if (!tools.visible || !tools.children.length) return null;
     group.updateMatrixWorld(true);
     const rc = new THREE.Raycaster(ray.origin, ray.direction);
-    const hit = rc.intersectObjects(tools.children, false)[0];
+    const hit = rc.intersectObjects(tools.children, true)[0];
     if (hit?.object.userData.xfer) return { uid: hit.object.userData.xfer as string, stepId: '@xfer' };
+    if (hit?.object.userData.lvl) return { uid: hit.object.userData.lvl as string, stepId: '@lvl' };
     const m = hit ? marks[hit.object.userData.mark as number] : undefined;
     return m?.uid && m.stepId ? { uid: m.uid, stepId: m.stepId } : null;
   }
@@ -518,11 +552,11 @@ export function createLogAnimation(): LogAnimation {
   }
 
   return {
-    group, setLine, draw, centerOf, extraLength, pickPlane, sAlong, xferAlong,
+    group, setLine, draw, centerOf, extraLength, pickPlane, sAlong, xferAlong, levelAt,
     dispose() {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();
-      for (const c of tools.children) (c as THREE.Mesh).geometry.dispose();
+      for (const c of tools.children) c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
       for (const c of curtains) { c.field.dispose(); c.beam.dispose(); }
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());
