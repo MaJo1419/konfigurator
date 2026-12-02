@@ -53,7 +53,7 @@ import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from '.
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
-import { passColor, routePath, type RouteStep } from '@/domain/route';
+import { passColor, routePath, routeStations, splitKey, type RouteGeo, type RouteStep } from '@/domain/route';
 import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopAncestors, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
@@ -3087,16 +3087,33 @@ export function renderProjectPage(root: HTMLElement): () => void {
         host: plant,
         scene,
         stored: () => ({ sim: project?.sim, line: project?.line }),
-        ownProcess: (uid) => project?.items.find((x) => x.uid === uid)?.process,
-        catalogProcess: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.process : undefined; },
+        // Rundlauf: Schlüssel „uid#2“ = dieselbe Maschine im 2. Durchgang des Fahrwegs (eigene Funktionen, kein Katalog-Vorschlag)
+        ownProcess: (key) => {
+          const { uid, pass } = splitKey(key);
+          const it = project?.items.find((x) => x.uid === uid);
+          return pass > 1 ? it?.passProcess?.[pass] : it?.process;
+        },
+        catalogProcess: (key) => {
+          const { uid, pass } = splitKey(key);
+          const it = pass > 1 ? undefined : project?.items.find((x) => x.uid === uid);
+          return it ? maps().byId.get(it.assetId)?.process : undefined;
+        },
         // 0.145: Funktionen + Maße nur in dieser Anlage; Hinzufügen/Entfernen ist rückgängig machbar, Werte tippen nicht (sonst je Taste ein Schritt)
-        setOwnProcess: (uid, proc, structural) => updateItem(uid, { process: proc }, { quiet: true, history: structural }),
-        toCatalog: (uid, proc) => processToCatalog(uid, proc),
-        labelOf: (uid) => {
+        setOwnProcess: (key, proc, structural) => {
+          const { uid, pass } = splitKey(key);
+          if (pass === 1) { updateItem(uid, { process: proc }, { quiet: true, history: structural }); return; }
+          const it = project?.items.find((x) => x.uid === uid);
+          const next = { ...(it?.passProcess ?? {}) };
+          if (proc) next[pass] = proc; else delete next[pass];
+          updateItem(uid, { passProcess: Object.keys(next).length ? next : undefined }, { quiet: true, history: structural });
+        },
+        toCatalog: (key, proc) => processToCatalog(splitKey(key).uid, proc),
+        labelOf: (key) => {
+          const { uid, pass } = splitKey(key);
           const it = project?.items.find((x) => x.uid === uid);
           const a = it ? maps().byId.get(it.assetId) : undefined;
           const tag = project && catalog ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
-          return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
+          return ([tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid) + (pass > 1 ? ` · Durchgang ${pass}` : '');
         },
         allMachines: () => (project ? machineList(project) : []),
         loopSkip: () => (project ? loopUids(project.items) : new Set<string>()),
@@ -3112,9 +3129,27 @@ export function renderProjectPage(root: HTMLElement): () => void {
             }
           },
           show: (steps) => void drawRoute(steps),
+          stations: (taps, flow) => {
+            if (!project || !scene || !catalog) return null;
+            const steps = routePath(project.items, taps);
+            if (!steps.length) return null;
+            const boxes = scene.itemBoxes(), byUid = new Map(project.items.map((x) => [x.uid, x]));
+            const geo = new Map<string, RouteGeo>();
+            for (const f of flow) {
+              const b = boxes.get(f.uid), it = byUid.get(f.uid);
+              if (!b || !it) continue;
+              const ye = refPoint(f.ports, f.place);
+              geo.set(f.uid, {
+                c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
+                rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
+              });
+            }
+            const st = routeStations(steps, geo);
+            return st.length ? st : null;
+          },
         },
         readOnly: () => readOnly,
-        categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
+        categoryOf: (key) => { const it = project?.items.find((x) => x.uid === splitKey(key).uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
         save: (sim) => { if (project && !readOnly) persist({ ...project, sim }, { quiet: true, history: false }); },
         capaPdf: (rep) => void capaPdf(rep),

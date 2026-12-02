@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanRoute, routePasses, routePath } from './route';
+import { cleanRoute, passKey, routePasses, routePath, routeStations, splitKey, type RouteGeo } from './route';
 
 // Bastis Anlage: ar1 → ar2 → s1 → ar5 → ende; Rückweg ar5 → qm1 → ar6 → ar7 → qm4 (↺ ar1); an ar6 rechts raus zu gB1 → gB2
 const plant = [
@@ -50,5 +50,40 @@ describe('Fahrweg je Schnittbild', () => {
     expect(cleanRoute([])).toBeUndefined();
     expect(cleanRoute(['a', 3, '', 'b'])).toEqual(['a', 'b']);
     expect(cleanRoute('x')).toBeUndefined();
+  });
+});
+
+describe('Fahrweg als Stammweg (Animation)', () => {
+  const g = (x: number, y: number, hx: number, hy: number, quer = false, ye?: [number, number]): RouteGeo =>
+    ({ c: [x, y, 0], hx, hy, rot: 0, ye: [ye?.[0] ?? x, ye?.[1] ?? y - hy, 0], quer });
+  const geo = new Map<string, RouteGeo>([
+    ['a', g(0, 2000, 600, 2000)], ['b', g(0, 6000, 600, 2000)],
+    ['q1', g(-3000, 6000, 3000, 300, true)], ['q2', g(-3000, 7000, 3000, 300, true)],
+    ['r', g(-6000, 4000, 600, 4000)],
+    ['q3', g(-3000, 1500, 3000, 300, true)], ['q4', g(-3000, 2500, 3000, 300, true)],
+  ]);
+  const st = (uids: string[]) => routeStations(uids.map((uid, i) => ({ uid, pass: i >= 7 ? 2 : 1 })), geo);
+  it('geht durch den Kreis mit Ecken an den Querförderern, Stamm bleibt parallel', () => {
+    const r = st(['a', 'b', 'q1', 'q2', 'r', 'q3', 'q4', 'a', 'b']);
+    const xy = (p: number[]) => `${Math.round(p[0])},${Math.round(p[1])}`;
+    expect(r.map((s) => `${s.uid}:${xy(s.from)}>${xy(s.to)}`)).toEqual([
+      'a:0,0>0,4000', 'b:0,4000>0,6500',
+      'q1:0,6500>-3000,6500', 'q2:-3000,6500>-6000,6500',
+      'r:-6000,6500>-6000,2000',
+      'q3:-6000,2000>-3000,2000', 'q4:-3000,2000>0,2000',
+      'a#2:0,2000>0,4000', 'b#2:0,4000>0,8000',
+    ]);
+    expect(r.every((s) => Math.round(s.axis[1]) === 1)).toBe(true);
+  });
+  it('Schlüssel je Durchgang', () => {
+    expect(passKey('ps', 1)).toBe('ps');
+    expect(splitKey(passKey('ps', 2))).toEqual({ uid: 'ps', pass: 2 });
+    expect(splitKey('ps')).toEqual({ uid: 'ps', pass: 1 });
+  });
+  it('echte Ecke: Längsförderer quer → Stamm dreht mit', () => {
+    const m = new Map<string, RouteGeo>([['a', g(0, 2000, 600, 2000)], ['e', { c: [2000, 4600, 0], hx: 2000, hy: 600, rot: -90, ye: [0, 4600, 0] }]]);
+    const r = routeStations([{ uid: 'a', pass: 1 }, { uid: 'e', pass: 1 }], m);
+    expect(r[1].axis.map(Math.round)).toEqual([1, 0, 0]);
+    expect(r[0].to.map(Math.round)).toEqual([0, 4600, 0]);
   });
 });

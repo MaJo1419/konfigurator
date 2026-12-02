@@ -25,7 +25,8 @@ export interface FlowItem {
 }
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
-export interface Station { uid: string; from: V3; to: V3 }
+/** Rundlauf: `axis` = Lage der Stammachse (Fahrweg; im Querförderer bleibt der Stamm parallel), fehlt = Fahrrichtung */
+export interface Station { uid: string; from: V3; to: V3; axis?: V3 }
 
 /**
  * Hauptlinie: vom ersten Element (ohne Vorgänger) jeweils weiter zum Nachfolger, der am geradesten weiterführt.
@@ -163,7 +164,7 @@ export interface FlowPath {
   cum: number[];
   length: number;
   /** wo jede Position auf dem Weg anfängt und aufhört (mm ab Anfang) */
-  stations: { uid: string; s0: number; s1: number }[];
+  stations: { uid: string; s0: number; s1: number; axis?: V3 }[];
 }
 
 export function buildPath(st: Station[]): FlowPath {
@@ -178,9 +179,17 @@ export function buildPath(st: Station[]): FlowPath {
     push(s.from);
     const s0 = cum[cum.length - 1];
     push(s.to);
-    stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1] });
+    stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1], ...(s.axis ? { axis: s.axis } : {}) });
   }
   return { pts, cum, length: cum[cum.length - 1] ?? 0, stations };
+}
+
+/** Rundlauf: Lage der Stammachse bei `s` (null = Fahrrichtung) */
+export function axisAt(p: FlowPath, s: number): V3 | null {
+  if (!p.stations.some((st) => st.axis)) return null;
+  let hit = p.stations[0];
+  for (const st of p.stations) { if (st.s0 <= s) hit = st; else break; }
+  return hit?.axis ?? null;
 }
 
 /** Punkt und Richtung auf dem Weg bei `s` mm ab Anfang (vor dem Anfang/nach dem Ende geradeaus weiter) */

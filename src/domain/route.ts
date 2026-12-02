@@ -9,6 +9,7 @@
  */
 import type { ProjectItem } from './catalog';
 import { chainParents } from './chain';
+import type { V3 } from './ports';
 
 type RouteItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'>;
 
@@ -98,3 +99,108 @@ export const routePasses = (steps: RouteStep[]) => steps.reduce((m, s) => Math.m
 /** Farben der Durchgänge (Durchgang 1 = blau, 2 = orange …) */
 export const PASS_COLORS = ['#2563eb', '#ea580c', '#9333ea', '#0d9488', '#dc2626', '#ca8a04'];
 export const passColor = (pass: number) => PASS_COLORS[(Math.max(1, pass) - 1) % PASS_COLORS.length];
+
+// ---------- Animation: Fahrweg als Stammweg ----------
+
+/** Schlüssel einer Station: Durchgang 1 = uid, weitere = „uid#2“ … (eigene Bearbeitung je Durchgang) */
+export const passKey = (uid: string, pass: number) => (pass > 1 ? `${uid}#${pass}` : uid);
+export function splitKey(key: string): { uid: string; pass: number } {
+  const m = /^(.*)#(\d+)$/.exec(key);
+  return m ? { uid: m[1], pass: Number(m[2]) } : { uid: key, pass: 1 };
+}
+
+/** Lage eines Elements für den Weg (Welt, mm) */
+export interface RouteGeo {
+  /** Mitte (x, y) auf Höhe des Einfügepunkts (z) */
+  c: V3;
+  /** halbe Größe in x und y (Welt-Box) */
+  hx: number;
+  hy: number;
+  /** Drehung um Z (Grad) */
+  rot: number;
+  /** Einfügepunkt YE */
+  ye: V3;
+  /** Querförderer: Stamm wird seitlich geschoben und bleibt parallel */
+  quer?: boolean;
+}
+
+/** Ein Stück des Stammwegs (wie flow.ts Station) – `axis` = Lage der Stammachse (bleibt im Querförderer gleich) */
+export interface RouteStation { uid: string; from: V3; to: V3; axis: V3 }
+
+const dot2 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1];
+const rotV = (v: [number, number], deg: number): V3 => {
+  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, 0];
+};
+
+/**
+ * Stammweg entlang des Fahrwegs: je Element eine gerade Fahrlinie durch die Mitte (längs = eigene Achse, quer = quer dazu),
+ * Ecken dort, wo sich die Fahrlinien zweier Nachbarn schneiden – so geht es ums Eck, in Z-Form und durch den Kreis.
+ * Mehrere Querförderer nebeneinander (tragen den Stamm gemeinsam) zählen als ein Stück, das sie sich teilen.
+ * Die Stammachse bleibt gleich (auch rückwärts auf dem Rückführband – das Stockende bleibt vorne), außer ein Längsförderer
+ * liegt quer dazu (echte Ecke).
+ */
+export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): RouteStation[] {
+  const list = steps.filter((s) => geo.has(s.uid));
+  if (!list.length) return [];
+  const G = list.map((s) => geo.get(s.uid)!);
+  const base = (g: RouteGeo) => (g.quer ? rotV([1, 0], g.rot) : rotV([0, 1], g.rot));
+  // Stücke: aufeinanderfolgende Querförderer mit gleicher Fahrlinie (parallel) werden eins
+  interface Leg { idx: number[]; c: V3; hx: number; hy: number; rot: number; ye: V3; quer: boolean; b: V3 }
+  const legs: Leg[] = [];
+  G.forEach((g, i) => {
+    const last = legs[legs.length - 1];
+    const b = base(g);
+    if (last && last.quer && g.quer && Math.abs(dot2(last.b, b)) > 0.98) {
+      const k = last.idx.length;
+      last.idx.push(i);
+      last.c = [(last.c[0] * k + g.c[0]) / (k + 1), (last.c[1] * k + g.c[1]) / (k + 1), last.c[2]];
+      last.hx = Math.max(last.hx, g.hx); last.hy = Math.max(last.hy, g.hy);
+      return;
+    }
+    legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b });
+  });
+  const n = legs.length;
+  // Fahrrichtung je Stück (Vorzeichen zum Nachbarn hin)
+  const dirs: V3[] = legs.map((g, i) => {
+    const next = legs[i + 1]?.c, prev = legs[i - 1]?.c;
+    const want: V3 = next ? [next[0] - g.c[0], next[1] - g.c[1], 0] : prev ? [g.c[0] - prev[0], g.c[1] - prev[1], 0] : g.b;
+    const d = dot2(g.b, want);
+    const sgn = Math.abs(d) < 1e-6 ? 1 : Math.sign(d);
+    return [g.b[0] * sgn, g.b[1] * sgn, 0];
+  });
+  const half = (i: number) => Math.abs(dirs[i][0]) * legs[i].hx + Math.abs(dirs[i][1]) * legs[i].hy;
+  const ent: V3[] = [], ex: V3[] = [];
+  legs.forEach((g, i) => {
+    const d = dirs[i], h = half(i);
+    // vorwärts längs: ab dem Einfügepunkt YE (dort sitzen die Funktionen), sonst ab der Kante
+    const fwd = !g.quer && dot2(d, rotV([0, 1], g.rot)) > 0;
+    const k0 = fwd ? Math.max(-h, Math.min(h, dot2([g.ye[0] - g.c[0], g.ye[1] - g.c[1], 0], d))) : -h;
+    ent.push([g.c[0] + d[0] * k0, g.c[1] + d[1] * k0, g.c[2]]);
+    ex.push([g.c[0] + d[0] * h, g.c[1] + d[1] * h, g.c[2]]);
+  });
+  // Ecken: Schnittpunkt der Fahrlinien zweier Nachbarn (nicht parallel, nicht zu weit weg)
+  for (let i = 0; i + 1 < n; i++) {
+    const a = legs[i].c, da = dirs[i], b = legs[i + 1].c, db = dirs[i + 1];
+    const den = da[0] * db[1] - da[1] * db[0];
+    if (Math.abs(den) < 0.2) continue;
+    const t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / den;
+    const u = ((b[0] - a[0]) * da[1] - (b[1] - a[1]) * da[0]) / den;
+    if (Math.abs(t) > 30000 || Math.abs(u) > 30000) continue;
+    ex[i] = [a[0] + da[0] * t, a[1] + da[1] * t, a[2]];
+    ent[i + 1] = [ex[i][0], ex[i][1], b[2]];
+  }
+  // Stammachse: erster Längsförderer gibt sie vor; quer bleibt sie, längs dreht sie nur an einer echten Ecke
+  const firstL = legs.findIndex((g) => !g.quer);
+  let axis: V3 = firstL >= 0 ? dirs[firstL] : rotV([0, 1], legs[0].rot);
+  const out: RouteStation[] = [];
+  legs.forEach((g, i) => {
+    if (!g.quer && Math.abs(dot2(dirs[i], axis)) < 0.5) axis = dirs[i];
+    const m = g.idx.length, A = ent[i], B = ex[i];
+    g.idx.forEach((j, k) => {
+      const p = (f: number): V3 => [A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f];
+      out.push({ uid: passKey(list[j].uid, list[j].pass), from: p(k / m), to: p((k + 1) / m), axis: [...axis] as V3 });
+    });
+  });
+  return out;
+}

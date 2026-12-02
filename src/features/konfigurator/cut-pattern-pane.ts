@@ -56,7 +56,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       <button type="button" class="btn small" data-add="${k}" ${ro || list.length >= 6 ? 'disabled' : ''}>＋ Brett</button></div>`;
 
   /** 0.307 (Basti): „Erzeugt an“ – Block fest an eine Maschine der Linie, sonst automatisch */
-  const KEY_GROUP: Record<OpKey, OpGroup> = { spLR: 'spaner', spTB: 'spaner', prLR: 'profilieren', prTB: 'profilieren', swLR: 'seitenware', swTB: 'seitenware', sU: 'saege', sV: 'saege' };
+  const KEY_GROUP: Record<OpKey, OpGroup> = { spLR: 'spaner', spTB: 'spaner', prLR: 'profilieren', prTB: 'profilieren', swLR: 'seitenware', swTB: 'seitenware', sU: 'saege', sV: 'saege', turn: 'eindrehen' };
   const GROUP_TXT: Record<OpGroup, string> = { spaner: 'Spaner', profilieren: 'Profilieraggregat', seitenware: 'Seitenwaresäge', saege: 'Säge', eindrehen: 'Eindrehen' };
   /**
    * 0.352 (Basti): Auswahl zeigt alle Maschinen nach Positionsnummer (wie 📋 Maschinen). Wählbar sind die im Stammweg –
@@ -68,7 +68,11 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     const all = o.allMachines?.() ?? stations.map((s) => ({ uid: s.uid, pos: '' }));
     const listed = new Set(all.map((m) => m.uid));
     // Maschinen im Stammweg, die (noch) nicht in der Positionsliste stehen, hinten anhängen
-    const rows = [...all, ...stations.filter((s) => !listed.has(s.uid)).map((s) => ({ uid: s.uid, pos: '' }))];
+    // Rundlauf: „uid#2“ (2. Durchgang) direkt hinter der Maschine
+    const extra = stations.filter((s) => !listed.has(s.uid));
+    const base = (k: string) => k.replace(/#\d+$/, '');
+    const rows = [...all.flatMap((m) => [m, ...extra.filter((s) => base(s.uid) === m.uid).map((s) => ({ uid: s.uid, pos: m.pos }))]),
+      ...extra.filter((s) => !listed.has(base(s.uid))).map((s) => ({ uid: s.uid, pos: '' }))];
     return rows.map(({ uid, pos }) => {
       const ok = inLine.has(uid);
       const txt = `${pos ? `${pos} · ` : ''}${o.labelOf(uid)}${ok ? (has(uid) ? ` · hat ${hasTxt}` : '') : ' – 3D lädt noch'}`;
@@ -231,6 +235,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       </div>
       ${sizesBlock('u')}${sizesBlock('v')}
       ${toRow([['spLR', 'Breite · erzeugt an'], ['spTB', 'Höhe · erzeugt an'], ...(p.nu > 1 ? [['sU', `Auftrennen in ${p.nu} Teile (senkrecht) · erzeugt an`] as [OpKey, string]] : []), ...(p.nv > 1 ? [['sV', `Auftrennen in ${p.nv} Teile (waagrecht) · erzeugt an`] as [OpKey, string]] : [])])}
+      ${toRow([['turn', 'Gedreht an (90° um die Längsachse)']])}
+      <p class="muted small cut-turn-hint">Gedreht: zwischen den beiden Seiten wird der Stamm um 90° gedreht – dann spant z. B. derselbe Spaner im 2. Durchgang wieder links/rechts. Automatisch = nur, wenn eine Maschine „Eindrehen“ kann.</p>
       ${p.nv > 1 && p.nu > 2 ? `<label class="anim-num cut-hn" title="Horizontalkreissäge: nur die äußeren Teile je Seite waagrecht schlitzen"><span>Waagrecht schlitzen</span>
         <select data-hn ${ro ? 'disabled' : ''}>${[0, 1, 2, 3, 4].filter((n) => n * 2 < p.nu).map((n) => `<option value="${n}" ${(p.hN ?? 0) === n ? 'selected' : ''}>${n ? `nur äußere ${n} je Seite` : 'komplett'}</option>`).join('')}</select></label>` : ''}
       </section>
