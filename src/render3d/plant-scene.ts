@@ -275,6 +275,8 @@ export interface PlantScene {
   setLayer(o: THREE.Object3D | null): void;
   /** Rundlauf: Verbindungen „Schleife geschlossen“ (grün gestrichelt) als eigene Ebene, nicht anklickbar (null = keine) */
   setLoopLayer(o: THREE.Object3D | null): void;
+  /** Rundlauf: Fahrweg des Schnittbilds (null = keiner) */
+  setRouteLayer(o: THREE.Object3D | null): void;
   /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
   setBackdrop(o: THREE.Object3D | null): void;
   /**
@@ -475,6 +477,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.144 Animation
   let layer: THREE.Object3D | null = null;
   let loopLayer: THREE.Object3D | null = null;
+  let routeLayer: THREE.Object3D | null = null;
   let backdrop: THREE.Object3D | null = null;
   // 0.280 Sicherheitszaun
   let fenceRoot: THREE.Object3D | null = null;
@@ -3259,6 +3262,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setLoopLayer(o) {
       if (loopLayer) scene.remove(loopLayer);
       loopLayer = o;
+      if (o) scene.add(o);
+    },
+    setRouteLayer(o) {
+      if (routeLayer) scene.remove(routeLayer);
+      routeLayer = o;
       if (o) scene.add(o);
     },
     onFrame(cb) { frameCb = cb; },

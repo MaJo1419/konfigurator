@@ -17,6 +17,7 @@ import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
 import { assignPattern, newEntry, transportOf, withTransport } from '@/domain/simulation/cut-pattern';
 import { stableJson } from '@/domain/project-merge';
+import { MAX_ROUTE, type RouteStep } from '@/domain/route';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -37,6 +38,11 @@ export interface AnimationOpts {
   allMachines(): { uid: string; pos: string }[];
   /** Rundlauf: Elemente des Rückwegs – nicht im geraden Stammweg */
   loopSkip?(): Set<string>;
+  /**
+   * Rundlauf (Basti 02.12.2026): Fahrweg je Schnittbild. `steps` rechnet den ganzen Weg, `pick` schaltet das Antippen im 3D
+   * (null = aus), `show` zeigt den Weg im 3D (null = ausblenden)
+   */
+  route?: { steps(taps: string[]): RouteStep[]; pick(tap: ((uid: string) => void) | null): void; show(steps: RouteStep[] | null): void };
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
@@ -184,7 +190,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   function setTab(next: Tab) {
     if (next !== 'capa') closeCapa();
     if (next !== 'list') closeList();
-    if (next !== 'cut') { cutPane?.dispose(); cutPane = null; }
+    if (next !== 'cut') { if (routeOn) setRouteDrawing(false); cutPane?.dispose(); cutPane = null; }
     tab = next;
     lsSet(TAB_KEY, next);
     bar.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === next)));
@@ -665,6 +671,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       if (want && JSON.stringify(want) !== JSON.stringify(lineProc.get(st.uid))) o.setOwnProcess(st.uid, cleanProcess(want, true), true);
     }
   }
+  /** Rundlauf: Fahrweg zeichnen – Antippen im 3D hängt das Element an den Weg des gezeigten Schnittbilds */
+  let routeOn = false;
+  const routeTaps = () => (s.patterns ?? []).find((e) => e.id === s.shown)?.route ?? [];
+  function showRoute() { o.route?.show(routeOn ? o.route.steps(routeTaps()) : null); }
+  function setRouteDrawing(on: boolean) {
+    routeOn = on && !!o.route && !o.readOnly();
+    o.route?.pick(routeOn ? (uid) => {
+      if (o.readOnly() || routeTaps().length >= MAX_ROUTE) return;
+      const taps = [...routeTaps(), uid];
+      s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, route: taps } : e)) };
+      saveSoon();
+      cutPane?.routeChanged();
+      showRoute();
+    } : null);
+    showRoute();
+  }
   function openCut() {
     ensureEntries();
     cutPane = mountCutPane({
@@ -679,6 +701,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
           s = { ...s, ...(patch.length !== undefined ? { length: patch.length } : {}), ...(patch.diaButt !== undefined ? { diaButt: patch.diaButt } : {}), ...(patch.diaTop !== undefined ? { diaTop: patch.diaTop } : {}) };
           key = ''; fill();
         }
+        if ('route' in patch) showRoute();
         drawCapaResult();
         saveSoon();
       },
@@ -709,9 +732,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         }
         drawCapaResult();
         trHint();
+        showRoute();
         if (shown !== prev) saveNow(); else saveSoon();
       },
       reloadLine: reloadMachines,
+      route: o.route ? { steps: o.route.steps, drawing: () => routeOn, setDrawing: setRouteDrawing } : undefined,
       apply(procs) {
         for (const [uid, proc] of procs) o.setOwnProcess(uid, cleanProcess(proc, true), true);
         s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, procs: lineSnapshot(procs) } : e)) };
@@ -725,6 +750,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
 
   let closed = false;
   function close() {
+    setRouteDrawing(false);
     closeList();
     closeCapa();
     cutPane?.dispose(); cutPane = null;
