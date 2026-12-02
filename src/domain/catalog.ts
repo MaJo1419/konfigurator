@@ -644,6 +644,8 @@ export interface ProjectItem {
    * wieder in die Linie („Schleife schließen“). Nur eine Angabe – kein Vorgänger, die Kette bleibt ohne Kreis. Siehe domain/loop.ts
    */
   loopTo?: string;
+  /** Rundlauf (Basti 02.12.2026): hier geht der Stamm raus (uid, Vorgänger dieses Elements) – von Hand, wenn kein Abzweig erkannt wird */
+  loopFrom?: string;
   /** Rundlauf: Förderart/Tempo nur in dieser Anlage; fehlt = wie im Katalog (Asset.conveyor) */
   conveyor?: import('./loop').Conveyor;
 }
