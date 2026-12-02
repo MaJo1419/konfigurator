@@ -1,3 +1,4 @@
+import { asConveyMode, cleanConveyor, CONVEY_MODES, readSpeed } from '@/domain/loop';
 import { errorText } from '@/core/errors';
 import { PA_FAMILY_ID } from '@/domain/generators';
 import type { Catalog } from '@/data/catalog-repo';
@@ -550,7 +551,11 @@ export function assetFormParts(c: Catalog, a: Asset | null, group: boolean) {
         <label>Kurzzeichen <span class="muted small">${group ? 'z. B. ZE ergibt ZE1, ZE2 … in der Anlage' : 'z. B. ZD'}</span>
           <input name="kurz" value="${esc(a?.kurz ?? '')}" maxlength="6" ${group ? `placeholder="${esc(a?.type ?? '')}"` : a && (fenceRoleOf(a) || laufArtOf(a)) ? 'placeholder="leer = kein Kurzzeichen"' : 'required'} /></label>
         ${group ? '' : `<label>Werkzeugwechselseite
-          <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>`}
+          <select name="wwSeite"><option value="">keine</option>${WW_SEITEN.map((w) => `<option value="${w.id}" ${a?.wwSeite === w.id ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select></label>
+        <label title="Rundlauf: wie der Stamm auf diesem Förderer fährt – längs (Rollen, Band) oder quer (seitlich geschoben, Querförderer). Leer = kein Förderer im Kreis.">Förderart (Rundlauf)
+          <select name="conveyMode"><option value="">–</option>${CONVEY_MODES.map((m) => `<option value="${m.id}" ${a?.conveyor?.mode === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>
+        <label title="Rundlauf: Tempo dieses Förderers in m/min – in der Anlage änderbar. Leer = Vorschub der Linie.">Tempo m/min
+          <input name="conveySpeed" inputmode="decimal" value="${a?.conveyor?.speed ?? ''}" placeholder="Linie" /></label>`}
       </div>
       <label>Info <textarea name="description" rows="3">${esc(a?.description ?? '')}</textarea></label>
       <label>${group ? 'Eigenpreis der Gruppe in € (z. B. Montage), zusätzlich zu den Bestandteilen' : 'Preis in €'}
@@ -623,6 +628,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     category, type, name,
     kurz,
     wwSeite,
+    conveyor: group ? undefined : cleanConveyor({ mode: asConveyMode(d.get('conveyMode')), speed: readSpeed(d.get('conveySpeed')) }),
     description,
     price: num(d.get('price')),
     fields,

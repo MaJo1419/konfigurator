@@ -152,7 +152,9 @@ export function straightLine(items: FlowItem[], order: string[] = []): Station[]
 }
 
 /** Stammweg (0.354): immer ein gerader Weg durch alle Maschinen der Linie – siehe straightLine */
-export const simLine = (items: FlowItem[], order?: string[]): Station[] => straightLine(items, order);
+/** Rundlauf (Schritt A): Elemente des Rückwegs (`skip`, siehe domain/loop.ts) gehören nicht zum geraden Stammweg */
+export const simLine = (items: FlowItem[], order?: string[], skip?: Set<string>): Station[] =>
+  straightLine(skip?.size ? items.filter((i) => !skip.has(i.uid)) : items, order);
 
 /** Weg als Linienzug mit laufender Länge */
 export interface FlowPath {

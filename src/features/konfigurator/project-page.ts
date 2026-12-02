@@ -14,7 +14,7 @@ import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { moveItem, normalizePos, positionNumbers, targetForNumber } from '@/domain/positions';
-import { carry, chainParents, followers, prevDistance, withParents } from '@/domain/chain';
+import { anchorPoint, carry, chainParents, followers, prevDistance, refPoint, withParents } from '@/domain/chain';
 import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
@@ -53,6 +53,7 @@ import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from '.
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
+import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
 import { createRadialMenu, type RadialItem } from './radial-menu';
@@ -1843,6 +1844,103 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <hr />
       <button type="button" class="pop-item" data-action="group-forget" data-run="${esc(gr.run)}" title="Die Maschinen bleiben stehen, gehören aber nicht mehr zusammen">Gruppe auflösen</button>`, anchor);
   }
+  /**
+   * Rundlauf (Basti 01.12.2026), Schritt A: „Schleife schließen“ am letzten Element des Rückwegs.
+   * Offen → Liste, an welchem Element der Stamm wieder reinkommt. Geschlossen → Rückweg mit Förderart/Tempo, Ziel ändern, öffnen.
+   */
+  function loopMenu(uid: string, anchor: DOMRect) {
+    if (!project) return;
+    const { byId } = maps();
+    const labels = itemLabels(project.items, byId, catalog ?? undefined);
+    const nums = positionNumbers(project.items, (x) => byId.has(x.assetId));
+    const byUid = new Map(project.items.map((x) => [x.uid, x]));
+    const name = (u: string) => {
+      const x = byUid.get(u), a = x ? byId.get(x.assetId) : undefined;
+      return `${nums.get(u)?.pos ?? ''} ${labels.get(u) ?? ''} ${a ? displayName(a) : ''}`.replace(/\s+/g, ' ').trim();
+    };
+    const it = byUid.get(uid);
+    const loop = loops(project.items).find((l) => l.closer === uid);
+    const roHint = readOnly ? '<div class="pop-note muted small">Nur lesen – ändern geht erst nach dem Übernehmen.</div>' : '';
+    if (loop && !loopPickAll) {
+      const rows = loop.members.map((m) => {
+        const x = byUid.get(m)!, a = byId.get(x.assetId);
+        const cv = itemConveyor(x, a);
+        const own = x.conveyor ?? {};
+        return `<div class="loop-row">
+          <span class="loop-name">${esc(name(m))}</span>
+          <select data-conv-uid="${esc(m)}" data-conv-k="mode" title="Förderart (leer = wie im Katalog${a?.conveyor?.mode ? `: ${a.conveyor.mode === 'quer' ? 'quer' : 'längs'}` : ''})"${readOnly ? ' disabled' : ''}>
+            <option value="">${a?.conveyor?.mode ? `Katalog (${a.conveyor.mode === 'quer' ? 'quer' : 'längs'})` : '– Förderart –'}</option>
+            ${CONVEY_MODES.map((c) => `<option value="${c.id}"${own.mode === c.id ? ' selected' : ''} title="${esc(c.hint)}">${c.label}</option>`).join('')}
+          </select>
+          <label class="loop-speed" title="Tempo in m/min (leer = ${a?.conveyor?.speed ? `Katalog ${a.conveyor.speed}` : 'Vorschub der Linie'})"><input type="text" inputmode="decimal" data-conv-uid="${esc(m)}" data-conv-k="speed" value="${own.speed ?? ''}" placeholder="${cv.speed ?? 'Linie'}"${readOnly ? ' disabled' : ''} /> m/min</label>
+        </div>`;
+      }).join('');
+      openPop(`
+        <div class="pop-title">↺ Kreis (Rundlauf)</div>
+        <div class="pop-note small">Raus bei <b>${esc(name(loop.branch!))}</b> · rein bei <b>${esc(name(loop.target))}</b></div>
+        <div class="pop-note muted small">Rückweg (${loop.members.length}) – Förderart und Tempo gelten nur in dieser Anlage:</div>
+        <div class="loop-rows">${rows}</div>
+        ${roHint}
+        <hr />
+        <button type="button" class="pop-item" data-action="loop-pick" data-uid="${esc(uid)}"${readOnly ? ' disabled' : ''}>↺ Anderes Element zum Reinkommen wählen …</button>
+        <button type="button" class="pop-item danger" data-action="loop-open" data-uid="${esc(uid)}"${readOnly ? ' disabled' : ''}>✕ Schleife öffnen</button>`, anchor);
+      return;
+    }
+    loopPickAll = false;
+    const { branch } = loopPath(project.items, uid);
+    if (!branch) {
+      openPop(`
+        <div class="pop-title">↺ Schleife schließen</div>
+        <div class="pop-note small">Dieses Element hängt noch an keinem <b>Abzweig</b>.<br />
+        So geht es: Den Rückweg seitlich an ein Element der Linie ansetzen (⊕ links oder rechts) – dort geht der Stamm raus.
+        Dann am <b>letzten</b> Element des Rückwegs auf ↺ Schleife tippen und wählen, wo der Stamm wieder reinkommt.</div>`, anchor);
+      return;
+    }
+    const here = it?.place;
+    const dist = (u: string) => { const p = byUid.get(u)?.place; return here && p ? Math.hypot(p.x - here.x, p.y - here.y) : 1e12; };
+    const cands = loopTargets(project.items, uid).filter((u) => byId.has(byUid.get(u)?.assetId ?? '')).sort((a, b) => dist(a) - dist(b));
+    openPop(`
+      <div class="pop-title">↺ Schleife schließen – wo kommt der Stamm wieder rein?</div>
+      <div class="pop-note muted small">Raus geht er bei <b>${esc(name(branch))}</b>. Am nächsten liegt das oberste Element.</div>
+      ${roHint}
+      <div class="loop-cands">${cands.map((u, i) => `<button type="button" class="pop-item${loop?.target === u ? ' on' : ''}" data-action="loop-set" data-uid="${esc(uid)}" data-target="${esc(u)}"${readOnly ? ' disabled' : ''}>${esc(name(u))}${i === 0 ? ' <span class="muted small">· am nächsten</span>' : ''}${loop?.target === u ? ' ✓' : ''}</button>`).join('')}</div>`, anchor);
+  }
+  /** Rundlauf: geschlossene Schleifen im 3D als grüne gestrichelte Verbindung (wartet, bis die Modelle stehen) */
+  let loopSeq = 0;
+  let loopKey = '';
+  async function drawLoops() {
+    const sc = scene, p = project;
+    if (!sc || !p) return;
+    const ls = loops(p.items.filter((x) => !x.off));
+    const key = ls.map((l) => `${l.closer}>${l.target}`).join(',') + '|' + p.items.map((x) => x.place ? `${x.place.x},${x.place.y},${x.place.z},${x.place.rot}` : '').join(';');
+    if (key === loopKey) return;
+    loopKey = key;
+    const seq = ++loopSeq;
+    if (!ls.length) { sc.setLoopLayer(null); return; }
+    const [{ loopObject }] = await Promise.all([import('@/render3d/loop-object'), sc.whenBuilt()]);
+    if (seq !== loopSeq || scene !== sc) return;
+    const fi = new Map(sc.flowItems().map((f) => [f.uid, f]));
+    const links = ls.flatMap((l) => {
+      const c = fi.get(l.closer), t = fi.get(l.target);
+      if (!c || !t) return [];
+      const to = refPoint(t.ports, t.place);
+      const from = anchorPoint(c.ports, c.place, undefined, to)?.wp.pos ?? refPoint(c.ports, c.place);
+      return [{ from, to }];
+    });
+    sc.setLoopLayer(loopObject(links));
+    // Modelle noch nicht alle in der Szene (erstes Öffnen) – gleich nochmal versuchen
+    if (links.length < ls.length) { loopKey = ''; setTimeout(() => { if (seq === loopSeq) void drawLoops(); }, 800); }
+  }
+  /** „Anderes Element wählen“ zeigt beim nächsten Öffnen die Liste statt des Kreises */
+  let loopPickAll = false;
+  /** Förderart/Tempo im Kreis-Fenster geändert */
+  function setConveyor(uid: string, k: 'mode' | 'speed', raw: string) {
+    const it = project?.items.find((x) => x.uid === uid);
+    if (!it || readOnly) return;
+    const next = cleanConveyor({ ...it.conveyor, [k]: k === 'mode' ? asConveyMode(raw) : readSpeed(raw) });
+    updateItem(uid, { conveyor: next });
+  }
+
   /** 0.251: ganze Gruppe löschen – was dahinter hängt, bleibt stehen (Lücke) */
   function deleteGroup(run: string) {
     if (!project) return;
@@ -1943,6 +2041,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     walk.sync();
     sub.sync();
     mirror.sync();
+    void drawLoops();
     if (!project || !catalog) return;
     // 0.207: andere Maschine aktiv oder Anlage geändert → Vorschläge in der Leiste neu
     const sugKey = `${selected}|${project.items.map((x) => `${x.uid}:${x.parentPort ?? ''}`).join(',')}`;
@@ -2760,7 +2859,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       applyMoves(moves);
     } else if (action === 'duplicate') {
       // Kopie hängt direkt hinter dem Original (an dessen freiem Punkt)
-      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined, twin: undefined };
+      const copy: ProjectItem = { ...structuredClone(it), uid: newId('pos'), place: undefined, parent: uid, parentPort: undefined, free: undefined, fixed: undefined, groupRun: undefined, twin: undefined, loopTo: undefined };
       const i = project.items.indexOf(it);
       selected = copy.uid;
       persist({ ...project, items: [...project.items.slice(0, i + 1), copy, ...project.items.slice(i + 1)] });
@@ -2777,6 +2876,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const up = parents.get(uid) ?? null;
       const by = new Map<string, Partial<ProjectItem>>();
       for (const c of project.items.filter((x) => parents.get(x.uid) === uid)) by.set(c.uid, { parent: up, parentPort: it.parentPort });
+      // Rundlauf: Schleife zum gelöschten Element ist offen
+      for (const x of project.items) if (x.loopTo === uid) by.set(x.uid, { ...by.get(x.uid), loopTo: undefined });
       persist({ ...project, items: project.items.filter((x) => x.uid !== uid).map((x) => (by.has(x.uid) ? { ...x, ...by.get(x.uid) } : x)) });
       scene?.select(selected);
     } else if (action === 'twin') {
@@ -2787,6 +2888,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     } else if (action === 'glass') {
       const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="glass"]');
       glassMenu(uid, (b ?? root).getBoundingClientRect());
+    } else if (action === 'loop') {
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="loop"]');
+      loopMenu(uid, (b ?? root).getBoundingClientRect());
     } else if (action === 'options' || action === 'params') openSettings(uid);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
@@ -2894,6 +2998,23 @@ export function renderProjectPage(root: HTMLElement): () => void {
       toast('Gruppe aufgelöst – die Maschinen bleiben als Einzelmaschinen stehen');
     },
     // 0.273 gläsern
+    'loop-set': (el) => {
+      closePop();
+      if (readOnly) { readOnlyHint(); return; }
+      updateItem(el.dataset.uid!, { loopTo: el.dataset.target! });
+      toast('Kreis geschlossen ↺ – der Stamm kommt dort wieder rein.', 'ok');
+    },
+    'loop-open': (el) => {
+      closePop();
+      if (readOnly) { readOnlyHint(); return; }
+      updateItem(el.dataset.uid!, { loopTo: undefined });
+      toast('Schleife geöffnet – Strg+Z holt sie zurück.');
+    },
+    'loop-pick': (el) => {
+      loopPickAll = true;
+      const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="loop"]');
+      loopMenu(el.dataset.uid!, (b ?? root).getBoundingClientRect());
+    },
     'glass-one': (el) => { closePop(); const it = project?.items.find((x) => x.uid === el.dataset.uid); if (it) setGlassFor((x) => x.uid === it.uid, !it.glass); },
     'glass-kind': (el) => { closePop(); glassKind(el.dataset.kind!, el.dataset.on === '1'); },
     'glass-none': () => { closePop(); setGlassFor(null, false); },
@@ -2929,6 +3050,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || uid;
         },
         allMachines: () => (project ? machineList(project) : []),
+        loopSkip: () => (project ? loopUids(project.items) : new Set<string>()),
         readOnly: () => readOnly,
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts
@@ -3139,7 +3261,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.235: erst rechnen, wenn alle Modelle stehen – sonst bricht die Linie an der ersten noch ladenden Maschine ab
     await sc.whenBuilt();
     const items = sc.flowItems();
-    const line = simLine(items, machineList(p).map((m) => m.uid));
+    const line = simLine(items, machineList(p).map((m) => m.uid), loopUids(p.items));
     const path = buildPath(line);
     const byId = maps().byId;
     const procOf = (uid: string) => { const it = p.items.find((x) => x.uid === uid); return itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined); };
@@ -3250,6 +3372,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   popEl.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-offer-pics], [data-offer-part]')) syncOfferPop();
+  });
+  // Rundlauf: Förderart/Tempo im Kreis-Fenster
+  popEl.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement | HTMLSelectElement;
+    if (t.dataset.convUid) setConveyor(t.dataset.convUid, t.dataset.convK === 'speed' ? 'speed' : 'mode', t.value);
   });
 
   /**

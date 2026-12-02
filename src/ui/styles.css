@@ -3832,3 +3832,14 @@ input, select, textarea { min-height: var(--touch); }
 .drw-seg button + button { border-left: 1px solid var(--border); }
 .drw-seg button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .drw-seg button.on, .drw-seg button.on:hover:not(:disabled) { background: color-mix(in srgb, #db2777 16%, transparent); color: #db2777; }
+
+/* Rundlauf: Kreis-Fenster (Schleife schließen, Förderart/Tempo des Rückwegs) */
+.loop-rows { display: grid; gap: 4px; padding: 4px 10px; max-height: 40vh; overflow: auto; }
+.loop-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.loop-row .loop-name { flex: 1 1 160px; min-width: 0; font-size: .85rem; }
+.area-pop:has(.loop-rows) { max-width: 440px; }
+.area-pop .loop-row select, .area-pop .loop-row input { font: inherit; font-size: .82rem; width: auto; min-width: 0; margin: 0; padding: 3px 6px; }
+.area-pop .loop-row select { flex: 0 0 auto; max-width: 9.5em; }
+.area-pop .loop-row .loop-speed { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; margin: 0; font-size: .78rem; color: var(--muted); }
+.area-pop .loop-row .loop-speed input { width: 4.5em; }
+.loop-cands { max-height: 50vh; overflow: auto; }

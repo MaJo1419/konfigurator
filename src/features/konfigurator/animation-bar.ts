@@ -35,6 +35,8 @@ export interface AnimationOpts {
   labelOf(uid: string): string;
   /** 0.347 (Basti): alle Maschinen der Anlage in Reihenfolge der Positionsliste, mit Positionsnummer – egal wie verbunden */
   allMachines(): { uid: string; pos: string }[];
+  /** Rundlauf: Elemente des Rückwegs – nicht im geraden Stammweg */
+  loopSkip?(): Set<string>;
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
@@ -291,7 +293,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
     const items = o.scene.flowItems();
-    const stations = simLine(items, o.allMachines().map((m) => m.uid));
+    const stations = simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
     const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;

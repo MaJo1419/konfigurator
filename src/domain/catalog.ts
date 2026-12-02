@@ -312,6 +312,8 @@ export interface Asset {
   sheets?: SheetRef[];
   /** 0.304 (Basti): Animations-Clips (Video oder Link) – ebenfalls über die ⓘ-Bubble */
   clips?: ClipRef[];
+  /** Rundlauf (Basti 01.12.2026): Förderer – Förderart längs/quer und Tempo m/min (Vorschlag, je Anlage änderbar) */
+  conveyor?: import('./loop').Conveyor;
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   createdAt: number;
@@ -637,6 +639,13 @@ export interface ProjectItem {
   flip?: boolean;
   /** 0.356 (Basti): gehört zu einer Spiegel-Variante (Ursprung oder Spiegelung), siehe domain/twin.ts */
   twin?: import('./twin').ItemTwin;
+  /**
+   * Rundlauf (Basti 01.12.2026): dieses Element ist das letzte des Rückwegs, der Stamm kommt bei Element `loopTo` (uid)
+   * wieder in die Linie („Schleife schließen“). Nur eine Angabe – kein Vorgänger, die Kette bleibt ohne Kreis. Siehe domain/loop.ts
+   */
+  loopTo?: string;
+  /** Rundlauf: Förderart/Tempo nur in dieser Anlage; fehlt = wie im Katalog (Asset.conveyor) */
+  conveyor?: import('./loop').Conveyor;
 }
 
 /** 0.098: ist das Element fixiert? Erstes Element (ohne Vorgänger): fixiert, solange nicht entsperrt; alle anderen: nur wenn fixiert */
