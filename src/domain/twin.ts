@@ -153,7 +153,11 @@ export function makeTwins(
   const pick = new Set(uids.filter((u) => !states.has(u)));
   const list = withParents(items).filter((x) => pick.has(x.uid) && x.place && o.byId.has(x.assetId));
   if (!list.length) return null;
-  const axis = list[0].place!;
+  // Fix 0.361 (Basti): Spiegelachse = Förderachse der Maschine, an der die erste markierte hängt (z. B. Querförderer
+  // an der Rollbahn → wechselt auf die andere Seite der Rollbahn). Hängt sie an nichts, ihre eigene Achse.
+  const byUid = new Map(withParents(items).map((x) => [x.uid, x]));
+  const host = list[0].parent && !pick.has(list[0].parent) ? byUid.get(list[0].parent) : undefined;
+  const axis = host?.place ?? list[0].place!;
   const map = new Map<string, string>(list.map((x) => [x.uid, o.newUid()]));
   let swapped = 0;
   const out: ProjectItem[] = [];
@@ -174,7 +178,8 @@ export function makeTwins(
       parent: parent ?? null,
       twin: { set: o.set, of: it.uid, ...(mode ? { mode } : {}) },
     };
-    if (it.parentPort) m.parentPort = it.parent && map.has(it.parent) ? swapLR(it.parentPort) : it.parentPort;
+    // gespiegelt hängt sie am anderen seitlichen Punkt (Links ↔ Rechts) – am Spiegel-Vorgänger wie am gemeinsamen Vorgänger
+    if (it.parentPort) m.parentPort = swapLR(it.parentPort);
     if (other) {
       swapped++;
       const c = o.copyFor?.(other) ?? {};
