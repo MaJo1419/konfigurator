@@ -99,7 +99,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass' | 'twin';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass' | 'twin' | 'loop';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -273,6 +273,8 @@ export interface PlantScene {
   whenBuilt(): Promise<void>;
   /** 0.144 Animation: eigenes 3D dazulegen (null = wieder weg) */
   setLayer(o: THREE.Object3D | null): void;
+  /** Rundlauf: Verbindungen „Schleife geschlossen“ (grün gestrichelt) als eigene Ebene, nicht anklickbar (null = keine) */
+  setLoopLayer(o: THREE.Object3D | null): void;
   /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
   setBackdrop(o: THREE.Object3D | null): void;
   /**
@@ -472,6 +474,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   scene.add(world);
   // 0.144 Animation
   let layer: THREE.Object3D | null = null;
+  let loopLayer: THREE.Object3D | null = null;
   let backdrop: THREE.Object3D | null = null;
   // 0.280 Sicherheitszaun
   let fenceRoot: THREE.Object3D | null = null;
@@ -1749,6 +1752,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     { a: 'twin', icon: '⇋', text: 'Spiegeln' },
     // 0.273: durchsichtig schalten (dieses, alle dieser Art, alle der Kategorie)
     { a: 'glass', icon: '◇', text: 'Gläsern' },
+    // Rundlauf (Basti 01.12.2026): am letzten Element des Rückwegs den Kreis schließen
+    { a: 'loop', icon: '↺', text: 'Schleife' },
     { a: 'delete', icon: '🗑', text: 'Löschen' },
     // 0.251: nur bei Maschinen, die als Maschinengruppe eingefügt wurden
     { a: 'group', icon: '▣', text: 'Gruppe' },
@@ -3249,6 +3254,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setLayer(o) {
       if (layer) scene.remove(layer);
       layer = o;
+      if (o) scene.add(o);
+    },
+    setLoopLayer(o) {
+      if (loopLayer) scene.remove(loopLayer);
+      loopLayer = o;
       if (o) scene.add(o);
     },
     onFrame(cb) { frameCb = cb; },

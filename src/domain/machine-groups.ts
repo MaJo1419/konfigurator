@@ -84,6 +84,8 @@ export function placeGroupItems(
     } else {
       copy.parent = (old && ids.get(old)) ?? ids.get(src[i - 1].uid)!;
     }
+    // Rundlauf: Schleife zeigt auf die neue Kopie des Ziels (Ziel außerhalb der Gruppe → Schleife offen)
+    if (copy.loopTo) { const t = ids.get(copy.loopTo); if (t) copy.loopTo = t; else delete copy.loopTo; }
     return copy;
   });
 }
