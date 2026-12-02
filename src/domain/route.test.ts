@@ -34,6 +34,11 @@ describe('Fahrweg je Schnittbild', () => {
   it('nach dem Kreis an ar6 rechts raus zur anderen Gruppe', () => {
     expect(ids(['ar1', 'ar1', 'gB2']).slice(8)).toEqual(['ar12', 'ar22', 's12', 'ar52', 'qm12', 'ar62', 'gB12', 'gB22']);
   });
+  it('nach der letzten Schleife läuft der Stamm den Rest der Linie durch', () => {
+    expect(ids(['ar1', 'ar1']).slice(8)).toEqual(['ar12', 'ar22', 's12', 'ar52', 'ende2']);
+    expect(ids(['ar1'])).toEqual(['ar11', 'ar21', 's11', 'ar51', 'ende1']);
+    expect(ids(['ar1', 'ar6']).slice(-2)).toEqual(['gB11', 'gB21']);
+  });
   it('angetippte Punkte sind markiert', () => {
     const r = routePath(plant, ['ar1', 'ar6']);
     expect(r.filter((s) => s.tap).map((s) => s.uid)).toEqual(['ar1', 'ar6']);

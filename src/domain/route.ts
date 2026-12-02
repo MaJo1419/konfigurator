@@ -9,9 +9,10 @@
  */
 import type { ProjectItem } from './catalog';
 import { chainParents } from './chain';
+import { loopUids } from './loop';
 import type { V3 } from './ports';
 
-type RouteItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'>;
+type RouteItem = Pick<ProjectItem, 'uid' | 'parent' | 'loopTo'> & Partial<Pick<ProjectItem, 'loopFrom'>>;
 
 /** Ein Schritt des Fahrwegs */
 export interface RouteStep {
@@ -89,6 +90,28 @@ export function routePath(items: RouteItem[], taps: string[]): RouteStep[] {
     const way = bfs(fwd, a, b) ?? bfs(any, a, b);
     if (!way) { push(b, true, true); continue; }
     way.forEach((u, k) => push(u, k === way.length - 1, false));
+  }
+  // Basti 02.12.: nach dem letzten Punkt läuft der Stamm den Rest der Linie bis zum Ende durch –
+  // an Abzweigen geradeaus weiter (nicht in einen Rückweg), dort wo es am längsten weitergeht
+  const kids = new Map<string, string[]>();
+  for (const [u, p] of chainParents(items)) if (p) kids.set(p, [...(kids.get(p) ?? []), u]);
+  const inLoop = loopUids(items);
+  // Zweige, die in einen Rückweg führen (Vorgänger eines Elements mit ↺) – nur nehmen, wenn es sonst nicht weitergeht
+  const parents = chainParents(items);
+  const toLoop = new Set<string>();
+  for (const it of items) if (it.loopTo) for (let u: string | null | undefined = it.uid; u && !toLoop.has(u); u = parents.get(u)) toLoop.add(u);
+  const depth = (u: string, guard = new Set<string>()): number => {
+    if (guard.has(u)) return 0;
+    guard.add(u);
+    return 1 + Math.max(0, ...(kids.get(u) ?? []).map((c) => depth(c, guard)));
+  };
+  for (let cur = out[out.length - 1].uid, n = 0; n < 500; n++) {
+    const all = (kids.get(cur) ?? []).filter((c) => !seen.has(c) && (inLoop.has(cur) || !inLoop.has(c)));
+    const line = all.filter((c) => !toLoop.has(c));
+    const cand = line.length ? line : all;
+    if (!cand.length) break;
+    cur = cand.reduce((b, c) => (depth(c) > depth(b) ? c : b));
+    push(cur, false, false);
   }
   return out;
 }
