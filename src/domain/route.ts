@@ -148,7 +148,14 @@ const rotV = (v: [number, number], deg: number): V3 => {
 export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): RouteStation[] {
   const list = steps.filter((s) => geo.has(s.uid));
   if (!list.length) return [];
-  const G = list.map((s) => geo.get(s.uid)!);
+  // Längsförderer und Maschinen: der Stamm läuft durch den Einfügepunkt YE (Stammmitte), nicht durch die Mitte der Box –
+  // sonst knickt der Weg bei Maschinen mit einseitigem Aufbau (Motoren, Bühne)
+  const G = list.map((s) => {
+    const g = geo.get(s.uid)!;
+    if (g.quer) return g;
+    const y = rotV([0, 1], g.rot), k = dot2([g.c[0] - g.ye[0], g.c[1] - g.ye[1], 0], y);
+    return { ...g, c: [g.ye[0] + y[0] * k, g.ye[1] + y[1] * k, g.c[2]] as V3 };
+  });
   // Förderrichtung: Längsförderer = eigene Y-Achse (Solid Edge). Querförderer: die Achse (X oder Y), die quer zum Stamm liegt –
   // so egal, wie das Modell gezeichnet ist. `ld` = Richtung der Stammachse in diesem Element (für den Versatz der Abzug-Stelle)
   const fl = G.findIndex((g) => !g.quer);

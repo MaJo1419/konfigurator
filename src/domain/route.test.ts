@@ -102,3 +102,31 @@ describe('Fahrweg als Stammweg (Animation)', () => {
     expect(r[0].to.map(Math.round)).toEqual([0, 4600, 0]);
   });
 });
+
+describe('Fahrweg: Maschine mit einseitigem Aufbau', () => {
+  it('Stamm läuft durch YE, nicht durch die Box-Mitte', () => {
+    const m = new Map<string, RouteGeo>([
+      ['a', { c: [0, 2000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 0, 0] }],
+      ['m', { c: [800, 5000, 0], hx: 1500, hy: 1000, rot: 0, ye: [0, 4000, 0] }],
+      ['b', { c: [0, 8000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 6000, 0] }],
+    ]);
+    const r = routeStations(['a', 'm', 'b'].map((uid) => ({ uid, pass: 1 })), m);
+    expect(r.every((x) => Math.round(x.from[0]) === 0 && Math.round(x.to[0]) === 0)).toBe(true);
+  });
+});
+
+describe('Fahrweg: zwei Querförderer hintereinander (Modell fördert in Y)', () => {
+  it('Stamm fährt gerade quer, ohne Zacken', () => {
+    const m = new Map<string, RouteGeo>([
+      ['a', { c: [0, 4000, 0], hx: 600, hy: 2000, rot: 0, ye: [0, 2000, 0] }],
+      ['q1', { c: [-1500, 6000, 0], hx: 1500, hy: 400, rot: 90, ye: [0, 6000, 0], quer: true }],
+      ['q2', { c: [-4500, 6000, 0], hx: 1500, hy: 400, rot: 90, ye: [-3000, 6000, 0], quer: true }],
+      ['r', { c: [-6600, 3000, 0], hx: 600, hy: 3000, rot: 180, ye: [-6600, 6000, 0] }],
+    ]);
+    const r = routeStations(['a', 'q1', 'q2', 'r'].map((uid) => ({ uid, pass: 1 })), m);
+    const q = r.filter((x) => x.uid.startsWith('q'));
+    expect(q.flatMap((x) => [x.from[1], x.to[1]]).map(Math.round)).toEqual([6000, 6000, 6000, 6000]);
+    expect(Math.round(r[0].to[1])).toBe(6000);
+    expect(r.every((x) => Math.round(x.axis[1]) === 1)).toBe(true);
+  });
+});
