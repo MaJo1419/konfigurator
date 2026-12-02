@@ -367,7 +367,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (grp) {
       grp.hidden = !sched;
       const hint = bar.querySelector<HTMLElement>('[data-loop-hint]');
-      if (hint) hint.textContent = sched?.cap ? `Hinterer Querförderer: Platz für ${sched.cap} Stämme (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).` : '';
+      if (hint) hint.textContent = sched?.cap ? `Hinterer Querförderer: Platz für ${sched.cap} Stämme (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).`
+        : s.loopRule ? 'Diese Regel passt nicht zum Fahrweg – es gilt „Rundlauf hat Vorfahrt“.' : '';
     }
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
     anim.setLine(path, proc, s, viaRoute?.length ? (s.height !== undefined ? s.height - autoHeight : 0) : s.height ?? autoHeight);

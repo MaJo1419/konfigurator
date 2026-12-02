@@ -91,7 +91,7 @@ export function loopSchedule(stations: { uid: string; s0: number; s1?: number }[
   const pitch = s.length + s.gap, tau = pitch / v;
   // 0.371: Linie hat Vorfahrt / Rundlauf füllen – eigene Rechnung mit Warte-Platz auf dem hinteren Querförderer
   if (opts.rule === 'line' || opts.rule === 'fill') {
-    const r = bufferSchedule(stations, passOf.map((p) => p.uid), [...merge][0], end, hold, pathLength, s, count, opts, passes);
+    const r = bufferSchedule(stations, passOf, end, hold, pathLength, s, count, opts, passes);
     if (r) return r;
   }
   const offs = cross.map((c) => ({ e: c.e, dt: (c.at - hold) / v }));
@@ -124,10 +124,15 @@ export function loopSchedule(stations: { uid: string; s0: number; s1?: number }[
  * nimmt höchstens alle tau einen Stamm. Rückkehrer warten in Reihenfolge auf dem hinteren Querförderer (Element davor).
  * Gibt null zurück, wenn der Weg dafür nicht passt (dann gilt die Standard-Rechnung).
  */
-function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], base: string[], e: string, end: (i: number) => number,
+function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], passOf: { uid: string; pass: number }[], end: (i: number) => number,
   hold: number, pathLength: number, s: SimSettings, count: number, opts: LoopOpts, passes: number): LoopSchedule | null {
-  const idx = base.flatMap((u, i) => (u === e ? [i] : []));
-  if (idx.length !== passes || idx.slice(1).some((i) => i < 1)) return null;
+  // 0.372 (Basti: „füllt nicht“): Einschleus-Stelle je Durchgang = erstes Element dieses Durchgangs; im 1. Durchgang dasselbe
+  // Element, sonst das erste Element des Wegs. Durchgänge dürfen an verschiedenen Elementen einschleusen.
+  const firstOf = (k: number) => passOf.findIndex((p) => p.pass === k);
+  const idx: number[] = [];
+  for (let k = 2; k <= passes; k++) { const i = firstOf(k); if (i < 1) return null; idx[k - 1] = i; }
+  const same = passOf.findIndex((p) => p.pass === 1 && p.uid === passOf[idx[1]].uid);
+  idx[0] = same >= 0 ? same : 0;
   const cAt = idx.map((i) => end(i));
   const waitS = idx.map((i) => stations[i].s0);
   // Platz auf dem hinteren Querförderer: kürzestes Element vor einer Einschleus-Stelle
