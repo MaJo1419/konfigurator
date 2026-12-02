@@ -117,6 +117,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let lineUids: string[] = [];
   /** Rundlauf: Fahrweg mit mehreren Durchgängen – bis zur Kapa mit Einschleusen läuft immer nur ein Stamm durch */
   let multiPass = false;
+  let querKeys = new Set<string>();
   /** 0.368: Eintakt-Zeitplan im Rundlauf (mehrere Stämme, Rückkehrer hat Vorfahrt) */
   let sched: LoopSchedule | null = null;
   /** Name für die Anzeige; bei mehreren Durchgängen auch „· Durchgang 1“ */
@@ -355,7 +356,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   }
   /** 0.371 Regel Füllen: Zeitpunkte, zu denen „Rundlauf leer fahren“ gedrückt wurde (Animation von vorn = vergessen) */
   let goTimes: number[] = [];
-  const schedNow = () => (path && multiPass ? loopSchedule(path.stations, path.length, s, 240, { rule: s.loopRule, go: goTimes, loopMembers: o.loopSkip?.() }) : null);
+  const schedNow = () => (path && multiPass ? loopSchedule(path.stations, path.length, s, 240, { rule: s.loopRule, go: goTimes, loopMembers: o.loopSkip?.(), quer: querKeys }) : null);
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -365,6 +366,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const viaRoute = taps.length ? o.route?.stations(taps, items, xferDrag ? new Map([[xferDrag.uid, xferDrag.shift]]) : undefined, lvlDrag ? new Map([[lvlDrag.uid, lvlDrag.shift]]) : undefined) ?? null : null;
     const stations = viaRoute?.length ? viaRoute : simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
     multiPass = stations.some((st) => splitKey(st.uid).pass > 1);
+    // 0.375: wo liegt der Stamm quer (Querförderer)? – für den Stau im Rundlauf
+    querKeys = new Set((viaRoute ?? []).filter((st) => {
+      const ax = st.axis;
+      if (!ax) return false;
+      const d = [st.to[0] - st.from[0], st.to[1] - st.from[1]], l = Math.hypot(d[0], d[1]), a = Math.hypot(ax[0], ax[1]);
+      return l > 1 && a > 0 && Math.abs((d[0] * ax[0] + d[1] * ax[1]) / (l * a)) < 0.5;
+    }).map((st) => st.uid));
     const tops = stations.map((st) => items.find((i) => i.uid === splitKey(st.uid).uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;
@@ -443,16 +451,16 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const rel = sched.rel, caps = sched.caps ?? [], W = rel[0]?.length ?? 0;
     // 0.373: Belegung je Schleife (unterwegs zum Warte-Platz oder dort); mehrere Durchgänge durch denselben Kreis zählen zusammen
     const key = sched.bufKey ?? [], keys = [...new Set(key.slice(1))];
-    const li = sched.loopIn ?? [];
-    const occOf = (k: string) => rel.filter((r) => key.some((kk, w) => w > 0 && kk === k && r[w - 1] + (li[w] ?? 0) <= t && r[w] > t)).length;
+    const gp = sched.gp ?? [];
+    const occOf = (k: string) => rel.filter((r, n) => key.some((kk, w) => w > 0 && kk === k && (gp[n]?.[w] ?? Infinity) <= t && r[w] > t)).length;
     const capOf = (k: string) => caps[key.indexOf(k)] ?? 1;
     const occ1 = keys[0] ? occOf(keys[0]) : 0;
     const g = goTimes.filter((v) => v <= t).pop();
-    const draining = g !== undefined && rel.some((r) => r[0] <= g && r[W - 1] > t);
+    const draining = g !== undefined && rel.some((r, n) => (gp[n]?.[1] ?? Infinity) <= g && r[W - 1] > t);
     const stalled = sched.stall !== undefined && t >= sched.stall;
     const btn = sched.rule === 'fill' ? `<button type="button" class="btn small anim-drain${stalled ? ' primary' : ''}" data-a="drain" title="Linie anhalten und alle Stämme aus dem Rundlauf rausfahren – danach läuft die Linie wieder an"${draining ? ' disabled' : ''}>⏏ Rundlauf jetzt leer fahren</button>` : '';
     const places = keys.length > 1 ? keys.map((k, i) => `S${i + 1}: ${occOf(k)}/${capOf(k)}`).join(' · ') : `${occ1} von ${keys[0] ? capOf(keys[0]) : 0} im Rundlauf`;
-    const state = draining ? '⏏ wird leer gefahren – Linie steht' : stalled ? '⏸ voll – alles wartet auf „leer fahren“' : keys[0] && occ1 >= capOf(keys[0]) ? `⏸ voll – Linie wartet (${places})` : places;
+    const state = draining ? '⏏ wird leer gefahren – Linie wartet davor' : stalled ? '⏸ voll – Linie bestückt, wartet auf „leer fahren“' : keys[0] && occ1 >= capOf(keys[0]) ? `⏸ voll – Linie staut sich davor (${places})` : places;
     return `<span class="anim-stat${draining || stalled ? ' hl' : ''}"><small>Rundlauf (${sched.rule === 'fill' ? 'füllen' : 'Linie hat Vorfahrt'})</small><b>${esc(state)}</b></span>${btn}`;
   }
 

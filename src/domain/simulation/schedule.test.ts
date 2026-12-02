@@ -53,37 +53,41 @@ describe('Vorfahrt-Regeln (0.371)', () => {
   const st3 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
     ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['weiter#2', 33000, 37000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
   // Kreuzungen am Ende von arIn (4000) bzw. arIn#2 (29000, Warte-Stelle 25000)
-  const crossT = (sch: NonNullable<ReturnType<typeof loopSchedule>>) => sch.rel!.flatMap((r) => [r[0] + (4000 - sch.hold) / sch.v, r[1] + 4000 / sch.v]);
   const spaced = (sch: ReturnType<typeof loopSchedule>) => {
-    const all = crossT(sch!).filter(Number.isFinite).sort((a, b) => a - b);
-    for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch!.tau - 1e-6);
+    for (const all of Object.values(sch!.xing!)) for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch!.tau - 1e-6);
   };
+  const inLoop = (sch: NonNullable<ReturnType<typeof loopSchedule>>, t: number, w = 1) => sch.rel!.filter((r, n) => sch.gp![n][w] <= t && r[w] > t).length;
   it('Linie hat Vorfahrt: Rückkehrer warten, nie mehr als Plätze im Kreis, Abstand an der Einschleus-Stelle', () => {
     const sch = loopSchedule(st3, 37000, sim, 60, { rule: 'line' })!;
     expect(sch.cap).toBe(6);
     expect(sch.admit.length).toBe(60);
     spaced(sch);
     // im Kreis (über q1 hinaus, noch nicht wieder eingeschleust) höchstens 6 Stämme
-    for (let t = 0; t < 2000; t += 3) expect(sch.rel!.filter((r) => r[0] <= t && r[1] > t).length).toBeLessThanOrEqual(6);
+    for (let t = 0; t < 2000; t += 3) expect(inLoop(sch, t)).toBeLessThanOrEqual(6);
     expect(sch.loopWait).toBeGreaterThan(0);
   });
   it('Füllen: ohne Knopf steht alles, sobald der Querförderer voll ist; Knopf fährt leer, dann wieder füllen', () => {
     const stalled = loopSchedule(st3, 37000, sim, 60, { rule: 'fill' })!;
     expect(stalled.stall).toBeDefined();
-    expect(stalled.admit.length).toBe(6);
+    // 6 im Kreis, dahinter wird die Linie weiter bestückt (0.375)
+    expect(stalled.gp!.filter((g) => Number.isFinite(g[1])).length).toBe(6);
+    expect(stalled.admit.length).toBeGreaterThan(6);
     expect(stalled.rel!.every((r) => !Number.isFinite(r[1]))).toBe(true);
     const go = stalled.stall! + 10;
     const sch = loopSchedule(st3, 37000, sim, 60, { rule: 'fill', go: [go] })!;
     spaced(sch);
-    // alle 6 aus dem Kreis raus, bevor der 7. neue Stamm losfährt
-    const lastOut = Math.max(...sch.rel!.slice(0, 6).map((r) => r[1] + 4000 / sch.v));
+    // alle 6 aus dem Kreis raus, bevor der 7. in den Kreis darf
+    const lastOut = Math.max(...sch.rel!.slice(0, 6).map((r) => r[1]));
     expect(lastOut).toBeGreaterThan(go);
-    expect(sch.admit[6] + (4000 - sch.hold) / sch.v).toBeGreaterThanOrEqual(lastOut + sch.tau - 1e-6);
+    expect(sch.gp![6][1]).toBeGreaterThanOrEqual(lastOut - 1e-6);
     expect(sch.stall).toBeGreaterThan(go); // füllt danach wieder bis voll
-    // Stämme auf dem Querförderer halten Ø + 5 cm Abstand
+    // Stau ohne Kollision: auf dem Querförderer (q2) Ø + 5 cm, sonst Stammlänge + Abstand
     for (let t = 0; t < go + 200; t += 1.3) {
-      const heads = logsBySchedule(sch, sim, 37000, t).filter((l) => l.head > 11000 && l.head <= 25000).map((l) => l.head).sort((a, b) => a - b);
-      for (let i = 1; i < heads.length; i++) expect(heads[i] - heads[i - 1]).toBeGreaterThanOrEqual(450 - 1e-6);
+      const heads = logsBySchedule(sch, sim, 37000, t).map((l) => l.head).filter((h) => h > 0 && h <= 25000).sort((a, b) => a - b);
+      for (let i = 1; i < heads.length; i++) {
+        const need = heads[i] > 22000 ? 450 : 4050;
+        expect(heads[i] - heads[i - 1]).toBeGreaterThanOrEqual(need - 1e-6);
+      }
     }
     // Kapa: Takt als würde sofort leer gefahren – positiv und langsamer als ohne Kreis
     expect(sch.period).toBeGreaterThan(sch.tau);
@@ -122,20 +126,11 @@ describe('Mehrere Durchgänge und eine 2. Schleife (0.373)', () => {
         const sch = loopSchedule(st, len, sim, 60, { rule, autoGo: true })!;
         expect(sch.rel).toBeDefined();
         expect(sch.admit.length).toBe(60);
-        const wa = sch.waitAt!;
-        // Lage einer Kreuzung (mm) → Abfahrt an der Warte-Stelle davor + Fahrzeit
-        for (const [, list] of ends(st)) {
-          const times: number[] = [];
-          for (const r of sch.rel!) for (const at of list) {
-            const w = wa.filter((x) => x < at).length - 1;
-            if (Number.isFinite(r[w])) times.push(r[w] + (at - wa[w]) / sch.v);
-          }
-          times.sort((a, b) => a - b);
-          for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
-        }
+        for (const all of Object.values(sch.xing!)) for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
+        void ends;
         const keys = [...new Set(sch.bufKey!.slice(1))];
         for (let t = 0; t < 3000; t += 2.5) for (const k of keys) {
-          const n = sch.rel!.filter((r) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && r[w - 1] + sch.loopIn![w] <= t + 1e-9 && r[w] > t)).length;
+          const n = sch.rel!.filter((r, m) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && sch.gp![m][w] <= t && r[w] > t)).length;
           expect(n).toBeLessThanOrEqual(sch.caps![sch.bufKey!.indexOf(k)]);
         }
       });
@@ -156,10 +151,10 @@ describe('Abstand und max. Stämme im Rundlauf einstellbar (0.374)', () => {
   it('max. 15 im Rundlauf: gezählt ab Anfang Rückweg (q1) bis zum Warte-Platz, nie mehr als 15', () => {
     const sch = loopSchedule(st3, 37000, { ...sim, loopPitch: 600, loopMax: { q2: 15 } }, 80, { rule: 'fill', loopMembers: members })!;
     expect(sch.caps![1]).toBe(15);
-    expect(sch.loopIn![1]).toBeCloseTo((8000 - sch.hold) / sch.v);
+    expect(sch.gateS![1]).toBeCloseTo(8000);
     let most = 0;
     for (let t = 0; t < 3000; t += 0.5) {
-      const n = sch.rel!.filter((r) => r[0] + sch.loopIn![1] <= t + 1e-9 && r[1] > t).length;
+      const n = sch.rel!.filter((r, m) => sch.gp![m][1] <= t && r[1] > t).length;
       expect(n).toBeLessThanOrEqual(15);
       most = Math.max(most, n);
     }
