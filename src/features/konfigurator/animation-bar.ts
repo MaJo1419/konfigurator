@@ -166,6 +166,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
                 <option value="line">Linie hat Vorfahrt – Rückkehrer warten auf dem hinteren Querförderer</option>
                 <option value="fill">Rundlauf füllen – bis der hintere Querförderer voll ist, dann auf Knopf leer fahren</option>
               </select></label>
+            <label class="anim-num anim-rule" title="Abstand der Hölzer auf dem letzten Förderer vor dem Einschleusen (Warte-Platz), von Mitte Stamm zu Mitte Stamm. Leer = Ø Stockende + 5 cm"><span>Abstand auf dem letzten Förderer (Mitte–Mitte)</span>
+              <span class="anim-in"><input type="number" inputmode="numeric" min="50" max="5000" step="10" data-loop-pitch placeholder="auto" /><i>mm</i></span></label>
+            <div class="anim-loop-rows" data-loop-rows></div>
             <p class="muted small anim-rule-hint" data-loop-hint></p>
           </div></section>
           <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
@@ -242,6 +245,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
     $<HTMLInputElement>('[data-cross]').checked = s.cross !== false;
     $<HTMLSelectElement>('[data-loop-rule]').value = s.loopRule ?? '';
+    const lp = $<HTMLInputElement>('[data-loop-pitch]');
+    lp.value = s.loopPitch !== undefined ? String(s.loopPitch) : '';
+    lp.placeholder = `auto ${fmt(s.diaButt + 50, 0)}`;
+    bar.querySelectorAll<HTMLInputElement>('[data-loop-max]').forEach((inp) => { const v = s.loopMax?.[inp.dataset.loopMax!]; inp.value = v !== undefined ? String(v) : ''; });
     $('.anim-legend').hidden = s.planes === false;
   };
   fill();
@@ -249,7 +256,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let saveTimer = 0, unsaved = false;
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross], [data-loop-rule]')) return;
+    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross], [data-loop-rule], [data-loop-pitch], [data-loop-max]')) return;
     // 0.322: alles behalten, was nicht in diesem Formular steht (z. B. Master-Abtransport); Zahlenfelder kommen unten aus den Eingaben
     const { feed: _f, length: _l, diaButt: _b, diaTop: _t, gap: _g, height: _h, ...keep } = s;
     const next: Partial<SimSettings> = {
@@ -263,6 +270,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       const raw = inp.value.trim().replace(',', '.');
       if (raw !== '') next[k] = Number(raw) * sc;
     });
+    // 0.374: Rundlauf – Abstand auf dem Warte-Platz und max. Stämme je Schleife (leer = automatisch)
+    const lpRaw = $<HTMLInputElement>('[data-loop-pitch]').value.trim().replace(',', '.');
+    next.loopPitch = lpRaw === '' ? undefined : Number(lpRaw);
+    const lm: Record<string, number> = { ...(s.loopMax ?? {}) };
+    bar.querySelectorAll<HTMLInputElement>('[data-loop-max]').forEach((inp) => {
+      const raw = inp.value.trim();
+      if (raw === '') delete lm[inp.dataset.loopMax!]; else lm[inp.dataset.loopMax!] = Math.round(Number(raw));
+    });
+    next.loopMax = Object.keys(lm).length ? lm : undefined;
     s = cleanSim(next, o.stored().line);
     // 0.175: Stamm gehört zum gezeigten Schnittbild
     if (s.patterns) s = { ...s, patterns: s.patterns.map((e) => (e.id === s.shown ? { ...e, length: s.length, diaButt: s.diaButt, diaTop: s.diaTop } : e)) };
@@ -335,11 +351,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const st = o.route.stations(e.route, o.scene.flowItems());
     if (!st?.length) return null;
     const p = buildPath(st);
-    return loopSchedule(p.stations, p.length, sim, 240, { rule: sim.loopRule, autoGo: true });
+    return loopSchedule(p.stations, p.length, sim, 240, { rule: sim.loopRule, autoGo: true, loopMembers: o.loopSkip?.() });
   }
   /** 0.371 Regel Füllen: Zeitpunkte, zu denen „Rundlauf leer fahren“ gedrückt wurde (Animation von vorn = vergessen) */
   let goTimes: number[] = [];
-  const schedNow = () => (path && multiPass ? loopSchedule(path.stations, path.length, s, 240, { rule: s.loopRule, go: goTimes }) : null);
+  const schedNow = () => (path && multiPass ? loopSchedule(path.stations, path.length, s, 240, { rule: s.loopRule, go: goTimes, loopMembers: o.loopSkip?.() }) : null);
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -368,8 +384,17 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       grp.hidden = !sched;
       const hint = bar.querySelector<HTMLElement>('[data-loop-hint]');
       const ks = [...new Set(sched?.bufKey?.slice(1) ?? [])];
-      const cs = ks.map((k) => sched!.caps![sched!.bufKey!.indexOf(k)]);
-      if (hint) hint.textContent = cs.length ? `${cs.length > 1 ? cs.map((c, i) => `Schleife ${i + 1}: Platz für ${c}`).join(' · ') + ' Stämme' : `Hinterer Querförderer: Platz für ${cs[0]} Stämme`} (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).`
+      const at = (k: string) => sched!.bufKey!.indexOf(k);
+      // 0.374: je Schleife Plätze auf dem letzten Förderer + Feld max. Stämme im Rundlauf (nur neu zeichnen, wenn sich etwas ändert)
+      const rows = bar.querySelector<HTMLElement>('[data-loop-rows]');
+      const sig = JSON.stringify(ks.map((k) => [k, labelOf(k), sched!.places![at(k)]]));
+      if (rows && rows.dataset.sig !== sig && !rows.contains(document.activeElement)) {
+        rows.dataset.sig = sig;
+        rows.innerHTML = ks.map((k, i) => `<label class="anim-num" title="Höchstens so viele Stämme gleichzeitig im Rundlauf – ganze Strecke vom Anfang des Rückwegs bis einschließlich zum letzten Förderer. Leer = so viele, wie auf den letzten Förderer passen">
+            <span>${ks.length > 1 ? `Schleife ${i + 1} · ` : ''}max. Stämme im Rundlauf <small>(${esc(labelOf(k))}: ${sched!.places![at(k)]} Plätze)</small></span>
+            <span class="anim-in"><input type="number" inputmode="numeric" min="1" max="999" step="1" data-loop-max="${esc(k)}" placeholder="${sched!.places![at(k)]}" value="${s.loopMax?.[k] ?? ''}" /><i>Stk.</i></span></label>`).join('');
+      }
+      if (hint) hint.textContent = ks.length ? `Letzter Förderer: ${ks.map((k) => `${labelOf(k)} ${sched!.places![at(k)]} Plätze`).join(' · ')} (Länge ÷ Abstand ${fmt(sched!.sp ?? 0, 0)} mm). Im Rundlauf höchstens ${ks.map((k) => sched!.caps![at(k)]).join(' / ')} Stämme.`
         : s.loopRule ? 'Diese Regel passt nicht zum Fahrweg – es gilt „Rundlauf hat Vorfahrt“.' : '';
     }
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
@@ -418,14 +443,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const rel = sched.rel, caps = sched.caps ?? [], W = rel[0]?.length ?? 0;
     // 0.373: Belegung je Schleife (unterwegs zum Warte-Platz oder dort); mehrere Durchgänge durch denselben Kreis zählen zusammen
     const key = sched.bufKey ?? [], keys = [...new Set(key.slice(1))];
-    const occOf = (k: string) => rel.filter((r) => key.some((kk, w) => w > 0 && kk === k && r[w - 1] <= t && r[w] > t)).length;
+    const li = sched.loopIn ?? [];
+    const occOf = (k: string) => rel.filter((r) => key.some((kk, w) => w > 0 && kk === k && r[w - 1] + (li[w] ?? 0) <= t && r[w] > t)).length;
     const capOf = (k: string) => caps[key.indexOf(k)] ?? 1;
     const occ1 = keys[0] ? occOf(keys[0]) : 0;
     const g = goTimes.filter((v) => v <= t).pop();
     const draining = g !== undefined && rel.some((r) => r[0] <= g && r[W - 1] > t);
     const stalled = sched.stall !== undefined && t >= sched.stall;
     const btn = sched.rule === 'fill' ? `<button type="button" class="btn small anim-drain${stalled ? ' primary' : ''}" data-a="drain" title="Linie anhalten und alle Stämme aus dem Rundlauf rausfahren – danach läuft die Linie wieder an"${draining ? ' disabled' : ''}>⏏ Rundlauf jetzt leer fahren</button>` : '';
-    const places = keys.length > 1 ? keys.map((k, i) => `S${i + 1}: ${occOf(k)}/${capOf(k)}`).join(' · ') : `${occ1} von ${keys[0] ? capOf(keys[0]) : 0} Plätzen`;
+    const places = keys.length > 1 ? keys.map((k, i) => `S${i + 1}: ${occOf(k)}/${capOf(k)}`).join(' · ') : `${occ1} von ${keys[0] ? capOf(keys[0]) : 0} im Rundlauf`;
     const state = draining ? '⏏ wird leer gefahren – Linie steht' : stalled ? '⏸ voll – alles wartet auf „leer fahren“' : keys[0] && occ1 >= capOf(keys[0]) ? `⏸ voll – Linie wartet (${places})` : places;
     return `<span class="anim-stat${draining || stalled ? ' hl' : ''}"><small>Rundlauf (${sched.rule === 'fill' ? 'füllen' : 'Linie hat Vorfahrt'})</small><b>${esc(state)}</b></span>${btn}`;
   }

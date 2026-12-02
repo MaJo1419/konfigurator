@@ -135,10 +135,35 @@ describe('Mehrere Durchgänge und eine 2. Schleife (0.373)', () => {
         }
         const keys = [...new Set(sch.bufKey!.slice(1))];
         for (let t = 0; t < 3000; t += 2.5) for (const k of keys) {
-          const n = sch.rel!.filter((r) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && r[w - 1] <= t && r[w] > t)).length;
+          const n = sch.rel!.filter((r) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && r[w - 1] + sch.loopIn![w] <= t + 1e-9 && r[w] > t)).length;
           expect(n).toBeLessThanOrEqual(sch.caps![sch.bufKey!.indexOf(k)]);
         }
       });
     }
   }
+});
+
+describe('Abstand und max. Stämme im Rundlauf einstellbar (0.374)', () => {
+  const st3 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
+    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['weiter#2', 33000, 37000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
+  const members = new Set(['q1', 'band', 'q2']);
+  it('Abstand Mitte zu Mitte ergibt die Plätze auf dem letzten Förderer', () => {
+    const sch = loopSchedule(st3, 37000, { ...sim, loopPitch: 600 }, 30, { rule: 'line', loopMembers: members })!;
+    expect(sch.places![1]).toBe(5);
+    expect(sch.caps![1]).toBe(5);
+    expect(sch.sp).toBe(600);
+  });
+  it('max. 15 im Rundlauf: gezählt ab Anfang Rückweg (q1) bis zum Warte-Platz, nie mehr als 15', () => {
+    const sch = loopSchedule(st3, 37000, { ...sim, loopPitch: 600, loopMax: { q2: 15 } }, 80, { rule: 'fill', loopMembers: members })!;
+    expect(sch.caps![1]).toBe(15);
+    expect(sch.loopIn![1]).toBeCloseTo((8000 - sch.hold) / sch.v);
+    let most = 0;
+    for (let t = 0; t < 3000; t += 0.5) {
+      const n = sch.rel!.filter((r) => r[0] + sch.loopIn![1] <= t + 1e-9 && r[1] > t).length;
+      expect(n).toBeLessThanOrEqual(15);
+      most = Math.max(most, n);
+    }
+    expect(most).toBe(15);
+    expect(sch.stall).toBeDefined();
+  });
 });

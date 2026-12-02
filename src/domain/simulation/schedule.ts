@@ -39,6 +39,9 @@ export interface LoopSchedule {
   waitAt?: number[];
   /** 0.373 Plätze je Warte-Stelle (Index wie waitAt, 0 = Zuführung = unbegrenzt) */
   caps?: number[];
+  /** 0.374 Plätze auf dem Warte-Platz (Länge ÷ Abstand) und Fahrzeit (s) von der Warte-Stelle davor bis zum Anfang des Rundlaufs */
+  places?: number[];
+  loopIn?: number[];
   /** 0.373 Warte-Platz (Element) je Warte-Stelle – gleiche Werte = derselbe Kreis, eine gemeinsame Reihe */
   bufKey?: string[];
   /** 0.371 Abstand der wartenden Stämme auf dem hinteren Querförderer (Ø Stockende + 5 cm) und wie viele dort Platz haben */
@@ -66,6 +69,8 @@ export interface LoopOpts {
   go?: number[];
   /** Regel Füllen: sobald voll, sofort leer fahren (für die Kapa – bester Fall) */
   autoGo?: boolean;
+  /** 0.374: Elemente der Rückwege (loopUids) – dort beginnt der Rundlauf für „max. Stämme im Rundlauf“ */
+  loopMembers?: Set<string>;
 }
 
 /**
@@ -137,11 +142,14 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
   for (let k = 2; k <= passes; k++) { const i = firstOf(k); if (i < 1) return null; into[k - 1] = i; }
   // Warte-Stellen: 0 = Halte-Stelle der Zuführung, w = Anfang des Einschleus-Elements von Durchgang w+1
   const waitAt = [0, ...into.slice(1).map((i) => stations[i].s0)];
-  const sp = s.diaButt + BUFFER_GAP;
-  const caps = [Infinity, ...into.slice(1).map((i) => Math.max(1, Math.floor((end(i - 1) - stations[i - 1].s0) / sp)))];
+  // 0.374 (Basti): Abstand der Hölzer auf dem Warte-Platz einstellbar (Mitte zu Mitte), sonst Ø + 5 cm
+  const sp = s.loopPitch ?? s.diaButt + BUFFER_GAP;
   // 0.373: Warte-Platz je Schleife (Element vor dem Einschleus-Element). Läuft ein Stamm mehrmals durch denselben Kreis,
   // teilen sich diese Durchgänge einen Warte-Platz – eine gemeinsame Reihe, gemeinsame Plätze
   const bufKey = ['', ...into.slice(1).map((i) => passOf[i - 1].uid)];
+  const places = [Infinity, ...into.slice(1).map((i) => Math.max(1, Math.floor((end(i - 1) - stations[i - 1].s0) / sp)))];
+  // 0.374 (Basti): max. Stämme im ganzen Rundlauf (Rückweg + Warte-Platz) je Schleife einstellbar, sonst = Plätze auf dem Warte-Platz
+  const caps = places.map((p, w) => (w ? Math.max(1, s.loopMax?.[bufKey[w]] ?? p) : p));
   const v = (s.feed * 1000) / 60, pitch = s.length + s.gap, tau = pitch / v;
   // Kreuzungen je Abschnitt (von Warte-Stelle w bis zur nächsten): Ende jedes Einschleus-Elements, als Zeit ab Abfahrt
   // 0.373: Abstand überall, wo mehrere Durchgänge über dasselbe Element fahren (auch in einer 2. Schleife)
@@ -160,6 +168,15 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
     hold = Number.isFinite(h) ? h : stations[0].s0;
     waitAt[0] = hold;
   }
+  // 0.374: wo der Rundlauf beginnt – erstes Element des Rückwegs vor dem Warte-Platz (sonst der Warte-Platz selbst);
+  // loopIn[w] = Fahrzeit von der Warte-Stelle davor bis dorthin
+  const mem = opts.loopMembers;
+  const loopIn = waitAt.map((_, w) => {
+    if (!w) return 0;
+    let j = into[w] - 1;
+    while (mem && j > 0 && passOf[j - 1].pass === passOf[j].pass && mem.has(passOf[j - 1].uid) && mem.has(passOf[j].uid)) j--;
+    return Math.max(0, (stations[j].s0 - waitAt[w - 1]) / v);
+  });
   const seg = waitAt.map((from, w) => {
     const to = w + 1 < waitAt.length ? waitAt[w + 1] : Infinity;
     return stations.flatMap((_, i) => (mergeEl.has(passOf[i].uid) && end(i) > from && end(i) <= to ? [{ e: passOf[i].uid, dt: (end(i) - from) / v }] : []));
@@ -206,7 +223,7 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
         const q = queues.get(bufKey[w + 1])!;
         q.push({ n, w: w + 1, arrive: a });
         q.sort((x, y) => x.arrive - y.arrive);
-        ins.get(bufKey[w + 1])!.push(t);
+        ins.get(bufKey[w + 1])!.push(t + loopIn[w + 1]);
       }
     };
     const total = () => [...ins].reduce((m, [k, l]) => m + l.length - outs.get(k)!.length, 0);
@@ -217,7 +234,7 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
         const h = q[0];
         if (!h) continue;
         let free = -Infinity;
-        if (h.w + 1 < W) { const sl = slot(bufKey[h.w + 1], bufKey[h.w + 1] === k); if (sl === null) continue; free = sl; }
+        if (h.w + 1 < W) { const sl = slot(bufKey[h.w + 1], bufKey[h.w + 1] === k); if (sl === null) continue; free = sl - loopIn[h.w + 1]; }
         const t = earliest(h.w, Math.max(h.arrive, free, drain ? drainFrom : -Infinity));
         if (!best || t < best.t) best = { w: h.w, t, n: h.n };
       }
@@ -227,7 +244,7 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
         break; // sollte nicht vorkommen
       }
       const feedSlot = W < 2 ? -Infinity : slot(bufKey[1], false);
-      const tf0 = earliest(0, Math.max(feedReady, feedSlot ?? -Infinity));
+      const tf0 = earliest(0, Math.max(feedReady, (feedSlot ?? -Infinity) - (W > 1 ? loopIn[1] : 0)));
       if (opts.rule === 'fill' && gi < go.length && go[gi] <= tf0) { drain = true; drainFrom = go[gi++]; continue; }
       const feedOk = feedSlot !== null;
       if (feedOk) {
@@ -267,7 +284,7 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
   return {
     hold, pitch, tau, v, admit: cur.rel.map((r) => r[0]), passes, period, wait: Math.max(0, period - tau),
     through: hold / v + inSys + (pathLength + s.length - waitAt[W - 1]) / v,
-    rule: opts.rule, rel: cur.rel, arr: cur.arr, waitAt, sp, caps, bufKey, cap: Math.min(...caps.slice(1)), loopWait,
+    rule: opts.rule, rel: cur.rel, arr: cur.arr, waitAt, sp, caps, places, loopIn, bufKey, cap: Math.min(...caps.slice(1)), loopWait,
     ...(cur.stall !== undefined ? { stall: cur.stall } : {}),
   };
 }
