@@ -36,16 +36,25 @@ export interface LoopSchedule {
  * Zeitplan für einen Weg mit mehreren Durchgängen. `stations` mit Schlüssel „uid#2“ für den 2. Durchgang (FlowPath.stations).
  * Gibt null zurück, wenn der Weg nur einen Durchgang hat.
  */
-export function loopSchedule(stations: { uid: string; s0: number }[], pathLength: number, s: SimSettings, count = 240): LoopSchedule | null {
+export function loopSchedule(stations: { uid: string; s0: number; s1?: number }[], pathLength: number, s: SimSettings, count = 240): LoopSchedule | null {
   const passOf = stations.map((st) => splitKey(st.uid));
   const passes = passOf.reduce((m, p) => Math.max(m, p.pass), 1);
   if (passes < 2) return null;
   // Einschleus-Elemente: erstes Element jedes weiteren Durchgangs
   const merge = new Set<string>();
   for (let k = 2; k <= passes; k++) { const i = passOf.findIndex((p) => p.pass === k); if (i >= 0) merge.add(passOf[i].uid); }
-  // jede Stelle, an der ein Stamm ein Einschleus-Element erreicht (alle Durchgänge)
-  const cross = stations.flatMap((st, i) => (merge.has(passOf[i].uid) ? [{ e: passOf[i].uid, at: st.s0 }] : []));
-  const hold = Math.min(...cross.map((c) => c.at));
+  const end = (i: number) => stations[i].s1 ?? stations[i + 1]?.s0 ?? pathLength;
+  // 0.370 (Basti-Video: Kollision): Bezug ist das ENDE des Einschleus-Elements – dort laufen alle Durchgänge gleich weiter.
+  // Der Rückkehrer kommt seitlich irgendwo im Element an, der Anfang wäre für ihn ein anderer Ort.
+  const cross = stations.flatMap((st, i) => (merge.has(passOf[i].uid) ? [{ e: passOf[i].uid, s0: st.s0, at: end(i) }] : []));
+  // Halte-Stelle: vor dem Einschleus-Element – und so weit vor der Landestelle des Rückkehrers, dass der wartende Stamm frei bleibt
+  let hold = Infinity;
+  for (const e of merge) {
+    const occ = cross.filter((c) => c.e === e);
+    const first = occ[0];
+    hold = Math.min(hold, first.s0);
+    for (const c of occ.slice(1)) hold = Math.min(hold, first.at - (c.at - c.s0) - s.length / 2 - s.gap);
+  }
   const v = (s.feed * 1000) / 60;
   const pitch = s.length + s.gap, tau = pitch / v;
   const offs = cross.map((c) => ({ e: c.e, dt: (c.at - hold) / v }));

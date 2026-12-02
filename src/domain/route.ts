@@ -214,14 +214,14 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
       return;
     }
     legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b, ld: LD[i], ...(g.shift !== undefined ? { shift: g.shift } : {}),
-      z: g.z ?? g.c[2], soft: !!g.zSoft && g.z !== undefined && !g.zShift, zShift: g.zShift ?? 0, ft: !g.zSoft,
+      z: g.z ?? g.c[2], soft: !!g.zSoft && g.z !== undefined, zShift: g.zShift ?? 0, ft: !g.zSoft,
       sd: g.quer ? LD[i] : rotV([1, 0], g.rot) });
   });
   // Abzug-Stelle: Querförderer-Stück in Stammrichtung (quer zur Fahrlinie) verschieben.
   // 0.367 (Basti): genauso am Längsförderer – Stamm seitlich (quer zur Fahrrichtung) versetzt
   const mid = new Map<Leg, V3>();
   for (const g of legs) {
-    if (!g.quer && !g.ft) continue;
+    // 0.369 (Basti): an jedem Element (auch Maschinen und Förderer ohne Kategorie FT)
     mid.set(g, g.c);
     const d = g.sd, k = g.shift ?? 0;
     if (k) g.c = [g.c[0] + d[0] * k, g.c[1] + d[1] * k, g.c[2]];
@@ -232,7 +232,8 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
   if (hard.length) legs.forEach((g, i) => {
     if (!g.soft) return;
     const pv = [...hard].reverse().find((j) => j < i), nx = hard.find((j) => j > i);
-    g.z = pv !== undefined && nx !== undefined ? (legs[pv].z + legs[nx].z) / 2 : legs[pv ?? nx!].z;
+    // von Hand versetzt: zur geschätzten Höhe dazu
+    g.z = (pv !== undefined && nx !== undefined ? (legs[pv].z + legs[nx].z) / 2 : legs[pv ?? nx!].z) + g.zShift;
   });
   // Übergänge: an der Grenze zweier Stücke die mittlere Höhe – so geht es schräg rauf/runter statt mit Sprung
   const zIn = legs.map((g, i) => (i ? (legs[i - 1].z + g.z) / 2 : g.z));
@@ -281,7 +282,7 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
       const xfer = c0 && k === 0 ? { xfer: { uid: list[j].uid, c: [c0[0], c0[1], g.z] as V3, dir: g.sd, shift: g.shift ?? 0, ...(g.quer ? {} : { side: true }) } } : {};
       // Höhen-Fläche: je Förderer-Stück einmal (Maschinen ohne eigene Auflage folgen den Nachbarn), nur beim ersten Durchgang
       const mc = g.c;
-      const lvl = !g.soft && k === 0 && !seenLvl.has(list[j].uid)
+      const lvl = k === 0 && !seenLvl.has(list[j].uid)
         ? { lvl: { uid: list[j].uid, c: [mc[0], mc[1], g.z] as V3, size: Math.max(400, Math.min(1200, 2 * Math.min(g.hx, g.hy))), shift: g.zShift } } : {};
       if (lvl.lvl) seenLvl.add(list[j].uid);
       out.push({ uid: passKey(list[j].uid, list[j].pass), from: p(k / m), to: p((k + 1) / m), axis: [...axis] as V3, ...xfer, ...lvl });
