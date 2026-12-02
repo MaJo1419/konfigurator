@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignPattern, cleanEntries, cleanPattern, cleanTransport, minDiameter, patternRects, patternSteps, spanWidth, transportOf, withTransport, type CutPattern } from './cut-pattern';
+import { assignPattern, cleanEntries, cleanPattern, cleanTransport, groupOf, minDiameter, patternRects, patternSteps, spanWidth, transportOf, withTransport, type CutPattern } from './cut-pattern';
 import { area, newStep, sections, type ProcessDef } from './process';
 
 const pat: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
@@ -189,5 +189,18 @@ describe('0.308: Seitenbretter je Brett profilieren, je Seite abtrennen', () => 
     const c = cleanPattern({ ...pat, lr: [{ t: 20, w: 100 }, { t: 25, w: 100, pr: 'x' }], to: { prLR: 'b' } });
     expect(c.lr.map((b) => b.pr)).toEqual(['b', 'x']);
     expect(c.to).toBeUndefined();
+  });
+});
+
+describe('Rundlauf: Spaner im 2. Durchgang, dazwischen gedreht', () => {
+  it('Breite an PS1, Höhe an PS1 im 2. Durchgang, 90° gedreht an Qm3', () => {
+    const p = cleanPattern({ w: 150, h: 200, nu: 1, nv: 1, lr: [], tb: [], kerf: 4, to: { spLR: 'ps', spTB: 'ps#2', turn: 'qm3' } });
+    const stations = [{ uid: 'ps' }, { uid: 'qm3' }, { uid: 'ps#2' }];
+    const r = assignPattern(p, stations, new Map([['ps', { steps: [newStep('vorschnitt', 'v', 0)] }]]));
+    expect(r.turn).toBe(true);
+    expect(r.missing).toEqual([]);
+    expect(r.procs.get('qm3')?.steps.map((x) => [x.kind, x.angle])).toEqual([['eindrehen', 90]]);
+    expect(r.procs.get('ps')?.steps.map((x) => [x.kind, x.axis, x.width])).toEqual([['vorschnitt', 'seiten', 150]]);
+    expect(r.procs.get('ps#2')?.steps.map((x) => [groupOf(x.kind), x.axis, x.width])).toEqual([['spaner', 'seiten', 200]]);
   });
 });

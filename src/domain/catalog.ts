@@ -614,6 +614,8 @@ export interface ProjectItem {
    * `{ steps: [] }` = bewusst keine Bearbeitung.
    */
   process?: ProcessDef;
+  /** Rundlauf (Basti 02.12.2026): Bearbeitung im 2., 3. … Durchgang des Fahrwegs (Schlüssel = Nummer des Durchgangs); fehlt = nichts */
+  passProcess?: Record<string, ProcessDef>;
   /**
    * Erstes Element (ohne Vorgänger) entsperrt (0.051): true = frei verschiebbar per Werte oder Ziehen;
    * fehlt = fixiert. Bei allen anderen Elementen ohne Bedeutung.

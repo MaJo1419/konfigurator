@@ -6,7 +6,7 @@
 import { UI_ICONS } from '@/ui/icons';
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
-import { buildPath, cleanSim, logPeriod, logsAt, simLine, type FlowPath, type SimSettings } from '@/domain/simulation/flow';
+import { buildPath, cleanSim, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, STEP_KINDS, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
 import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
@@ -17,7 +17,7 @@ import { mountProcessEditor, type ProcessEditor } from '@/ui/process-editor';
 import { mountCutPane, type CutPane } from './cut-pattern-pane';
 import { assignPattern, newEntry, transportOf, withTransport } from '@/domain/simulation/cut-pattern';
 import { stableJson } from '@/domain/project-merge';
-import { MAX_ROUTE, type RouteStep } from '@/domain/route';
+import { MAX_ROUTE, splitKey, type RouteStep } from '@/domain/route';
 
 export interface AnimationOpts {
   host: HTMLElement;
@@ -42,7 +42,11 @@ export interface AnimationOpts {
    * Rundlauf (Basti 02.12.2026): Fahrweg je Schnittbild. `steps` rechnet den ganzen Weg, `pick` schaltet das Antippen im 3D
    * (null = aus), `show` zeigt den Weg im 3D (null = ausblenden)
    */
-  route?: { steps(taps: string[]): RouteStep[]; pick(tap: ((uid: string) => void) | null): void; show(steps: RouteStep[] | null): void };
+  route?: {
+    steps(taps: string[]): RouteStep[]; pick(tap: ((uid: string) => void) | null): void; show(steps: RouteStep[] | null): void;
+    /** Stammweg entlang des Fahrwegs (Schlüssel „uid#2“ = 2. Durchgang); null = kein Weg → gerade wie bisher */
+    stations(taps: string[], items: FlowItem[]): Station[] | null;
+  };
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
   categoryOf(uid: string): string | undefined;
@@ -105,6 +109,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
   let lineUids: string[] = [];
+  /** Rundlauf: Fahrweg mit mehreren Durchgängen – bis zur Kapa mit Einschleusen läuft immer nur ein Stamm durch */
+  let multiPass = false;
+  /** Name für die Anzeige; bei mehreren Durchgängen auch „· Durchgang 1“ */
+  const labelOf = (key: string) => {
+    const { uid, pass } = splitKey(key);
+    return pass === 1 && multiPass && lineUids.includes(`${uid}#2`) ? `${o.labelOf(key)} · Durchgang 1` : o.labelOf(key);
+  };
 
   // 0.172 (Basti): Animation als Seitenfenster wie „Positionen“ – links/rechts andockbar, angeheftet oder ausklappbar
   const bar = document.createElement('section');
@@ -299,8 +310,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
     const items = o.scene.flowItems();
-    const stations = simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
-    const tops = stations.map((st) => items.find((i) => i.uid === st.uid))
+    // Rundlauf: hat das gezeigte Schnittbild einen Fahrweg, fährt der Stamm ihn ab (auch mehrmals durch den Kreis)
+    const taps = routeTaps();
+    const viaRoute = taps.length ? o.route?.stations(taps, items) ?? null : null;
+    const stations = viaRoute?.length ? viaRoute : simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
+    multiPass = stations.some((st) => splitKey(st.uid).pass > 1);
+    const tops = stations.map((st) => items.find((i) => i.uid === splitKey(st.uid).uid))
       .filter((i) => i && o.categoryOf(i.uid) === 'FT' && (i.top ?? 0) > 0).map((i) => i!.top!).sort((a, b) => a - b);
     autoHeight = tops.length ? Math.round(tops[Math.floor(tops.length / 2)]) : 800;
     const proc = new Map(stations.map((st) => [st.uid,
@@ -330,7 +345,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!vis) return;
     if (!path || path.length <= 0) { anim.draw([]); lastInfo = ''; info.innerHTML = '<span class="anim-stat"><small>Noch keine Maschinen in der Anlage</small></span>'; return; }
     if (playing) t += dt * tempo;
-    const logs = logsAt(s, path.length + anim.extraLength(), t);
+    const logs = logsAt(multiPass ? { ...s, gap: Math.max(s.gap, path.length - s.length) } : s, path.length + anim.extraLength(), t);
     anim.draw(logs);
     if (follow) {
       let c = anim.centerOf(logs, followN);
@@ -342,7 +357,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       o.scene.follow(c);
     }
     const T = logPeriod(s);
-    if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(o.labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
+    if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
     const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
   });
@@ -528,7 +543,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     listKey = listSig();
     const ro = o.readOnly();
     // 0.347 (Basti): alle Maschinen nach Positionsnummer – egal wie sie verbunden sind
-    const all = o.allMachines(), inLine = new Set(lineUids);
+    // Rundlauf: Maschinen, die der Stamm mehrmals durchfährt, stehen je Durchgang da (eigene Funktionen)
+    const all = o.allMachines().flatMap((m) => [m, ...lineUids.filter((k) => k !== m.uid && splitKey(k).uid === m.uid).map((k) => ({ uid: k, pos: m.pos }))]);
+    const inLine = new Set(lineUids);
     const allUids = all.map((m) => m.uid);
     const withFn = allUids.filter((uid) => stepsOf(uid).length).length;
     listEl.innerHTML = `
@@ -536,7 +553,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         Was du hier einstellst, gilt <b>nur für diese Anlage</b>; ohne eigene Werte gilt der Vorschlag aus dem Katalog.
         ${ro ? '<br /><b>Lesemodus:</b> jemand anderes bearbeitet die Anlage gerade.' : ''}</p>
       <p class="anim-tr-hint" data-tr-hint hidden></p>
-      <p class="muted small">Stammweg: ein gerader Weg durch alle Maschinen, der Reihe nach in Förderrichtung – ab dem Einfügepunkt YE der vordersten Maschine. Positionsnummern, Andocken und Anschlusspunkte spielen keine Rolle.</p>
+      <p class="muted small">${routeTaps().length ? 'Stammweg: der <b>Fahrweg</b> des gezeigten Schnittbilds (✂ Schnittbild → 🧭 Fahrweg). Maschinen, die der Stamm mehrmals durchfährt, stehen je Durchgang da – jeder Durchgang hat eigene Funktionen.' : 'Stammweg: ein gerader Weg durch alle Maschinen, der Reihe nach in Förderrichtung – ab dem Einfügepunkt YE der vordersten Maschine. Positionsnummern, Andocken und Anschlusspunkte spielen keine Rolle.'}</p>
       ${allUids.length ? `<div class="mach-tools">
         <div class="anim-seg" role="group" aria-label="Filter">
           <button type="button" data-mach-filter="mit" aria-pressed="${listFilter === 'mit'}">mit Funktion <b>${withFn}</b></button>
@@ -548,7 +565,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       <div class="mach-list">${all.map(({ uid, pos }) => {
         const steps = stepsOf(uid);
         return `<details class="anim-mach${steps.length ? '' : ' empty'}" data-uid="${esc(uid)}"${listOpen.has(uid) ? ' open' : ''}${listFilter === 'mit' && !steps.length ? ' hidden' : ''}>
-        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(o.labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Das 3D-Modell dieser Maschine ist noch nicht geladen – sobald es da ist, gehört sie zur Linie">3D lädt noch</small>'}</span>
+        <summary><span class="mach-nr" title="Positionsnummer">${esc(pos)}</span><span class="mach-name"><strong>${esc(labelOf(uid))}</strong><span class="mach-chips" data-chips>${chipsHtml(steps)}</span>${inLine.has(uid) ? '' : '<small class="mach-off" title="Das 3D-Modell dieser Maschine ist noch nicht geladen – sobald es da ist, gehört sie zur Linie">3D lädt noch</small>'}</span>
           <span class="badge" data-src></span></summary>
         <div class="mach-body"><div class="mach-acts">
           <button type="button" class="btn small ghost" data-to-cat title="Diese Funktionen und Maße als neuen Vorschlag für diese Maschine in den Katalog übernehmen (Admin)">⇪ als Katalog-Vorschlag</button>
@@ -673,7 +690,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   }
   /** Rundlauf: Fahrweg zeichnen – Antippen im 3D hängt das Element an den Weg des gezeigten Schnittbilds */
   let routeOn = false;
-  const routeTaps = () => (s.patterns ?? []).find((e) => e.id === s.shown)?.route ?? [];
+  function routeTaps(): string[] { return (s.patterns ?? []).find((e) => e.id === s.shown)?.route ?? []; }
   function showRoute() { o.route?.show(routeOn ? o.route.steps(routeTaps()) : null); }
   function setRouteDrawing(on: boolean) {
     routeOn = on && !!o.route && !o.readOnly();
@@ -692,7 +709,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     cutPane = mountCutPane({
       el: $('[data-pane=cut]'),
       get: () => ({ s, stations: path?.stations ?? [], proc: lineProc }),
-      labelOf: o.labelOf,
+      labelOf,
       allMachines: o.allMachines,
       readOnly: o.readOnly,
       updateShown(patch) {

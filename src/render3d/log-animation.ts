@@ -5,7 +5,7 @@
  * Welt in mm, Z oben.
  */
 import * as THREE from 'three';
-import { pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain/simulation/flow';
+import { axisAt, pointAt, type FlowPath, type LogPose, type SimSettings } from '@/domain/simulation/flow';
 import { centroid, ejected, movesTime, poseAfter, type MovePose, sections, sortedSteps, type Move, type P2, type ProcessDef, type Section, type StepKind } from '@/domain/simulation/process';
 
 /** Werkzeugebene auf dem Weg */
@@ -232,7 +232,9 @@ export function createLogAnimation(): LogAnimation {
 
   function frameAt(s: number) {
     const a = pointAt(path!, s);
-    const f = new THREE.Vector3(a.dir[0], a.dir[1], 0);
+    // Rundlauf: Stammachse aus dem Fahrweg (quer geschoben bleibt der Stamm parallel, rückwärts behält er die Lage)
+    const ax = axisAt(path!, s);
+    const f = ax ? new THREE.Vector3(ax[0], ax[1], 0) : new THREE.Vector3(a.dir[0], a.dir[1], 0);
     if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
     f.normalize();
     const up = new THREE.Vector3(0, 0, 1);

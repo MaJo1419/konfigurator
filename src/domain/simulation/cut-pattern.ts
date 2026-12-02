@@ -50,8 +50,9 @@ export interface CutPattern {
 }
 
 /** 0.307: Blöcke des Schnittbilds, die man einer Maschine fest zuweisen kann */
-export type OpKey = 'spLR' | 'prLR' | 'swLR' | 'spTB' | 'prTB' | 'swTB' | 'sU' | 'sV';
-export const OP_KEYS: OpKey[] = ['spLR', 'prLR', 'swLR', 'spTB', 'prTB', 'swTB', 'sU', 'sV'];
+/** Rundlauf (Basti 02.12.2026): `turn` = hier wird zwischen den Seiten 90° um die Längsachse gedreht */
+export type OpKey = 'spLR' | 'prLR' | 'swLR' | 'spTB' | 'prTB' | 'swTB' | 'sU' | 'sV' | 'turn';
+export const OP_KEYS: OpKey[] = ['spLR', 'prLR', 'swLR', 'spTB', 'prTB', 'swTB', 'sU', 'sV', 'turn'];
 
 export const PATTERN_DEFAULT: CutPattern = { w: 150, h: 200, nu: 2, nv: 1, lr: [{ t: 25, w: 150 }], tb: [], kerf: 4 };
 
@@ -120,7 +121,7 @@ export const pieceSize = (total: number, n: number, kerf: number) => (total - (n
 export type OpGroup = 'spaner' | 'profilieren' | 'seitenware' | 'saege' | 'eindrehen';
 export interface Op {
   group: OpGroup;
-  /** 0.307: Block für die feste Zuweisung (Eindrehen hat keinen) */
+  /** 0.307: Block für die feste Zuweisung (Rundlauf: Eindrehen = `turn`) */
   key?: OpKey;
   /** 0.308: fest an diese Maschine (je Brett gewählt); sonst gilt `to[key]` */
   uid?: string;
@@ -185,7 +186,7 @@ export function patternOps(p: CutPattern, turn: boolean): Op[] {
     });
   };
   side(p.lr, 'seiten', p.w, 'links/rechts', 'vorschnitt');
-  if (turn) ops.push({ group: 'eindrehen', label: 'Eindrehen 90°', fill: (st) => ({ ...base(st), angle: 90 }) });
+  if (turn) ops.push({ group: 'eindrehen', key: 'turn', label: 'Eindrehen 90°', fill: (st) => ({ ...base(st), angle: 90 }) });
   side(p.tb, turn ? 'seiten' : 'obenunten', p.h, 'oben/unten', 'nachschnitt', turn);
   // nach dem Eindrehen liegt die Breite des Schnittbilds senkrecht
   const split = (n: number, patAxisU: boolean, what: string, sizes?: number[], depthN?: number) => {
@@ -266,7 +267,8 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   const fns: LineFn[] = [];
   for (const st of stations) for (const step of sortedSteps(pm.get(st.uid)?.steps ?? [])) if (groupOf(step.kind)) fns.push({ uid: st.uid, step });
   const hasTurn = fns.some((f) => f.step.kind === 'eindrehen');
-  const tries = [false, ...(hasTurn ? [true] : [])].map((turn) => {
+  // Rundlauf: „Gedreht an“ fest gewählt → immer mit Drehen zwischen den Seiten
+  const tries = (to.turn ? [true] : [false, ...(hasTurn ? [true] : [])]).map((turn) => {
     const ops = patternOps(p, turn);
     // feste Blöcke direkt an ihre Maschine, der Rest wie bisher automatisch
     const forced: [number, number][] = [];
@@ -343,7 +345,7 @@ const GROUP_RANK: Record<OpGroup, number> = { eindrehen: 0, spaner: 1, profilier
  */
 function withForcedSteps(p: CutPattern, to: Partial<Record<OpKey, string>>, uids: Set<string>, proc: Map<string, ProcessDef | undefined>): Map<string, ProcessDef | undefined> {
   const need = new Map<string, Op[]>();
-  for (const o of patternOps(p, false)) { const u = forcedUid(o, to, uids); if (u) need.set(u, [...(need.get(u) ?? []), o]); }
+  for (const o of patternOps(p, !!to.turn)) { const u = forcedUid(o, to, uids); if (u) need.set(u, [...(need.get(u) ?? []), o]); }
   if (!need.size) return proc;
   const out = new Map(proc);
   for (const [uid, list] of need) {
