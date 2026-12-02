@@ -19,6 +19,8 @@ export interface LogAnimation {
   draw(logs: LogPose[]): void;
   /** 0.166: Fläche unter dem Sichtstrahl (Position + Schritt), null = keine (oder Flächen ausgeblendet) */
   pickPlane(ray: THREE.Ray): { uid: string; stepId: string } | null;
+  /** Rundlauf: Versatz der Abzug-Stelle am Querförderer `uid` (mm in Stammrichtung) unter dem Sichtstrahl */
+  xferAlong(ray: THREE.Ray, uid: string): number | null;
   /** 0.166: Stelle auf dem Weg (mm ab Anfang), die dem Sichtstrahl am nächsten liegt */
   sAlong(ray: THREE.Ray): number | null;
   /** Mitte des Stamms `n` (für „Kamera folgt“), null = nicht auf dem Weg */
@@ -128,11 +130,12 @@ export function createLogAnimation(): LogAnimation {
   const mRing = new THREE.MeshStandardMaterial({ map: texs[2], roughness: 0.8 });
   const mTool = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   const mMess = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+  const mXfer = new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
   const mDrop = new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
   /** 0.152: Rinde auf den Mantelflächen bearbeiteter Stücke (ohne Bild, Prismen sind in der Länge gestreckt) */
   const mBarkFlat = new THREE.MeshStandardMaterial({ color: 0x6f5237, roughness: 0.95 });
   const mPost = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.6 });
-  const mats = [mPost, mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
+  const mats = [mXfer, mPost, mBark, mWood, mCut, mSide, mFlat, mRing, mTool, mMess, mDrop, mBarkFlat];
 
   let path: FlowPath | null = null;
   let sim: SimSettings | null = null;
@@ -264,6 +267,20 @@ export function createLogAnimation(): LogAnimation {
       // 0.166: jede Fläche weiß, zu welchem Werkzeug sie gehört (zum Ziehen)
       for (const c of tools.children.slice(n0)) { c.userData.mark = marks.indexOf(m); c.matrixWorldNeedsUpdate = true; }
     }
+    // Rundlauf: grüne Fläche je Querförderer-Stück – hier wird der Stamm quer abgezogen bzw. eingeschoben (ziehbar)
+    for (const st of path.stations) {
+      const x = st.xfer;
+      if (!x) continue;
+      const f = new THREE.Vector3(x.dir[0], x.dir[1], 0).normalize(), up = new THREE.Vector3(0, 0, 1);
+      const right = new THREE.Vector3().crossVectors(f, up).normalize();
+      const pos = new THREE.Vector3(x.c[0] + x.dir[0] * x.shift, x.c[1] + x.dir[1] * x.shift, x.c[2] + lift + sim.diaButt / 2);
+      const mesh = new THREE.Mesh(g.clone(), mXfer);
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.makeBasis(right, up, f).setPosition(pos);
+      mesh.userData.xfer = x.uid;
+      mesh.matrixWorldNeedsUpdate = true;
+      tools.add(mesh);
+    }
     g.dispose();
   }
 
@@ -272,8 +289,18 @@ export function createLogAnimation(): LogAnimation {
     group.updateMatrixWorld(true);
     const rc = new THREE.Raycaster(ray.origin, ray.direction);
     const hit = rc.intersectObjects(tools.children, false)[0];
+    if (hit?.object.userData.xfer) return { uid: hit.object.userData.xfer as string, stepId: '@xfer' };
     const m = hit ? marks[hit.object.userData.mark as number] : undefined;
     return m?.uid && m.stepId ? { uid: m.uid, stepId: m.stepId } : null;
+  }
+
+  function xferAlong(ray: THREE.Ray, uid: string) {
+    const x = path?.stations.find((st) => st.xfer?.uid === uid)?.xfer;
+    if (!x || !sim) return null;
+    const c = new THREE.Vector3(x.c[0], x.c[1], x.c[2] + lift + sim.diaButt / 2), d = new THREE.Vector3(x.dir[0], x.dir[1], 0).normalize();
+    const on = new THREE.Vector3();
+    ray.distanceSqToSegment(c.clone().addScaledVector(d, -30000), c.clone().addScaledVector(d, 30000), undefined, on);
+    return on.sub(c).dot(d);
   }
 
   function sAlong(ray: THREE.Ray) {
@@ -491,7 +518,7 @@ export function createLogAnimation(): LogAnimation {
   }
 
   return {
-    group, setLine, draw, centerOf, extraLength, pickPlane, sAlong,
+    group, setLine, draw, centerOf, extraLength, pickPlane, sAlong, xferAlong,
     dispose() {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();

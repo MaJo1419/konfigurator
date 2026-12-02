@@ -54,8 +54,9 @@ describe('Fahrweg je Schnittbild', () => {
 });
 
 describe('Fahrweg als Stammweg (Animation)', () => {
+  // Querförderer: Förderrichtung (Y) zeigt in Welt +X → Drehung -90°
   const g = (x: number, y: number, hx: number, hy: number, quer = false, ye?: [number, number]): RouteGeo =>
-    ({ c: [x, y, 0], hx, hy, rot: 0, ye: [ye?.[0] ?? x, ye?.[1] ?? y - hy, 0], quer });
+    ({ c: [x, y, 0], hx, hy, rot: quer ? -90 : 0, ye: [ye?.[0] ?? x, ye?.[1] ?? y - hy, 0], quer });
   const geo = new Map<string, RouteGeo>([
     ['a', g(0, 2000, 600, 2000)], ['b', g(0, 6000, 600, 2000)],
     ['q1', g(-3000, 6000, 3000, 300, true)], ['q2', g(-3000, 7000, 3000, 300, true)],
@@ -74,6 +75,20 @@ describe('Fahrweg als Stammweg (Animation)', () => {
       'a#2:0,2000>0,4000', 'b#2:0,4000>0,8000',
     ]);
     expect(r.every((s) => Math.round(s.axis[1]) === 1)).toBe(true);
+  });
+  it('Abzug-Stelle am Querförderer verschieben (Fläche ziehen)', () => {
+    const m = new Map(geo);
+    m.set('q1', { ...geo.get('q1')!, shift: 1000 });
+    const r = routeStations(['a', 'b', 'q1', 'q2', 'r'].map((uid) => ({ uid, pass: 1 })), m);
+    expect(r[1].to.map(Math.round)).toEqual([0, 5500, 0]);
+    expect(r[2].xfer).toEqual({ uid: 'q1', c: [-3000, 6500, 0], dir: expect.any(Array), shift: 1000 });
+    expect(r[3].xfer).toBeUndefined();
+  });
+  it('Querförderer egal wie gezeichnet (Förderrichtung X oder Y im Modell)', () => {
+    const m = new Map([...geo].map(([k, v]) => [k, v.quer ? { ...v, rot: 0 } : v]));
+    const a = st(['a', 'b', 'q1', 'q2', 'r', 'q3', 'q4', 'a', 'b']).map((x) => [x.from.map(Math.round), x.to.map(Math.round)]);
+    const b = routeStations(['a', 'b', 'q1', 'q2', 'r', 'q3', 'q4', 'a', 'b'].map((uid, i) => ({ uid, pass: i >= 7 ? 2 : 1 })), m).map((x) => [x.from.map(Math.round), x.to.map(Math.round)]);
+    expect(b).toEqual(a);
   });
   it('Schlüssel je Durchgang', () => {
     expect(passKey('ps', 1)).toBe('ps');

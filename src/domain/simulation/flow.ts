@@ -26,7 +26,7 @@ export interface FlowItem {
 
 /** Ein Stück des Wegs durch eine Position: vom Einlauf (YE) zum Punkt, an dem die nächste Position hängt */
 /** Rundlauf: `axis` = Lage der Stammachse (Fahrweg; im Querförderer bleibt der Stamm parallel), fehlt = Fahrrichtung */
-export interface Station { uid: string; from: V3; to: V3; axis?: V3 }
+export interface Station { uid: string; from: V3; to: V3; axis?: V3; xfer?: import('../route').RouteXfer }
 
 /**
  * Hauptlinie: vom ersten Element (ohne Vorgänger) jeweils weiter zum Nachfolger, der am geradesten weiterführt.
@@ -164,7 +164,7 @@ export interface FlowPath {
   cum: number[];
   length: number;
   /** wo jede Position auf dem Weg anfängt und aufhört (mm ab Anfang) */
-  stations: { uid: string; s0: number; s1: number; axis?: V3 }[];
+  stations: { uid: string; s0: number; s1: number; axis?: V3; xfer?: import('../route').RouteXfer }[];
 }
 
 export function buildPath(st: Station[]): FlowPath {
@@ -179,7 +179,7 @@ export function buildPath(st: Station[]): FlowPath {
     push(s.from);
     const s0 = cum[cum.length - 1];
     push(s.to);
-    stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1], ...(s.axis ? { axis: s.axis } : {}) });
+    stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1], ...(s.axis ? { axis: s.axis } : {}), ...(s.xfer ? { xfer: s.xfer } : {}) });
   }
   return { pts, cum, length: cum[cum.length - 1] ?? 0, stations };
 }

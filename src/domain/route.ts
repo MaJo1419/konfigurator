@@ -120,12 +120,17 @@ export interface RouteGeo {
   rot: number;
   /** Einfügepunkt YE */
   ye: V3;
-  /** Querförderer: Stamm wird seitlich geschoben und bleibt parallel */
+  /** Querförderer: Stamm liegt quer zur Förderrichtung (Y) und bleibt beim Schieben parallel */
   quer?: boolean;
+  /** Querförderer: Abzug-Stelle in Stammrichtung versetzt (mm, siehe ProjectItem.xferShift) */
+  shift?: number;
 }
 
+/** Querförderer-Stück: Mitte (ohne Versatz), Stammrichtung und Versatz – als ziehbare Fläche in der Animation */
+export interface RouteXfer { uid: string; c: V3; dir: V3; shift: number }
+
 /** Ein Stück des Stammwegs (wie flow.ts Station) – `axis` = Lage der Stammachse (bleibt im Querförderer gleich) */
-export interface RouteStation { uid: string; from: V3; to: V3; axis: V3 }
+export interface RouteStation { uid: string; from: V3; to: V3; axis: V3; xfer?: RouteXfer }
 
 const dot2 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1];
 const rotV = (v: [number, number], deg: number): V3 => {
@@ -144,22 +149,41 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
   const list = steps.filter((s) => geo.has(s.uid));
   if (!list.length) return [];
   const G = list.map((s) => geo.get(s.uid)!);
-  const base = (g: RouteGeo) => (g.quer ? rotV([1, 0], g.rot) : rotV([0, 1], g.rot));
+  // Förderrichtung: Längsförderer = eigene Y-Achse (Solid Edge). Querförderer: die Achse (X oder Y), die quer zum Stamm liegt –
+  // so egal, wie das Modell gezeichnet ist. `ld` = Richtung der Stammachse in diesem Element (für den Versatz der Abzug-Stelle)
+  const fl = G.findIndex((g) => !g.quer);
+  let logAx: V3 = rotV([0, 1], G[Math.max(0, fl)].rot);
+  const B: V3[] = [], LD: V3[] = [];
+  for (const g of G) {
+    const y = rotV([0, 1], g.rot), x = rotV([1, 0], g.rot);
+    if (!g.quer) { if (Math.abs(dot2(y, logAx)) < 0.5) logAx = y; B.push(y); LD.push(y); continue; }
+    const yAcross = Math.abs(dot2(y, logAx)) <= Math.abs(dot2(x, logAx));
+    B.push(yAcross ? y : x); LD.push(yAcross ? x : y);
+  }
   // Stücke: aufeinanderfolgende Querförderer mit gleicher Fahrlinie (parallel) werden eins
-  interface Leg { idx: number[]; c: V3; hx: number; hy: number; rot: number; ye: V3; quer: boolean; b: V3 }
+  interface Leg { idx: number[]; c: V3; hx: number; hy: number; rot: number; ye: V3; quer: boolean; b: V3; ld: V3; shift?: number }
   const legs: Leg[] = [];
   G.forEach((g, i) => {
     const last = legs[legs.length - 1];
-    const b = base(g);
+    const b = B[i];
     if (last && last.quer && g.quer && Math.abs(dot2(last.b, b)) > 0.98) {
       const k = last.idx.length;
       last.idx.push(i);
       last.c = [(last.c[0] * k + g.c[0]) / (k + 1), (last.c[1] * k + g.c[1]) / (k + 1), last.c[2]];
       last.hx = Math.max(last.hx, g.hx); last.hy = Math.max(last.hy, g.hy);
+      if (last.shift === undefined && g.shift !== undefined) last.shift = g.shift;
       return;
     }
-    legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b });
+    legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b, ld: LD[i], ...(g.shift !== undefined ? { shift: g.shift } : {}) });
   });
+  // Abzug-Stelle: Querförderer-Stück in Stammrichtung (quer zur Fahrlinie) verschieben
+  const mid = new Map<Leg, V3>();
+  for (const g of legs) {
+    if (!g.quer) continue;
+    mid.set(g, g.c);
+    const d = g.ld, k = g.shift ?? 0;
+    if (k) g.c = [g.c[0] + d[0] * k, g.c[1] + d[1] * k, g.c[2]];
+  }
   const n = legs.length;
   // Fahrrichtung je Stück (Vorzeichen zum Nachbarn hin)
   const dirs: V3[] = legs.map((g, i) => {
@@ -199,7 +223,10 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
     const m = g.idx.length, A = ent[i], B = ex[i];
     g.idx.forEach((j, k) => {
       const p = (f: number): V3 => [A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f];
-      out.push({ uid: passKey(list[j].uid, list[j].pass), from: p(k / m), to: p((k + 1) / m), axis: [...axis] as V3 });
+      const c0 = mid.get(g);
+      // die ziehbare Fläche gehört zum ersten Querförderer des Stücks
+      const xfer = c0 && k === 0 ? { xfer: { uid: list[j].uid, c: c0, dir: g.ld, shift: g.shift ?? 0 } } : {};
+      out.push({ uid: passKey(list[j].uid, list[j].pass), from: p(k / m), to: p((k + 1) / m), axis: [...axis] as V3, ...xfer });
     });
   });
   return out;
