@@ -203,4 +203,13 @@ describe('Rundlauf: Spaner im 2. Durchgang, dazwischen gedreht', () => {
     expect(r.procs.get('ps')?.steps.map((x) => [x.kind, x.axis, x.width])).toEqual([['vorschnitt', 'seiten', 150]]);
     expect(r.procs.get('ps#2')?.steps.map((x) => [groupOf(x.kind), x.axis, x.width])).toEqual([['spaner', 'seiten', 200]]);
   });
+  it('weitere Drehung im 2. Durchgang (0.365)', () => {
+    const p = cleanPattern({ w: 150, h: 200, nu: 1, nv: 1, lr: [], tb: [], kerf: 4, to: { spLR: 'ps', spTB: 'ps#2', turn: 'qm3' }, turns: ['qm3#2', ''] });
+    expect(p.turns).toEqual(['qm3#2']);
+    const r = assignPattern(p, [{ uid: 'ps' }, { uid: 'qm3' }, { uid: 'ps#2' }, { uid: 'qm3#2' }], new Map([['ps', { steps: [newStep('vorschnitt', 'v', 0)] }]]));
+    expect(r.missing).toEqual([]);
+    expect(r.procs.get('qm3')?.steps.map((x) => [x.kind, x.angle])).toEqual([['eindrehen', 90]]);
+    expect(r.procs.get('qm3#2')?.steps.map((x) => [x.kind, x.angle])).toEqual([['eindrehen', 90]]);
+    expect(r.procs.get('ps#2')?.steps.map((x) => [groupOf(x.kind), x.width])).toEqual([['spaner', 200]]);
+  });
 });

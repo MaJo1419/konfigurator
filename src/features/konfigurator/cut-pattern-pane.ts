@@ -111,6 +111,15 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     }
     return out;
   }
+  /** 0.365 (Basti): weitere Drehungen – in derselben oder einer weiteren Schleife */
+  function turnsHtml(): string {
+    const { stations, proc } = o.get();
+    const has = (uid: string) => (proc.get(uid)?.steps ?? []).some((x) => x.kind === 'eindrehen');
+    const rows = (p.turns ?? []).map((u, i) => `<div class="anim-fields cut-to-row cut-turn-extra"><label class="anim-num cut-to" title="An dieser Maschine wird der Stamm nochmal um 90° um die Längsachse gedreht. Fehlt ihr die Funktion Eindrehen, bekommt sie sie beim Übertragen dazu."><span>Weitere Drehung ${i + 1} an</span>
+      <select data-turn-i="${i}" ${ro || !stations.length ? 'disabled' : ''}>${machineOpts(u, has, 'Eindrehen')}</select></label>
+      <button type="button" class="btn small ghost" data-turn-del="${i}" ${ro ? 'disabled' : ''} title="Diese Drehung wegnehmen">✕</button></div>`).join('');
+    return `${rows}<button type="button" class="btn small ghost cut-turn-add" data-turn-add ${ro || !stations.length || (p.turns?.length ?? 0) >= 8 ? 'disabled' : ''} title="Noch eine Drehung um 90° – z. B. nochmal in derselben Schleife oder in der zweiten Schleife">＋ weitere Drehung</button>`;
+  }
   const toRow = (items: [OpKey, string][]) => items.length ? `<div class="anim-fields cut-to-row">${items.map(([k, l]) => toSel(k, l)).join('')}</div>` : '';
 
   /** 0.177 (Basti): geschlitztes Seitenbrett – Teile gleich breit oder eigene Breite je Teil (das letzte bekommt den Rest) */
@@ -236,7 +245,8 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       ${sizesBlock('u')}${sizesBlock('v')}
       ${toRow([['spLR', 'Breite · erzeugt an'], ['spTB', 'Höhe · erzeugt an'], ...(p.nu > 1 ? [['sU', `Auftrennen in ${p.nu} Teile (senkrecht) · erzeugt an`] as [OpKey, string]] : []), ...(p.nv > 1 ? [['sV', `Auftrennen in ${p.nv} Teile (waagrecht) · erzeugt an`] as [OpKey, string]] : [])])}
       ${toRow([['turn', 'Gedreht an (90° um die Längsachse)']])}
-      <p class="muted small cut-turn-hint">Gedreht: zwischen den beiden Seiten wird der Stamm um 90° gedreht – dann spant z. B. derselbe Spaner im 2. Durchgang wieder links/rechts. Automatisch = nur, wenn eine Maschine „Eindrehen“ kann.</p>
+      ${turnsHtml()}
+      <p class="muted small cut-turn-hint">Gedreht: zwischen den beiden Seiten wird der Stamm um 90° gedreht – dann spant z. B. derselbe Spaner im 2. Durchgang wieder links/rechts. Automatisch = nur, wenn eine Maschine „Eindrehen“ kann. Noch mal drehen (gleiche oder zweite Schleife): „＋ weitere Drehung“.</p>
       ${p.nv > 1 && p.nu > 2 ? `<label class="anim-num cut-hn" title="Horizontalkreissäge: nur die äußeren Teile je Seite waagrecht schlitzen"><span>Waagrecht schlitzen</span>
         <select data-hn ${ro ? 'disabled' : ''}>${[0, 1, 2, 3, 4].filter((n) => n * 2 < p.nu).map((n) => `<option value="${n}" ${(p.hN ?? 0) === n ? 'selected' : ''}>${n ? `nur äußere ${n} je Seite` : 'komplett'}</option>`).join('')}</select></label>` : ''}
       </section>
@@ -373,6 +383,13 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       changed(false);
       return;
     }
+    if (el.dataset.turnI !== undefined) {
+      const turns = [...(p.turns ?? [])];
+      turns[Number(el.dataset.turnI)] = el.value;
+      p.turns = turns;
+      changed(false);
+      return;
+    }
     if (el.dataset.to) {
       const to = { ...(p.to ?? {}) };
       if (el.value) to[el.dataset.to as OpKey] = el.value; else delete to[el.dataset.to as OpKey];
@@ -402,6 +419,17 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     } else if (del) {
       const k = del.dataset.del as 'lr' | 'tb';
       p[k] = p[k].filter((_, i) => i !== Number(del.dataset.i));
+      changed(true);
+    } else if (t.closest('[data-turn-add]')) {
+      // Vorschlag: erste Maschine im Stammweg, die noch keine Drehung hat
+      const { stations } = o.get();
+      const used = new Set([p.to?.turn, ...(p.turns ?? [])]);
+      const pick = stations.find((s) => !used.has(s.uid)) ?? stations[0];
+      if (!pick) return;
+      p.turns = [...(p.turns ?? []), pick.uid];
+      changed(true);
+    } else if (t.closest('[data-turn-del]')) {
+      p.turns = (p.turns ?? []).filter((_, i) => i !== Number(t.closest<HTMLElement>('[data-turn-del]')!.dataset.turnDel));
       changed(true);
     } else if (t.closest('[data-route]')) {
       const what = t.closest<HTMLElement>('[data-route]')!.dataset.route;
