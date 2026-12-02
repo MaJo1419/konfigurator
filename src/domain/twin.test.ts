@@ -94,7 +94,7 @@ describe('Teile spiegeln (0.356)', () => {
   });
 });
 
-describe('Spiegeln einer einzelnen Maschine (0.360)', () => {
+describe('Spiegeln einer einzelnen Maschine (0.361)', () => {
   it('Querförderer an der Seite der Rollbahn wechselt auf die andere Seite der Rollbahn', () => {
     n = 0;
     const items = [item('a', 'A', 0, 0, null), item('q', 'B', 1500, 1000, 'a', { parentPort: 'Rechts', place: { x: 1500, y: 1000, z: 0, rot: 90 } })];

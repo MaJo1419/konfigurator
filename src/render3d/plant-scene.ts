@@ -2408,7 +2408,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     drawChip();
   }
   /**
-   * Fix 0.360 (Basti): die Leiste (Gläsern, Bereich, Spiegeln, Löschen) gibt es auch für EINE ausgewählte Maschine,
+   * Fix 0.361 (Basti): die Leiste (Gläsern, Bereich, Spiegeln, Löschen) gibt es auch für EINE ausgewählte Maschine,
    * nicht nur ab zwei markierten. Mehrere markiert → die markierten, sonst die ausgewählte.
    */
   function chipUids(): string[] {
