@@ -39,6 +39,15 @@ export interface LoopSchedule {
   waitAt?: number[];
   /** 0.373 Plätze je Warte-Stelle (Index wie waitAt, 0 = Zuführung = unbegrenzt) */
   caps?: number[];
+  /** 0.375 Abschnitte des Wegs (mm), in denen der Stamm quer liegt – dort stauen sich Stämme mit Abstand Mitte–Mitte, sonst Ende an Anfang */
+  querSpans?: [number, number][];
+  /** 0.375 Tor am Anfang jedes Rundlaufs: Durchfahrt (gp) und Ankunft (ga) je Stamm, Lage (mm), Stau-Abstand längs (mm) */
+  gp?: number[][];
+  ga?: number[][];
+  gateS?: number[];
+  lenStep?: number;
+  /** 0.375 Zeiten an jedem gemeinsamen Element (Prüfung Abstand) */
+  xing?: Record<string, number[]>;
   /** 0.374 Plätze auf dem Warte-Platz (Länge ÷ Abstand) und Fahrzeit (s) von der Warte-Stelle davor bis zum Anfang des Rundlaufs */
   places?: number[];
   loopIn?: number[];
@@ -71,6 +80,8 @@ export interface LoopOpts {
   autoGo?: boolean;
   /** 0.374: Elemente der Rückwege (loopUids) – dort beginnt der Rundlauf für „max. Stämme im Rundlauf“ */
   loopMembers?: Set<string>;
+  /** 0.375: Stationen (Schlüssel wie im Weg), in denen der Stamm quer zur Fahrrichtung liegt (Querförderer) */
+  quer?: Set<string>;
 }
 
 /**
@@ -177,101 +188,149 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
     while (mem && j > 0 && passOf[j - 1].pass === passOf[j].pass && mem.has(passOf[j - 1].uid) && mem.has(passOf[j].uid)) j--;
     return Math.max(0, (stations[j].s0 - waitAt[w - 1]) / v);
   });
-  const seg = waitAt.map((from, w) => {
-    const to = w + 1 < waitAt.length ? waitAt[w + 1] : Infinity;
-    return stations.flatMap((_, i) => (mergeEl.has(passOf[i].uid) && end(i) > from && end(i) <= to ? [{ e: passOf[i].uid, dt: (end(i) - from) / v }] : []));
-  });
   const W = waitAt.length;
+  // 0.375 (Basti): am Anfang jedes Rundlaufs ein „Tor“: ist der Rundlauf voll, warten die Stämme davor auf der Linie –
+  // die Linie wird so weit wie möglich weiter bestückt; gestaut wird ohne Kollision (längs Stammlänge + kleiner Abstand)
+  const gateS = waitAt.map((_, w) => (w ? waitAt[w - 1] + loopIn[w] * v : 0));
+  const accGap = Math.max(BUFFER_GAP, sp - s.diaButt), lenStep = s.length + accGap;
+  const room = new Map<string, number>();
+  for (let w = W - 1; w >= 1; w--) room.set(bufKey[w], Math.max(1, Math.floor((gateS[w] - waitAt[w - 1]) / lenStep)));
+  const cross = (from: number, to: number) => stations.flatMap((_, i) => (mergeEl.has(passOf[i].uid) && end(i) > from && end(i) <= to ? [{ e: passOf[i].uid, dt: (end(i) - from) / v }] : []));
+  // vor dem Tor (ab Warte-Stelle w) und danach (ab Tor bis zur nächsten Warte-Stelle)
+  const pre = waitAt.map((from, w) => cross(from, w + 1 < W ? gateS[w + 1] : Infinity));
+  const post = waitAt.map((_, w) => (w + 1 < W ? cross(gateS[w + 1], waitAt[w + 1]) : []));
+  type Q = { n: number; w: number; arrive: number };
   const run = (go: number[], autoGo: boolean) => {
-    const rel: number[][] = [], arr: number[][] = [];
+    const rel: number[][] = [], arr: number[][] = [], gp: number[][] = [], ga: number[][] = [];
     const occ = new Map<string, number[]>();
-    const queues = new Map<string, { n: number; w: number; arrive: number }[]>(bufKey.slice(1).map((k) => [k, []]));
-    // Ein- und Ausfahrten je Kreis (Zeiten, in Reihenfolge): der m-te Stamm darf erst in den Kreis, wenn der (m − Plätze)-te raus ist
-    const ins = new Map<string, number[]>(bufKey.slice(1).map((k) => [k, []]));
-    const outs = new Map<string, number[]>(bufKey.slice(1).map((k) => [k, []]));
-    /** frühester Einfahrt-Zeitpunkt in Kreis nk; null = gerade kein Platz in Sicht. self = der Stamm fährt aus demselben Kreis aus */
-    const slot = (nk: string, self: boolean): number | null => {
-      const m = ins.get(nk)!.length, c = capOf.get(nk)!, o = outs.get(nk)!;
-      if (m < c) return -Infinity;
-      const i = m - c;
-      if (i < o.length) return o[i];
-      return self && i === o.length ? -Infinity : null;
-    };
-    const capOf = new Map<string, number>(bufKey.slice(1).map((k, i) => [k, caps[i + 1]]));
-    let feedReady = hold / v, gi = 0, drain = false, drainFrom = -Infinity, stall: number | undefined;
-    // frühester Zeitpunkt ab t0, an dem die Abfahrt von Warte-Stelle w an keinem gemeinsamen Element zu nah kommt
-    const earliest = (w: number, t0: number) => {
+    const keys = [...new Set(bufKey.slice(1))];
+    const mk = <T,>(f: () => T) => new Map(keys.map((k) => [k, f()]));
+    const gateQ = mk<Q[]>(() => []), bufQ = mk<Q[]>(() => []);
+    const toGate = mk<number[]>(() => []), passed = mk<number[]>(() => []), ins = mk<number[]>(() => []), outs = mk<number[]>(() => []);
+    const lastGate = mk<number>(() => -Infinity);
+    // Kreis, durch den ein Stamm mehrmals fährt: er zählt vom ersten Hineinfahren bis zum letzten Verlassen; neue Stämme
+    // stauen sich dann nicht vor dem Kreis auf der Linie (die brauchen die Rückkehrer), sondern warten in der Zuführung
+    const reent = new Set(keys.filter((k) => bufKey.slice(1).filter((x) => x === k).length > 1));
+    const newIn = mk<number[]>(() => []);
+    const capOf = new Map(keys.map((k) => [k, caps[bufKey.indexOf(k)]]));
+    let feedReady = hold / v, gi = 0, mode: 'fill' | 'frozen' | 'drain' = 'fill', now = 0, stall: number | undefined, frozenAt = 0;
+    let active = 0; // Stämme, die im (ersten) Rundlauf sind oder noch einen Durchgang vor sich haben
+    const earliest = (list: { e: string; dt: number }[], t0: number) => {
       let t = t0;
       for (let guard = 0; guard < 500; guard++) {
         let push = 0;
-        for (const o of seg[w]) {
-          const c = t + o.dt;
-          for (const f of occ.get(o.e) ?? []) if (Math.abs(f - c) < tau - 1e-6) push = Math.max(push, f + tau - c);
-        }
+        for (const o of list) { const c = t + o.dt; for (const f of occ.get(o.e) ?? []) if (Math.abs(f - c) < tau - 1e-6) push = Math.max(push, f + tau - c); }
         if (push <= 0) break;
         t += push;
       }
       return t;
     };
-    const depart = (n: number, w: number, t: number) => {
-      rel[n][w] = t;
-      for (const o of seg[w]) occ.set(o.e, [...(occ.get(o.e) ?? []), t + o.dt]);
-      if (w > 0) { queues.get(bufKey[w])!.shift(); outs.get(bufKey[w])!.push(t); }
-      if (w + 1 < W) {
-        const a = t + (waitAt[w + 1] - waitAt[w]) / v;
-        arr[n][w + 1] = a;
-        const q = queues.get(bufKey[w + 1])!;
-        q.push({ n, w: w + 1, arrive: a });
-        q.sort((x, y) => x.arrive - y.arrive);
-        ins.get(bufKey[w + 1])!.push(t + loopIn[w + 1]);
-      }
+    const reserve = (list: { e: string; dt: number }[], t: number) => { for (const o of list) occ.set(o.e, [...(occ.get(o.e) ?? []), t + o.dt]); };
+    const clash = (a: { e: string; dt: number }[], ta: number, b: { e: string; dt: number }[], tb: number) =>
+      a.some((x) => b.some((y) => x.e === y.e && Math.abs(ta + x.dt - (tb + y.dt)) < tau - 1e-6));
+    // FIFO-Plätze: der m-te darf erst, wenn der (m − Plätze)-te weiter ist (null = noch nicht absehbar)
+    const slotOf = (inn: number[], out: number[], c: number): number | null => {
+      const i = inn.length - c;
+      return i < 0 ? -Infinity : i < out.length ? out[i] : null;
     };
-    const total = () => [...ins].reduce((m, [k, l]) => m + l.length - outs.get(k)!.length, 0);
-    for (let guard = 0; rel.length < count && guard < count * (W + 2) * 6; guard++) {
-      // Rückkehrer, die losfahren dürfen (die nächste Schleife hat noch Platz)
-      let best: { w: number; t: number; n: number } | null = null;
-      for (const [k, q] of queues) {
-        const h = q[0];
-        if (!h) continue;
-        let free = -Infinity;
-        if (h.w + 1 < W) { const sl = slot(bufKey[h.w + 1], bufKey[h.w + 1] === k); if (sl === null) continue; free = sl - loopIn[h.w + 1]; }
-        const t = earliest(h.w, Math.max(h.arrive, free, drain ? drainFrom : -Infinity));
-        if (!best || t < best.t) best = { w: h.w, t, n: h.n };
-      }
-      if (drain) {
-        if (best) { depart(best.n, best.w, best.t); continue; }
-        if (total() === 0) { drain = false; continue; }
-        break; // sollte nicht vorkommen
-      }
-      const feedSlot = W < 2 ? -Infinity : slot(bufKey[1], false);
-      const tf0 = earliest(0, Math.max(feedReady, (feedSlot ?? -Infinity) - (W > 1 ? loopIn[1] : 0)));
-      if (opts.rule === 'fill' && gi < go.length && go[gi] <= tf0) { drain = true; drainFrom = go[gi++]; continue; }
-      const feedOk = feedSlot !== null;
-      if (feedOk) {
-        // Linie hat Vorfahrt: ein Rückkehrer nur, wenn er den nächsten neuen Stamm nicht aufhält
-        if (best && best.t < tf0) {
-          const trial = new Map([...occ].map(([k, l]) => [k, [...l]]));
-          for (const o of seg[best.w]) trial.set(o.e, [...(trial.get(o.e) ?? []), best.t + o.dt]);
-          let ok = true;
-          for (const o of seg[0]) for (const f of trial.get(o.e) ?? []) if (Math.abs(f - (tf0 + o.dt)) < tau - 1e-6) ok = false;
-          if (ok) { depart(best.n, best.w, best.t); continue; }
+    const lineSlot = (k: string) => slotOf(toGate.get(k)!, passed.get(k)!, room.get(k)!);
+    const loopSlot = (k: string) => slotOf(ins.get(k)!, outs.get(k)!, capOf.get(k)!);
+    const leave = (n: number, w: number, t: number) => {
+      rel[n][w] = t;
+      reserve(pre[w], t);
+      if (w + 1 < W) {
+        const k = bufKey[w + 1], a = t + (gateS[w + 1] - waitAt[w]) / v;
+        ga[n][w + 1] = a;
+        gateQ.get(k)!.push({ n, w: w + 1, arrive: a });
+        toGate.get(k)!.push(t);
+      } else if (w > 0) active--;
+    };
+    for (let guard = 0; rel.length < count && guard < count * (W + 2) * 8; guard++) {
+      type Ev = { kind: 'F' | 'G' | 'R'; t: number; k?: string; q?: Q; list: { e: string; dt: number }[] };
+      const evs: Ev[] = [];
+      // Zuführung
+      if (W > 1) {
+        const k1 = bufKey[1];
+        const sl = lineSlot(k1);
+        const sl2 = reent.has(k1) ? slotOf(newIn.get(k1)!, outs.get(k1)!, capOf.get(k1)!) : -Infinity;
+        const frozenNew = reent.has(k1) && mode !== 'fill';
+        if (sl !== null && sl2 !== null && !frozenNew) {
+          const t = earliest(pre[0], Math.max(feedReady, sl, sl2 - (gateS[1] - hold) / v, now));
+          evs.push({ kind: 'F', t, list: pre[0] });
         }
-        const n = rel.length;
-        rel.push(Array(W).fill(Infinity)); arr.push(Array(W).fill(Infinity));
-        arr[n][0] = tf0;
-        depart(n, 0, tf0);
-        feedReady = tf0 + tau;
+      }
+      for (const k of keys) {
+        // Tor: in den Rundlauf
+        const g = gateQ.get(k)![0];
+        const closed = mode === 'frozen' || (mode === 'drain' && g?.w === 1);
+        if (g && !closed) {
+          const again = g.w > 1 && bufKey[g.w - 1] === k;
+          const sl = again ? -Infinity : loopSlot(k);
+          if (sl !== null) { const t = earliest(post[g.w - 1], Math.max(g.arrive, lastGate.get(k)! + lenStep / v, sl, now)); evs.push({ kind: 'G', t, k, q: g, list: post[g.w - 1] }); }
+        }
+        // Warte-Platz: raus aus dem Rundlauf
+        const r = bufQ.get(k)![0];
+        if (r && mode !== 'frozen') {
+          const sl = r.w + 1 < W ? lineSlot(bufKey[r.w + 1]) : -Infinity;
+          if (sl !== null) { const t = earliest(pre[r.w], Math.max(r.arrive, sl, now)); evs.push({ kind: 'R', t, k, q: r, list: pre[r.w] }); }
+        }
+      }
+      const goT = opts.rule === 'fill' && gi < go.length ? go[gi] : Infinity;
+      // Vorfahrt: Linie (Füllen/Linie) – ein Rückkehrer nur, wenn er den nächsten neuen Stamm nicht aufhält; beim Leerfahren umgekehrt
+      const F = evs.find((e) => e.kind === 'F');
+      const ok = evs.filter((e) => {
+        if (!F || e === F) return true;
+        if (e.kind !== 'R') return true;
+        return mode === 'drain' || e.t >= F.t || !clash(e.list, e.t, F.list, F.t);
+      }).filter((e) => {
+        if (mode !== 'drain' || e.kind !== 'F') return true;
+        return !evs.some((r) => r.kind === 'R' && r.t < e.t + tau && clash(r.list, r.t, e.list, e.t));
+      });
+      const best = ok.sort((x, y) => x.t - y.t)[0];
+      if (Number.isFinite(goT) && goT <= (best?.t ?? Infinity)) {
+        gi++; now = Math.max(now, goT);
+        if (mode !== 'drain') mode = 'drain';
         continue;
       }
-      // erste Schleife voll
-      if (opts.rule === 'line') { if (best) { depart(best.n, best.w, best.t); continue; } break; }
-      if (gi < go.length) { drain = true; drainFrom = Math.max(go[gi++], tf0); continue; }
-      if (autoGo) { drain = true; drainFrom = tf0; continue; }
-      // alles steht bis „leer fahren“ – nur Rückkehrer in spätere Schleifen mit Platz fahren noch weiter? Nein: alles wartet
-      stall = tf0;
-      break;
+      if (!best) {
+        if (autoGo && mode === 'frozen') { mode = 'drain'; continue; }
+        stall = mode === 'frozen' ? frozenAt : now;
+        break;
+      }
+      now = best.t;
+      if (best.kind === 'F') {
+        const n = rel.length;
+        rel.push(Array(W).fill(Infinity)); arr.push(Array(W).fill(Infinity)); gp.push(Array(W).fill(Infinity)); ga.push(Array(W).fill(Infinity));
+        leave(n, 0, best.t);
+        if (W > 1 && reent.has(bufKey[1])) newIn.get(bufKey[1])!.push(best.t);
+        feedReady = best.t + tau;
+        continue;
+      }
+      const q = best.q!, k = best.k!;
+      if (best.kind === 'G') {
+        gateQ.get(k)!.shift();
+        gp[q.n][q.w] = best.t; passed.get(k)!.push(best.t); lastGate.set(k, best.t);
+        if (!(q.w > 1 && bufKey[q.w - 1] === k)) ins.get(k)!.push(best.t);
+        reserve(best.list, best.t);
+        if (q.w === 1) active++;
+        const a = best.t + (waitAt[q.w] - gateS[q.w]) / v;
+        arr[q.n][q.w] = a;
+        bufQ.get(k)!.push({ n: q.n, w: q.w, arrive: a });
+        bufQ.get(k)!.sort((x, y) => x.arrive - y.arrive);
+        // Füllen: Rundlauf voll → alles steht (bis „leer fahren“)
+        if (opts.rule === 'fill' && mode === 'fill' && k === bufKey[1] && ins.get(k)!.length - outs.get(k)!.length >= capOf.get(k)!) {
+          mode = 'frozen'; frozenAt = best.t;
+          if (autoGo) mode = 'drain';
+        }
+        continue;
+      }
+      // R: vom Warte-Platz weiter
+      bufQ.get(k)!.shift();
+      if (q.w + 1 >= W || bufKey[q.w + 1] !== k) outs.get(k)!.push(best.t);
+      leave(q.n, q.w, best.t);
+      if (mode === 'drain' && active === 0) mode = 'fill';
     }
-    return { rel, arr, stall };
+    return { rel, arr, gp, ga, stall, occ };
   };
   const cur = run(opts.go ?? [], !!opts.autoGo);
   const steady = opts.rule === 'fill' && !opts.autoGo ? run([], true) : cur;
@@ -281,10 +340,14 @@ function bufferSchedule(stations: { uid: string; s0: number; s1?: number }[], pa
   const mean = (f: (n: number) => number) => (done.length ? done.reduce((m, n) => m + f(n), 0) / done.length : 0);
   const inSys = mean((n) => steady.rel[n][W - 1] - A[n]);
   const loopWait = mean((n) => steady.rel[n].slice(1).reduce((m, r, w) => m + (r - steady.arr[n][w + 1]), 0));
+  const xing = Object.fromEntries([...cur.occ].map(([k, l]) => [k, [...l].sort((x, y) => x - y)]));
   return {
     hold, pitch, tau, v, admit: cur.rel.map((r) => r[0]), passes, period, wait: Math.max(0, period - tau),
     through: hold / v + inSys + (pathLength + s.length - waitAt[W - 1]) / v,
-    rule: opts.rule, rel: cur.rel, arr: cur.arr, waitAt, sp, caps, places, loopIn, bufKey, cap: Math.min(...caps.slice(1)), loopWait,
+    rule: opts.rule, rel: cur.rel, arr: cur.arr, gp: cur.gp, ga: cur.ga, gateS, lenStep, xing, waitAt, sp, caps, places, loopIn, bufKey,
+    // Warte-Plätze gelten immer als quer; dazu alle Querförderer aus dem Fahrweg
+    querSpans: [...into.slice(1).map((i): [number, number] => [stations[i - 1].s0, end(i - 1)]),
+      ...stations.flatMap((st, i): [number, number][] => (opts.quer?.has(st.uid) ? [[st.s0, end(i)]] : []))], cap: Math.min(...caps.slice(1)), loopWait,
     ...(cur.stall !== undefined ? { stall: cur.stall } : {}),
   };
 }
@@ -308,33 +371,47 @@ export function logsBySchedule(sch: LoopSchedule, s: SimSettings, pathLength: nu
   return out;
 }
 
-/** 0.371/0.373 Regel Linie/Füllen: Stämme warten hintereinander auf dem Warte-Platz jeder Schleife (Abstand Ø + 5 cm) */
+/**
+ * 0.371/0.375 Regel Linie/Füllen: Lage der Stämme. Vor jedem Warte-Platz eine Reihe (erst die im Rundlauf, dann die am Tor
+ * davor auf der Linie): jeder hält hinter dem Vordermann an – liegt der quer (Querförderer), mit Abstand Mitte–Mitte,
+ * liegt er längs, hinter seinem Ende (Stammlänge + kleiner Abstand). Keine Kollision im Stau.
+ */
 function logsByBuffer(sch: LoopSchedule, s: SimSettings, pathLength: number, t: number): LogPose[] {
   const { hold, pitch, v, admit } = sch;
-  const rel = sch.rel!, arr = sch.arr!, waitAt = sch.waitAt!, sp = sch.sp!, W = waitAt.length;
+  const rel = sch.rel!, gp = sch.gp!, ga = sch.ga!, arr = sch.arr!, waitAt = sch.waitAt!, gateS = sch.gateS!, sp = sch.sp!, W = waitAt.length;
+  const lenStep = sch.lenStep ?? s.length + BUFFER_GAP;
+  const spans = sch.querSpans ?? [];
+  const isQuer = (x: number) => spans.some(([a, b]) => x > a + 1e-6 && x <= b + 1e-6);
+  const key = sch.bufKey ?? waitAt.map((_, w) => String(w));
   let j = admit.findIndex((a) => a > t);
   if (j < 0) j = admit.length;
-  const feedHead = j === 0 ? Math.min(v * Math.max(0, t), hold) : hold + Math.min(v * (t - admit[j - 1]), pitch) - pitch;
   const out: LogPose[] = [];
-  const waiting: { n: number; w: number; arrive: number }[] = [];
+  type R = { n: number; w: number; inLoop: boolean; order: number; free: number; gate: number };
+  const rows = new Map<string, R[]>();
   for (let n = 0; n < j; n++) {
     let w = 0;
     while (w + 1 < W && rel[n][w + 1] <= t) w++;
-    const head = waitAt[w] + v * (t - rel[n][w]);
-    // unterwegs zur nächsten Warte-Stelle oder schon dort: unten in der Reihe einordnen
-    if (w + 1 < W) { waiting.push({ n, w: w + 1, arrive: arr[n][w + 1] }); continue; }
-    if (head - s.length < pathLength) out.push({ n, head });
+    const free = waitAt[w] + v * (t - rel[n][w]);
+    if (w + 1 >= W) { if (free - s.length < pathLength) out.push({ n, head: free }); continue; }
+    const inLoop = gp[n][w + 1] <= t;
+    // Lage relativ zum Warte-Platz (≤ 0); vor dem Tor höchstens bis ans Tor
+    const x = inLoop ? v * (t - arr[n][w + 1]) : free - waitAt[w + 1];
+    const k = key[w + 1];
+    if (!rows.has(k)) rows.set(k, []);
+    rows.get(k)!.push({ n, w: w + 1, inLoop, order: inLoop ? arr[n][w + 1] : ga[n][w + 1], free: x, gate: gateS[w + 1] - waitAt[w + 1] });
   }
-  // je Warte-Platz nach Ankunft: jeder bleibt Ø + 5 cm hinter dem davor (läuft er auf, steht er)
-  const key = sch.bufKey ?? waitAt.map((_, w) => String(w));
-  for (const k of new Set(key.slice(1))) {
-    let prevU = Infinity;
-    for (const vi of waiting.filter((x) => key[x.w] === k).sort((a, b) => a.arrive - b.arrive)) {
-      const u = Math.min(v * (t - vi.arrive), Math.min(0, prevU - sp));
-      prevU = u;
-      out.push({ n: vi.n, head: waitAt[vi.w] + u });
+  for (const list of rows.values()) {
+    list.sort((a, b) => (a.inLoop === b.inLoop ? a.order - b.order : a.inLoop ? -1 : 1));
+    let prev: { x: number; w: number } | null = null;
+    for (const r of list) {
+      let x = Math.min(r.free, 0, r.inLoop ? Infinity : r.gate);
+      if (prev) x = Math.min(x, prev.x - (isQuer(waitAt[prev.w] + prev.x) ? sp : lenStep));
+      prev = { x, w: r.w };
+      out.push({ n: r.n, head: waitAt[r.w] + x });
     }
   }
+  // Zuführung: steht an der Halte-Stelle, Stämme dahinter mit Abstand
+  const feedHead = j === 0 ? Math.min(v * Math.max(0, t), hold) : hold + Math.min(v * (t - admit[j - 1]), pitch) - pitch;
   for (let n = j; ; n++) {
     const head = feedHead - (n - j) * pitch;
     if (head <= 0) break;
