@@ -47,6 +47,8 @@ export interface CutPattern {
   hN?: number;
   /** 0.307 (Basti): je Block fest an eine Maschine (Position uid) statt automatisch; fehlt = automatisch */
   to?: Partial<Record<OpKey, string>>;
+  /** 0.365 (Basti): weitere Drehungen 90° um die Längsachse, je fest an eine Maschine (auch „uid#2“ = 2. Durchgang) */
+  turns?: string[];
 }
 
 /** 0.307: Blöcke des Schnittbilds, die man einer Maschine fest zuweisen kann */
@@ -99,6 +101,10 @@ export function cleanPattern(v: Partial<CutPattern> | undefined): CutPattern {
       delete to[key];
     }
     if (Object.keys(to).length) out.to = to;
+  }
+  if (Array.isArray(v.turns)) {
+    const turns = v.turns.filter((u): u is string => typeof u === 'string' && !!u).slice(0, 8);
+    if (turns.length) out.turns = turns;
   }
   return out;
 }
@@ -212,6 +218,10 @@ export function patternSteps(p: CutPattern): ProcessStep[] {
   return patternOps(p, false).map((op, i) => op.fill(newStep(op.prefer ?? kindFor[op.group], `p${i}`, i)));
 }
 
+/** 0.365: weitere Drehungen (90° um die Längsachse) – je eine feste Maschine */
+export const extraTurnOps = (p: CutPattern): Op[] =>
+  (p.turns ?? []).map((uid, i) => ({ group: 'eindrehen', uid, label: `Weitere Drehung ${i + 1} (90°)`, fill: (st) => ({ ...base(st), angle: 90 }) }));
+
 // ---------- Zuordnung zur Linie ----------
 
 /** Eine Funktion einer Maschine der Linie (Durchlaufreihenfolge) */
@@ -269,7 +279,7 @@ export function assignPattern(p: CutPattern, stations: { uid: string }[], proc: 
   const hasTurn = fns.some((f) => f.step.kind === 'eindrehen');
   // Rundlauf: „Gedreht an“ fest gewählt → immer mit Drehen zwischen den Seiten
   const tries = (to.turn ? [true] : [false, ...(hasTurn ? [true] : [])]).map((turn) => {
-    const ops = patternOps(p, turn);
+    const ops = [...patternOps(p, turn), ...extraTurnOps(p)];
     // feste Blöcke direkt an ihre Maschine, der Rest wie bisher automatisch
     const forced: [number, number][] = [];
     const taken = new Set<number>();
@@ -345,7 +355,7 @@ const GROUP_RANK: Record<OpGroup, number> = { eindrehen: 0, spaner: 1, profilier
  */
 function withForcedSteps(p: CutPattern, to: Partial<Record<OpKey, string>>, uids: Set<string>, proc: Map<string, ProcessDef | undefined>): Map<string, ProcessDef | undefined> {
   const need = new Map<string, Op[]>();
-  for (const o of patternOps(p, !!to.turn)) { const u = forcedUid(o, to, uids); if (u) need.set(u, [...(need.get(u) ?? []), o]); }
+  for (const o of [...patternOps(p, !!to.turn), ...extraTurnOps(p)]) { const u = forcedUid(o, to, uids); if (u) need.set(u, [...(need.get(u) ?? []), o]); }
   if (!need.size) return proc;
   const out = new Map(proc);
   for (const [uid, list] of need) {

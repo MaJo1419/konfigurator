@@ -3859,3 +3859,9 @@ input, select, textarea { min-height: var(--touch); }
 .route-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
 .route-copy { min-width: 140px; }
 .route-drawing canvas { cursor: crosshair; }
+
+/* 0.365: weitere Drehungen im Schnittbild */
+.cut-turn-extra { display: flex; align-items: flex-end; gap: 8px; }
+.cut-turn-extra > label { flex: 0 1 calc(50% - 6px); min-width: 0; }
+.cut-turn-extra > .btn { margin-bottom: 6px; }
+.cut-turn-add { justify-self: start; }
