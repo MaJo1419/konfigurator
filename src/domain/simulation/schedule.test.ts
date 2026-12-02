@@ -87,3 +87,14 @@ describe('Vorfahrt-Regeln (0.371)', () => {
     expect(sch.period).toBeGreaterThan(sch.tau);
   });
 });
+
+describe('Füllen, wenn der Rückkehrer an einem anderen Element einschleust (0.372)', () => {
+  it('Durchgang 2 beginnt an einem Element, das Durchgang 1 nicht hat', () => {
+    const st4 = [['ar1', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
+      ['ar0#2', 25000, 27000], ['hm#2', 27000, 31000], ['weiter#2', 31000, 35000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
+    const sch = loopSchedule(st4, 35000, sim, 40, { rule: 'fill' })!;
+    expect(sch.x).toBeDefined();
+    expect(sch.cap).toBe(6);
+    expect(sch.stall).toBeDefined();
+  });
+});
