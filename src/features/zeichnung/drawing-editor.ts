@@ -60,6 +60,8 @@ export interface ProcSymData {
   tops: Map<string, { x: number; y: number; z: number }>;
   /** 0.235 Maschinen mit Bearbeitung außerhalb der Hauptlinie (bekommen kein Symbol) */
   outside?: string[];
+  /** 0.370 (Basti) Rundlauf: laufende Nummer je Symbol in Reihenfolge des Fahrwegs (Schlüssel „uid#2“ = 2. Durchgang) */
+  seq?: Map<string, number>;
 }
 
 /** 0.266 'psym' / 'mark': Prozesssymbol bzw. Kurzzeichen einer Maschine in einer Ansicht, id = „Ansicht|uid“ */
@@ -609,6 +611,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   let libQuery = '';
 
   // ---------- 0.233/0.234 Prozesssymbole ----------
+  /** 0.370 Rundlauf: „uid#2“ → Maschine uid, Durchgang 2 */
+  const baseKey = (k: string) => k.replace(/#\d+$/, '');
+  const passOfKey = (k: string) => Number(/#(\d+)$/.exec(k)?.[1] ?? 1);
+  /** 0.370 (Basti): laufende Nummer im Kreis oben links am Symbol */
+  function seqBadge(n: number, hb: { w: number; h: number }, size: number, color: string): string {
+    const r = Math.max(1.6, size * 0.16), x = -hb.w / 2 + r * 0.4, y = -hb.h / 2 + r * 0.4;
+    return `<g class="drw-psym-nr"><circle cx="${x}" cy="${y}" r="${r}" style="fill:#fff;stroke:${color};stroke-width:${Math.max(0.18, r * 0.12)}"/>`
+      + `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${r * 1.25}" font-weight="700" font-family="Arial, sans-serif" style="fill:${color};stroke:none">${n}</text></g>`;
+  }
   /** 0.234 Lage eines Prozesssymbols in der Welt (mm): Mitte oben auf der Maschine + Abstand */
   function symWorld(uid: string, c: ProcSymCfg): V3 | null {
     const t = o.procSyms?.tops.get(uid);
@@ -631,17 +642,22 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const cx = (g.box.minX + g.box.maxX) / 2, cy = (g.box.minY + g.box.maxY) / 2;
     const off = new Set(v.off ?? []);
     const out: SymIn[] = [];
+    // 0.370 (Basti): mehrere Durchgänge derselben Maschine – Symbole nebeneinander, mit laufender Nummer
+    const shownKeys = Object.keys(doc.symbols).filter((u) => o.procSyms!.syms.has(u));
+    const sibs = (u: string) => shownKeys.filter((x) => baseKey(x) === baseKey(u)).sort((a, b) => passOfKey(a) - passOfKey(b));
     for (const [uid, raw] of Object.entries(doc.symbols)) {
       const c = symEff(raw);
       const sym = o.procSyms.syms.get(uid);
       const p = symWorld(uid, c);
-      if (!sym || !p || off.has(uid)) continue;
+      if (!sym || !p || off.has(baseKey(uid))) continue;
       const [u, w] = rotPoint(dot3(p, ax.r), dot3(p, ax.u), rot);
       // zugeschnittene Ansicht: was außerhalb liegt, fällt weg
       if (v.crop && (u < g.box.minX || u > g.box.maxX || w < g.box.minY || w > g.box.maxY)) continue;
       // 0.248 unsichtbare Klickfläche: Symbol antippen = Einstellungen dieser Maschine (nicht nur die dünnen Linien treffen)
       const hb = procSymbolBox(c.size);
       const hit = `<rect class="drw-psym-hit" x="${-hb.w / 2}" y="${-hb.h / 2}" width="${hb.w}" height="${hb.h}" fill="none" stroke="none" pointer-events="all"/>`;
+      const sb = sibs(uid), si = sb.indexOf(uid), dx = sb.length > 1 ? (si - (sb.length - 1) / 2) * hb.w * 1.15 : 0;
+      const nr = o.procSyms.seq?.get(uid);
       // 0.262 (Basti): in der Zeichnung von Hand verschoben (je Ansicht, Blatt-mm)
       const mv = v.symAt?.[uid];
       const color = c.color ?? PROC_SYM_COLOR;
@@ -649,8 +665,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const t = o.procSyms.tops.get(uid)!;
       const [au, aw] = rotPoint(dot3([t.x, t.y, t.z], ax.r), dot3([t.x, t.y, t.z], ax.u), rot);
       const noLine = !!doc.noLeaders || !!v.noLeader?.includes(`sym:${uid}`);
-      out.push({ uid, x: (u - cx) / k + (mv?.x ?? 0), y: -(w - cy) / k + (mv?.y ?? 0), svg: hit + procSymbolSvg(sym, c.size, color),
-        color, box: { w: hb.w, h: hb.h }, base: { x: (u - cx) / k, y: -(w - cy) / k }, anchor: { x: (au - cx) / k, y: -(aw - cy) / k },
+      const badge = nr ? seqBadge(nr, hb, c.size, color) : '';
+      out.push({ uid, x: (u - cx) / k + dx + (mv?.x ?? 0), y: -(w - cy) / k + (mv?.y ?? 0), svg: hit + procSymbolSvg(sym, c.size, color) + badge,
+        color, box: { w: hb.w, h: hb.h }, base: { x: (u - cx) / k + dx, y: -(w - cy) / k }, anchor: { x: (au - cx) / k, y: -(aw - cy) / k },
         ...(mv ? { at: { x: (au - cx) / k, y: -(aw - cy) / k } } : {}), ...(noLine ? { noLine } : {}) });
     }
     return out;
@@ -735,7 +752,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <span><b>Alle Maschinen mit Bearbeitung</b><small>${actOn} von ${act.length} haben ein Symbol</small></span></label>`;
     const rows = [...syms.entries()].map(([uid, sym]) => {
       const c = cur[uid];
-      const lb = ownerLabel(uid);
+      const lb0 = ownerLabel(baseKey(uid)), nr = o.procSyms?.seq?.get(uid), ps = passOfKey(uid);
+      const lb = { ...lb0, text: `${nr ? `${nr} · ` : ''}${lb0.text}`, sub: [lb0.sub, ps > 1 || o.procSyms?.syms.has(`${baseKey(uid)}#2`) ? `Durchgang ${ps}` : ''].filter(Boolean).join(' · ') };
       const color = (c ? symEff(c) : all).color ?? PROC_SYM_COLOR;
       // 0.248 (Basti: „Punkt anklicken – Menü geht sofort zu“): nur das Kästchen schaltet das Symbol, Antippen der Zeile klappt die eigene Lage auf
       return `<div class="drw-psym${c ? ' on' : ''}${sym.active ? '' : ' plain'}${psymFocus === uid ? ' focus' : ''}" data-psym-row="${esc(uid)}">

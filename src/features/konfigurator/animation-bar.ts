@@ -163,6 +163,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
             <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
               <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung</span></span>
+            ${sw('data-cross', 'Steuerkreuz zeigen', 'Grüne/blaue Pfeile an jedem Förderer: Stamm seitlich bzw. in der Höhe verschieben. Aus = ausgeblendet, die Einstellungen bleiben')}
             ${sw('data-transport', 'Abtransport der Seitenbretter', 'An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet')}
             ${sw('data-spread', 'Seitenbretter auseinanderziehen', 'Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)')}
           </div></section>
@@ -230,6 +231,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
     $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
+    $<HTMLInputElement>('[data-cross]').checked = s.cross !== false;
     $('.anim-legend').hidden = s.planes === false;
   };
   fill();
@@ -237,13 +239,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let saveTimer = 0, unsaved = false;
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes]')) return;
+    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross]')) return;
     // 0.322: alles behalten, was nicht in diesem Formular steht (z. B. Master-Abtransport); Zahlenfelder kommen unten aus den Eingaben
     const { feed: _f, length: _l, diaButt: _b, diaTop: _t, gap: _g, height: _h, ...keep } = s;
     const next: Partial<SimSettings> = {
       ...keep,
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked, capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
+      planes: $<HTMLInputElement>('[data-planes]').checked, cross: $<HTMLInputElement>('[data-cross]').checked, capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);

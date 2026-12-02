@@ -225,6 +225,8 @@ export interface SimSettings {
   transport?: boolean;
   /** 0.166: Flächen der Werkzeuge/Abtransporte/Messungen zeigen (und ziehbar); fehlt = an */
   planes?: boolean;
+  /** 0.370 (Basti): Steuerkreuz (Pfeile zum Verschieben des Stamms) zeigen; fehlt = an */
+  cross?: boolean;
   /** 0.170: Arbeitszeit für die Kapazitätsberechnung; fehlt = Standard */
   capa?: Partial<CapaTimes>;
   /** 0.173: 2D-Schnittbild dieser Anlage (überträgt sich auf die Bearbeitung der Linie); fehlt = noch keins */
@@ -259,6 +261,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.spread === false) s.spread = false;
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
+  if (v?.cross === false) s.cross = false;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   const pats = cleanEntries(v?.patterns, s);

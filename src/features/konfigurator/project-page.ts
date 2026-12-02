@@ -3137,33 +3137,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             if (readOnly) return;
             updateItem(uid, { zShift: mm ? Math.round(mm) : undefined }, { quiet: true, history: true });
           },
-          stations: (taps, flow, shifts, zShifts) => {
-            if (!project || !scene || !catalog) return null;
-            const steps = routePath(project.items, taps);
-            if (!steps.length) return null;
-            const boxes = scene.itemBoxes(), byUid = new Map(project.items.map((x) => [x.uid, x]));
-            const geo = new Map<string, RouteGeo>();
-            // 0.366 (Basti: Höhensprünge/schwebender Stamm im Rundlauf): der Stamm liegt auf der Oberkante JEDES Förderers,
-            // Maschinen ohne eigene Auflage bekommen die Höhe der Förderer davor/dahinter (Ersatz: mittlere Förderhöhe)
-            const isFT = (uid: string) => { const it = byUid.get(uid); return !!it && maps().byId.get(it.assetId)?.category === 'FT'; };
-            const tops = flow.filter((f) => isFT(f.uid) && (f.top ?? 0) > 0).map((f) => f.top!).sort((a, b) => a - b);
-            const midTop = tops.length ? tops[Math.floor(tops.length / 2)] : 800;
-            for (const f of flow) {
-              const b = boxes.get(f.uid), it = byUid.get(f.uid);
-              if (!b || !it) continue;
-              const ye = refPoint(f.ports, f.place);
-              const own = isFT(f.uid) && (f.top ?? 0) > 0;
-              const zShift = zShifts?.get(f.uid) ?? it.zShift ?? 0;
-              geo.set(f.uid, {
-                z: ye[2] + (own ? f.top! : midTop) + zShift, ...(own ? {} : { zSoft: true }), ...(zShift ? { zShift } : {}),
-                c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
-                rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
-                shift: shifts?.get(f.uid) ?? it.xferShift,
-              });
-            }
-            const st = routeStations(steps, geo);
-            return st.length ? st : null;
-          },
+          stations: (taps, flow, shifts, zShifts) => routeStationsOf(taps, flow, shifts, zShifts),
         },
         readOnly: () => readOnly,
         categoryOf: (key) => { const it = project?.items.find((x) => x.uid === splitKey(key).uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
@@ -3366,6 +3340,34 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const nums = positionNumbers(p.items, (it) => byId.has(it.assetId));
     return p.items.filter((it) => byId.has(it.assetId)).map((it) => ({ uid: it.uid, pos: nums.get(it.uid)?.pos ?? '' }));
   }
+  /** Rundlauf: Stammweg entlang des Fahrwegs (Animation, Prozesssymbole) – null = kein Weg */
+  function routeStationsOf(taps: string[], flow: import('@/domain/simulation/flow').FlowItem[], shifts?: Map<string, number>, zShifts?: Map<string, number>) {
+    if (!project || !scene || !catalog) return null;
+    const steps = routePath(project.items, taps);
+    if (!steps.length) return null;
+    const boxes = scene.itemBoxes(), byUid = new Map(project.items.map((x) => [x.uid, x]));
+    const geo = new Map<string, RouteGeo>();
+    // 0.366 (Basti: Höhensprünge/schwebender Stamm im Rundlauf): der Stamm liegt auf der Oberkante JEDES Förderers,
+    // Maschinen ohne eigene Auflage bekommen die Höhe der Förderer davor/dahinter (Ersatz: mittlere Förderhöhe)
+    const isFT = (uid: string) => { const it = byUid.get(uid); return !!it && maps().byId.get(it.assetId)?.category === 'FT'; };
+    const tops = flow.filter((f) => isFT(f.uid) && (f.top ?? 0) > 0).map((f) => f.top!).sort((a, b) => a - b);
+    const midTop = tops.length ? tops[Math.floor(tops.length / 2)] : 800;
+    for (const f of flow) {
+      const b = boxes.get(f.uid), it = byUid.get(f.uid);
+      if (!b || !it) continue;
+      const ye = refPoint(f.ports, f.place);
+      const own = isFT(f.uid) && (f.top ?? 0) > 0;
+      const zShift = zShifts?.get(f.uid) ?? it.zShift ?? 0;
+      geo.set(f.uid, {
+        z: ye[2] + (own ? f.top! : midTop) + zShift, ...(own ? {} : { zSoft: true }), ...(zShift ? { zShift } : {}),
+        c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
+        rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
+        shift: shifts?.get(f.uid) ?? it.xferShift,
+      });
+    }
+    const st = routeStations(steps, geo);
+    return st.length ? st : null;
+  }
   /** 0.233 Prozesssymbole: Querschnitt am Ausgang jeder Maschine der Hauptlinie (wie Animation/Kapazität) und Lage mittig über der Maschine */
   async function procSymData(p: Project) {
     const sc = scene;
@@ -3375,10 +3377,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.235: erst rechnen, wenn alle Modelle stehen – sonst bricht die Linie an der ersten noch ladenden Maschine ab
     await sc.whenBuilt();
     const items = sc.flowItems();
-    const line = simLine(items, machineList(p).map((m) => m.uid), loopUids(p.items));
+    // 0.370 (Basti): hat das gezeigte Schnittbild einen Fahrweg, gilt er auch hier – je Durchgang ein Symbol („uid#2“)
+    const shown = (p.sim?.patterns ?? []).find((e) => e.id === p.sim?.shown) ?? p.sim?.patterns?.[0];
+    const viaRoute = shown?.route?.length ? routeStationsOf(shown.route, items) : null;
+    const line = viaRoute ?? simLine(items, machineList(p).map((m) => m.uid), loopUids(p.items));
     const path = buildPath(line);
     const byId = maps().byId;
-    const procOf = (uid: string) => { const it = p.items.find((x) => x.uid === uid); return itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined); };
+    const procOf = (key: string) => {
+      const { uid, pass } = splitKey(key);
+      const it = p.items.find((x) => x.uid === uid);
+      return pass > 1 ? itemProcess(it?.passProcess?.[pass], undefined) : itemProcess(it?.process, it ? byId.get(it.assetId)?.process : undefined);
+    };
     const proc = new Map(path.stations.map((st) => [st.uid, procOf(st.uid)]));
     const s = cleanSim(p.sim, p.line);
     const syms = processSymbols(path.stations, proc, (s.diaButt + s.diaTop) / 2);
@@ -3387,7 +3396,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const tops = new Map<string, { x: number; y: number; z: number }>();
     for (const [uid, b] of boxes) tops.set(uid, { x: (b.min[0] + b.max[0]) / 2, y: (b.min[1] + b.max[1]) / 2, z: b.max[2] });
     for (const st of line) {
-      const b = boxes.get(st.uid);
+      const b = boxes.get(splitKey(st.uid).uid);
       if (!b) continue;
       // Stammweg auf die Maschine begrenzen (der Punkt zum Nachfolger kann außerhalb liegen)
       const cl = (v: number, i: number) => Math.min(b.max[i], Math.max(b.min[i], v));
@@ -3395,9 +3404,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       tops.set(st.uid, { x: (a[0] + e[0]) / 2, y: (a[1] + e[1]) / 2, z: b.max[2] });
     }
     // 0.235: Maschinen mit Bearbeitung, die nicht in der Hauptlinie liegen (Abzweig, nicht angedockt) – werden im Menü genannt
-    const inLine = new Set(path.stations.map((st) => st.uid));
+    const inLine = new Set(path.stations.map((st) => splitKey(st.uid).uid));
     const outside = p.items.filter((it) => !inLine.has(it.uid) && (procOf(it.uid)?.steps.length ?? 0) > 0).map((it) => it.uid);
-    return { syms, tops, outside };
+    // 0.370: laufende Nummer der Symbole mit Bearbeitung in Reihenfolge des Wegs (nur wenn es mehrere Durchgänge gibt)
+    const multi = path.stations.some((st) => splitKey(st.uid).pass > 1);
+    const seq = new Map<string, number>();
+    if (multi) for (const st of path.stations) if (syms.get(st.uid)?.active) seq.set(st.uid, seq.size + 1);
+    return { syms, tops, outside, ...(multi ? { seq } : {}) };
   }
   /** 0.228: offene Zeichnung (auch im eigenen Fenster) zieht geänderte Kurzzeichen/Positionen sofort nach */
   function refreshDrawing() {
