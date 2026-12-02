@@ -53,6 +53,7 @@ import { groupOffers, groupParts, openSaveGroupDialog, type GroupOffer } from '.
 import { placeGroupItems, removeRun, replaceRun, runItems, runNeighbours } from '@/domain/machine-groups';
 import { spaceMouse, type SpaceSpeed } from '@/render3d/space-mouse';
 import { catKey, glassGroups, inKind, setGlass, typeKey } from '@/domain/glass';
+import { passColor, routePath, type RouteStep } from '@/domain/route';
 import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopAncestors, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
@@ -1913,6 +1914,27 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <div class="loop-cands">${cands.map((u, i) => `<button type="button" class="pop-item${loop?.target === u ? ' on' : ''}" data-action="loop-set" data-uid="${esc(uid)}" data-target="${esc(u)}"${readOnly ? ' disabled' : ''}>${esc(name(u))}${i === 0 ? ' <span class="muted small">· am nächsten</span>' : ''}${loop?.target === u ? ' ✓' : ''}</button>`).join('')}</div>`, anchor);
   }
   /** Rundlauf: geschlossene Schleifen im 3D als grüne gestrichelte Verbindung (wartet, bis die Modelle stehen) */
+  /** Rundlauf (Basti 02.12.2026): Fahrweg zeichnen – solange an, hängt Antippen eines Elements es an den Weg statt es zu wählen */
+  let routeTap: ((uid: string) => void) | null = null;
+  let routeSeq = 0;
+  async function drawRoute(steps: RouteStep[] | null) {
+    const sc = scene;
+    if (!sc) return;
+    const seq = ++routeSeq;
+    if (!steps?.length) { sc.setRouteLayer(null); return; }
+    const [{ routeObject }] = await Promise.all([import('@/render3d/route-object'), sc.whenBuilt()]);
+    if (seq !== routeSeq || scene !== sc) return;
+    const boxes = sc.itemBoxes();
+    // über der Mitte jedes Elements; jeder weitere Durchgang etwas höher und versetzt
+    const pts = steps.flatMap((st, i) => {
+      const b = boxes.get(st.uid);
+      if (!b) return [];
+      const o = (st.pass - 1) * 180; // auch seitlich versetzt, damit man im Grundriss beide Durchgänge sieht
+      const at: [number, number, number] = [(b.min[0] + b.max[0]) / 2 + o, (b.min[1] + b.max[1]) / 2 + o, b.max[2] + 250 + o];
+      return [{ at, color: passColor(st.pass), tap: st.tap, jump: st.jump, first: i === 0 }];
+    });
+    sc.setRouteLayer(routeObject(pts));
+  }
   let loopSeq = 0;
   let loopKey = '';
   async function drawLoops() {
@@ -2621,7 +2643,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     host.innerHTML = '';
     scene = createPlantScene(host, {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
-      onSelect: (uid) => { selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
+      onSelect: (uid) => {
+        if (routeTap && uid) { routeTap(uid); scene?.select(null); return; }
+        selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
       onCanvasClick: () => closeFloating(),
       // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
       onMirrorMove: (id, offset) => { if (project && !readOnly) persist({ ...project, mirrors: (project.mirrors ?? []).map((m) => (m.id === id ? { ...m, offset } : m)) }); },
@@ -3076,6 +3100,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
         },
         allMachines: () => (project ? machineList(project) : []),
         loopSkip: () => (project ? loopUids(project.items) : new Set<string>()),
+        route: {
+          steps: (taps) => (project ? routePath(project.items, taps) : []),
+          pick: (tap) => {
+            const was = !!routeTap;
+            routeTap = tap;
+            root.classList.toggle('route-drawing', !!tap);
+            if (tap && !was) {
+              if (selected) { selected = null; scene?.select(null); drawProject(); }
+              toast('🧭 Fahrweg: im 3D die Elemente der Reihe nach antippen – nochmal dasselbe = nochmal durch den Kreis.');
+            }
+          },
+          show: (steps) => void drawRoute(steps),
+        },
         readOnly: () => readOnly,
         categoryOf: (uid) => { const it = project?.items.find((x) => x.uid === uid); return it ? maps().byId.get(it.assetId)?.category : undefined; },
         // Lesemodus: Werte gelten nur hier, gespeichert wird nichts

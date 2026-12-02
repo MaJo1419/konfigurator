@@ -15,6 +15,7 @@
  * Die Ops werden den Funktionen der Maschinen in Durchlaufreihenfolge zugeordnet (beste Übereinstimmung, wie ein Diff).
  * Reine Rechenregeln, keine Grafik.
  */
+import { cleanRoute } from '../route';
 import { cleanProcess, newStep, overMax, sortedSteps, type ProcessDef, type ProcessStep, type StepAxis, type StepKind } from './process';
 
 export interface PatBoard {
@@ -445,6 +446,8 @@ export interface PatternEntry {
   procs?: Record<string, ProcessDef>;
   /** 0.179 (Basti): eigener Abtransport für dieses Schnittbild; fehlt = Master (gleicher Abtransport für alle) */
   ownTransport?: boolean;
+  /** Rundlauf (Basti 02.12.2026): Fahrweg – angetippte Elemente in Reihenfolge (domain/route.ts); fehlt = gerade durch */
+  route?: string[];
 }
 export interface LogDims { length: number; diaButt: number; diaTop: number }
 
@@ -472,6 +475,8 @@ export function cleanEntries(v: unknown, log: LogDims): PatternEntry[] {
       out.procs = procs;
     }
     if (e.ownTransport === true) out.ownTransport = true;
+    const route = cleanRoute(e.route);
+    if (route) out.route = route;
     return [out];
   });
 }
