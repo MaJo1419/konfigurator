@@ -1974,6 +1974,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (!silent) opts.onSelect(uid);
   }
   function updateSelection() {
+    drawChip();
     const n = selected ? nodes.get(selected) : undefined;
     for (const x of nodes.values()) x.tag.classList.toggle('on', x.uid === selected);
     const b = n && n.obj ? wbox(n) : null;
@@ -2370,9 +2371,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   markChip.addEventListener('pointerdown', (e) => e.stopPropagation());
   markChip.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('[data-unmark]')) { setMulti([]); return; }
+    if (t.closest('[data-unmark]')) { if (multi.length) setMulti([]); else setSelected(null); return; }
     const b = t.closest<HTMLElement>('[data-multi]');
-    if (b && multi.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area' | 'twin', [...multi], b.getBoundingClientRect());
+    const uids = chipUids();
+    if (b && uids.length) opts.onMulti?.(b.dataset.multi as 'delete' | 'glass' | 'area' | 'twin', uids, b.getBoundingClientRect());
   });
   container.append(markChip);
   function setBoxMode(on: boolean) {
@@ -2400,15 +2402,34 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       m.add(g);
       multiGlow.push(g);
     }
-    markChip.hidden = multi.length < 2;
-    const allGlass = multi.every((u) => nodes.get(u)?.glass);
-    markChip.innerHTML = multi.length < 2 ? '' : `<span class="pm-count"><b>${multi.length}</b> markiert</span>
-      <button type="button" class="pm-act" data-multi="glass" aria-pressed="${allGlass}" title="${allGlass ? 'Alle markierten wieder normal zeigen' : 'Alle markierten gläsern (durchsichtig) zeigen'}">◇ Gläsern</button>
-      <button type="button" class="pm-act" data-multi="area" title="Alle markierten in einen Bereich legen">▦ Bereich</button>
-      <button type="button" class="pm-act" data-multi="twin" title="Alle markierten spiegeln (Seite wechseln an der Förderachse) – als Spiegel-Variante: Ursprung, Spiegelung oder beide zeigen">⇋ Spiegeln</button>
-      <button type="button" class="pm-act pm-del" data-multi="delete" title="Alle markierten löschen (Entf) – Strg+Z holt sie zurück">🗑 Löschen</button>
-      <button type="button" data-unmark title="Markierung aufheben (Esc)" aria-label="Markierung aufheben">✕</button>
-      <span class="pm-hint">Ziehen an einem markierten Element oder Pfeiltasten = alle zusammen verschieben</span>`;
+    drawChip();
+  }
+  /**
+   * Fix 0.360 (Basti): die Leiste (Gläsern, Bereich, Spiegeln, Löschen) gibt es auch für EINE ausgewählte Maschine,
+   * nicht nur ab zwei markierten. Mehrere markiert → die markierten, sonst die ausgewählte.
+   */
+  function chipUids(): string[] {
+    if (multi.length >= 2) return [...multi];
+    const n = selected ? nodes.get(selected) : undefined;
+    return n && n.obj && n.uid !== '__new' ? [n.uid] : [];
+  }
+  let chipKey = '';
+  function drawChip() {
+    const uids = chipUids();
+    const single = multi.length < 2;
+    const allGlass = uids.length > 0 && uids.every((u) => nodes.get(u)?.glass);
+    const key = `${uids.join(',')}|${single}|${allGlass}`;
+    markChip.hidden = !uids.length || (single && !!drag?.active);
+    markChip.classList.toggle('pm-single', single);
+    if (key === chipKey) return;
+    chipKey = key;
+    markChip.innerHTML = !uids.length ? '' : `<span class="pm-count">${single ? '<b>1</b> ausgewählt' : `<b>${uids.length}</b> markiert`}</span>
+      <button type="button" class="pm-act" data-multi="glass" aria-pressed="${allGlass}" title="${allGlass ? `${single ? 'Die Maschine' : 'Alle markierten'} wieder normal zeigen` : `${single ? 'Die Maschine' : 'Alle markierten'} gläsern (durchsichtig) zeigen`}">◇ Gläsern</button>
+      <button type="button" class="pm-act" data-multi="area" title="${single ? 'Die Maschine' : 'Alle markierten'} in einen Bereich legen">▦ Bereich</button>
+      <button type="button" class="pm-act" data-multi="twin" title="${single ? 'Die Maschine' : 'Alle markierten'} spiegeln (Seite wechseln an der Förderachse) – als Spiegel-Variante: Ursprung, Spiegelung oder beide zeigen">⇋ Spiegeln</button>
+      <button type="button" class="pm-act pm-del" data-multi="delete" title="${single ? 'Die Maschine' : 'Alle markierten'} löschen (Entf) – Strg+Z holt sie zurück">🗑 Löschen</button>
+      <button type="button" data-unmark title="${single ? 'Auswahl aufheben' : 'Markierung aufheben'} (Esc)" aria-label="${single ? 'Auswahl aufheben' : 'Markierung aufheben'}">✕</button>
+      ${single ? '' : '<span class="pm-hint">Ziehen an einem markierten Element oder Pfeiltasten = alle zusammen verschieben</span>'}`;
   }
   function setMulti(list: string[]) {
     const same = list.length === multi.length && list.every((u, i) => u === multi[i]);

@@ -2813,7 +2813,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (readOnly) { readOnlyHint(); return; }
     const set = new Set(uids.filter((u) => project!.items.some((x) => x.uid === u)));
     if (!set.size) return;
+    // Fix 0.360: eine ausgewählte Maschine – Löschen und Bereich wie beim einzelnen Element
+    const one = set.size === 1 ? [...set][0] : null;
     if (action === 'twin') makeTwin([...set]);
+    else if (one && action === 'delete') tool(one, 'delete');
+    else if (one && action === 'area') rowMenu(one, anchor);
     else if (action === 'glass') {
       const all = project.items.filter((x) => set.has(x.uid)).every((x) => x.glass);
       setGlassFor((it) => set.has(it.uid), !all);
@@ -2846,7 +2850,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       selected = null;
       persist({ ...project, items });
       scene?.select(null);
-      toast(`${set.size} Elemente gelöscht – Strg+Z holt sie zurück.`, 'ok');
+      toast(`${set.size === 1 ? '1 Element' : `${set.size} Elemente`} gelöscht – Strg+Z holt ${set.size === 1 ? 'es' : 'sie'} zurück.`, 'ok');
     }
   }
 

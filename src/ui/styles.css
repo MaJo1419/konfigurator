@@ -1496,7 +1496,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .view-pop .my-name { display: grid; gap: 4px; font-weight: 400; font-size: 0.85rem; }
 .view-pop .my-name input { width: 100%; }
 /* im Lesemodus alles ausblenden, womit man etwas ändert */
-.plant.ro .plant-strip, .plant.ro .strip-expand, .plant.ro .plant-empty, .plant.ro .ps-plus, .plant.ro .ps-tools,
+.plant.ro .ps-marked.pm-single, .plant.ro .plant-strip, .plant.ro .strip-expand, .plant.ro .plant-empty, .plant.ro .ps-plus, .plant.ro .ps-tools,
 .plant.ro [data-action=undo], .plant.ro [data-action=redo], .plant.ro .pos-grip, .plant.ro .pos-cut,
 .plant.ro .pos-row [data-action=remove], .plant.ro .area-head [data-action=area-menu], .plant.ro .quick-add, .plant.ro .port-menu { display: none !important; }
 .plant.ro .pos-nr, .plant.ro .pos-kurz, .plant.ro .pos-lock, .plant.ro .pos-check, .plant.ro .area-dot, .plant.ro .area-name,
