@@ -121,7 +121,9 @@ export function createLogAnimation(): LogAnimation {
   group.name = 'log-animation';
   const logs = new THREE.Group();
   const tools = new THREE.Group();
-  group.add(tools, logs);
+  /** 0.370 (Basti): Steuerkreuz (grüne/blaue Pfeile) eigene Gruppe – getrennt von den Flächen ausblendbar */
+  const cross = new THREE.Group();
+  group.add(tools, cross, logs);
   const texs = [barkTex(), woodTex(), ringTex()];
   const mBark = new THREE.MeshStandardMaterial({ map: texs[0], roughness: 0.95 });
   const mWood = new THREE.MeshStandardMaterial({ map: texs[1], roughness: 0.8 });
@@ -171,6 +173,7 @@ export function createLogAnimation(): LogAnimation {
     all.sort((a, b) => a.s - b.s);
     marks = all.map((x) => ({ s: x.s, kind: x.step.kind, end: x.end, moves: x.step.moves, uid: x.uid, stepId: x.step.id }));
     tools.visible = s.planes !== false;
+    cross.visible = s.cross !== false;
     const steps = all.map((x, i) => ({ ...x.step, at: i }));
     states = sections(steps, (s.diaButt + s.diaTop) / 2);
     ejects = new Map();
@@ -250,7 +253,7 @@ export function createLogAnimation(): LogAnimation {
   }
 
   function drawTools() {
-    for (const c of [...tools.children]) { c.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); tools.remove(c); }
+    for (const gr of [tools, cross]) for (const c of [...gr.children]) { c.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); gr.remove(c); }
     if (!path || !sim) return;
     const size = sim.diaButt * 1.5;
     const g = new THREE.PlaneGeometry(size, size);
@@ -297,13 +300,13 @@ export function createLogAnimation(): LogAnimation {
         const a = arrow(1000, mXfer, { xfer: x.uid });
         a.position.copy(pos);
         a.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x.dir[0], x.dir[1], 0).normalize());
-        tools.add(a);
+        cross.add(a);
       }
       if (l) {
         const a = arrow(700, mLvl, { lvl: l.uid });
         a.position.set(l.c[0], l.c[1], l.c[2] + lift + r);
         a.rotation.x = Math.PI / 2;
-        tools.add(a);
+        cross.add(a);
       }
     }
     g.dispose();
@@ -318,10 +321,11 @@ export function createLogAnimation(): LogAnimation {
   }
 
   function pickPlane(ray: THREE.Ray) {
-    if (!tools.visible || !tools.children.length) return null;
+    const pick = [...(tools.visible ? tools.children : []), ...(cross.visible ? cross.children : [])];
+    if (!pick.length) return null;
     group.updateMatrixWorld(true);
     const rc = new THREE.Raycaster(ray.origin, ray.direction);
-    const hit = rc.intersectObjects(tools.children, true)[0];
+    const hit = rc.intersectObjects(pick, true)[0];
     if (hit?.object.userData.xfer) return { uid: hit.object.userData.xfer as string, stepId: '@xfer' };
     if (hit?.object.userData.lvl) return { uid: hit.object.userData.lvl as string, stepId: '@lvl' };
     const m = hit ? marks[hit.object.userData.mark as number] : undefined;
@@ -556,7 +560,7 @@ export function createLogAnimation(): LogAnimation {
     dispose() {
       for (const g of frameGeoms) g.dispose();
       clearPrisms();
-      for (const c of tools.children) c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      for (const c of [...tools.children, ...cross.children]) c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
       for (const c of curtains) { c.field.dispose(); c.beam.dispose(); }
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());

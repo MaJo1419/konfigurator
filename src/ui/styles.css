@@ -1805,6 +1805,9 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .anim-grp h4 { margin: 0; font-size: .72rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .anim-fields { display: grid; grid-template-columns: repeat(2, minmax(110px, 1fr)); gap: 8px 10px; }
 .anim-num { display: grid; gap: 3px; align-content: end; font-size: .78rem; color: var(--muted); }
+.anim-rule, .anim-rule-hint { grid-column: 1 / -1; margin: 0; }
+.anim-rule select { width: 100%; min-width: 0; }
+.anim-drain { white-space: nowrap; align-self: center; }
 .anim-in { display: flex; align-items: center; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface); overflow: hidden; }
 .anim-in:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .anim-in input { flex: 1; min-width: 0; width: 70px; height: 100%; padding: 0 8px; border: none; background: transparent; color: var(--fg); font: inherit; font-size: .9rem; font-variant-numeric: tabular-nums; outline: none; }
