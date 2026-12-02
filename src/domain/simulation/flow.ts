@@ -229,6 +229,10 @@ export interface SimSettings {
   cross?: boolean;
   /** 0.371 (Basti): Rundlauf – wer hat Vorfahrt an der Einschleus-Stelle; fehlt = der Stamm aus dem Kreis */
   loopRule?: 'line' | 'fill';
+  /** 0.374 (Basti): Abstand der Hölzer auf dem Warte-Platz (letzter Förderer im Rundlauf), Mitte zu Mitte in mm; fehlt = Ø + 5 cm */
+  loopPitch?: number;
+  /** 0.374 (Basti): max. Stämme im Rundlauf je Schleife (Schlüssel = Warte-Platz-Element), ganze Strecke; fehlt = Plätze auf dem Warte-Platz */
+  loopMax?: Record<string, number>;
   /** 0.170: Arbeitszeit für die Kapazitätsberechnung; fehlt = Standard */
   capa?: Partial<CapaTimes>;
   /** 0.173: 2D-Schnittbild dieser Anlage (überträgt sich auf die Bearbeitung der Linie); fehlt = noch keins */
@@ -265,6 +269,12 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.planes === false) s.planes = false;
   if (v?.cross === false) s.cross = false;
   if (v?.loopRule === 'line' || v?.loopRule === 'fill') s.loopRule = v.loopRule;
+  const lp = Number(v?.loopPitch);
+  if (v?.loopPitch !== undefined && Number.isFinite(lp) && lp >= 50 && lp <= 5000) s.loopPitch = Math.round(lp);
+  if (v?.loopMax && typeof v.loopMax === 'object') {
+    const m = Object.fromEntries(Object.entries(v.loopMax).filter(([k, n]) => typeof k === 'string' && k.length <= 80 && Number.isInteger(n) && n >= 1 && n <= 999).slice(0, 20));
+    if (Object.keys(m).length) s.loopMax = m as Record<string, number>;
+  }
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   const pats = cleanEntries(v?.patterns, s);
