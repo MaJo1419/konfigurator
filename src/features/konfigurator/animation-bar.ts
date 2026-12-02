@@ -45,7 +45,9 @@ export interface AnimationOpts {
   route?: {
     steps(taps: string[]): RouteStep[]; pick(tap: ((uid: string) => void) | null): void; show(steps: RouteStep[] | null): void;
     /** Stammweg entlang des Fahrwegs (Schlüssel „uid#2“ = 2. Durchgang); null = kein Weg → gerade wie bisher */
-    stations(taps: string[], items: FlowItem[]): Station[] | null;
+    stations(taps: string[], items: FlowItem[], shifts?: Map<string, number>): Station[] | null;
+    /** Abzug-Stelle am Querförderer gezogen (mm in Stammrichtung, 0 = Mitte) – speichern */
+    setShift(uid: string, mm: number): void;
   };
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
@@ -312,7 +314,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const items = o.scene.flowItems();
     // Rundlauf: hat das gezeigte Schnittbild einen Fahrweg, fährt der Stamm ihn ab (auch mehrmals durch den Kreis)
     const taps = routeTaps();
-    const viaRoute = taps.length ? o.route?.stations(taps, items) ?? null : null;
+    const viaRoute = taps.length ? o.route?.stations(taps, items, xferDrag ? new Map([[xferDrag.uid, xferDrag.shift]]) : undefined) ?? null : null;
     const stations = viaRoute?.length ? viaRoute : simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
     multiPass = stations.some((st) => splitKey(st.uid).pass > 1);
     const tops = stations.map((st) => items.find((i) => i.uid === splitKey(st.uid).uid))
@@ -357,6 +359,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       o.scene.follow(c);
     }
     const T = logPeriod(s);
+    if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · Stamm abziehen/einschieben, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
     if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
     const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
@@ -390,10 +393,40 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = ''; rebuild();
     if (listEl) drawList();
   };
+  // Rundlauf: grüne Fläche am Querförderer ziehen = Stelle, an der der Stamm quer abgezogen/eingeschoben wird
+  let xferDrag: { uid: string; shift: number; grab: number; pointer: number } | null = null;
+  const onXferMove = (e: PointerEvent) => {
+    if (!xferDrag || e.pointerId !== xferDrag.pointer) return;
+    const a = anim.xferAlong(o.scene.rayAt(e.clientX, e.clientY), xferDrag.uid);
+    if (a === null) return;
+    const k = Math.round((a - xferDrag.grab) / 10) * 10;
+    if (k === xferDrag.shift) return;
+    xferDrag.shift = k;
+    key = ''; rebuild();
+  };
+  const onXferUp = (e: PointerEvent) => {
+    if (!xferDrag || e.pointerId !== xferDrag.pointer) return;
+    document.removeEventListener('pointermove', onXferMove);
+    document.removeEventListener('pointerup', onXferUp);
+    document.removeEventListener('pointercancel', onXferUp);
+    const d = xferDrag;
+    o.route?.setShift(d.uid, d.shift);
+    xferDrag = null;
+    key = ''; rebuild();
+  };
   o.scene.setLayerInput({
     down(e, ray) {
-      if (o.readOnly() || !path || planeDrag || !visibleNow()) return false;
+      if (o.readOnly() || !path || planeDrag || xferDrag || !visibleNow()) return false;
       const hit = anim.pickPlane(ray);
+      if (hit?.stepId === '@xfer') {
+        const x = path.stations.find((st) => st.xfer?.uid === hit.uid)?.xfer, a = anim.xferAlong(ray, hit.uid);
+        if (!x || a === null) return false;
+        xferDrag = { uid: hit.uid, shift: x.shift, grab: a - x.shift, pointer: e.pointerId };
+        document.addEventListener('pointermove', onXferMove);
+        document.addEventListener('pointerup', onXferUp);
+        document.addEventListener('pointercancel', onXferUp);
+        return true;
+      }
       const st = hit && path.stations.find((x) => x.uid === hit.uid);
       if (!hit || !st) return false;
       const steps = (itemProcess(o.ownProcess(hit.uid), o.catalogProcess(hit.uid))?.steps ?? []).map((x) => ({ ...x }));
@@ -780,6 +813,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointermove', onPlaneMove);
     document.removeEventListener('pointerup', onPlaneUp);
     document.removeEventListener('pointercancel', onPlaneUp);
+    document.removeEventListener('pointermove', onXferMove);
+    document.removeEventListener('pointerup', onXferUp);
+    document.removeEventListener('pointercancel', onXferUp);
     o.scene.follow(null);
     o.scene.setLayer(null);
     o.dock.remove('anim');

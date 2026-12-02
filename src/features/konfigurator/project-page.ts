@@ -3129,7 +3129,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
             }
           },
           show: (steps) => void drawRoute(steps),
-          stations: (taps, flow) => {
+          setShift: (uid, mm) => {
+            if (readOnly) return;
+            updateItem(uid, { xferShift: mm ? Math.round(mm) : undefined }, { quiet: true, history: true });
+          },
+          stations: (taps, flow, shifts) => {
             if (!project || !scene || !catalog) return null;
             const steps = routePath(project.items, taps);
             if (!steps.length) return null;
@@ -3142,6 +3146,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
               geo.set(f.uid, {
                 c: [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, ye[2]], hx: (b.max[0] - b.min[0]) / 2, hy: (b.max[1] - b.min[1]) / 2,
                 rot: f.place.rot, ye, quer: itemConveyor(it, maps().byId.get(it.assetId)).mode === 'quer',
+                shift: shifts?.get(f.uid) ?? it.xferShift,
               });
             }
             const st = routeStations(steps, geo);
