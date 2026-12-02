@@ -114,7 +114,8 @@ export function squareArea(pts: [number, number][]): number {
 }
 const sumArea = (ps: { pts: [number, number][] }[]) => ps.reduce((t, p) => t + area(p.pts), 0);
 
-export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): CapaResult {
+/** `periodOver` = 0.368 Rundlauf: Takt aus dem Eintakt-Zeitplan statt (Länge + Lücke) / Vorschub */
+export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes, periodOver?: number): CapaResult {
   const L = s.length, r1 = s.diaButt / 2, r2 = s.diaTop / 2;
   const logM3 = (Math.PI * L / 3) * (r1 * r1 + r1 * r2 + r2 * r2) * M3;
   // Abtransport wirft nur ab – fürs Zählen bleiben alle Bretter im Schnittbild
@@ -132,7 +133,7 @@ export function capacity(steps: ProcessStep[], s: SimSettings, t: CapaTimes): Ca
     }
   }
   const mainM3 = Math.min(logM3, mainA * L * M3), sideM3 = Math.min(logM3 - mainM3, sideA * L * M3);
-  const period = logPeriod(s);
+  const period = periodOver ?? logPeriod(s);
   const restM3 = Math.max(0, logM3 - mainM3 - sideM3), dustM3 = Math.min(restM3, kerfA * L * M3);
   return {
     period,
@@ -153,6 +154,8 @@ export interface MixPart {
   steps: ProcessStep[];
   /** Stamm dieses Schnittbilds (Länge, Durchmesser) + Linie (Vorschub, Lücke) */
   sim: SimSettings;
+  /** 0.368: Takt aus dem Rundlauf-Zeitplan */
+  period?: number;
 }
 export interface MixResult extends CapaResult {
   parts: (CapaResult & { name: string; share: number; weight: number })[];
@@ -163,7 +166,7 @@ export interface MixResult extends CapaResult {
 /** Kapazität für einen Mix aus Schnittbildern: Takt und Mengen je Stamm nach Anteil gewichtet */
 export function capacityMix(parts: MixPart[], t: CapaTimes): MixResult {
   const shareSum = parts.reduce((a, p) => a + Math.max(0, p.share), 0);
-  const res = parts.map((p) => ({ ...capacity(p.steps, p.sim, { ...t, avail: 100 }), name: p.name, share: p.share, weight: shareSum > 0 ? Math.max(0, p.share) / shareSum : 1 / parts.length }));
+  const res = parts.map((p) => ({ ...capacity(p.steps, p.sim, { ...t, avail: 100 }, p.period), name: p.name, share: p.share, weight: shareSum > 0 ? Math.max(0, p.share) / shareSum : 1 / parts.length }));
   const sum = (f: (r: CapaResult) => number) => res.reduce((a, r) => a + r.weight * f(r), 0);
   const period = sum((r) => r.period);
   const logM3 = sum((r) => r.logM3), mainM3 = sum((r) => r.mainM3), sideM3 = sum((r) => r.sideM3), dustM3 = sum((r) => r.dustM3);
