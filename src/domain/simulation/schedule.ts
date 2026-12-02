@@ -59,6 +59,8 @@ export interface LoopSchedule {
   cap?: number;
   /** 0.376: wie viele Stämme sich vor dem Tor auf der Linie stauen dürfen, ohne einem Rückkehrer im Weg zu liegen */
   room?: number[];
+  /** 0.377: so viele Stämme passen dicht an dicht in den Rundlauf (je Warte-Stelle) */
+  fit?: number[];
   /** Regel Füllen: Rundlauf voll und alles steht (Zeit, ab der es steht) */
   stall?: number;
   /** mittlere Wartezeit eines Stamms auf dem Warte-Platz (s, je Stamm über alle Durchgänge) */
@@ -204,7 +206,19 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
   })];
   const gateS = [0, ...loopStart.slice(1).map((j) => stations[j].s0)];
   const places = [Infinity, ...into.slice(1).map((i) => Math.max(1, Math.floor((end(i - 1) - stations[i - 1].s0) / sp)))];
-  const caps = places.map((p, w) => (w ? Math.max(1, s.loopMax?.[bufKey[w]] ?? p) : p));
+  // 0.377: wie viele Stämme passen dicht an dicht in den Rundlauf (Warte-Platz zurück bis zum Tor)? Mehr lassen wir nicht hinein –
+  // sonst staut er bis auf die Linie zurück und nichts läuft mehr (Basti: „sobald die Linie steht, läuft sie nicht mehr an“)
+  const mwQ = Math.max(25, (sp - s.diaButt) / 2), mwOf = (r: Rect) => (r.quer ? mwQ : 25);
+  const fit = waitAt.map((h0, w) => {
+    if (!w) return Infinity;
+    let n = 1, prev = rect(h0);
+    for (let h = h0 - 20; h > gateS[w] && n < 999; h -= 20) {
+      const r = rect(h);
+      if (!hit(r, prev, 25, mwOf(r), mwOf(prev))) { n++; prev = r; }
+    }
+    return n;
+  });
+  const caps = places.map((p, w) => (w ? Math.max(1, Math.min(s.loopMax?.[bufKey[w]] ?? p, fit[w] - 1)) : p));
   // Stau vor dem Tor: nur dort, wo kein Rückkehrer durch muss (Warte-Platz, Einschleusen und alles danach)
   const room = gateS.map((g, w) => {
     if (!w) return 0;
@@ -231,7 +245,7 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
   const loopWait = buffered ? mean((n) => steady.rel[n].slice(1).reduce((m, r, w) => m + Math.max(0, r - steady.arr[n][w + 1]), 0)) : undefined;
   return {
     hold, pitch, tau, v, admit: cur.rel.map((r) => r[0]), passes, period, wait: Math.max(0, period - tau), through, rule: opts.rule,
-    traj: cur.traj, waitAt, gateS, lenStep, sp, places, caps, room,
+    traj: cur.traj, waitAt, gateS, lenStep, sp, places, caps, room, fit,
     ...(buffered ? { rel: cur.rel, arr: cur.arr, gp: cur.gp, ga: cur.ga, bufKey, cap: Math.min(...caps.slice(1)), loopWait } : {}),
     ...(cur.stall !== undefined ? { stall: cur.stall } : {}),
   };
@@ -285,7 +299,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
   const conflict = (me: Log, meStop: number, others: Log[], H: number, extra: Log[] = []) => {
     const reach = v * H + 2 * L + gap;
     const near = [...others, ...extra].filter((o) => o !== me && Math.hypot(o.r.cx - me.r.cx, o.r.cy - me.r.cy) < reach)
-      .map((o) => { const ex = extra.includes(o); return { h: o.h, moving: o.moved || ex, stop: ex ? Infinity : stopAhead(o) }; });
+      .map((o) => { const ex = extra.includes(o); return { h: o.h, moving: true, stop: ex ? Infinity : stopAhead(o) }; });
     if (!near.length) return false;
     for (let tt = 0; tt <= H + 1e-9; tt += 0.5) {
       const r = rect(Math.min(me.h + v * tt, meStop));
