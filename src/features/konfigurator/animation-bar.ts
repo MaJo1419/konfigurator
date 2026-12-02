@@ -6,6 +6,8 @@
 import { UI_ICONS } from '@/ui/icons';
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
+import { loopSchedule, logsBySchedule, type LoopSchedule } from '@/domain/simulation/schedule';
+import type { PatternEntry } from '@/domain/simulation/cut-pattern';
 import { buildPath, cleanSim, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, STEP_KINDS, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
@@ -115,6 +117,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let lineUids: string[] = [];
   /** Rundlauf: Fahrweg mit mehreren Durchgängen – bis zur Kapa mit Einschleusen läuft immer nur ein Stamm durch */
   let multiPass = false;
+  /** 0.368: Eintakt-Zeitplan im Rundlauf (mehrere Stämme, Rückkehrer hat Vorfahrt) */
+  let sched: LoopSchedule | null = null;
   /** Name für die Anzeige; bei mehreren Durchgängen auch „· Durchgang 1“ */
   const labelOf = (key: string) => {
     const { uid, pass } = splitKey(key);
@@ -278,7 +282,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'fullscreen') toggleFullscreen();
     else if (a === 'close') close();
-    else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s) : null; if (rep) o.capaPdf(rep); }
+    else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s, loopOf) : null; if (rep) o.capaPdf(rep); }
   };
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
@@ -311,6 +315,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   onFsChange();
   // 0.275 (Basti): Tasten S (Start/Stopp) und X (zurück) wertet die Anlagen-Seite aus; die Leertaste steuert die Animation nicht mehr
 
+  /** 0.368: Kapa im Rundlauf – Zeitplan je Schnittbild mit Fahrweg (null = kein Kreis) */
+  function loopOf(e: PatternEntry | undefined, sim: SimSettings): LoopSchedule | null {
+    if (!e?.route?.length || !o.route) return null;
+    const st = o.route.stations(e.route, o.scene.flowItems());
+    if (!st?.length) return null;
+    const p = buildPath(st);
+    return loopSchedule(p.stations, p.length, sim);
+  }
+
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
     const items = o.scene.flowItems();
@@ -332,6 +345,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = k;
     listMarks.forEach((m) => m());
     path = buildPath(stations);
+    sched = multiPass ? loopSchedule(path.stations, path.length, s) : null;
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
     anim.setLine(path, proc, s, viaRoute?.length ? (s.height !== undefined ? s.height - autoHeight : 0) : s.height ?? autoHeight);
     lineProc = proc;
@@ -350,7 +364,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (!vis) return;
     if (!path || path.length <= 0) { anim.draw([]); lastInfo = ''; info.innerHTML = '<span class="anim-stat"><small>Noch keine Maschinen in der Anlage</small></span>'; return; }
     if (playing) t += dt * tempo;
-    const logs = logsAt(multiPass ? { ...s, gap: Math.max(s.gap, path.length - s.length) } : s, path.length + anim.extraLength(), t);
+    const logs = sched ? logsBySchedule(sched, s, path.length + anim.extraLength(), t) : logsAt(s, path.length + anim.extraLength(), t);
     anim.draw(logs);
     if (follow) {
       let c = anim.centerOf(logs, followN);
@@ -361,11 +375,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       }
       o.scene.follow(c);
     }
-    const T = logPeriod(s);
+    const T = sched?.period ?? logPeriod(s);
+    // 0.368: Zuführung wartet gerade, weil ein Stamm aus dem Kreis Vorfahrt hat
+    const jNext = sched ? sched.admit.findIndex((x) => x > t) : -1;
+    const holding = !!sched && jNext >= 0 && t >= (jNext ? sched.admit[jNext - 1] + sched.tau : sched.hold / sched.v) && t < sched.admit[jNext];
     if (lvlDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(lvlDrag.uid))} · Stammhöhe ${lvlDrag.shift ? 'versetzt' : '= Oberkante'}</small><b>${lvlDrag.shift > 0 ? '+' : ''}${esc(fmt(lvlDrag.shift, 0))} mm</b></span>`; return; }
     if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · ${path?.stations.find((st) => st.xfer?.uid === xferDrag!.uid)?.xfer?.side ? 'Stamm seitlich' : 'Stamm abziehen/einschieben'}, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
     if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
-    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>`;
+    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>${sched ? `<span class="anim-stat"><small>Durchgänge</small><b>${sched.passes}×</b></span>` : ''}${holding ? '<span class="anim-stat hl"><small>Zuführung</small><b>⏸ wartet – Stamm aus dem Kreis hat Vorfahrt</b></span>' : ''}`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
   });
 
@@ -515,7 +532,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   function drawCapaResult() {
     const out = capaEl?.querySelector<HTMLElement>('[data-capa-out]');
     if (!out) return;
-    const rep = path ? capaReport(path.stations, lineProc, s) : null;
+    const rep = path ? capaReport(path.stations, lineProc, s, loopOf) : null;
     if (!rep) { out.innerHTML = '<p class="muted">Noch keine Maschinen in der Linie.</p>'; return; }
     const { r, mix, act } = rep;
     out.innerHTML = `
@@ -877,7 +894,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     drawCapaResult();
     trHint();
   }
-  return { close, syncStored, flush: () => { if (unsaved) saveNow(); }, capa: () => (path ? capaReport(path.stations, lineProc, s) : null),
+  return { close, syncStored, flush: () => { if (unsaved) saveNow(); }, capa: () => (path ? capaReport(path.stations, lineProc, s, loopOf) : null),
     ctrlOpen: () => !ctrl.classList.contains('folded'),
     fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
     reset: () => { setPlay(false); t = 0; followN = -1; } };

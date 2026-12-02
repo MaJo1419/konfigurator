@@ -5,7 +5,8 @@
 import type { SimSettings } from './flow';
 import { area, sections, type Piece, type ProcessDef, type ProcessStep } from './process';
 import { capacity, capacityMix, cleanCapa, lineSteps, periods, type CapaResult, type CapaTimes, type MixResult } from './capacity';
-import { assignPattern } from './cut-pattern';
+import { assignPattern, type PatternEntry } from './cut-pattern';
+import type { LoopSchedule } from './schedule';
 
 export interface CapaReport {
   r: CapaResult;
@@ -70,7 +71,8 @@ export const CAPA_FIELDS: [keyof CapaTimes, string, string, string][] = [
  * Kapazität der Linie: mehrere Schnittbilder (Haken „rechnen“) als Mix nach Anteil, sonst die Linie wie eingestellt.
  * `stations` = Positionen der Linie in Förderrichtung, `lineProc` = Bearbeitung je Position (wie gerade gezeigt).
  */
-export function capaReport(stations: { uid: string }[], lineProc: Map<string, ProcessDef | undefined>, s: SimSettings): CapaReport | null {
+export function capaReport(stations: { uid: string }[], lineProc: Map<string, ProcessDef | undefined>, s: SimSettings,
+  loopOf?: (e: PatternEntry | undefined, sim: SimSettings) => LoopSchedule | null): CapaReport | null {
   if (!stations.length) return null;
   const tm = cleanCapa(s.capa);
   const act = (s.patterns ?? []).filter((e) => e.on);
@@ -80,11 +82,16 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
       const over = e.procs ? new Map(Object.entries(e.procs)) : assignPattern(e.pattern, stations as never, lineProc).procs;
       proc = new Map(stations.map((st) => [st.uid, over.get(st.uid) ?? lineProc.get(st.uid)]));
     }
-    return { name: e.name, share: e.share, steps: lineSteps(stations as never, proc), sim: { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop } };
+    const sim = { ...s, length: e.length, diaButt: e.diaButt, diaTop: e.diaTop };
+    const lp = loopOf?.(e, sim);
+    return { name: e.name, share: e.share, steps: lineSteps(stations as never, proc), sim, ...(lp ? { period: lp.period, loop: lp } : {}) };
   });
   const mix = parts.length ? capacityMix(parts, tm) : null;
   const lineOnly = lineSteps(stations as never, lineProc);
-  const r = mix ?? capacity(lineOnly, s, tm);
+  // 0.368 Rundlauf: Takt aus dem Eintakt-Zeitplan (Rückkehrer haben Vorfahrt, Zuführung wartet)
+  const shownLoop = loopOf?.((s.patterns ?? []).find((e) => e.id === s.shown), s) ?? null;
+  const r = mix ?? capacity(lineOnly, s, tm, shownLoop?.period);
+  const loop = mix ? (parts.find((p) => p.loop)?.loop ?? null) : shownLoop;
   const cutOf = (name: string, sharePct: number, steps: ProcessStep[], x: SimSettings, cr: CapaResult): CapaCut => {
     const dMid = (x.diaButt + x.diaTop) / 2;
     return { name, sharePct, length: x.length, diaButt: x.diaButt, diaTop: x.diaTop, dMid, pieces: cutPieces(steps, dMid), r: cr };
@@ -110,6 +117,7 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
       { label: 'Stämme / h', value: fmtN(r.logsPerHour) },
       { label: 'Rundholz/h', value: `${m3(r.logsPerHour * r.logM3)} fm` },
       { label: 'Ausbeute', value: r.round ? '–' : `${fmtN(r.yieldPct, 1)} %`, hl: true },
+      ...(loop ? [{ label: 'Durchgänge', value: `${loop.passes}×` }] : []),
     ],
     perLog: [
       { label: 'Rundholz', value: `${fmtN(r.logM3, 3)} fm` },
@@ -118,9 +126,13 @@ export function capaReport(stations: { uid: string }[], lineProc: Map<string, Pr
       { label: many ? 'Seitenware' : `Seitenware (${fmtN(r.sideN)} Stück)`, value: `${fmtN(r.sideM3, 3)} m³` },
       { label: 'Hackschnitzel', value: `${fmtN(r.chipM3, 3)} m³`, hint: 'Alles, was weder Schnittholz noch Schnittfuge ist (Spaner, Profilierer, runde Reste mit Baumkante)' },
       { label: 'Späne (Schnittfugen)', value: `${fmtN(r.dustM3, 3)} m³`, hint: 'Alles aus den Schnittfugen der Sägen' },
+      ...(loop ? [
+        { label: 'Zeit je Stamm (Einlauf bis raus)', value: `${fmtN(loop.through / 60, 1)} min`, hint: 'Ganzer Fahrweg mit allen Durchgängen, ohne Warten in der Zuführung' },
+        { label: 'Warten in der Zuführung', value: `${fmtN(loop.wait, 1)} s je Stamm`, hint: 'Die Zuführung hält an, wenn ein Stamm aus dem Kreis zurückkommt (Vorfahrt) – im Dauerbetrieb im Mittel so lange je neuem Stamm' },
+      ] : []),
     ],
     cuts,
     total: many ? { mainM3: r.mainM3, sideM3: r.sideM3, logM3: r.logM3, yieldPct: r.yieldPct, mainN: r.mainN, sideN: r.sideN } : null,
-    note: `Gerechnet mit Vorschub ${fmtN(s.feed)} m/min, ${many ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${fmtN(s.length / 1000, 1)} m (Ø ${fmtN(s.diaButt)}/${fmtN(s.diaTop)} mm)`}, Lücke ${fmtN(s.gap / 1000, 1)} m und ${fmtN(tm.avail)} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie – nur kantiges Holz zählt, Teile mit Baumkante nur mit ihrem kantigen Kern. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.`,
+    note: `Gerechnet mit Vorschub ${fmtN(s.feed)} m/min, ${many ? `${act.length} Schnittbildern nach Anteil` : `Stamm ${fmtN(s.length / 1000, 1)} m (Ø ${fmtN(s.diaButt)}/${fmtN(s.diaTop)} mm)`}, Lücke ${fmtN(s.gap / 1000, 1)} m und ${fmtN(tm.avail)} % Verfügbarkeit. Schnittholz am mittleren Durchmesser aus dem Schnittbild der Linie – nur kantiges Holz zählt, Teile mit Baumkante nur mit ihrem kantigen Kern. Späne = Schnittfugen der Sägen, Hackschnitzel = der Rest.${loop ? ` Rundlauf: ${loop.passes} Durchgänge, jeder Stamm zählt einmal; kommt ein Stamm aus dem Kreis zurück, hat er Vorfahrt und die Zuführung wartet.` : ''}`,
   };
 }
