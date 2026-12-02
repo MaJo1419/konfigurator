@@ -8,6 +8,7 @@ import { assignPattern, cleanPattern, groupOf, MAX_PATTERNS, minDiameter, newEnt
 import type { SimSettings } from '@/domain/simulation/flow';
 import { area, sections, stepLabel, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { esc } from '@/ui/dom';
+import { MAX_ROUTE, passColor, routePasses, type RouteStep } from '@/domain/route';
 
 export interface CutPaneOpts {
   el: HTMLElement;
@@ -25,9 +26,11 @@ export interface CutPaneOpts {
   apply(procs: Map<string, ProcessDef>): void;
   /** 0.346 (Basti): Knopf „Maschinen neu laden“ – Linie sofort neu einlesen */
   reloadLine?(): void;
+  /** Rundlauf (Basti 02.12.2026): Fahrweg – ganzen Weg aus den Wegpunkten rechnen, Antippen im 3D an/aus */
+  route?: { steps(taps: string[]): RouteStep[]; drawing(): boolean; setDrawing(on: boolean): void };
 }
 /** reload(true) = sofort (eigene Aktion), reload() = Stand von außen, wartet bis kein Feld mehr bearbeitet wird */
-export interface CutPane { refresh(): void; reload(force?: boolean): void; dispose(): void }
+export interface CutPane { /** Fahrweg geändert (im 3D angetippt) */ routeChanged(): void; refresh(): void; reload(force?: boolean): void; dispose(): void }
 
 const fmt = (v: number, d = 0) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
 
@@ -135,6 +138,42 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
     </div>`;
   };
 
+  /** Rundlauf: Fahrweg des gezeigten Schnittbilds – angetippte Elemente, Lücken füllt die Wegsuche */
+  function routeHtml(): string {
+    const r = o.route;
+    const sh = shownEntry();
+    if (!r || !sh) return '';
+    const taps = sh.route ?? [];
+    const steps = r.steps(taps);
+    const n = routePasses(steps), on = r.drawing();
+    const short = (uid: string) => o.labelOf(uid).split(' · ')[0];
+    const others = entries().filter((e) => e.id !== sh.id && e.route?.length);
+    const head = !steps.length
+      ? `<p class="muted small">${on ? '<b>Jetzt im 3D die Elemente der Reihe nach antippen</b> – Anfang zuerst. Was dazwischen liegt, ergänzt sich über die Verbindungen.' : 'Kein eigener Weg: der Stamm fährt gerade durch die Linie (Standard). Für Rundlauf oder Abzweig den Weg zeichnen.'}</p>`
+      : `<p class="small">${steps.length} Elemente · <b>${n} ${n === 1 ? 'Durchgang' : 'Durchgänge'}</b>${on ? ' · <b>weiter antippen</b>' : ''}</p>
+        <div class="route-legend">${Array.from({ length: n }, (_, i) => `<span><i style="background:${passColor(i + 1)}"></i>Durchgang ${i + 1}</span>`).join('')}</div>
+        <ol class="route-steps">${steps.map((st) => `<li class="${st.tap ? 'tap' : ''}${st.jump ? ' jump' : ''}" style="--c:${passColor(st.pass)}" title="${esc(o.labelOf(st.uid))} · Durchgang ${st.pass}${st.tap ? ' · angetippt' : ''}${st.jump ? ' · keine Verbindung gefunden – springt' : ''}">${st.jump ? '⚠ ' : ''}${esc(short(st.uid))}</li>`).join('')}</ol>
+        ${steps.some((st) => st.jump) ? '<p class="cut-warn small">⚠ Zu einem Element gibt es keine Verbindung (nicht angedockt) – der Weg springt dorthin.</p>' : ''}`;
+    return `<section class="anim-grp cut-route${on ? ' drawing' : ''}" data-route-box><h4>🧭 Fahrweg für „${esc(sh.name)}“</h4>
+      ${head}
+      <div class="route-btns">
+        <button type="button" class="btn small ${on ? 'accent' : ''}" data-route="draw" ${ro ? 'disabled' : ''} title="${on ? 'Antippen beenden' : 'Im 3D die Elemente antippen, über die der Stamm fährt. Ein Element nochmal antippen = nochmal durch den Kreis'}">${on ? '✓ Fertig' : taps.length ? '🧭 Weiter zeichnen' : '🧭 Fahrweg zeichnen'}</button>
+        <button type="button" class="btn small ghost" data-route="undo" ${ro || !taps.length ? 'disabled' : ''} title="Zuletzt angetippten Punkt wegnehmen">↶ Letzten Punkt weg</button>
+        <button type="button" class="btn small ghost" data-route="clear" ${ro || !taps.length ? 'disabled' : ''} title="Weg löschen – dann fährt der Stamm wieder gerade durch">✕ Weg löschen</button>
+        ${others.length ? `<label class="anim-num route-copy"><span>Übernehmen von</span><select data-route-copy ${ro ? 'disabled' : ''}><option value="">–</option>${others.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}
+      </div>
+      ${taps.length >= MAX_ROUTE ? `<p class="cut-warn small">Höchstens ${MAX_ROUTE} Punkte.</p>` : ''}
+    </section>`;
+  }
+  function drawRoute() {
+    const box = o.el.querySelector<HTMLElement>('[data-route-box]');
+    if (box) box.outerHTML = routeHtml();
+  }
+  function setRoute(taps: string[] | undefined) {
+    o.updateShown({ route: taps?.length ? taps.slice(0, MAX_ROUTE) : undefined });
+    drawRoute();
+  }
+
   /** 0.175: bis zu 8 Schnittbilder – zeigen (Animation), rechnen (Kapazität), Anteil */
   function listHtml(): string {
     const list = entries(), sh = shownEntry();
@@ -182,6 +221,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
         ${numIn('min="50" max="2000" step="1" data-log="diaButt"', 'Ø Stockende', 'mm', sh.diaButt)}
         ${numIn('min="50" max="2000" step="1" data-log="diaTop"', 'Ø Zopf', 'mm', sh.diaTop)}
       </div></section>` : ''}
+      ${routeHtml()}
       <section class="anim-grp"><h4>Hauptware</h4><div class="anim-fields">
         ${numIn('min="10" max="2000" step="1" data-pk="w"', 'Breite', 'mm', p.w)}
         ${numIn('min="10" max="2000" step="1" data-pk="h"', 'Höhe', 'mm', p.h)}
@@ -334,6 +374,11 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       changed(false);
       return;
     }
+    if (el.matches('[data-route-copy]')) {
+      const from = entries().find((x) => x.id === (el as unknown as HTMLSelectElement).value);
+      if (from?.route) setRoute([...from.route]);
+      return;
+    }
     if (el.matches('[data-hn]')) { p.hN = Number(el.value) || undefined; changed(true); return; }
     // Anzahl geändert: eigene Maße passen nicht mehr → neu gleich verteilen
     if (el.dataset.pk === 'nu' && p.su && p.su.length !== p.nu - 1) p.su = p.nu > 1 ? pieceSizes(p.w, p.nu, p.kerf).slice(0, p.nu - 1).map((z) => Math.round(z)) : undefined;
@@ -352,6 +397,12 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       const k = del.dataset.del as 'lr' | 'tb';
       p[k] = p[k].filter((_, i) => i !== Number(del.dataset.i));
       changed(true);
+    } else if (t.closest('[data-route]')) {
+      const what = t.closest<HTMLElement>('[data-route]')!.dataset.route;
+      const taps = shownEntry()?.route ?? [];
+      if (what === 'draw') { o.route?.setDrawing(!o.route.drawing()); drawRoute(); }
+      else if (what === 'undo') setRoute(taps.slice(0, -1));
+      else if (what === 'clear') setRoute(undefined);
     } else if (t.closest('[data-apply]')) apply();
     else if (t.closest('[data-reload-line]')) { o.reloadLine?.(); draw(); }
     else if (t.closest('[data-tr]')) {
@@ -418,6 +469,7 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
   };
   o.el.addEventListener('focusout', onLeave);
   return {
+    routeChanged: drawRoute,
     refresh: () => {
       // 0.346 (Basti): Linie geändert (getauscht, eingefügt …) → Auswahlfelder neu, aber nicht während dort gerade gewählt/getippt wird
       if (lineSig() === drawnSig) { drawLive(); return; }
