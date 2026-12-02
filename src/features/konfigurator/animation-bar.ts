@@ -367,7 +367,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (grp) {
       grp.hidden = !sched;
       const hint = bar.querySelector<HTMLElement>('[data-loop-hint]');
-      if (hint) hint.textContent = sched?.cap ? `Hinterer Querförderer: Platz für ${sched.cap} Stämme (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).`
+      const ks = [...new Set(sched?.bufKey?.slice(1) ?? [])];
+      const cs = ks.map((k) => sched!.caps![sched!.bufKey!.indexOf(k)]);
+      if (hint) hint.textContent = cs.length ? `${cs.length > 1 ? cs.map((c, i) => `Schleife ${i + 1}: Platz für ${c}`).join(' · ') + ' Stämme' : `Hinterer Querförderer: Platz für ${cs[0]} Stämme`} (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).`
         : s.loopRule ? 'Diese Regel passt nicht zum Fahrweg – es gilt „Rundlauf hat Vorfahrt“.' : '';
     }
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
@@ -406,20 +408,25 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (lvlDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(lvlDrag.uid))} · Stammhöhe ${lvlDrag.shift ? 'versetzt' : '= Oberkante'}</small><b>${lvlDrag.shift > 0 ? '+' : ''}${esc(fmt(lvlDrag.shift, 0))} mm</b></span>`; return; }
     if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · ${path?.stations.find((st) => st.xfer?.uid === xferDrag!.uid)?.xfer?.side ? 'Stamm seitlich' : 'Stamm abziehen/einschieben'}, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
     if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
-    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>${sched ? `<span class="anim-stat"><small>Durchgänge</small><b>${sched.passes}×</b></span>` : ''}${holding && !sched?.x ? '<span class="anim-stat hl"><small>Zuführung</small><b>⏸ wartet – Stamm aus dem Kreis hat Vorfahrt</b></span>' : ''}${loopState()}`;
+    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>${sched ? `<span class="anim-stat"><small>Durchgänge</small><b>${sched.passes}×</b></span>` : ''}${holding && !sched?.rel ? '<span class="anim-stat hl"><small>Zuführung</small><b>⏸ wartet – Stamm aus dem Kreis hat Vorfahrt</b></span>' : ''}${loopState()}`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
   });
 
   /** 0.371: Zustand des Rundlaufs bei „Linie hat Vorfahrt“ / „Rundlauf füllen“ + Knopf leer fahren */
   function loopState(): string {
-    if (!sched?.x) return '';
-    const x = sched.x, P = sched.passes;
-    const inLoop = x.filter((xx) => xx[0] <= t && xx[P - 1] > t).length;
+    if (!sched?.rel) return '';
+    const rel = sched.rel, caps = sched.caps ?? [], W = rel[0]?.length ?? 0;
+    // 0.373: Belegung je Schleife (unterwegs zum Warte-Platz oder dort); mehrere Durchgänge durch denselben Kreis zählen zusammen
+    const key = sched.bufKey ?? [], keys = [...new Set(key.slice(1))];
+    const occOf = (k: string) => rel.filter((r) => key.some((kk, w) => w > 0 && kk === k && r[w - 1] <= t && r[w] > t)).length;
+    const capOf = (k: string) => caps[key.indexOf(k)] ?? 1;
+    const occ1 = keys[0] ? occOf(keys[0]) : 0;
     const g = goTimes.filter((v) => v <= t).pop();
-    const draining = g !== undefined && x.some((xx) => xx[0] <= g && xx[P - 1] > t);
+    const draining = g !== undefined && rel.some((r) => r[0] <= g && r[W - 1] > t);
     const stalled = sched.stall !== undefined && t >= sched.stall;
     const btn = sched.rule === 'fill' ? `<button type="button" class="btn small anim-drain${stalled ? ' primary' : ''}" data-a="drain" title="Linie anhalten und alle Stämme aus dem Rundlauf rausfahren – danach läuft die Linie wieder an"${draining ? ' disabled' : ''}>⏏ Rundlauf jetzt leer fahren</button>` : '';
-    const state = draining ? '⏏ wird leer gefahren – Linie steht' : stalled ? '⏸ voll – alles wartet auf „leer fahren“' : inLoop >= (sched.cap ?? 1) ? '⏸ voll – Linie wartet' : `${inLoop} von ${sched.cap} Plätzen`;
+    const places = keys.length > 1 ? keys.map((k, i) => `S${i + 1}: ${occOf(k)}/${capOf(k)}`).join(' · ') : `${occ1} von ${keys[0] ? capOf(keys[0]) : 0} Plätzen`;
+    const state = draining ? '⏏ wird leer gefahren – Linie steht' : stalled ? '⏸ voll – alles wartet auf „leer fahren“' : keys[0] && occ1 >= capOf(keys[0]) ? `⏸ voll – Linie wartet (${places})` : places;
     return `<span class="anim-stat${draining || stalled ? ' hl' : ''}"><small>Rundlauf (${sched.rule === 'fill' ? 'füllen' : 'Linie hat Vorfahrt'})</small><b>${esc(state)}</b></span>${btn}`;
   }
 

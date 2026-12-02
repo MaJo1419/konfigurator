@@ -52,8 +52,10 @@ describe('Vorfahrt-Regeln (0.371)', () => {
   // hinterer Querförderer q2: 3000 mm, Ø 400 + 50 → 6 Plätze
   const st3 = [['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
     ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['weiter#2', 33000, 37000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
+  // Kreuzungen am Ende von arIn (4000) bzw. arIn#2 (29000, Warte-Stelle 25000)
+  const crossT = (sch: NonNullable<ReturnType<typeof loopSchedule>>) => sch.rel!.flatMap((r) => [r[0] + (4000 - sch.hold) / sch.v, r[1] + 4000 / sch.v]);
   const spaced = (sch: ReturnType<typeof loopSchedule>) => {
-    const all = sch!.x!.flat().filter(Number.isFinite).sort((a, b) => a - b);
+    const all = crossT(sch!).filter(Number.isFinite).sort((a, b) => a - b);
     for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(sch!.tau - 1e-6);
   };
   it('Linie hat Vorfahrt: Rückkehrer warten, nie mehr als Plätze im Kreis, Abstand an der Einschleus-Stelle', () => {
@@ -62,19 +64,19 @@ describe('Vorfahrt-Regeln (0.371)', () => {
     expect(sch.admit.length).toBe(60);
     spaced(sch);
     // im Kreis (über q1 hinaus, noch nicht wieder eingeschleust) höchstens 6 Stämme
-    for (let t = 0; t < 2000; t += 3) expect(sch.x!.filter((x) => x[0] <= t && x[1] > t).length).toBeLessThanOrEqual(6);
+    for (let t = 0; t < 2000; t += 3) expect(sch.rel!.filter((r) => r[0] <= t && r[1] > t).length).toBeLessThanOrEqual(6);
     expect(sch.loopWait).toBeGreaterThan(0);
   });
   it('Füllen: ohne Knopf steht alles, sobald der Querförderer voll ist; Knopf fährt leer, dann wieder füllen', () => {
     const stalled = loopSchedule(st3, 37000, sim, 60, { rule: 'fill' })!;
     expect(stalled.stall).toBeDefined();
     expect(stalled.admit.length).toBe(6);
-    expect(stalled.x!.every((x) => !Number.isFinite(x[1]))).toBe(true);
+    expect(stalled.rel!.every((r) => !Number.isFinite(r[1]))).toBe(true);
     const go = stalled.stall! + 10;
     const sch = loopSchedule(st3, 37000, sim, 60, { rule: 'fill', go: [go] })!;
     spaced(sch);
     // alle 6 aus dem Kreis raus, bevor der 7. neue Stamm losfährt
-    const lastOut = Math.max(...sch.x!.slice(0, 6).map((x) => x[1]));
+    const lastOut = Math.max(...sch.rel!.slice(0, 6).map((r) => r[1] + 4000 / sch.v));
     expect(lastOut).toBeGreaterThan(go);
     expect(sch.admit[6] + (4000 - sch.hold) / sch.v).toBeGreaterThanOrEqual(lastOut + sch.tau - 1e-6);
     expect(sch.stall).toBeGreaterThan(go); // füllt danach wieder bis voll
@@ -93,8 +95,50 @@ describe('Füllen, wenn der Rückkehrer an einem anderen Element einschleust (0.
     const st4 = [['ar1', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
       ['ar0#2', 25000, 27000], ['hm#2', 27000, 31000], ['weiter#2', 31000, 35000]].map(([uid, s0, s1]) => ({ uid: uid as string, s0: s0 as number, s1: s1 as number }));
     const sch = loopSchedule(st4, 35000, sim, 40, { rule: 'fill' })!;
-    expect(sch.x).toBeDefined();
+    expect(sch.rel).toBeDefined();
     expect(sch.cap).toBe(6);
     expect(sch.stall).toBeDefined();
   });
+});
+
+describe('Mehrere Durchgänge und eine 2. Schleife (0.373)', () => {
+  const mk = (rows: [string, number, number][]) => rows.map(([uid, s0, s1]) => ({ uid, s0, s1 }));
+  // 3 Durchgänge durch denselben Kreis: q2 ist ein gemeinsamer Warte-Platz (6 Plätze)
+  const same = mk([['arIn', 0, 4000], ['hm', 4000, 8000], ['q1', 8000, 11000], ['band', 11000, 22000], ['q2', 22000, 25000],
+    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['q1#2', 33000, 36000], ['band#2', 36000, 47000], ['q2#2', 47000, 50000],
+    ['arIn#3', 50000, 54000], ['hm#3', 54000, 58000], ['weiter#3', 58000, 62000]]);
+  // 2 verschiedene Kreise: Kreis A (qa1, ba, qa2) zurück auf arIn, Kreis B (qb1, bb, qb2) zurück auf hm2
+  const two = mk([['arIn', 0, 4000], ['hm', 4000, 8000], ['qa1', 8000, 11000], ['ba', 11000, 22000], ['qa2', 22000, 25000],
+    ['arIn#2', 25000, 29000], ['hm#2', 29000, 33000], ['hm2#2', 33000, 37000], ['qb1#2', 37000, 40000], ['bb#2', 40000, 51000], ['qb2#2', 51000, 53000],
+    ['hm2#3', 53000, 57000], ['weiter#3', 57000, 61000]]);
+  const ends = (st: { uid: string; s1: number }[]) => {
+    const m = new Map<string, number[]>();
+    for (const x of st) { const b = x.uid.replace(/#\d+$/, ''); m.set(b, [...(m.get(b) ?? []), x.s1]); }
+    return [...m].filter(([, l]) => l.length > 1);
+  };
+  for (const [name, st, len] of [['gleicher Kreis', same, 62000], ['zwei Kreise', two, 61000]] as const) {
+    for (const rule of ['line', 'fill'] as const) {
+      it(`${name}, ${rule}: an jedem gemeinsamen Element Abstand, Warte-Plätze nie überfüllt`, () => {
+        const sch = loopSchedule(st, len, sim, 60, { rule, autoGo: true })!;
+        expect(sch.rel).toBeDefined();
+        expect(sch.admit.length).toBe(60);
+        const wa = sch.waitAt!;
+        // Lage einer Kreuzung (mm) → Abfahrt an der Warte-Stelle davor + Fahrzeit
+        for (const [, list] of ends(st)) {
+          const times: number[] = [];
+          for (const r of sch.rel!) for (const at of list) {
+            const w = wa.filter((x) => x < at).length - 1;
+            if (Number.isFinite(r[w])) times.push(r[w] + (at - wa[w]) / sch.v);
+          }
+          times.sort((a, b) => a - b);
+          for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(sch.tau - 1e-6);
+        }
+        const keys = [...new Set(sch.bufKey!.slice(1))];
+        for (let t = 0; t < 3000; t += 2.5) for (const k of keys) {
+          const n = sch.rel!.filter((r) => sch.bufKey!.some((kk, w) => w > 0 && kk === k && r[w - 1] <= t && r[w] > t)).length;
+          expect(n).toBeLessThanOrEqual(sch.caps![sch.bufKey!.indexOf(k)]);
+        }
+      });
+    }
+  }
 });
