@@ -147,6 +147,10 @@ export interface RouteGeo {
   quer?: boolean;
   /** Querförderer: Abzug-Stelle in Stammrichtung versetzt (mm, siehe ProjectItem.xferShift) */
   shift?: number;
+  /** 0.366: Höhe, auf der der Stamm hier liegt (Welt-Z, Oberkante Fördertechnik); fehlt = c[2] */
+  z?: number;
+  /** 0.366: Höhe nur geschätzt (Maschine ohne eigene Auflage) – dann zählen die Förderer davor und dahinter */
+  zSoft?: boolean;
 }
 
 /** Querförderer-Stück: Mitte (ohne Versatz), Stammrichtung und Versatz – als ziehbare Fläche in der Animation */
@@ -191,7 +195,7 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
     B.push(yAcross ? y : x); LD.push(yAcross ? x : y);
   }
   // Stücke: aufeinanderfolgende Querförderer mit gleicher Fahrlinie (parallel) werden eins
-  interface Leg { idx: number[]; c: V3; hx: number; hy: number; rot: number; ye: V3; quer: boolean; b: V3; ld: V3; shift?: number }
+  interface Leg { idx: number[]; c: V3; hx: number; hy: number; rot: number; ye: V3; quer: boolean; b: V3; ld: V3; shift?: number; z: number; soft: boolean }
   const legs: Leg[] = [];
   G.forEach((g, i) => {
     const last = legs[legs.length - 1];
@@ -204,7 +208,8 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
       if (last.shift === undefined && g.shift !== undefined) last.shift = g.shift;
       return;
     }
-    legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b, ld: LD[i], ...(g.shift !== undefined ? { shift: g.shift } : {}) });
+    legs.push({ idx: [i], c: g.c, hx: g.hx, hy: g.hy, rot: g.rot, ye: g.ye, quer: !!g.quer, b, ld: LD[i], ...(g.shift !== undefined ? { shift: g.shift } : {}),
+      z: g.z ?? g.c[2], soft: !!g.zSoft && g.z !== undefined });
   });
   // Abzug-Stelle: Querförderer-Stück in Stammrichtung (quer zur Fahrlinie) verschieben
   const mid = new Map<Leg, V3>();
@@ -215,6 +220,16 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
     if (k) g.c = [g.c[0] + d[0] * k, g.c[1] + d[1] * k, g.c[2]];
   }
   const n = legs.length;
+  // 0.366 (Basti: Höhensprünge im Rundlauf): Maschinen ohne eigene Auflage nehmen die Höhe der Förderer davor/dahinter
+  const hard = legs.map((g, i) => (g.soft ? -1 : i)).filter((i) => i >= 0);
+  if (hard.length) legs.forEach((g, i) => {
+    if (!g.soft) return;
+    const pv = [...hard].reverse().find((j) => j < i), nx = hard.find((j) => j > i);
+    g.z = pv !== undefined && nx !== undefined ? (legs[pv].z + legs[nx].z) / 2 : legs[pv ?? nx!].z;
+  });
+  // Übergänge: an der Grenze zweier Stücke die mittlere Höhe – so geht es schräg rauf/runter statt mit Sprung
+  const zIn = legs.map((g, i) => (i ? (legs[i - 1].z + g.z) / 2 : g.z));
+  const zOut = legs.map((g, i) => (i + 1 < n ? (g.z + legs[i + 1].z) / 2 : g.z));
   // Fahrrichtung je Stück (Vorzeichen zum Nachbarn hin)
   const dirs: V3[] = legs.map((g, i) => {
     const next = legs[i + 1]?.c, prev = legs[i - 1]?.c;
@@ -230,8 +245,8 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
     // vorwärts längs: ab dem Einfügepunkt YE (dort sitzen die Funktionen), sonst ab der Kante
     const fwd = !g.quer && dot2(d, rotV([0, 1], g.rot)) > 0;
     const k0 = fwd ? Math.max(-h, Math.min(h, dot2([g.ye[0] - g.c[0], g.ye[1] - g.c[1], 0], d))) : -h;
-    ent.push([g.c[0] + d[0] * k0, g.c[1] + d[1] * k0, g.c[2]]);
-    ex.push([g.c[0] + d[0] * h, g.c[1] + d[1] * h, g.c[2]]);
+    ent.push([g.c[0] + d[0] * k0, g.c[1] + d[1] * k0, zIn[i]]);
+    ex.push([g.c[0] + d[0] * h, g.c[1] + d[1] * h, zOut[i]]);
   });
   // Ecken: Schnittpunkt der Fahrlinien zweier Nachbarn (nicht parallel, nicht zu weit weg)
   for (let i = 0; i + 1 < n; i++) {
@@ -241,8 +256,8 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
     const t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / den;
     const u = ((b[0] - a[0]) * da[1] - (b[1] - a[1]) * da[0]) / den;
     if (Math.abs(t) > 30000 || Math.abs(u) > 30000) continue;
-    ex[i] = [a[0] + da[0] * t, a[1] + da[1] * t, a[2]];
-    ent[i + 1] = [ex[i][0], ex[i][1], b[2]];
+    ex[i] = [a[0] + da[0] * t, a[1] + da[1] * t, zOut[i]];
+    ent[i + 1] = [ex[i][0], ex[i][1], zIn[i + 1]];
   }
   // Stammachse: erster Längsförderer gibt sie vor; quer bleibt sie, längs dreht sie nur an einer echten Ecke
   const firstL = legs.findIndex((g) => !g.quer);
@@ -255,7 +270,7 @@ export function routeStations(steps: RouteStep[], geo: Map<string, RouteGeo>): R
       const p = (f: number): V3 => [A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f];
       const c0 = mid.get(g);
       // die ziehbare Fläche gehört zum ersten Querförderer des Stücks
-      const xfer = c0 && k === 0 ? { xfer: { uid: list[j].uid, c: c0, dir: g.ld, shift: g.shift ?? 0 } } : {};
+      const xfer = c0 && k === 0 ? { xfer: { uid: list[j].uid, c: [c0[0], c0[1], g.z] as V3, dir: g.ld, shift: g.shift ?? 0 } } : {};
       out.push({ uid: passKey(list[j].uid, list[j].pass), from: p(k / m), to: p((k + 1) / m), axis: [...axis] as V3, ...xfer });
     });
   });
