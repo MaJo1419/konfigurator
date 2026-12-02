@@ -45,9 +45,11 @@ export interface AnimationOpts {
   route?: {
     steps(taps: string[]): RouteStep[]; pick(tap: ((uid: string) => void) | null): void; show(steps: RouteStep[] | null): void;
     /** Stammweg entlang des Fahrwegs (Schlüssel „uid#2“ = 2. Durchgang); null = kein Weg → gerade wie bisher */
-    stations(taps: string[], items: FlowItem[], shifts?: Map<string, number>): Station[] | null;
+    stations(taps: string[], items: FlowItem[], shifts?: Map<string, number>, zShifts?: Map<string, number>): Station[] | null;
     /** Abzug-Stelle am Querförderer gezogen (mm in Stammrichtung, 0 = Mitte) – speichern */
     setShift(uid: string, mm: number): void;
+    /** 0.367: Stammhöhe am Förderer gezogen (mm, + = höher, 0 = Oberkante) – speichern */
+    setZShift(uid: string, mm: number): void;
   };
   /** Lesemodus: Liste nur ansehen */
   readOnly(): boolean;
@@ -314,7 +316,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const items = o.scene.flowItems();
     // Rundlauf: hat das gezeigte Schnittbild einen Fahrweg, fährt der Stamm ihn ab (auch mehrmals durch den Kreis)
     const taps = routeTaps();
-    const viaRoute = taps.length ? o.route?.stations(taps, items, xferDrag ? new Map([[xferDrag.uid, xferDrag.shift]]) : undefined) ?? null : null;
+    const viaRoute = taps.length ? o.route?.stations(taps, items, xferDrag ? new Map([[xferDrag.uid, xferDrag.shift]]) : undefined, lvlDrag ? new Map([[lvlDrag.uid, lvlDrag.shift]]) : undefined) ?? null : null;
     const stations = viaRoute?.length ? viaRoute : simLine(items, o.allMachines().map((m) => m.uid), o.loopSkip?.());
     multiPass = stations.some((st) => splitKey(st.uid).pass > 1);
     const tops = stations.map((st) => items.find((i) => i.uid === splitKey(st.uid).uid))
@@ -360,7 +362,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       o.scene.follow(c);
     }
     const T = logPeriod(s);
-    if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · Stamm abziehen/einschieben, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
+    if (lvlDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(lvlDrag.uid))} · Stammhöhe ${lvlDrag.shift ? 'versetzt' : '= Oberkante'}</small><b>${lvlDrag.shift > 0 ? '+' : ''}${esc(fmt(lvlDrag.shift, 0))} mm</b></span>`; return; }
+    if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · ${path?.stations.find((st) => st.xfer?.uid === xferDrag!.uid)?.xfer?.side ? 'Stamm seitlich' : 'Stamm abziehen/einschieben'}, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
     if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
     const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
@@ -410,15 +413,50 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     document.removeEventListener('pointermove', onXferMove);
     document.removeEventListener('pointerup', onXferUp);
     document.removeEventListener('pointercancel', onXferUp);
+    document.removeEventListener('pointermove', onLvlMove);
+    document.removeEventListener('pointerup', onLvlUp);
+    document.removeEventListener('pointercancel', onLvlUp);
     const d = xferDrag;
     o.route?.setShift(d.uid, d.shift);
     xferDrag = null;
     key = ''; rebuild();
   };
+  // 0.367 (Basti): blaue Fläche am Förderer hoch/runter ziehen = Höhe, auf der der Stamm dort liegt
+  let lvlDrag: { uid: string; shift: number; grab: number; pointer: number } | null = null;
+  const onLvlMove = (e: PointerEvent) => {
+    if (!lvlDrag || e.pointerId !== lvlDrag.pointer) return;
+    const z = anim.levelAt(o.scene.rayAt(e.clientX, e.clientY), lvlDrag.uid, lvlDrag.grab);
+    if (z === null) return;
+    const k = Math.round(z / 10) * 10;
+    if (k === lvlDrag.shift) return;
+    lvlDrag.shift = k;
+    key = ''; rebuild();
+  };
+  const onLvlUp = (e: PointerEvent) => {
+    if (!lvlDrag || e.pointerId !== lvlDrag.pointer) return;
+    document.removeEventListener('pointermove', onLvlMove);
+    document.removeEventListener('pointerup', onLvlUp);
+    document.removeEventListener('pointercancel', onLvlUp);
+    const d = lvlDrag;
+    o.route?.setZShift(d.uid, d.shift);
+    lvlDrag = null;
+    key = ''; rebuild();
+  };
   o.scene.setLayerInput({
     down(e, ray) {
-      if (o.readOnly() || !path || planeDrag || xferDrag || !visibleNow()) return false;
+      if (o.readOnly() || !path || planeDrag || xferDrag || lvlDrag || !visibleNow()) return false;
       const hit = anim.pickPlane(ray);
+      if (hit?.stepId === '@lvl') {
+        const l = path.stations.find((st) => st.lvl?.uid === hit.uid)?.lvl;
+        const z = l && anim.levelAt(ray, hit.uid, 0);
+        if (!l || z === null || z === undefined) return false;
+        // grab = Höhe ohne Versatz + Griff-Abstand: neuer Versatz = Zeiger-Höhe − grab
+        lvlDrag = { uid: hit.uid, shift: l.shift, grab: z - l.shift, pointer: e.pointerId };
+        document.addEventListener('pointermove', onLvlMove);
+        document.addEventListener('pointerup', onLvlUp);
+        document.addEventListener('pointercancel', onLvlUp);
+        return true;
+      }
       if (hit?.stepId === '@xfer') {
         const x = path.stations.find((st) => st.xfer?.uid === hit.uid)?.xfer, a = anim.xferAlong(ray, hit.uid);
         if (!x || a === null) return false;
