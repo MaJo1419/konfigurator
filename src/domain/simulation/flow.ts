@@ -227,6 +227,8 @@ export interface SimSettings {
   planes?: boolean;
   /** 0.370 (Basti): Steuerkreuz (Pfeile zum Verschieben des Stamms) zeigen; fehlt = an */
   cross?: boolean;
+  /** 0.371 (Basti): Rundlauf – wer hat Vorfahrt an der Einschleus-Stelle; fehlt = der Stamm aus dem Kreis */
+  loopRule?: 'line' | 'fill';
   /** 0.170: Arbeitszeit für die Kapazitätsberechnung; fehlt = Standard */
   capa?: Partial<CapaTimes>;
   /** 0.173: 2D-Schnittbild dieser Anlage (überträgt sich auf die Bearbeitung der Linie); fehlt = noch keins */
@@ -262,6 +264,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
   if (v?.cross === false) s.cross = false;
+  if (v?.loopRule === 'line' || v?.loopRule === 'fill') s.loopRule = v.loopRule;
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
   const pats = cleanEntries(v?.patterns, s);

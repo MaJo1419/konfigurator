@@ -159,6 +159,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             ${num('feed', 'Vorschub', 'm/min', 'inputmode="decimal" min="1" step="1"')}
             ${num('height', 'Förderhöhe', 'mm', 'inputmode="numeric" min="0" step="1"', 'Höhe, auf der der Stamm liegt (über dem Einfügepunkt). Leer = automatisch: Oberkante der Fördertechnik')}
           </div></section>
+          <section class="anim-grp anim-loop-grp" data-loop-grp hidden><h4>Rundlauf</h4><div class="anim-fields">
+            <label class="anim-num anim-rule" title="Wer darf zuerst an der Einschleus-Stelle rein, wenn ein Stamm aus dem Kreis zurückkommt?"><span>Vorfahrt</span>
+              <select data-loop-rule>
+                <option value="">Rundlauf hat Vorfahrt – Zuführung wartet</option>
+                <option value="line">Linie hat Vorfahrt – Rückkehrer warten auf dem hinteren Querförderer</option>
+                <option value="fill">Rundlauf füllen – bis der hintere Querförderer voll ist, dann auf Knopf leer fahren</option>
+              </select></label>
+            <p class="muted small anim-rule-hint" data-loop-hint></p>
+          </div></section>
           <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
             ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
             <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
@@ -232,6 +241,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
     $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
     $<HTMLInputElement>('[data-cross]').checked = s.cross !== false;
+    $<HTMLSelectElement>('[data-loop-rule]').value = s.loopRule ?? '';
     $('.anim-legend').hidden = s.planes === false;
   };
   fill();
@@ -239,13 +249,14 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let saveTimer = 0, unsaved = false;
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross]')) return;
+    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross], [data-loop-rule]')) return;
     // 0.322: alles behalten, was nicht in diesem Formular steht (z. B. Master-Abtransport); Zahlenfelder kommen unten aus den Eingaben
     const { feed: _f, length: _l, diaButt: _b, diaTop: _t, gap: _g, height: _h, ...keep } = s;
     const next: Partial<SimSettings> = {
       ...keep,
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked, cross: $<HTMLInputElement>('[data-cross]').checked, capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
+      planes: $<HTMLInputElement>('[data-planes]').checked, cross: $<HTMLInputElement>('[data-cross]').checked,
+      loopRule: ($<HTMLSelectElement>('[data-loop-rule]').value || undefined) as SimSettings['loopRule'], capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
@@ -280,7 +291,8 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       b.setAttribute('aria-expanded', String(open));
       b.querySelector('b')!.textContent = open ? '▴' : '▾';
     }
-    else if (a === 'restart') { t = 0; followN = -1; }
+    else if (a === 'restart') { t = 0; followN = -1; if (goTimes.length) { goTimes = []; sched = schedNow(); } }
+    else if (a === 'drain') { goTimes = [...goTimes.filter((g) => g < t), t]; sched = schedNow(); lastInfo = ''; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'fullscreen') toggleFullscreen();
     else if (a === 'close') close();
@@ -323,8 +335,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     const st = o.route.stations(e.route, o.scene.flowItems());
     if (!st?.length) return null;
     const p = buildPath(st);
-    return loopSchedule(p.stations, p.length, sim);
+    return loopSchedule(p.stations, p.length, sim, 240, { rule: sim.loopRule, autoGo: true });
   }
+  /** 0.371 Regel Füllen: Zeitpunkte, zu denen „Rundlauf leer fahren“ gedrückt wurde (Animation von vorn = vergessen) */
+  let goTimes: number[] = [];
+  const schedNow = () => (path && multiPass ? loopSchedule(path.stations, path.length, s, 240, { rule: s.loopRule, go: goTimes }) : null);
 
   /** Weg aus der Kette (alle halbe Sekunde prüfen – Maschinen können verschoben, getauscht, eingestellt werden) */
   function rebuild() {
@@ -347,7 +362,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     key = k;
     listMarks.forEach((m) => m());
     path = buildPath(stations);
-    sched = multiPass ? loopSchedule(path.stations, path.length, s) : null;
+    sched = schedNow();
+    const grp = bar.querySelector<HTMLElement>('[data-loop-grp]');
+    if (grp) {
+      grp.hidden = !sched;
+      const hint = bar.querySelector<HTMLElement>('[data-loop-hint]');
+      if (hint) hint.textContent = sched?.cap ? `Hinterer Querförderer: Platz für ${sched.cap} Stämme (Länge ÷ (Ø ${fmt(s.diaButt, 0)} mm + 5 cm)).` : '';
+    }
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
     anim.setLine(path, proc, s, viaRoute?.length ? (s.height !== undefined ? s.height - autoHeight : 0) : s.height ?? autoHeight);
     lineProc = proc;
@@ -384,9 +405,22 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (lvlDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(lvlDrag.uid))} · Stammhöhe ${lvlDrag.shift ? 'versetzt' : '= Oberkante'}</small><b>${lvlDrag.shift > 0 ? '+' : ''}${esc(fmt(lvlDrag.shift, 0))} mm</b></span>`; return; }
     if (xferDrag) { lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(xferDrag.uid))} · ${path?.stations.find((st) => st.xfer?.uid === xferDrag!.uid)?.xfer?.side ? 'Stamm seitlich' : 'Stamm abziehen/einschieben'}, versetzt</small><b>${esc(fmt(xferDrag.shift, 0))} mm</b></span>`; return; }
     if (planeDrag) { const st = planeDrag.steps.find((x) => x.id === planeDrag!.stepId); lastInfo = ''; info.innerHTML = `<span class="anim-stat hl"><small>${esc(labelOf(planeDrag.uid))} · Lage ab YE</small><b>${esc(fmt(st?.at ?? 0, 0))} mm</b></span>`; return; }
-    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>${sched ? `<span class="anim-stat"><small>Durchgänge</small><b>${sched.passes}×</b></span>` : ''}${holding ? '<span class="anim-stat hl"><small>Zuführung</small><b>⏸ wartet – Stamm aus dem Kreis hat Vorfahrt</b></span>' : ''}`;
+    const html = `<span class="anim-stat"><small>Takt</small><b>${esc(fmt(T))} s</b></span><span class="anim-stat"><small>Stämme/min</small><b>${esc(fmt(60 / T))}</b></span><span class="anim-stat"><small>Weg</small><b>${esc(fmt(path.length / 1000))} m</b></span>${sched ? `<span class="anim-stat"><small>Durchgänge</small><b>${sched.passes}×</b></span>` : ''}${holding && !sched?.x ? '<span class="anim-stat hl"><small>Zuführung</small><b>⏸ wartet – Stamm aus dem Kreis hat Vorfahrt</b></span>' : ''}${loopState()}`;
     if (html !== lastInfo) { lastInfo = html; info.innerHTML = html; }
   });
+
+  /** 0.371: Zustand des Rundlaufs bei „Linie hat Vorfahrt“ / „Rundlauf füllen“ + Knopf leer fahren */
+  function loopState(): string {
+    if (!sched?.x) return '';
+    const x = sched.x, P = sched.passes;
+    const inLoop = x.filter((xx) => xx[0] <= t && xx[P - 1] > t).length;
+    const g = goTimes.filter((v) => v <= t).pop();
+    const draining = g !== undefined && x.some((xx) => xx[0] <= g && xx[P - 1] > t);
+    const stalled = sched.stall !== undefined && t >= sched.stall;
+    const btn = sched.rule === 'fill' ? `<button type="button" class="btn small anim-drain${stalled ? ' primary' : ''}" data-a="drain" title="Linie anhalten und alle Stämme aus dem Rundlauf rausfahren – danach läuft die Linie wieder an"${draining ? ' disabled' : ''}>⏏ Rundlauf jetzt leer fahren</button>` : '';
+    const state = draining ? '⏏ wird leer gefahren – Linie steht' : stalled ? '⏸ voll – alles wartet auf „leer fahren“' : inLoop >= (sched.cap ?? 1) ? '⏸ voll – Linie wartet' : `${inLoop} von ${sched.cap} Plätzen`;
+    return `<span class="anim-stat${draining || stalled ? ' hl' : ''}"><small>Rundlauf (${sched.rule === 'fill' ? 'füllen' : 'Linie hat Vorfahrt'})</small><b>${esc(state)}</b></span>${btn}`;
+  }
 
   // ---------- 0.166: Flächen in der 3D-Ansicht ziehen (Lage des Werkzeugs entlang der Förderrichtung) ----------
   let planeDrag: { uid: string; stepId: string; steps: ProcessStep[]; s0: number; grab: number; pointer: number } | null = null;
@@ -899,5 +933,5 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   return { close, syncStored, flush: () => { if (unsaved) saveNow(); }, capa: () => (path ? capaReport(path.stations, lineProc, s, loopOf) : null),
     ctrlOpen: () => !ctrl.classList.contains('folded'),
     fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
-    reset: () => { setPlay(false); t = 0; followN = -1; } };
+    reset: () => { setPlay(false); t = 0; followN = -1; if (goTimes.length) { goTimes = []; sched = schedNow(); } } };
 }
