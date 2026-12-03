@@ -7,6 +7,7 @@ import {
   baseName, importKindOf, partTypeName, importName, initialPlace, offsetToBasis, partGroups, toggleParts, FAR_MM, IMPORT_ACCEPT, MAX_IMPORTS,
   type Import3d, type Import3dKind,
 } from '@/domain/import3d';
+import type { Collision } from '@/render3d/import-collide';
 import type { ImportLayer } from '@/render3d/import-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
 import { esc, toast } from '@/ui/dom';
@@ -40,6 +41,13 @@ export function createImportPanel(o: {
   list(): Import3d[];
   save(list: Import3d[]): void;
   onReadOnlyTry(): void;
+  /** 0.384 Kollisionsprüfung an? (gespeichert in der Anlage) */
+  checkOn(): boolean;
+  setCheck(on: boolean): void;
+  /** Kurzzeichen/Name einer Maschine (z. B. „Ar3 · Abtransport“) */
+  machineLabel(uid: string): string;
+  /** Maschine in der Anlage wählen */
+  selectMachine(uid: string): void;
 }): ImportPanel {
   let scene: PlantScene | null = null;
   let layer: ImportLayer | null = null;
@@ -54,6 +62,11 @@ export function createImportPanel(o: {
   let pickZ = true;
   /** neu importiert: nach dem Laden ganz zeigen */
   const wantFit = new Set<string>();
+  /** 0.384 Kollisionen: Ergebnis der letzten Prüfung (null = läuft / noch nicht geprüft) */
+  let hits: Collision[] | null = null;
+  let checkTimer = 0;
+  let checkRun = 0;
+  let marks: THREE.Object3D | null = null;
 
   const pop = document.createElement('div');
   pop.className = 'bd-pop imp-pop';
@@ -244,6 +257,71 @@ export function createImportPanel(o: {
       <div class="imp-groups">${rows || '<p class="muted small">Kein Teil gefunden.</p>'}</div>`;
   }
 
+  // ---------- Kollisionsprüfung ----------
+  function hitText(c: Collision): string {
+    const parts = layer?.parts(c.impId) ?? [];
+    const p = parts[c.part];
+    const kind = p ? partTypeName(p.type) : '';
+    return `${o.machineLabel(c.uid)} ↔ ${p?.name ?? `Teil ${c.part + 1}`}${kind && kind !== p?.name ? ` (${kind})` : ''}${o.list().length > 1 ? ` · ${importName(o.list(), c.impId)}` : ''}`;
+  }
+  function collStatus(): string {
+    if (!o.checkOn()) return 'aus';
+    if (hits === null) return 'wird geprüft …';
+    return hits.length ? `⚠ ${hits.length.toLocaleString('de-DE')}${hits.length >= 500 ? '+' : ''} Kollision${hits.length === 1 ? '' : 'en'}` : '✓ keine Kollision';
+  }
+  function collHtml(ro: string): string {
+    const on = o.checkOn();
+    const list = on && hits?.length ? `<div class="imp-hits">${hits.slice(0, 60).map((c, i) => `<button type="button" class="imp-hit" data-imp-hit="${i}" title="Hinspringen und Maschine wählen">${esc(hitText(c))}</button>`).join('')}${hits.length > 60 ? `<p class="muted small">… und ${fmt(hits.length - 60)} weitere</p>` : ''}</div>` : '';
+    return `<div class="fence-sub">Kollisionsprüfung</div>
+      <label class="hall-check"><input type="checkbox" data-imp-check ${on ? 'checked' : ''}${ro} /> Anlage gegen die Importe prüfen (rot markiert)</label>
+      <p class="imp-cstate small ${on && hits?.length ? 'bad' : 'muted'}" data-imp-cstate>${esc(collStatus())}</p>
+      ${list}`;
+  }
+  function setMarks(o3: THREE.Object3D | null) {
+    if (marks) { marks.parent?.remove(marks); marks.traverse((x) => { const m = x as THREE.Mesh; m.geometry?.dispose?.(); }); }
+    marks = o3;
+    if (marks && layer) layer.group.add(marks);
+  }
+  function paintStatus() {
+    const t = collStatus();
+    const bad = o.checkOn() && !!hits?.length;
+    document.querySelectorAll<HTMLElement>('[data-imp-coll]').forEach((el) => { el.textContent = bad ? t : ''; el.hidden = !bad; });
+    if (!pop.hidden) draw();
+  }
+  /** neu prüfen (gebündelt: erst wenn sich eine halbe Sekunde nichts mehr ändert) */
+  function scheduleCheck() {
+    clearTimeout(checkTimer);
+    if (!o.checkOn() || !o.list().length) {
+      checkRun++;
+      if (hits !== null || marks) { hits = o.checkOn() ? [] : null; setMarks(null); paintStatus(); }
+      return;
+    }
+    checkTimer = window.setTimeout(() => void runCheck(), 500);
+  }
+  async function runCheck() {
+    const run = ++checkRun;
+    const s = scene, l = layer;
+    if (!s || !l) return;
+    await s.whenBuilt();
+    if (run !== checkRun || (l.group.userData.pending ?? 0) > 0) return; // ein Import lädt noch – onLoaded prüft danach
+    const { findCollisions, collisionMarks } = await import('@/render3d/import-collide');
+    if (run !== checkRun || !o.checkOn()) return;
+    const imps = o.list().filter((x) => !x.hide3d).map((x) => ({ id: x.id, obj: l.object(x.id) })).filter((x): x is { id: string; obj: THREE.Object3D } => !!x.obj);
+    try {
+      hits = findCollisions(s.machineObjects(), imps);
+    } catch (e) {
+      hits = [];
+      toast(`Kollisionsprüfung: ${errorText(e)}`, 'err');
+    }
+    setMarks(hits.length ? collisionMarks(hits) : null);
+    paintStatus();
+  }
+  function jumpTo(c: Collision) {
+    if (!scene) return;
+    scene.zoomTo(c.box.clone().expandByScalar(1500));
+    o.selectMachine(c.uid);
+  }
+
   function draw() {
     const a = pop.ownerDocument.activeElement;
     // beim Tippen nicht neu aufbauen (Fokus und Getipptes bleiben)
@@ -287,6 +365,7 @@ export function createImportPanel(o: {
       <div class="bd-body">
         ${o.readOnly() ? '' : `<button type="button" class="btn accent imp-add" data-imp-act="add"${list.length >= MAX_IMPORTS ? ' disabled' : ''} title="IFC (Tekla, Revit …), STEP (Solid Edge …), GLB oder ZIP – mehrere auf einmal möglich">＋ Datei importieren (IFC, STEP, ZIP)</button>`}
         <div class="bd-progress muted small" data-imp-progress ${busy ? '' : 'hidden'}>${busy ? `⏳ ${esc(busy.name)}: ${esc(busy.text)}${queue.length ? ` (danach noch ${queue.length})` : ''}` : ''}</div>
+        ${list.length ? collHtml(ro) : ''}
         ${body}
         <p class="note">Die Datei wird im Browser umgewandelt und verkleinert gespeichert (höchstens ${MAX_FILE_BYTES / 1024 / 1024} MB komprimiert, kostenlos in der Datenbank). Liegt sie in denselben Koordinaten wie die Anlage, passt sie sofort; sonst mit 📍 ausrichten. Auch per Ziehen &amp; Ablegen auf dieses Fenster.</p>
       </div>`;
@@ -323,6 +402,8 @@ export function createImportPanel(o: {
     const act = t.closest<HTMLElement>('[data-imp-act]')?.dataset.impAct;
     if (act === 'close') { show(false); return; }
     if (act === 'add') { if (guard()) file.click(); return; }
+    const hb = t.closest<HTMLElement>('[data-imp-hit]');
+    if (hb) { const c = hits?.[Number(hb.dataset.impHit)]; if (c) jumpTo(c); return; }
     const pick = t.closest<HTMLElement>('[data-imp-pick]');
     if (pick) { selId = pick.dataset.impPick!; partFilter = ''; stopPick(); draw(); return; }
     const tg = t.closest<HTMLElement>('[data-imp-open]');
@@ -339,6 +420,7 @@ export function createImportPanel(o: {
   pop.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-imp-pickz]')) { pickZ = t.checked; return; }
+    if (t.matches('[data-imp-check]')) { if (guard()) { hits = null; o.setCheck(t.checked); } return; }
     const it = cur();
     if (!it) return;
     if (t.matches('[data-imp-name]')) {
@@ -387,6 +469,7 @@ export function createImportPanel(o: {
   const api: ImportPanel = {
     sync() {
       pushScene();
+      scheduleCheck();
       if (!pop.hidden) draw();
     },
     attach(s) {
@@ -398,10 +481,13 @@ export function createImportPanel(o: {
         layer.onLoaded((id, err) => {
           if (err) toast(`3D-Import „${importName(o.list(), id)}“ konnte nicht geladen werden: ${errorText(err)}`, 'err');
           else if (wantFit.delete(id)) fit(id);
+          scheduleCheck();
           if (!pop.hidden) draw();
         });
         s.setImports(layer.group);
+        marks = null;
         pushScene();
+        scheduleCheck();
       });
     },
     listHtml() {
@@ -421,7 +507,8 @@ export function createImportPanel(o: {
           <button type="button" class="icon-btn" data-imp-list="del" data-imp-id="${esc(it.id)}"${ro} title="${esc(name)} entfernen" aria-label="${esc(name)} entfernen">✕</button>
         </div>`;
       }).join('');
-      return `<div class="area-head hall-head" data-area-head="imp" style="--c:#0d9488"><span class="area-name">3D-Importe</span><span class="spacer"></span></div>${rows}`;
+      const bad = o.checkOn() && !!hits?.length;
+      return `<div class="area-head hall-head" data-area-head="imp" style="--c:#0d9488"><span class="area-name">3D-Importe</span><span class="spacer"></span><button type="button" class="imp-coll" data-imp-coll data-imp-list="coll" data-imp-id="${esc(list[0].id)}" title="Kollisionen mit der Anlage – antippen: Liste zeigen"${bad ? '' : ' hidden'}>${bad ? esc(collStatus()) : ''}</button></div>${rows}`;
     },
     onListAction(el) {
       const b = el.closest<HTMLElement>('[data-imp-list]');
@@ -430,6 +517,7 @@ export function createImportPanel(o: {
       if (!it) return true;
       const k = b.dataset.impList;
       if (k === 'open') { selId = it.id; partFilter = ''; show(true); }
+      else if (k === 'coll') { show(true); pop.querySelector('[data-imp-cstate]')?.scrollIntoView({ block: 'start' }); }
       else if (k === 'glass') change(it.id, { glass: !it.glass });
       else if (k === 'show') change(it.id, { hide3d: !(b as HTMLInputElement).checked });
       else if (k === 'del') remove(it.id);
@@ -454,6 +542,8 @@ export function createImportPanel(o: {
       return { names, kinds };
     },
     dispose() {
+      clearTimeout(checkTimer);
+      checkRun++;
       stopPick();
       layer?.dispose();
       scene?.setImports(null);

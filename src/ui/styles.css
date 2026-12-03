@@ -3903,3 +3903,11 @@ input, select, textarea { min-height: var(--touch); }
 .cl-ranges { display: grid; gap: 0; min-width: 0; }
 .cl-ranges input[type="range"] { width: 100%; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
 .cl-row input[type="number"] { min-height: 0; height: 30px; padding: 0 4px; font-size: .85rem; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+/* 0.384 Kollisionsprüfung 3D-Importe */
+.imp-cstate { margin: 2px 0 4px; font-weight: 600; }
+.imp-cstate.bad { color: #e11d48; }
+.imp-hits { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; border: 1px solid color-mix(in srgb, #e11d48 35%, var(--border)); border-radius: var(--r-sm); padding: 4px; margin-bottom: 6px; }
+.imp-hit { display: block; text-align: left; background: none; border: 0; border-radius: var(--r-sm); padding: 5px 6px; min-height: 0; font: inherit; font-size: .85rem; color: var(--fg); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-hit:hover, .imp-hit:focus-visible { background: color-mix(in srgb, #e11d48 12%, transparent); color: #e11d48; }
+.imp-coll { border: 0; border-radius: var(--r-pill); background: color-mix(in srgb, #e11d48 14%, transparent); color: #e11d48; font: inherit; font-size: .75rem; font-weight: 700; padding: 2px 8px; min-height: 0; cursor: pointer; }
+.imp-coll[hidden] { display: none; }
