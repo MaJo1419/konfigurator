@@ -900,7 +900,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const [g, v] of twinWas) hallWas.set(g, v);
     for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.378: fremde 3D-Daten (Haken „In der Zeichnung“)
-    for (const c of impKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
+    // 0.381 (Basti): je Teil eine eigene Kennung „imp:<id>:<Teil>“ – in der Zeichnung je Teil und als Gruppe einfärb-/ausblendbar
+    for (const c of impKids) {
+      if (!c.userData.inDrawing) continue;
+      c.visible = true;
+      c.traverse((o) => { if (typeof o.userData.part === 'number' && o.visible) items.push({ uid: `${c.userData.uid as string}:${o.userData.part as number}`, obj: o }); });
+    }
     // 0.314: Laufwege (Haken „In der Zeichnung“)
     for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.330: Unterbau (Haken „In der Zeichnung“)

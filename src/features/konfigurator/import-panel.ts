@@ -4,7 +4,7 @@ import { expandZips } from '@/core/unzip';
 import { deleteImportGlb, loadImportGlb, saveImportGlb } from '@/data/import-storage';
 import { MAX_FILE_BYTES } from '@/data/model-storage';
 import {
-  baseName, importKindOf, importName, initialPlace, offsetToBasis, partGroups, toggleParts, FAR_MM, IMPORT_ACCEPT, MAX_IMPORTS,
+  baseName, importKindOf, partTypeName, importName, initialPlace, offsetToBasis, partGroups, toggleParts, FAR_MM, IMPORT_ACCEPT, MAX_IMPORTS,
   type Import3d, type Import3dKind,
 } from '@/domain/import3d';
 import type { ImportLayer } from '@/render3d/import-layer';
@@ -22,6 +22,8 @@ export interface ImportPanel {
   listHtml(): string;
   onListAction(el: HTMLElement): boolean;
   onListChange(el: HTMLElement): boolean;
+  /** 0.381 Zeichnung: Name und Art je Teil (Kennung „imp:<id>:<Teil>“) */
+  partLabels(): { names: Map<string, string>; kinds: Map<string, string> };
   dispose(): void;
 }
 
@@ -439,6 +441,17 @@ export function createImportPanel(o: {
       const it = byId(inp.dataset.impNameList ?? '');
       if (it) change(it.id, { name: inp.value.trim() || baseName(it.file) });
       return true;
+    },
+    partLabels() {
+      const names = new Map<string, string>(), kinds = new Map<string, string>();
+      for (const it of o.list()) {
+        (layer?.parts(it.id) ?? []).forEach((p, i) => {
+          const u = `imp:${it.id}:${i}`;
+          names.set(u, p.name);
+          kinds.set(u, partTypeName(p.type));
+        });
+      }
+      return { names, kinds };
     },
     dispose() {
       stopPick();
