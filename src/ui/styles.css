@@ -4092,3 +4092,13 @@ input, select, textarea { min-height: var(--touch); }
 .type-pick-item strong { font-size: 15px; }
 .type-pick-item:hover, .type-pick-item:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .type-pick-item.back strong { color: var(--muted); }
+/* 0.394 Fenster neben der aktiven Maschine: Anschlusspunkte + Typ-Regeln */
+.pts-pick { width: min(240px, calc(100vw - 16px)); }
+.type-pick .type-pick-list { max-height: min(46vh, 420px); overflow-y: auto; }
+.pt-item { grid-template-columns: auto 1fr auto; padding: 6px 10px; }
+.pt-item strong { font-size: 14px; }
+.pt-dot { width: 10px; height: 10px; border-radius: 50%; background: #94a3b8; display: inline-block; }
+.pt-dot.own { background: #22c55e; }
+.pt-dot.ins { background: #f59e0b; }
+.tp-sec { padding: 6px 2px 2px; font-weight: 600; }
+.tp-sec:first-child { padding-top: 0; }
