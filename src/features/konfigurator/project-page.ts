@@ -17,7 +17,8 @@ import { moveItem, normalizePos, positionNumbers, targetForNumber } from '@/doma
 import { anchorPoint, carry, chainParents, followers, prevDistance, refPoint, withParents } from '@/domain/chain';
 import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
-import { INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
+import { family, INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
+import { FRONT_NAME, typeRelation } from '@/domain/type-gaps';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
 import { esc, onAction, toast } from '@/ui/dom';
 import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
@@ -284,6 +285,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </section>
       <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
+      <div class="quick-add type-pick" data-type-pick hidden role="dialog" aria-label="Nach Typ ansetzen">
+        <div class="quick-head" data-type-pick-head></div>
+        <div class="type-pick-list" data-type-pick-list></div>
+        <div class="quick-foot muted small">Typ antippen → Maschine wählen · Esc schließt · grünen Punkt antippen = wie bisher</div>
+      </div>
       <div class="quick-add" data-quick hidden role="dialog" aria-label="Maschine am Punkt suchen">
         <div class="quick-head" data-quick-head></div>
         <input type="search" data-quick-input placeholder="Maschine suchen, z. B. Name oder Kürzel" aria-label="Maschine suchen" autocomplete="off" enterkeyhint="done" />
@@ -976,7 +982,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
    */
   const QUICK_MAX = 5;
   const quickEl = $('[data-quick]'), quickInput = $<HTMLInputElement>('[data-quick-input]'), quickList = $('[data-quick-list]');
-  let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number } | null = null;
+  /** fam (0.392): nur Maschinen dieses Typs (Namensanfang) – aus „Nach Typ ansetzen“ */
+  let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number; fam?: string } | null = null;
   function closeQuick() {
     if (!quick) return;
     quick = null;
@@ -987,11 +994,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = scene?.portOf(t);
     if (!p || !catalog) return { list: [], total: 0, fitting: false };
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = offered().filter(hasPorts).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
+    const fam = quick?.target === t ? quick.fam : undefined;
+    const all = offered().filter((a) => hasPorts(a) && (!fam || (!maps().groups.has(a.id) && family(a.name) === fam))).map((a) => ({ a, r: relate(t.uid, p, a.id) }));
     // wie in der Leiste: gibt es Namens-Treffer, zählen nur diese, sonst die laut Regelwerk erlaubten, sonst alle
     const byName = all.filter((x) => x.r?.byName), byRule = all.filter((x) => x.r);
-    const pool = byName.length ? byName : byRule.length ? byRule : all;
-    const fitting = pool !== all;
+    const pool = fam ? all : byName.length ? byName : byRule.length ? byRule : all;
+    const fitting = !!fam || pool !== all;
     const hay = (a: Asset) => [displayName(a), kennung(a), a.kurz ?? '', a.type ?? '', a.id, a.description ?? ''].join(' ').toLowerCase();
     // 0.126: ohne Eingabe nur die passende Gruppe (z. B. alle CSMK am Punkt „CSMK“); mit Eingabe wird überall gesucht –
     // Treffer aus der passenden Gruppe stehen oben, danach alle übrigen
@@ -1009,10 +1017,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
       || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
-  function openQuick(t: PortRef, anchor: DOMRect) {
+  function openQuick(t: PortRef, anchor: DOMRect, fam?: string) {
     if (!scene || !catalog) return;
-    quick = { target: t, anchor, list: [], idx: 0, more: 0 };
-    $('[data-quick-head]').textContent = `An ${scene.portTitle(t)} ansetzen`;
+    closeTypePick();
+    quick = { target: t, anchor, list: [], idx: 0, more: 0, fam };
+    const p = scene.portOf(t);
+    $('[data-quick-head]').textContent = fam
+      ? `${fam} ${p?.source === 'ins' ? 'davor setzen an' : 'dahinter setzen an'} ${scene.portTitle(t)}`
+      : `An ${scene.portTitle(t)} ansetzen`;
     quickInput.value = '';
     quickEl.hidden = false;
     drawQuick();
@@ -1036,7 +1048,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quickList.innerHTML = list.map((a, i) => {
       const r = p ? relate(quick!.target.uid, p, a.id) : null;
       const n = p ? useOf(quick!.target.uid, p, a.id).port : 0;
-      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : maps().groups.has(a.id) ? '<span class="muted">Maschinengruppe</span>' : '')
+      const sub = (r?.byType ? `<span class="q-ok">✓ Typ-Abstand ${esc(r.byType)} · ${esc(String(r.gap).replace('.', ','))} mm</span>` : r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : maps().groups.has(a.id) ? '<span class="muted">Maschinengruppe</span>' : '')
         + (n ? (r || maps().groups.has(a.id) ? ' · ' : '') + `<span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
       // 0.389 (Basti): breiteres Feld, je Zeile Name, Kurzzeichen, Id, Info-Text und WW-Seite direkt sichtbar
       const info = a.description?.trim();
@@ -1117,6 +1129,99 @@ export function renderProjectPage(root: HTMLElement): () => void {
   document.addEventListener('pointerdown', onQuickDown, true);
   document.addEventListener('keydown', onQuickKey, true);
 
+  // ---------- 0.392 Nach Typ ansetzen (Typ-Abstände Vorne → YE) ----------
+  /**
+   * Ist eine Maschine aktiv (angeklickt, kein Punkt gewählt), geht ein kleines Feld mit den passenden Typen auf:
+   * „DV ▸ dahinter“ (Regel VZO → DV am freien Punkt Vorne) und „ZD ◂ davor“ (Regel ZD → VZO am freien YE).
+   * Typ antippen → die Maschinen dieses Typs zum Auswählen (mit Suche); gibt es nur eine, wird sie gleich gesetzt.
+   * Nur wo die Stelle frei ist. Ein ⊕ (grüner Punkt) antippen = Anschlusspunkt-Logik wie bisher.
+   */
+  type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[] };
+  const typeEl = $('[data-type-pick]'), typeList = $('[data-type-pick-list]');
+  let typePick: { uid: string; offers: TypeOffer[] } | null = null;
+  function closeTypePick() {
+    if (!typePick) return;
+    typePick = null;
+    typeEl.hidden = true;
+    scene?.previewAt(null);
+  }
+  function typeOffersOf(uid: string): TypeOffer[] {
+    const host = assetOfItem(uid);
+    const gaps = catalog?.typeGaps;
+    if (!scene || !host || !gaps?.length) return [];
+    const fam = family(host.name);
+    const pts = scene.freeTargets(uid);
+    // „frei“ heißt auch: nichts hängt schon an diesem Punkt – bei einem Abstand berührt die Nachbarmaschine den Punkt ja nicht
+    const items = project?.items ?? [];
+    const self = items.find((x) => x.uid === uid);
+    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
+    // hängt die Maschine selbst vorwärts an etwas, ist ihr YE belegt; rückwärts (am YE eines anderen) ihr Vorne
+    const usedYe = !!self?.parent && self.parentPort !== INSERT_NAME;
+    const usedFront = !!self?.parent && self.parentPort === INSERT_NAME;
+    const front = usedFront || hangsAt(FRONT_NAME) ? undefined : pts.find((p) => p.port.source === 'auto' && p.port.name === FRONT_NAME);
+    const ye = usedYe || hangsAt(INSERT_NAME) ? undefined : pts.find((p) => p.port.source === 'ins');
+    const machines = offered().filter((a) => hasPorts(a) && !maps().groups.has(a.id) && (!wws || !a.wwSeite || a.wwSeite === wws));
+    const membersOf = (type: string) => machines.filter((a) => family(a.name) === type)
+      .sort((x, y) => collator.compare(x.name, y.name) || x.id.localeCompare(y.id));
+    const out: TypeOffer[] = [];
+    if (front) for (const g of gaps.filter((x) => x.from === fam)) {
+      const members = membersOf(g.to);
+      if (members.length) out.push({ type: g.to, gap: g.gap, back: false, target: front.ref, x: front.x, y: front.y, members });
+    }
+    if (ye) for (const g of gaps.filter((x) => x.to === fam)) {
+      const members = membersOf(g.from);
+      if (members.length) out.push({ type: g.from, gap: g.gap, back: true, target: ye.ref, x: ye.x, y: ye.y, members });
+    }
+    return out;
+  }
+  function openTypePick(uid: string) {
+    if (readOnly || !scene) return;
+    const offers = typeOffersOf(uid);
+    if (!offers.length) { closeTypePick(); return; }
+    typePick = { uid, offers };
+    const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
+    $('[data-type-pick-head]').textContent = `Nach Typ ansetzen an ${scene.portTitle(offers[0].target).split(' · ')[0]}`;
+    typeList.innerHTML = offers.map((o, i) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
+        title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
+        <strong>${esc(o.type)}</strong>
+        <span class="small">${o.back ? '◂ davor' : '▸ dahinter'} · ${esc(fmtGap(o.gap))}</span>
+        <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
+      </button>`).join('');
+    typeEl.hidden = false;
+    // neben die Maschine (am Punkt des ersten Angebots), möglichst rechts davon
+    const w = typeEl.offsetWidth, h = typeEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    const ax = offers[0].x, ay = offers[0].y;
+    const x = ax + 24 + w <= vw - 8 ? ax + 24 : Math.max(8, ax - w - 24);
+    typeEl.style.left = `${x}px`;
+    typeEl.style.top = `${Math.max(8, Math.min(ay - 20, vh - h - 8))}px`;
+  }
+  function chooseTypeOffer(i: number) {
+    const o = typePick?.offers[i];
+    if (!o || !scene) return;
+    closeTypePick();
+    const anchor = new DOMRect(o.x - 12, o.y - 12, 24, 24);
+    openStrip({ kind: 'plus', target: o.target, title: scene.portTitle(o.target) });
+    drawProject();
+    // nur eine Maschine dieses Typs → gleich setzen
+    if (o.members.length === 1) { void pickCard(o.members[0], anchor); return; }
+    openQuick(o.target, anchor, o.type);
+  }
+  typeList.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+    if (b) chooseTypeOffer(Number(b.dataset.typeOffer));
+  });
+  typeList.addEventListener('pointerover', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+    const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
+    // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
+    if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
+  });
+  typeList.addEventListener('pointerleave', () => scene?.previewAt(null));
+  const onTypeDown = (e: PointerEvent) => { if (typePick && !typeEl.contains(e.target as Node)) closeTypePick(); };
+  const onTypeKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && typePick) { e.stopImmediatePropagation(); closeTypePick(); } };
+  document.addEventListener('pointerdown', onTypeDown, true);
+  document.addEventListener('keydown', onTypeKey, true);
+
   // ---------- Kartenleiste ----------
   /**
    * Leiste umschalten. null = zurück zur normalen Auswahl (Hinzufügen) – die Leiste bleibt offen (0.065),
@@ -1159,7 +1264,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   const relate = (uid: string, port: Port, assetId: string) => {
     const a = assetOfItem(uid), b = leadOf(maps().byId.get(assetId));
-    return a && b ? relationAt(a, port, b) : null;
+    if (!a || !b) return null;
+    const r = relationAt(a, port, b);
+    // 0.392: Typ-Abstand (Vorne → YE) am Punkt Vorne bzw. YE – außer eine Regel/ein Name nennt genau diesen Punkt
+    const t = typeRelation(a, port, b, catalog?.typeGaps);
+    return r && (r.byName || r.at === port.name) ? r : t ?? r;
   };
   /**
    * 0.232: Nutzung über alle Anlagen (welche Maschine hing wie oft an welchem Punkt) – aus der ohnehin geladenen
@@ -1539,7 +1648,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const at = async (t: PortRef): Promise<boolean> => {
       const opts = await scene!.ownOptions(t, src);
       let own: number | undefined;
-      if (opts.length > 1) {
+      // 0.392: Typ-Abstand – der eigene Punkt steht fest (YE bzw. rückwärts Vorne), keine Auswahl
+      const tp0 = scene!.portOf(t);
+      const typeRel = tp0 ? relate(t.uid, tp0, a.id) : null;
+      if (typeRel?.byType) { /* bester Punkt = der aus der Regel */ }
+      else if (opts.length > 1) {
         // 0.122/0.123: genau ein passender Punkt (Regel/Name) → ohne Nachfrage; Gleichstand oder kein Treffer → Auswahl
         const tp = scene!.portOf(t), host = assetOfItem(t.uid);
         const rel = tp ? relate(t.uid, tp, a.id) : null;
@@ -2713,7 +2826,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.058: Klick ins Leere schließt jede Leiste, Klick auf eine andere Maschine schließt ⊕/Tauschen
       onSelect: (uid) => {
         if (routeTap && uid) { routeTap(uid); scene?.select(null); return; }
-        selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject(); },
+        selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject();
+        // 0.392: Maschine aktiv, kein Punkt gewählt → passende Typen anbieten (nach dem Zeichnen, damit die Lage stimmt)
+        if (uid) requestAnimationFrame(() => { if (selected === uid && !quick) openTypePick(uid); }); else closeTypePick();
+      },
       onCanvasClick: () => closeFloating(),
       // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
       onMirrorMove: (id, offset) => { if (project && !readOnly) persist({ ...project, mirrors: (project.mirrors ?? []).map((m) => (m.id === id ? { ...m, offset } : m)) }); },
@@ -3863,6 +3979,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('pointerdown', onMenuDown, true);
     document.removeEventListener('pointerdown', onQuickDown, true);
     document.removeEventListener('keydown', onQuickKey, true);
+    document.removeEventListener('pointerdown', onTypeDown, true);
+    document.removeEventListener('keydown', onTypeKey, true);
     document.removeEventListener('keydown', onMenuKey, true);
     clearTimeout(saveTimer);
     document.removeEventListener('visibilitychange', onLeave);

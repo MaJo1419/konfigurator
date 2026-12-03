@@ -4070,3 +4070,25 @@ input, select, textarea { min-height: var(--touch); }
   .rcfg-ring { transform: scale(.86); margin: -24px 0; }
   .rcfg-foot { flex-wrap: wrap; }
 }
+
+/* 0.392 Typ-Abstände (Admin) */
+.tg-table { display: grid; gap: 6px; max-width: 760px; }
+.tg-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 130px auto; align-items: center; gap: 8px; padding: 6px 10px; }
+.tg-head { padding-top: 0; padding-bottom: 0; font-size: 12px; color: var(--muted); }
+.tg-arrow { color: var(--muted); font-weight: 700; }
+.tg-row input { min-width: 0; }
+.tg-note { grid-column: 1 / -1; }
+.tg-dup { border-color: var(--err); }
+.tg-box { margin-top: 14px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: color-mix(in srgb, var(--muted) 8%, transparent); }
+.tg-box h3 { margin: 0 0 6px; font-size: 14px; }
+.tg-box ul { margin: 2px 0 6px; padding-left: 18px; }
+@media (max-width: 560px) { .tg-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); } .tg-row [data-tg="gap"] { grid-column: 1 / 3; } }
+
+/* 0.392 Nach Typ ansetzen (Konfigurator) */
+.type-pick { width: min(320px, calc(100vw - 16px)); }
+.type-pick-list { display: grid; gap: 4px; }
+.type-pick-item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 8px 10px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); cursor: pointer; min-height: 40px; }
+.type-pick-item strong { font-size: 15px; }
+.type-pick-item:hover, .type-pick-item:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.type-pick-item.back strong { color: var(--muted); }
