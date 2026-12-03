@@ -8,6 +8,7 @@ import { getFirebase } from './firebase';
 import { newId } from './catalog-repo';
 import { copyDrawing } from './drawings-repo';
 import { copyBackdrops, deleteBackdropLines } from './backdrop-storage';
+import { copyImports, deleteImportGlb } from './import-storage';
 import { copyProjectPhoto, deleteProjectPhoto } from './model-storage';
 import { adoptFromTemplate } from '@/domain/plant-match';
 
@@ -48,6 +49,7 @@ export async function deleteProject(id: string, p?: Project): Promise<void> {
   await deleteDoc(doc(getFirebase().db, COLLECTIONS.projects, id));
   // 0.219: Hintergründe (DWG/DXF) mit weg
   for (const b of p?.backdrops ?? []) await deleteBackdropLines(b.fileId).catch(() => {});
+  for (const it of p?.imports3d ?? []) await deleteImportGlb(it.fileId).catch(() => {}); // 0.378
   if (p?.fencePhoto) await deleteProjectPhoto(p.fencePhoto); // 0.293
   // 0.131: Zeichnung der Anlage mit weg
   await deleteDoc(doc(getFirebase().db, COLLECTIONS.drawings, id)).catch(() => {});
@@ -61,6 +63,7 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
   const now = Date.now();
   const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
+  if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; } // 0.293
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);
@@ -76,6 +79,7 @@ export async function createFromTemplate(src: Project, name: string, line: LineI
   const { reline: _old, ...base } = structuredClone(src);
   const p: Project = { ...base, ...adoptFromTemplate(src, line, fields), id: newId('anl'), name, createdAt: now, updatedAt: now };
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
+  if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; }
   await setDoc(doc(getFirebase().db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);

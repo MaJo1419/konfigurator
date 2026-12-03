@@ -3870,3 +3870,20 @@ input, select, textarea { min-height: var(--touch); }
 .cut-turn-extra > label { flex: 0 1 calc(50% - 6px); min-width: 0; }
 .cut-turn-extra > .btn { margin-bottom: 6px; }
 .cut-turn-add { justify-self: start; }
+
+/* 0.378 3D-Import (IFC/STEP) */
+.imp-pop .imp-head { display: flex; align-items: center; gap: 6px; }
+.imp-pop .imp-head .bd-name { flex: 1; min-width: 0; }
+.imp-groups { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-sm); padding: 4px; }
+.imp-ghead { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.imp-ghead input { width: 18px; height: 18px; min-height: 0; flex: none; }
+.imp-gtoggle { flex: 1; min-width: 0; display: flex; justify-content: flex-start; text-align: left; background: none; border: 0; padding: 4px 2px; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; min-height: 0; }
+.imp-gtoggle:hover { color: var(--accent); }
+.imp-plist { display: flex; flex-direction: column; padding-left: 24px; }
+.imp-part { display: flex; align-items: center; gap: 6px; font-size: .85rem; min-height: 26px; cursor: pointer; }
+.imp-part span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-part input { width: 16px; height: 16px; min-height: 0; flex: none; }
+.imp-part.off span { color: var(--muted); text-decoration: line-through; }
+.imp-kind { font-size: .7rem; font-weight: 700; color: #0d9488; }
+@media (pointer: coarse) { .imp-part { min-height: 36px; } .imp-ghead { min-height: 40px; } }
+.imp-pop .imp-add { width: 100%; justify-content: center; }

@@ -292,6 +292,11 @@ export interface PlantScene {
    */
   setHall(o: THREE.Object3D | null): void;
   /**
+   * 0.378 (Basti): fremde 3D-Daten (IFC/STEP) – Gruppe mit je Import einem Kind (userData.uid „imp:<id>“, visible = im 3D,
+   * userData.inDrawing = in die Zeichnung). Nicht anklickbar, nicht im Angebotsbild. null = keine.
+   */
+  setImports(o: THREE.Object3D | null): void;
+  /**
    * 0.314 Übergänge und Laufwege: Gruppe mit je Laufweg einem Kind (userData.uid „walk:<id>“, visible = im 3D,
    * userData.inDrawing = in die Zeichnung, userData.tagPts = Kurzzeichen). null = keine.
    */
@@ -430,7 +435,7 @@ function glassOf(m: THREE.Material, line: boolean): THREE.Material {
   return g;
 }
 /** gläsern an/aus an einem Modell (wiederholt aufrufbar, ändert nur, was nötig ist) */
-function setGlassObj(obj: THREE.Object3D, on: boolean): void {
+export function setGlassObj(obj: THREE.Object3D, on: boolean): void {
   obj.traverse((c) => {
     const m = c as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
     if (!m.material || m.userData.glow) return;
@@ -483,6 +488,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let fenceRoot: THREE.Object3D | null = null;
   let fenceInput: SceneInput | null = null;
   let hallRoot: THREE.Object3D | null = null;
+  let impRoot: THREE.Object3D | null = null;
   let walkRoot: THREE.Object3D | null = null;
   let walkInput: SceneInput | null = null;
   let subRoot: THREE.Object3D | null = null;
@@ -579,6 +585,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const n of nodes.values()) { const w = wbox(n); if (w && n.obj) b.union(box3(w)); }
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
     if (withHall && hallRoot) for (const c of hallRoot.children) if (c.visible) b.union(new THREE.Box3().setFromObject(c));
+    if (withHall && impRoot) for (const c of impRoot.children) if (c.visible && c.children.length) b.union(new THREE.Box3().setFromObject(c));
     if (walkRoot) for (const c of walkRoot.children) if (c.visible && c.userData.uid && c.userData.uid !== '__draw') b.union(new THREE.Box3().setFromObject(c));
     for (const c of subParts()) b.union(new THREE.Box3().setFromObject(c));
     // 0.338: sichtbare Spiegelungen
@@ -878,9 +885,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.309: Halle (Haken „In der Zeichnung“ – auch wenn sie im 3D ausgeblendet ist; nur für diesen Augenblick sichtbar)
     const walkKids = (walkRoot?.children ?? []).filter((c) => c.userData.uid && c.userData.uid !== '__draw');
     const subKids = (subRoot?.children ?? []).filter((u) => u.userData.subId && u.userData.subId !== '__draw');
-    const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids, ...subKids].map((c) => [c, c.visible]));
+    for (let i = 0; i < 120 && (impRoot?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
+    const impKids = (impRoot?.children ?? []).filter((c) => c.userData.uid && c.children.length);
+    const hallWas = new Map([...(hallRoot?.children ?? []), ...walkKids, ...subKids, ...impKids].map((c) => [c, c.visible]));
     for (const [g, v] of twinWas) hallWas.set(g, v);
     for (const c of hallRoot?.children ?? []) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
+    // 0.378: fremde 3D-Daten (Haken „In der Zeichnung“)
+    for (const c of impKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.314: Laufwege (Haken „In der Zeichnung“)
     for (const c of walkKids) if (c.userData.inDrawing) { c.visible = true; items.push({ uid: c.userData.uid as string, obj: c }); }
     // 0.330: Unterbau (Haken „In der Zeichnung“)
@@ -1031,7 +1042,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, hallRoot, mirRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, hallRoot, impRoot, mirRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -3269,6 +3280,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       hallRoot = o;
       if (o && !o.parent) scene.add(o);
     },
+    setImports(o) {
+      if (impRoot && impRoot !== o) scene.remove(impRoot);
+      impRoot = o;
+      if (o && !o.parent) scene.add(o);
+    },
     screenPos(p) { const q = toScreen(p); const r = container.getBoundingClientRect(); return { x: q.x + r.left, y: q.y + r.top }; },
     backdropSnap(x, y, tol) {
       if (!bgIdx || performance.now() - bgIdx.at > 3000) bgIdx = { at: performance.now(), idx: backdropSnapIndex() };
@@ -3315,6 +3331,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (layer) scene.remove(layer);
       if (fenceRoot) scene.remove(fenceRoot);
       if (hallRoot) scene.remove(hallRoot);
+      if (impRoot) scene.remove(impRoot);
       if (walkRoot) scene.remove(walkRoot);
       if (subRoot) scene.remove(subRoot);
       fenceInput = null;

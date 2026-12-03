@@ -80,12 +80,12 @@ interface ViewGeo {
 }
 const BLACK = '#000000';
 /** 0.320 Gruppen unter „Elemente“ einer Ansicht */
-type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'bg';
+type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'imp' | 'bg';
 /** feste Gruppe oder 0.338 Spiegelung „mir:<id>“ */
 type VisGroup = FixedGroup | `mir:${string}`;
 type VisState = 'show' | 'glass' | 'off';
-const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
-const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : 'mach');
+const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', imp: '3D-Importe (IFC/STEP)', bg: 'Hintergründe (DWG/DXF)' };
+const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : u.startsWith('imp:') ? 'imp' : 'mach');
 /** 0.320 aufgeklappte Gruppen (Maschinen standardmäßig zu) – je Browser gemerkt */
 const visOpen = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('drw-vis-open') ?? '[]') as string[]; } catch { return []; } })());
 /** 0.263 Hilfetexte der Werkzeuge für Formen */

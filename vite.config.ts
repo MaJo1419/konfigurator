@@ -37,6 +37,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        // 0.378: IFC-Leser (3,6 MB) nur laden, wenn wirklich eine IFC importiert wird – nicht bei jedem Start vorab
+        globIgnores: ['**/web-ifc-api-*.js'],
       },
     }),
   ],
