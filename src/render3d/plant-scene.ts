@@ -235,6 +235,11 @@ export interface PlantScene {
    */
   openPoints(uid: string): PortRef[] | null;
   /**
+   * 0.392: alle freien Punkte von `uid` (auch die sonst ausgeblendeten automatischen) mit ihrer Lage auf dem Bildschirm
+   * (Fenster-Koordinaten) – für „Nach Typ ansetzen“. Leer = Maschine noch nicht geladen oder ausgeblendet.
+   */
+  freeTargets(uid: string): { ref: PortRef; port: Port; x: number; y: number }[];
+  /**
    * 0.058: nächster freier Punkt zum Weiterbauen an Element `uid` (null = noch nicht geladen oder keiner frei).
    * Bevorzugt die Richtung, in der angesetzt wurde (`from` = Punkt, an dem `uid` hängt), sonst Förderrichtung +Y.
    */
@@ -3233,6 +3238,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     attachPlace,
     ownOptions,
     freePoints(uid) { return freeOwn(uid).map((t) => ({ uid: t.uid, port: t.port })); },
+    freeTargets(uid) {
+      const n = nodes.get(uid);
+      if (!n?.obj || !n.place) return [];
+      const r = container.getBoundingClientRect();
+      return targets().filter((t) => t.uid === uid).map((t) => {
+        const q = toScreen(t.show);
+        return { ref: { uid: t.uid, port: t.port }, port: n.ports[t.port], x: r.left + q.x, y: r.top + q.y };
+      });
+    },
     openPoints(uid) {
       const n = nodes.get(uid);
       if (!n?.obj || !n.place) return null;

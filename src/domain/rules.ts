@@ -80,6 +80,8 @@ export interface Relation {
   reverse: boolean;
   /** passt automatisch über den Namen des Anschlusspunkts (z. B. „VZO“) */
   byName?: string;
+  /** 0.392: aus einem Typ-Abstand, z. B. „VZO → DV“ */
+  byType?: string;
 }
 
 // ---------- automatisch per Name (0.043) ----------

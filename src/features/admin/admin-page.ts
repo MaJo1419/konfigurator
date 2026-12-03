@@ -13,10 +13,12 @@ import { renderNgoTab } from './ngo-tab';
 import { renderPartsTab } from './parts-tab';
 import { renderDrawSymbolsTab } from './draw-symbols-tab';
 import { renderColorsTab, stopColorsTab } from './colors-tab';
+import { renderTypeGapsTab } from './type-gaps-tab';
 
-type TabId = 'assets' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors';
+type TabId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
+  { id: 'typeGaps', label: 'Regeln: Typ-Abstände' },
   { id: 'groups', label: 'Maschinengruppen' },
   { id: 'parts', label: 'Bausteine' },
   { id: 'symbols', label: 'Zeichnungssymbole' },
@@ -58,6 +60,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     const host = document.createElement('div');
     panel.replaceChildren(host);
     if (tab === 'assets') renderAssetsTab(host, c, false);
+    if (tab === 'typeGaps') renderTypeGapsTab(host, c); // 0.392 Typ-Abstände (Vorne → YE)
     if (tab === 'groups') renderMachineGroupsTab(host, c); // 0.251: neue Maschinengruppen (3D)
     if (tab === 'parts') renderPartsTab(host, c);
     if (tab === 'symbols') renderDrawSymbolsTab(host, c); // 0.265 Symbol-Bibliothek der Zeichnung

@@ -5,6 +5,7 @@ import { cleanRule, family, INSERT_NAME, kurzOf, portRuleDir, reverseRules, RULE
 import { esc, toast } from '@/ui/dom';
 import { copyButtonHtml, copyToPicked } from './family-copy';
 import { pickMachines, scopeMembers, type Scope } from './pick-dialog';
+import { typeGapsBoxHtml } from './type-gaps-tab';
 
 /**
  * Reiter „Regeln“ auf der Maschinen-Seite (0.033):
@@ -29,6 +30,7 @@ export function rulesTabHtml(a: Asset, c: Catalog): string {
     <div class="rule-rev" data-rules-rev>${reverseHtml(a, c)}</div>
     <div class="row wrap rule-copy family-copy">${copyButtonHtml('data-rules-copy', 'Regeln', a, c)}</div>
     <p class="muted small">Übertragen ersetzt die Regeln der angehakten Maschinen durch diese hier und speichert diese Maschine mit.</p>
+    ${typeGapsBoxHtml(family(a.name), c)}
   </fieldset>`;
 }
 
