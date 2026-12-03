@@ -976,7 +976,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
    */
   const QUICK_MAX = 5;
   const quickEl = $('[data-quick]'), quickInput = $<HTMLInputElement>('[data-quick-input]'), quickList = $('[data-quick-list]');
-  let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number; pinned: Set<string> } | null = null;
+  let quick: { target: PortRef; anchor: DOMRect; list: Asset[]; idx: number; more: number } | null = null;
   function closeQuick() {
     if (!quick) return;
     quick = null;
@@ -1011,7 +1011,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
   function openQuick(t: PortRef, anchor: DOMRect) {
     if (!scene || !catalog) return;
-    quick = { target: t, anchor, list: [], idx: 0, more: 0, pinned: new Set() };
+    quick = { target: t, anchor, list: [], idx: 0, more: 0 };
     $('[data-quick-head]').textContent = `An ${scene.portTitle(t)} ansetzen`;
     quickInput.value = '';
     quickEl.hidden = false;
@@ -1036,17 +1036,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quickList.innerHTML = list.map((a, i) => {
       const r = p ? relate(quick!.target.uid, p, a.id) : null;
       const n = p ? useOf(quick!.target.uid, p, a.id).port : 0;
-      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : `<span class="muted small">${esc(kenn(a))}</span>`)
-        + (n ? ` · <span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
-      // 0.121: ℹ bei Maschinen mit Info – Maus drüber zeigt sie, Antippen/Klick lässt sie offen (bis erneut antippen)
+      const sub = (r?.byName ? `<span class="q-ok">✓ passt (${esc(r.byName)})</span>` : r ? '<span class="q-ok">✓ erlaubt</span>' : maps().groups.has(a.id) ? '<span class="muted">Maschinengruppe</span>' : '')
+        + (n ? (r || maps().groups.has(a.id) ? ' · ' : '') + `<span class="muted" title="So oft hängt diese Maschine in allen gespeicherten Anlagen an einem Punkt „${esc(p!.name)}“">${n}× genutzt</span>` : '');
+      // 0.389 (Basti): breiteres Feld, je Zeile Name, Kurzzeichen, Id, Info-Text und WW-Seite direkt sichtbar
       const info = a.description?.trim();
-      const pinned = info && quick!.pinned.has(a.id);
+      const kz = (a.kurz ?? '').trim() || a.type;
+      const meta = [
+        kz ? `<span class="q-tag" title="Kurzzeichen"><em>Kurz</em>${esc(kz)}</span>` : '',
+        `<span class="q-tag" title="Id"><em>Id</em>${esc(a.id)}</span>`,
+        `<span class="q-tag${a.wwSeite ? ' ww' : ''}" title="Werkzeugwechselseite"><em>WW-Seite</em>${esc(a.wwSeite ?? '–')}</span>`,
+      ].join('');
       return `<button type="button" class="quick-item${i === quick!.idx ? ' on' : ''}" data-quick-pick="${i}" role="option" aria-selected="${i === quick!.idx}">
         <span class="q-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
-        <span class="q-txt"><strong>${esc(displayName(a))}</strong><span class="small">${sub} · ${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span></span>
-        ${info ? `<span class="q-info-btn${pinned ? ' on' : ''}" data-quick-info="${esc(a.id)}" role="button" tabindex="-1" aria-expanded="${!!pinned}"
-          aria-label="Info zu ${esc(displayName(a))}" title="${pinned ? 'Info schließen' : 'Info – antippen lässt sie offen'}">ℹ</span>` : ''}
-      </button>${info ? `<div class="q-info" data-quick-info-text="${esc(a.id)}" ${pinned ? '' : 'hidden'}>${esc(info)}</div>` : ''}`;
+        <span class="q-txt">
+          <span class="q-row"><strong title="${esc(a.name)}">${esc(a.name)}</strong><span class="q-price small">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span></span>
+          <span class="q-meta">${meta}</span>
+          ${info ? `<span class="q-desc small" title="${esc(info)}">${esc(info)}</span>` : ''}
+          ${sub ? `<span class="small">${sub}</span>` : ''}
+        </span>
+      </button>`;
     }).join('');
     quickList.querySelectorAll<HTMLElement>('[data-quick-pick]').forEach((el) => {
       const a = list[Number(el.dataset.quickPick)];
@@ -1095,36 +1103,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pick]');
     if (b && quick && Number(b.dataset.quickPick) !== quick.idx) setQuickIdx(Number(b.dataset.quickPick));
   });
-  // 0.121: Info-Text am ℹ – Hover (nur Maus) zeigt, Klick/Tippen heftet an bzw. löst wieder
-  const quickInfoEl = (id: string) => quickList.querySelector<HTMLElement>(`[data-quick-info-text="${CSS.escape(id)}"]`);
-  quickList.addEventListener('pointerover', (e) => {
-    const i = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-info]');
-    if (!i || e.pointerType !== 'mouse') return;
-    const el = quickInfoEl(i.dataset.quickInfo!);
-    if (el) el.hidden = false;
-  });
-  quickList.addEventListener('pointerout', (e) => {
-    const i = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-info]');
-    if (!i || e.pointerType !== 'mouse' || i.contains(e.relatedTarget as Node)) return;
-    const id = i.dataset.quickInfo!;
-    const el = quickInfoEl(id);
-    if (el && !quick?.pinned.has(id)) el.hidden = true;
-  });
   quickList.addEventListener('click', (e) => {
-    const inf = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-info]');
-    if (inf && quick) {
-      e.stopPropagation();
-      const id = inf.dataset.quickInfo!;
-      const on = !quick.pinned.has(id);
-      if (on) quick.pinned.add(id); else quick.pinned.delete(id);
-      inf.classList.toggle('on', on);
-      inf.setAttribute('aria-expanded', String(on));
-      inf.title = on ? 'Info schließen' : 'Info – antippen lässt sie offen';
-      const el = quickInfoEl(id);
-      if (el) el.hidden = !on;
-      return;
-    }
-    if ((e.target as HTMLElement).closest('[data-quick-info-text]')) return;
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-quick-pick]');
     if (b) quickPlace(Number(b.dataset.quickPick));
   });
