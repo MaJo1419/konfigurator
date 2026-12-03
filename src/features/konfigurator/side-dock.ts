@@ -11,9 +11,13 @@
  * 0.300 (Basti): die Leiste kann an 6 Stellen stehen – in allen vier Ecken des 3D und jeweils mittig links/rechts.
  * Am Griff ⠿ ziehen (rastet an der nächsten Stelle ein, Zielmarken werden gezeigt) oder Griff antippen → Stelle wählen.
  * Karten öffnen immer auf der Seite der Leiste. Gemerkt je Browser.
+ *
+ * 0.383 (Basti): ALLE Funktionen auch hier – nicht nur Karten, sondern auch Knöpfe (Messen, Anzeige, Angebot …),
+ * in Gruppen mit Trennstrich (Reihenfolge aus plant-functions.ts). Zu wenig Platz → die Leiste lässt sich scrollen;
+ * der Name beim Darüberfahren ist darum ein eigenes schwebendes Schild (würde sonst abgeschnitten).
  */
 import { UI_ICONS } from '@/ui/icons';
-import { esc, toast } from '@/ui/dom';
+import { toast } from '@/ui/dom';
 import { popout, type Popout } from '@/ui/popout';
 
 export interface DockItem {
@@ -59,7 +63,22 @@ export interface SideDock {
   flip(): void;
   /** 0.300: Leiste an eine der 6 Stellen setzen */
   setPos(p: RailPos): void;
+  /** 0.383: Knopf ohne Karte (führt `run` aus). Hat später eine Karte dieselbe id, ersetzt die Karte den Knopf. */
+  addAction(a: RailAction): void;
+  /** 0.383: Reihenfolge der Knöpfe, je Gruppe (Trennstrich dazwischen) */
+  setOrder(groups: string[][]): void;
+  /** 0.383: an/aus und gesperrt der Knöpfe ohne Karte neu lesen */
+  refresh(): void;
   dispose(): void;
+}
+
+export interface RailAction {
+  id: string;
+  label: string;
+  icon: string;
+  run(): void;
+  on?(): boolean;
+  disabled?(): boolean;
 }
 
 const SIDE_KEY = 'konfigurator.seitenleiste-seite', OPEN_KEY = 'konfigurator.seitenleiste-offen', POS_KEY = 'konfigurator.seitenleiste-stelle';
@@ -93,7 +112,36 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   grip.title = 'Leiste versetzen – ziehen oder antippen';
   grip.setAttribute('aria-label', 'Leiste versetzen');
   grip.setAttribute('aria-haspopup', 'true');
-  rail.append(grip);
+  // 0.383: Knöpfe in eigener Spalte, die scrollen kann; der Griff bleibt immer sichtbar
+  const scroller = document.createElement('div');
+  scroller.className = 'rail-scroll';
+  rail.append(scroller, grip);
+  const actions = new Map<string, RailAction>();
+  let order: string[][] = [];
+  // Name beim Darüberfahren: ein Schild für alle, schwebt neben der Leiste (wird beim Scrollen nicht abgeschnitten)
+  const tip = document.createElement('div');
+  tip.className = 'rail-tipf';
+  tip.setAttribute('aria-hidden', 'true');
+  document.body.append(tip);
+  const hideTip = () => tip.classList.remove('show');
+  const showTip = (b: HTMLElement) => {
+    if (narrowMq() || host.classList.contains('dock-open') || host.classList.contains('rail-dragging')) return;
+    tip.textContent = b.getAttribute('aria-label') ?? '';
+    const r = b.getBoundingClientRect();
+    tip.classList.toggle('left', side === 'left');
+    tip.style.top = `${r.top + r.height / 2}px`;
+    if (side === 'right') { tip.style.left = ''; tip.style.right = `${window.innerWidth - r.left + 12}px`; }
+    else { tip.style.right = ''; tip.style.left = `${r.right + 12}px`; }
+    tip.classList.add('show');
+  };
+  scroller.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.rail-btn');
+    if (b) showTip(b); else hideTip();
+  });
+  scroller.addEventListener('pointerleave', hideTip);
+  scroller.addEventListener('scroll', hideTip, { passive: true });
+  scroller.addEventListener('click', hideTip);
   /** fest offene Karten in der Reihenfolge des Öffnens (die erste sitzt an der Leiste) */
   let stay: string[] = [];
   /** per Maus kurz gezeigte Karte */
@@ -271,12 +319,14 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     sizeObs?.observe(it.el);
     undockBtns(it.el, false);
     let b = btnOf(it.id);
+    // 0.383: bisher nur Knopf (z. B. Kapa, bevor die Animation geladen ist) → wird zur Karte
+    if (b?.dataset.railAct) { b.remove(); b = null; }
     if (!b) {
       b = document.createElement('button');
       b.type = 'button';
       b.className = 'rail-btn';
       b.dataset.rail = it.id;
-      rail.insertBefore(b, grip);
+      scroller.append(b);
       const id = it.id;
       b.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; });
       b.addEventListener('pointerenter', (e) => {
@@ -300,7 +350,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       });
     }
     b.setAttribute('aria-label', it.label);
-    b.innerHTML = `${it.icon}<b class="rail-badge" data-rail-badge hidden></b><i class="rail-out" aria-hidden="true">${UI_ICONS.window}</i><span class="rail-tip">${esc(it.label)}</span>`;
+    b.innerHTML = `${it.icon}<b class="rail-badge" data-rail-badge hidden></b><i class="rail-out" aria-hidden="true">${UI_ICONS.window}</i>`;
     it.el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && !out.has(it.id)) { over.add('el:' + it.id); clearTimeout(closeTimer); } });
     it.el.addEventListener('pointerleave', (e) => {
       over.delete('el:' + it.id);
@@ -317,7 +367,54 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       else if (peek === it.id) open(it.id, 'stay');
     });
     if (wanted.has(it.id)) { wanted.delete(it.id); open(it.id, 'stay'); }
+    sortRail();
     layout();
+  }
+  /** 0.383: Knopf ohne Karte */
+  function mountAction(a: RailAction) {
+    let b = btnOf(a.id);
+    if (b && !b.dataset.railAct) return; // Karte hat Vorrang
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rail-btn act';
+      b.dataset.rail = a.id;
+      b.dataset.railAct = '1';
+      scroller.append(b);
+      b.addEventListener('click', () => { const x = actions.get(a.id); if (x && !x.disabled?.()) x.run(); });
+    }
+    b.setAttribute('aria-label', a.label);
+    b.title = a.label;
+    b.innerHTML = a.icon;
+  }
+  function addAction(a: RailAction) {
+    actions.set(a.id, a);
+    mountAction(a);
+    sortRail();
+    refresh();
+  }
+  function refresh() {
+    for (const a of actions.values()) {
+      const b = btnOf(a.id);
+      if (!b?.dataset.railAct) continue;
+      const on = !!a.on?.(), dis = !!a.disabled?.();
+      if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on));
+      if (b.disabled !== dis) b.disabled = dis;
+    }
+  }
+  /** Knöpfe nach Gruppen sortieren, Trennstrich zwischen den Gruppen; Unbekanntes hinten an */
+  function sortRail() {
+    scroller.querySelectorAll('.rail-sep').forEach((x) => x.remove());
+    const placed = new Set<string>();
+    let first = true;
+    for (const g of order) {
+      const btns = g.map((id) => btnOf(id)).filter((b): b is HTMLButtonElement => !!b);
+      if (!btns.length) continue;
+      if (!first) { const hr = document.createElement('hr'); hr.className = 'rail-sep'; scroller.append(hr); }
+      first = false;
+      for (const b of btns) { scroller.append(b); placed.add(b.dataset.rail!); }
+    }
+    scroller.querySelectorAll<HTMLButtonElement>('.rail-btn').forEach((b) => { if (!placed.has(b.dataset.rail!)) scroller.append(b); });
   }
   function remove(id: string) {
     const it = items.get(id);
@@ -326,6 +423,9 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     out.get(id)?.p.close();
     it.el.classList.remove('docked', 'open', 'stay', 'undocked');
     btnOf(id)?.remove();
+    // 0.383: Funktion bleibt als Knopf erreichbar (z. B. Kapa öffnet die Animation neu)
+    const act = actions.get(id);
+    if (act) { mountAction(act); sortRail(); refresh(); }
     if (peek === id) peek = null;
     stay = stay.filter((x) => x !== id);
     paint();
@@ -465,7 +565,8 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   let disposed = false;
   layout();
   return {
-    add, remove, open, close, toggle, flip, setPos, undock, redock,
+    add, remove, open, close, toggle, flip, setPos, undock, redock, addAction, refresh,
+    setOrder(groups) { order = groups; sortRail(); },
     closeIdle(typingIn) {
       clearTimeout(openTimer);
       const keep = (id: string) => {
@@ -506,6 +607,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       window.removeEventListener('resize', onResize);
       closePicker();
       rail.remove();
+      tip.remove();
     },
   };
 }

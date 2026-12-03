@@ -96,8 +96,12 @@ export const FEATURES: HelpFeature[] = [
 
   // ---------- Anlage (3D) ----------
   { id: 'radial', title: 'Radialmenü (Schnellmenü)', place: 'anlage', keywords: ['radial', 'kreis', 'schnellmenü', 'ring', 'q', 'rechtsklick'],
-    text: 'Ring mit den wichtigsten Fenstern rund um die Maus.', steps: ['Taste Q drücken – oder rechte Maustaste ins Leere halten – oder am Touch lange drücken.', 'Knopf anklicken oder in Richtung ziehen und loslassen. Ziffern 1–6 gehen auch.'],
+    text: 'Ring mit deinen wichtigsten Funktionen rund um die Maus – selbst zusammenstellbar (⚙ in der Mitte).', steps: ['Taste Q drücken – oder rechte Maustaste ins Leere halten – oder am Touch lange drücken.', 'Knopf anklicken oder in Richtung ziehen und loslassen. Ziffern 1–9 und 0 gehen auch.'],
     run: 'radial', keys: ['Q'] },
+  { id: 'radial-anpassen', title: 'Radialmenü anpassen (eigene Knöpfe)', place: 'anlage', keywords: ['radial', 'anpassen', 'zusammenstellen', 'eigene', 'knöpfe', 'schnellmenü', 'konfigurieren', 'einstellen'],
+    text: 'Welche Funktionen im Radialmenü liegen, stellst du selbst zusammen (2 bis 10 Knöpfe, gemerkt in diesem Browser).',
+    steps: ['Radialmenü öffnen (Q) und unten in der Mitte auf ⚙ tippen – oder Auge-Menü → „Radialmenü anpassen …“.', 'Funktion von links in den Ring ziehen oder antippen. Im Ring ziehen = Reihenfolge, ✕ = entfernen.', '„Speichern“.'],
+    run: 'radial-config' },
   { id: 'positionen', title: 'Positionen (Liste aller Maschinen)', place: 'anlage', keywords: ['positionen', 'liste', 'maschinen', 'stückliste', 'reihenfolge', 'seitenleiste'],
     text: 'Seitenfenster mit allen Positionen der Anlage, Bereichen und Preisen.', steps: ['Am Rand in der Seitenleiste auf das Listen-Icon tippen.', 'Antippen = bleibt offen, Maus darüber = kurz zeigen.'],
     target: '[data-rail="pos"]', run: 'pos' },
@@ -306,7 +310,7 @@ export const SHORTCUTS: HelpShortcut[] = [
 
   // Anlage
   { keys: ['Q'], what: 'Radialmenü an der Maus öffnen/schließen', place: 'anlage', feature: 'radial' },
-  { keys: ['1 … 6', 'Pfeiltasten', 'Enter'], what: 'Im Radialmenü: Knopf wählen und ausführen', place: 'anlage', feature: 'radial' },
+  { keys: ['1 … 9, 0', 'Pfeiltasten', 'Enter'], what: 'Im Radialmenü: Knopf wählen und ausführen', place: 'anlage', feature: 'radial' },
   { keys: ['B'], what: 'Rahmenauswahl ein/aus', place: 'anlage', feature: 'rahmenauswahl' },
   { keys: ['Umschalt+Ziehen'], what: 'Rahmen aufziehen ohne Knopf', place: 'anlage', feature: 'rahmenauswahl' },
   { keys: ['S'], what: 'Animation Start / Stopp', place: 'anlage', feature: 'animation' },

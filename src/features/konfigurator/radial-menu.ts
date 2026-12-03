@@ -5,7 +5,9 @@
  * Sonst Knopf anklicken/antippen, Zifferntaste – oder die Maus in Richtung des Knopfs bewegen und klicken.
  * Bewusst schlank halten (Basti): Positionen, Kapa/Animation, Zaun, Hintergründe, Anzeige, Messen –
  * 0.318 dazu Halle und Übergänge/Laufwege (alle Karten der Seitenleiste).
+ * 0.383 (Basti): Knöpfe stellt sich jeder selbst zusammen (⚙ unter der Mitte → radial-config.ts), 2 bis 10.
  */
+import { UI_ICONS } from '@/ui/icons';
 import { esc } from '@/ui/dom';
 
 export interface RadialItem {
@@ -35,7 +37,7 @@ const R8 = 108;
 /** Knopfgröße */
 const B = 58;
 
-export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
+export function createRadialMenu(items: () => RadialItem[], opts: { onConfigure?(): void } = {}): RadialMenu {
   let root: HTMLElement | null = null, list: RadialItem[] = [], cx = 0, cy = 0, hi = -1, openedAt = 0, R = R0;
 
   function close() {
@@ -64,7 +66,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
   function sectorAt(x: number, y: number): number {
     const dx = x - cx, dy = y - cy;
     const d = Math.hypot(dx, dy);
-    if (d < 30 || d > R + B * 1.6) return -1;
+    if (d < 48 || d > R + B * 1.6) return -1;
     const n = list.length;
     // 0 = oben, im Uhrzeigersinn
     const a = (Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2);
@@ -74,7 +76,8 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     if (!root) return;
     const n = list.length;
     if (e.key === 'Escape' || (e.code === 'KeyQ' && !e.repeat && performance.now() - openedAt > 150)) { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
-    const num = Number(e.key);
+    // 1 … 9, 0 = zehnter Knopf
+    const num = e.key === '0' ? 10 : Number(e.key);
     if (num >= 1 && num <= n) { e.preventDefault(); e.stopImmediatePropagation(); choose(num - 1); return; }
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); e.stopImmediatePropagation(); highlight((hi + 1 + n) % n); root.querySelector<HTMLElement>(`[data-rad="${hi}"]`)?.focus(); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); highlight((hi - 1 + n) % n); root.querySelector<HTMLElement>(`[data-rad="${hi}"]`)?.focus(); }
@@ -113,6 +116,7 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
       <span class="radial-shadow" aria-hidden="true"></span>
       <span class="radial-disc" aria-hidden="true"></span>
       <button type="button" class="radial-center" data-rad-close title="Schließen (Esc oder Q)" aria-label="Schließen">✕</button>
+      ${opts.onConfigure ? `<button type="button" class="radial-cfg" data-rad-cfg title="Radialmenü anpassen – Knöpfe selbst zusammenstellen" aria-label="Radialmenü anpassen">${UI_ICONS.gear}</button>` : ''}
       ${list.map((it, i) => {
         const a = (i / n) * Math.PI * 2;
         const bx = Math.sin(a) * R, by = -Math.cos(a) * R;
@@ -126,12 +130,15 @@ export function createRadialMenu(items: () => RadialItem[]): RadialMenu {
     root = r;
     r.addEventListener('contextmenu', (e) => e.preventDefault());
     r.addEventListener('pointermove', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-rad]');
+      const t = e.target as HTMLElement;
+      if (t.closest('[data-rad-cfg], [data-rad-close]')) { highlight(-1); return; }
+      const b = t.closest<HTMLElement>('[data-rad]');
       highlight(b ? Number(b.dataset.rad) : sectorAt(e.clientX, e.clientY));
     });
     r.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       if (t.closest('[data-rad-close]')) { close(); return; }
+      if (t.closest('[data-rad-cfg]')) { close(); setTimeout(() => opts.onConfigure?.(), 0); return; }
       const b = t.closest<HTMLElement>('[data-rad]');
       if (b) { choose(Number(b.dataset.rad)); return; }
       // daneben: in Richtung eines Knopfs = diesen wählen, sonst schließen
