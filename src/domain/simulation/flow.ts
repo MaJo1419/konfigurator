@@ -175,8 +175,18 @@ export function buildPath(st: Station[]): FlowPath {
     cum.push(last ? cum[cum.length - 1] + dist(last, p) : 0);
     pts.push(p);
   };
+  // 0.379: überlappen sich zwei Maschinen, läge der Anfang der nächsten ein Stück hinter dem Ende der vorigen – der Weg ginge kurz rückwärts,
+  // der Stamm „schöbe“ sich zurück in den Stamm hinter ihm (Basti-Anlage: 321 mm bei Ar4→Ar5, Stau hing dort für immer). Dann ohne Rückschritt weiter.
+  const stepsBack = (p: V3) => {
+    const n = pts.length;
+    if (n < 2) return false;
+    const a = pts[n - 2], b = pts[n - 1];
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [p[0] - b[0], p[1] - b[1], p[2] - b[2]];
+    const dot = d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
+    return dot < 0 && Math.hypot(v[0], v[1], v[2]) < 1500;
+  };
   for (const s of st) {
-    push(s.from);
+    if (!stepsBack(s.from)) push(s.from);
     const s0 = cum[cum.length - 1];
     push(s.to);
     stations.push({ uid: s.uid, s0, s1: cum[cum.length - 1], ...(s.axis ? { axis: s.axis } : {}), ...(s.xfer ? { xfer: s.xfer } : {}), ...(s.lvl ? { lvl: s.lvl } : {}) });
