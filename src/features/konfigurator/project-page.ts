@@ -1020,7 +1020,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       || (catOrder.get(x.a.category) ?? 99) - (catOrder.get(y.a.category) ?? 99) || collator.compare(x.a.name, y.a.name) || x.a.id.localeCompare(y.a.id));
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
-  function openQuick(t: PortRef, anchor: DOMRect, fam?: string) {
+  /** at (0.395): Suche genau an diese Stelle (dort, wo das angeklickte Fenster stand) */
+  function openQuick(t: PortRef, anchor: DOMRect, fam?: string, at?: { x: number; y: number }) {
     if (!scene || !catalog) return;
     closeTypePick();
     quick = { target: t, anchor, list: [], idx: 0, more: 0, fam };
@@ -1034,8 +1035,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // neben das ⊕, möglichst rechts davon; reicht der Platz nicht, links bzw. darüber
     const w = quickEl.offsetWidth, h = quickEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
     const right = anchor.right + 12, left = anchor.left - w - 12;
-    const x = right + w <= vw - 8 ? right : left >= 8 ? left : Math.max(8, Math.min(anchor.left, vw - w - 8));
-    const y = Math.max(8, Math.min(anchor.top - 10, vh - h - 8));
+    const x = at ? Math.max(8, Math.min(at.x, vw - w - 8)) : right + w <= vw - 8 ? right : left >= 8 ? left : Math.max(8, Math.min(anchor.left, vw - w - 8));
+    const y = at ? Math.max(8, Math.min(at.y, vh - h - 8)) : Math.max(8, Math.min(anchor.top - 10, vh - h - 8));
     quickEl.style.left = `${x}px`;
     quickEl.style.top = `${y}px`;
     // am Handy nicht sofort die Tastatur aufklappen – die Treffer stehen ja schon da
@@ -1271,34 +1272,34 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // die ⊕ der aktiven Maschine nie zudecken
     const dots = scene.freeTargets(typePick.uid);
     const covers = (x: number, y: number, w: number, h: number) => dots.filter((d) => d.x > x - 20 && d.x < x + w + 20 && d.y > y - 20 && d.y < y + h + 20).length;
-    const placed: DOMRect[] = [];
-    els.forEach((el, k) => {
-      const w = el.offsetWidth, h = el.offsetHeight;
-      const clampX = (x: number) => Math.max(minX, Math.min(x, maxX - w));
-      const clampY = (y: number) => Math.max(minY, Math.min(y, maxY - h));
-      const ys = [r.top + r.height / 2 - h / 2, r.top, r.bottom - h, r.top - h / 2, r.bottom - h / 2];
-      const xs = [r.left + r.width / 2 - w / 2, r.left, r.right - w, r.left - w / 2, r.right - w / 2];
-      // bevorzugte Seite: Punkte links, Typ-Regeln rechts (ist nur eins offen: dort, wo mehr Platz ist)
-      const leftFirst = els.length === 2 ? k === 0 : r.left - minX >= maxX - r.right;
-      const sides = leftFirst ? ['l', 'r', 'u', 'd'] : ['r', 'l', 'u', 'd'];
-      let best: { x: number; y: number; s: number } | null = null;
-      sides.forEach((side, si) => {
-        // je Seite dicht daneben und etwas weiter weg
-        const list = [gap, gap + 140].flatMap((g) => side === 'l' ? ys.map((y) => [r.left - g - w, y]) : side === 'r' ? ys.map((y) => [r.right + g, y])
-          : side === 'u' ? xs.map((x) => [x, r.top - g - h]) : xs.map((x) => [x, r.bottom + g]));
-        list.forEach(([x0, y0], vi) => {
-          const x = clampX(x0), y = clampY(y0);
-          const s = overlap(x, y, w, h, r) * 10 + placed.reduce((a, p) => a + overlap(x, y, w, h, p) * 10, 0)
-            + blocked(x, y, w, h) * 3
-            + others.reduce((a, o) => a + overlap(x, y, w, h, o), 0) * 3 + covers(x, y, w, h) * 2 + si * 0.02 + vi * 0.005;
-          if (!best || s < best.s) best = { x, y, s };
-        });
+    // 0.395 (Basti): beide Fenster als ein Block nebeneinander (Anschlusspunkte links, Typ-Regel rechts)
+    const sep = 8;
+    const sizes = els.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+    const w = sizes.reduce((a, x) => a + x.w, 0) + sep * (els.length - 1), h = Math.max(...sizes.map((x) => x.h));
+    const clampX = (x: number) => Math.max(minX, Math.min(x, maxX - w));
+    const clampY = (y: number) => Math.max(minY, Math.min(y, maxY - h));
+    const ys = [r.top + r.height / 2 - h / 2, r.top, r.bottom - h, r.top - h / 2, r.bottom - h / 2];
+    const xs = [r.left + r.width / 2 - w / 2, r.left, r.right - w, r.left - w / 2, r.right - w / 2];
+    const sides = r.left - minX >= maxX - r.right ? ['l', 'r', 'u', 'd'] : ['r', 'l', 'u', 'd'];
+    let best: { x: number; y: number; s: number } | null = null;
+    sides.forEach((side, si) => {
+      // je Seite dicht daneben und etwas weiter weg
+      const list = [gap, gap + 140].flatMap((g) => side === 'l' ? ys.map((y) => [r.left - g - w, y]) : side === 'r' ? ys.map((y) => [r.right + g, y])
+        : side === 'u' ? xs.map((x) => [x, r.top - g - h]) : xs.map((x) => [x, r.bottom + g]));
+      list.forEach(([x0, y0], vi) => {
+        const x = clampX(x0), y = clampY(y0);
+        const s = overlap(x, y, w, h, r) * 10 + blocked(x, y, w, h) * 3
+          + others.reduce((a, o) => a + overlap(x, y, w, h, o), 0) * 3 + covers(x, y, w, h) * 2 + si * 0.02 + vi * 0.005;
+        if (!best || s < best.s) best = { x, y, s };
       });
-      const b = best as { x: number; y: number } | null;
-      if (!b) return;
-      el.style.left = `${Math.round(b.x)}px`;
+    });
+    const b = best as { x: number; y: number } | null;
+    if (!b) return;
+    let x = b.x;
+    els.forEach((el, k) => {
+      el.style.left = `${Math.round(x)}px`;
       el.style.top = `${Math.round(b.y)}px`;
-      placed.push(new DOMRect(b.x, b.y, w, h));
+      x += sizes[k].w + sep;
     });
   }
   /**
@@ -1321,23 +1322,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function chooseTypeOffer(i: number) {
     const o = typePick?.offers[i];
     if (!o || !scene) return;
+    // das andere Fenster verschwindet, die Suche geht genau dort auf, wo das angeklickte stand
+    const box = typeEls.types.getBoundingClientRect();
     closeTypePick();
     const anchor = new DOMRect(o.x - 12, o.y - 12, 24, 24);
     openStrip({ kind: 'plus', target: o.target, title: scene.portTitle(o.target) });
     drawProject();
     // nur eine Maschine dieses Typs → gleich setzen
     if (o.members.length === 1) { void pickCard(o.members[0], anchor); return; }
-    openQuick(o.target, anchor, o.type);
+    openQuick(o.target, anchor, o.type, { x: box.left, y: box.top });
   }
   /** Punkt im Fenster antippen = wie das ⊕ im 3D antippen (Suche mit passenden Maschinen) */
   function choosePoint(i: number) {
     const p = typePick?.points[i];
     if (!p || !scene) return;
     const now = scene.freeTargets(p.ref.uid).find((t) => t.ref.port === p.ref.port) ?? p;
+    const box = typeEls.points.getBoundingClientRect();
     closeTypePick();
     openStrip({ kind: 'plus', target: p.ref, title: scene.portTitle(p.ref) });
     drawProject();
-    openQuick(p.ref, new DOMRect(now.x - 12, now.y - 12, 24, 24));
+    openQuick(p.ref, new DOMRect(now.x - 12, now.y - 12, 24, 24), undefined, { x: box.left, y: box.top });
   }
   typeEls.types.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
