@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Asset, ModelFrame } from '@/domain/catalog';
+import { resolvePortFormulas } from '@/domain/port-formulas';
 import { autoPorts, handPorts, insertPort, isDockFrame, portAxis, portClass, type AutoOffsets, type Port, type PortAxis, type PortDef, type V3 } from '@/domain/ports';
 
 /**
@@ -26,7 +27,8 @@ export function assetPorts(
     if (!a.noAutoPorts) out.push(...autoPorts(min, max, pivot?.[2], autoOffsets ?? undefined).filter((p) => p.name !== 'Hinten'));
   }
   if (toAsset) out.push(...cadPorts(a.model?.frames, toAsset, a.portInfo));
-  out.push(...handPorts(hand ?? a.ports));
+  // 0.391: Formeln mit Punktnamen (z. B. „Vorne + 500“) gegen die Punkte davor ausrechnen
+  out.push(...handPorts(resolvePortFormulas(hand ?? a.ports, out)));
   return out;
 }
 

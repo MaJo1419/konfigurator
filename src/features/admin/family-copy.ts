@@ -63,13 +63,16 @@ function patchOf(kind: Kind, form: HTMLFormElement): ((o: Asset) => Asset) | str
     return (x) => ({ ...x, origin: { preset: o.preset, offset: [...o.offset], rotZ: o.rotZ, ...(x.origin?.align ? { align: x.origin.align } : {}) } });
   }
   const p = readPorts(d);
-  if (kind === 'ports') return p?.ports.length ? portsPatch(p.ports) : 'Keine grünen Anschlusspunkte vorhanden – erst mit „＋ Punkt“ anlegen.';
+  if (kind === 'ports') return p?.ports.length ? portsPatch(p.ports, !!form.querySelector('[data-pa-ports]')) : 'Keine grünen Anschlusspunkte vorhanden – erst mit „＋ Punkt“ anlegen.';
   if (!p) return 'Kein Einfügepunkt gefunden.';
   return (x) => ({ ...x, insert: p.insert, insertOffset: p.insertOffset });
 }
 
-/** 0.238: grüne Punkte in die anderen Maschinen einfügen (gleichnamige ersetzt, andere bleiben) */
-const portsPatch = (ports: PortDef[]) => (x: Asset): Asset => ({ ...x, ports: mergeHandPorts(x.ports, ports, x.gen?.family === 'pa') });
+/**
+ * 0.238: grüne Punkte in die anderen Maschinen einfügen (gleichnamige ersetzt, andere bleiben).
+ * Formeln: PA-Formeln nur in eine PA; 0.391 Formeln mit Punktnamen (z. B. „Vorne + 500“) passen überall.
+ */
+const portsPatch = (ports: PortDef[], fromPa: boolean) => (x: Asset): Asset => ({ ...x, ports: mergeHandPorts(x.ports, ports, x.gen?.family === 'pa' || !fromPa) });
 
 const PORTS_HINT = '<br>Gleichnamige grüne Punkte der anderen Maschinen werden ersetzt, alle anderen Punkte bleiben. '
   + 'Die Lage gilt in mm ab dem Nullpunkt – bei anderer Größe danach kurz prüfen.';
@@ -80,7 +83,7 @@ async function copyOnePort(form: HTMLFormElement, c: Catalog, a: Asset, row: HTM
   const i = rows.indexOf(row);
   const port = readPorts(new FormData(form))?.ports[i];
   if (!port) { toast('Punkt nicht gefunden.', 'err'); return; }
-  await copyToPicked(form, c, a, `Anschlusspunkt „${port.name}“`, portsPatch([port]), PORTS_HINT,
+  await copyToPicked(form, c, a, `Anschlusspunkt „${port.name}“`, portsPatch([port], !!form.querySelector('[data-pa-ports]')), PORTS_HINT,
     `Auf welche Maschinen soll der grüne Anschlusspunkt <strong>${esc(port.name)}</strong> von <strong>${esc(kennung(a))}</strong> übertragen werden?`);
 }
 

@@ -40,6 +40,7 @@ export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string
     <p class="muted small">Info je Punkt (z. B. „unten“, „baut nach links“) – erscheint in der Anlage in der Punkt-Auswahl und am ⊕.</p>
     <div data-ports-cad class="port-list">${Object.entries(a.portInfo ?? {}).map(([n, v]) => cadInfoHidden(n, v)).join('')}</div>
     <h3>Von Hand</h3>
+    ${pa ? '' : `<p class="muted small">Statt einer Zahl kannst du bei X, Y und Z mit den Namen anderer Punkte rechnen, z. B. bei Y <code>Vorne + 500</code>. Der Name steht für den Wert dieses Punkts in derselben Achse. Rechnen mit <code>+ − * /</code> und Klammern. Namen: Vorne, Hinten (= YE), YE, Links, Rechts, Oben, Unten, Solid-Edge-Punkte und grüne Punkte weiter oben in der Liste. Ändert sich das Modell, wandert der Punkt mit.</p>`}
     ${pa ? `<p class="muted small">Eigene PA: Statt einer Zahl kannst du bei X, Y und Z eine Formel mit den Variablen eintragen, z. B. <code>Länge</code> oder <code>Länge / 2 + 50</code>. Dann wandert der Punkt im Konfigurator mit den Maßen mit. Variablen: ${esc((a.gen?.pa?.vars ?? []).filter((v) => !v.toggle).map((v) => v.name).join(', ') || 'noch keine')}.</p>` : ''}
     <div data-ports-hand class="port-list">${(a.ports ?? []).map((p, i) => handRowHtml(p, i, pa)).join('')}</div>
     <div class="row wrap">
@@ -51,10 +52,9 @@ export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string
 }
 
 function handRowHtml(p: PortDef, i: number, pa = false): string {
-  // 0.109: bei eigener PA Textfeld (Zahl oder Formel)
-  const n = (k: 0 | 1 | 2, ax: string) => (pa
-    ? `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="text" value="${esc(p.f?.[k] || String(p.pos[k]).replace('.', ','))}" title="Zahl oder Formel mit Variablen" /></label>`
-    : `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${p.pos[k]}" /></label>`);
+  // 0.109: bei eigener PA Textfeld (Zahl oder Formel); 0.391: auch sonst (Formel mit Punktnamen, z. B. „Vorne + 500“)
+  const n = (k: 0 | 1 | 2, ax: string) =>
+    `<label class="xyz ${ax.toLowerCase()}">${ax}<input name="port-${ax.toLowerCase()}" type="text" value="${esc(p.f?.[k] || String(p.pos[k]).replace('.', ','))}" title="${pa ? 'Zahl oder Formel mit Variablen' : 'Zahl oder Formel mit Punktnamen, z. B. Vorne + 500'}" /></label>`;
   return `<div class="port-row" data-port-row>
     <label class="port-name">Name<input name="port-name" value="${esc(p.name)}" placeholder="Punkt ${i + 1}" /></label>
     ${n(0, 'X')}${n(1, 'Y')}${n(2, 'Z')}
