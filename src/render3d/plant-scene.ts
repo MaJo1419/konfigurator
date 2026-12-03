@@ -280,6 +280,11 @@ export interface PlantScene {
   /** 0.219 Hintergründe (DWG/DXF): eigene Ebene unter der Anlage, nicht anklickbar, nicht im Angebotsbild (null = weg) */
   setBackdrop(o: THREE.Object3D | null): void;
   /**
+   * Punktwolken (3D-Scans): eigene Ebene, nicht anklickbar, nicht im Angebotsbild (null = weg).
+   * `pick` liefert beim Messen den vordersten Scanpunkt am Sichtstrahl.
+   */
+  setClouds(o: THREE.Object3D | null, pick?: (ray: THREE.Ray, tol: number) => THREE.Vector3 | null): void;
+  /**
    * 0.280 Sicherheitszaun: eigene Ebene (je Zaun eine Gruppe mit userData.uid „fence:<id>“) – kommt mit ins Angebotsbild,
    * in die Zeichnung und ins „Alles zeigen“. userData.normal(true) schaltet gläserne Zäune fürs Bild kurz normal.
    */
@@ -450,6 +455,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   container.classList.add('plant-scene');
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // Punktwolken: Schnitt-Box über Schnittebenen je Material
+  renderer.localClippingEnabled = true;
   container.append(renderer.domElement);
   const dom = renderer.domElement;
 
@@ -479,6 +486,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let loopLayer: THREE.Object3D | null = null;
   let routeLayer: THREE.Object3D | null = null;
   let backdrop: THREE.Object3D | null = null;
+  let cloudRoot: THREE.Object3D | null = null;
+  let cloudPick: ((ray: THREE.Ray, tol: number) => THREE.Vector3 | null) | null = null;
   // 0.280 Sicherheitszaun
   let fenceRoot: THREE.Object3D | null = null;
   let fenceInput: SceneInput | null = null;
@@ -1031,7 +1040,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
     const old = renderer.getSize(new THREE.Vector2());
     const oldRatio = renderer.getPixelRatio();
-    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, hallRoot, mirRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
+    const hidden: THREE.Object3D[] = [grid, selBox, selShadow, axes, coordLine, backdrop, cloudRoot, hallRoot, mirRoot].filter((o): o is NonNullable<typeof o> => !!o && o.visible);
     // Bereiche nur im Bild, wenn sie im Angebot eingeschaltet sind
     const shown = display.areas;
     display.areas = withAreas;
@@ -3048,6 +3057,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       });
       return pts.length ? new Float32Array(pts) : null;
     },
+    cloudPick: (ray, tol) => (cloudRoot?.visible && cloudPick ? cloudPick(ray, tol) : null),
     onActive: (on) => { if (on) { setSelected(null); setMulti([]); setBoxMode(false); } opts.onMeasure?.(on); },
   });
 
@@ -3237,6 +3247,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     setBackdrop(o) {
       if (backdrop) scene.remove(backdrop);
       backdrop = o;
+      if (o) scene.add(o);
+    },
+    setClouds(o, pick) {
+      if (cloudRoot) scene.remove(cloudRoot);
+      cloudRoot = o;
+      cloudPick = pick ?? null;
       if (o) scene.add(o);
     },
     setFence(o) {
