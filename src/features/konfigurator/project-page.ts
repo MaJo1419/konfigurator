@@ -285,10 +285,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </section>
       <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
-      <div class="quick-add type-pick" data-type-pick hidden role="dialog" aria-label="Nach Typ ansetzen">
+      <div class="quick-add type-pick" data-type-pick="behind" hidden role="dialog" aria-label="Nach Typ dahinter setzen">
         <div class="quick-head" data-type-pick-head></div>
         <div class="type-pick-list" data-type-pick-list></div>
-        <div class="quick-foot muted small">Typ antippen → Maschine wählen · Esc schließt · grünen Punkt antippen = wie bisher</div>
+      </div>
+      <div class="quick-add type-pick" data-type-pick="before" hidden role="dialog" aria-label="Nach Typ davor setzen">
+        <div class="quick-head" data-type-pick-head></div>
+        <div class="type-pick-list" data-type-pick-list></div>
       </div>
       <div class="quick-add" data-quick hidden role="dialog" aria-label="Maschine am Punkt suchen">
         <div class="quick-head" data-quick-head></div>
@@ -1137,12 +1140,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Nur wo die Stelle frei ist. Ein ⊕ (grüner Punkt) antippen = Anschlusspunkt-Logik wie bisher.
    */
   type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[] };
-  const typeEl = $('[data-type-pick]'), typeList = $('[data-type-pick-list]');
+  /** 0.393 (Basti): zwei kleine Fenster – vorne „dahinter“, hinten „davor“ (beides kann gleichzeitig gehen) */
+  const typeEls = { behind: $('[data-type-pick="behind"]'), before: $('[data-type-pick="before"]') };
   let typePick: { uid: string; offers: TypeOffer[] } | null = null;
+  /** für welche Maschine das Feld zuletzt aufging – nach Esc erst bei einer anderen Auswahl wieder */
+  let typeShownFor: string | null = null;
+  let typeWait = 0;
   function closeTypePick() {
     if (!typePick) return;
     typePick = null;
-    typeEl.hidden = true;
+    typeEls.behind.hidden = true;
+    typeEls.before.hidden = true;
     scene?.previewAt(null);
   }
   function typeOffersOf(uid: string): TypeOffer[] {
@@ -1180,20 +1188,49 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!offers.length) { closeTypePick(); return; }
     typePick = { uid, offers };
     const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
-    $('[data-type-pick-head]').textContent = `Nach Typ ansetzen an ${scene.portTitle(offers[0].target).split(' · ')[0]}`;
-    typeList.innerHTML = offers.map((o, i) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
-        title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
-        <strong>${esc(o.type)}</strong>
-        <span class="small">${o.back ? '◂ davor' : '▸ dahinter'} · ${esc(fmtGap(o.gap))}</span>
-        <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
-      </button>`).join('');
-    typeEl.hidden = false;
-    // neben die Maschine (am Punkt des ersten Angebots), möglichst rechts davon
-    const w = typeEl.offsetWidth, h = typeEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
-    const ax = offers[0].x, ay = offers[0].y;
-    const x = ax + 24 + w <= vw - 8 ? ax + 24 : Math.max(8, ax - w - 24);
-    typeEl.style.left = `${x}px`;
-    typeEl.style.top = `${Math.max(8, Math.min(ay - 20, vh - h - 8))}px`;
+    const at = scene.portTitle(offers[0].target).split(' · ')[0];
+    const placed: DOMRect[] = [];
+    for (const back of [false, true]) {
+      const el = back ? typeEls.before : typeEls.behind;
+      const list = offers.map((o, i) => ({ o, i })).filter((x) => x.o.back === back);
+      el.hidden = !list.length;
+      if (!list.length) continue;
+      el.querySelector<HTMLElement>('[data-type-pick-head]')!.textContent = back ? `Davor setzen an ${at} (YE)` : `Dahinter setzen an ${at} (Vorne)`;
+      el.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
+          title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
+          <strong>${esc(o.type)}</strong>
+          <span class="small">${o.back ? '◂' : '▸'} ${esc(fmtGap(o.gap))}</span>
+          <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
+        </button>`).join('');
+      // jedes Fenster neben seinen Punkt; liegen beide übereinander, das zweite darunter schieben
+      const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+      const ax = list[0].o.x, ay = list[0].o.y;
+      // „dahinter“ rechts vom Punkt Vorne, „davor“ links vom YE (reicht der Platz nicht, auf die andere Seite)
+      const right = ax + 24, left = ax - w - 24;
+      const x = back ? (left >= 8 ? left : Math.min(right, vw - w - 8)) : (right + w <= vw - 8 ? right : Math.max(8, left));
+      let y = Math.max(8, Math.min(ay - 20, vh - h - 8));
+      for (const r of placed) if (x < r.right && x + w > r.left && y < r.bottom && y + h > r.top) y = Math.min(vh - h - 8, r.bottom + 8);
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      placed.push(new DOMRect(x, y, w, h));
+    }
+  }
+  /**
+   * Nach jedem Zeichnen: hat sich die aktive Maschine geändert (Klick im 3D, in der Positionsliste, gerade eingefügt …),
+   * das Feld für sie öffnen – sobald sie im 3D steht (eine neu eingefügte wird erst noch geladen).
+   */
+  function syncTypePick() {
+    if (!selected) { typeShownFor = null; closeTypePick(); return; }
+    if (selected === typeShownFor) return;
+    typeShownFor = selected;
+    closeTypePick();
+    const uid = selected, wait = ++typeWait;
+    const tryOpen = (n: number) => {
+      if (wait !== typeWait || selected !== uid || quick || !scene) return;
+      if (!scene.freeTargets(uid).length && !scene.openPoints(uid)) { if (n < 20) setTimeout(() => tryOpen(n + 1), 250); return; }
+      openTypePick(uid);
+    };
+    requestAnimationFrame(() => tryOpen(0));
   }
   function chooseTypeOffer(i: number) {
     const o = typePick?.offers[i];
@@ -1206,18 +1243,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (o.members.length === 1) { void pickCard(o.members[0], anchor); return; }
     openQuick(o.target, anchor, o.type);
   }
-  typeList.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
-    if (b) chooseTypeOffer(Number(b.dataset.typeOffer));
-  });
-  typeList.addEventListener('pointerover', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
-    const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
-    // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
-    if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
-  });
-  typeList.addEventListener('pointerleave', () => scene?.previewAt(null));
-  const onTypeDown = (e: PointerEvent) => { if (typePick && !typeEl.contains(e.target as Node)) closeTypePick(); };
+  for (const el of [typeEls.behind, typeEls.before]) {
+    el.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+      if (b) chooseTypeOffer(Number(b.dataset.typeOffer));
+    });
+    el.addEventListener('pointerover', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+      const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
+      // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
+      if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
+    });
+    el.addEventListener('pointerleave', () => scene?.previewAt(null));
+  }
+  const onTypeDown = (e: PointerEvent) => {
+    if (typePick && !typeEls.behind.contains(e.target as Node) && !typeEls.before.contains(e.target as Node)) closeTypePick();
+  };
   const onTypeKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && typePick) { e.stopImmediatePropagation(); closeTypePick(); } };
   document.addEventListener('pointerdown', onTypeDown, true);
   document.addEventListener('keydown', onTypeKey, true);
@@ -2426,6 +2467,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!viewPop.hidden) drawGlassBox();
     syncScene();
     refreshDrawing();
+    syncTypePick(); // 0.392/0.393: Typ-Fenster für die aktive Maschine
   }
 
   // ---------- Bereiche: Menü, Farbe, Umbenennen, Ziehen ----------
@@ -2827,8 +2869,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onSelect: (uid) => {
         if (routeTap && uid) { routeTap(uid); scene?.select(null); return; }
         selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject();
-        // 0.392: Maschine aktiv, kein Punkt gewählt → passende Typen anbieten (nach dem Zeichnen, damit die Lage stimmt)
-        if (uid) requestAnimationFrame(() => { if (selected === uid && !quick) openTypePick(uid); }); else closeTypePick();
       },
       onCanvasClick: () => closeFloating(),
       // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
