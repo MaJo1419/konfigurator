@@ -3305,9 +3305,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
     const wTags = walkTags(p.walkways ?? []);
     const fNames = fenceTags(p.fences ?? []);
+    // 0.381 Teile der 3D-Importe (Name und Art)
+    const impLabels = imports.partLabels();
     const ownerNames = new Map<string, string>([...hallsOf(p).map((h) => [`hall:${h.id}`, hallName(hallsOf(p), h.id)] as [string, string]),
       // 0.378 fremde 3D-Daten
       ...(p.imports3d ?? []).map((it) => [`imp:${it.id}`, importName(p.imports3d ?? [], it.id)] as [string, string]),
+      ...impLabels.names,
       ...(p.clouds ?? []).map((c) => [`cloud:${c.id}`, c.name || 'Punktwolke'] as [string, string]),
       // 0.320 Zäune mit Namen in „Elemente“ der Zeichnung
       ...(p.fences ?? []).map((f) => [`fence:${f.id}`, `${fNames.get(f.id) ?? ''} Sicherheitszaun`.trim()] as [string, string]),
@@ -3317,7 +3320,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, `${b.name} · ${g.name}`] as [string, string]),
     ])]);
     drawingKey = drawingKeyOf(p);
-    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, procSyms,
+    drawingApi = openDrawingEditor({ projectId: p.id, plantName: p.name, autoTitle: auto, marks, bom, computeView: (k) => sc.projectView(k), readOnly, fixedColors, ownerNames, ownerKinds: impLabels.kinds, procSyms,
       mirrorNames: new Map((p.mirrors ?? []).map((m) => [m.id, mirrorName(p.mirrors ?? [], m.id)])),
       twins: drawingTwins(p),
       // 0.265 Symbol-Bibliothek (live aus dem Katalog); Admin darf Formen als Symbol speichern
