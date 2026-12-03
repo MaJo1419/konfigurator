@@ -33,6 +33,7 @@ import { myName, setMyName, startSoftLock, storedName, type LockMode } from './s
 import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
+import { createCloudPanel } from './cloud-panel';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
 import { createWalkwayPanel } from './walkway-panel';
@@ -238,6 +239,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
         <button type="button" class="pill-btn round" data-sub aria-expanded="false" title="Fundament &amp; Stahlunterbau: Linienzug in der Draufsicht zeichnen – je Abschnitt Fundament (Wandscheiben) oder Stahlträger mit Stützen, Querlage obendrauf" aria-label="Fundament und Stahlunterbau">${UI_ICONS.sub}</button>
         <button type="button" class="pill-btn round" data-mirror aria-expanded="false" title="Linie spiegeln: ganze Linie über die Y-Achse (Kopie daneben, verschiebbar in X) oder über die X-Achse (verschiebbar in Y) – mit Namen, in der Zeichnung je Ansicht wählbar" aria-label="Linie spiegeln">${UI_ICONS.mirror}</button>
+        <button type="button" class="pill-btn round" data-clouds aria-expanded="false" title="Punktwolken: 3D-Scan (E57, LAS, PLY, XYZ) z. B. der Bestandshalle als Referenz in die Anlage legen" aria-label="Punktwolken">${UI_ICONS.cloud}</button>
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
@@ -308,6 +310,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     button: $<HTMLButtonElement>('[data-backdrops]'), host: plant, view: host, projectId: id,
     readOnly: () => readOnly,
     save: (list) => { if (project && !readOnly) persist({ ...project, backdrops: list }, { quiet: true, history: false }); },
+  });
+  // Punktwolken (3D-Scans)
+  const clouds = createCloudPanel({
+    button: $<HTMLButtonElement>('[data-clouds]'), host: plant, view: host, projectId: id,
+    readOnly: () => readOnly,
+    save: (list) => { if (project && !readOnly) persist({ ...project, clouds: list }, { quiet: true, history: false }); },
+    onReadOnlyTry: () => readOnlyHint(),
   });
   // 0.280 Sicherheitszaun
   const chainRoot = (): { uid: string; place: NonNullable<ProjectItem['place']> } | null => {
@@ -489,7 +498,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['walk', 'Übergänge und Laufwege', UI_ICONS.walk, '.walk-pop', '[data-walk]', 400],
     ['sub', 'Fundament & Stahlunterbau', UI_ICONS.sub, '.sub-pop', '[data-sub]', 420],
     ['mirror', 'Linie spiegeln', UI_ICONS.mirror, '.mir-pop', '[data-mirror]', 380],
-    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop):not(.mir-pop)', '[data-backdrops]', 360],
+    ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop):not(.mir-pop):not(.cloud-pop)', '[data-backdrops]', 360],
+    ['clouds', 'Punktwolken', UI_ICONS.cloud, '.cloud-pop', '[data-clouds]', 400],
   ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
   // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.318: acht Knöpfe (+ Halle, Übergänge/Laufwege).
@@ -2067,6 +2077,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     animBar?.syncStored();
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
+    clouds.sync(project?.clouds);
     fences.sync(project?.fences);
     hall.sync();
     walk.sync();
@@ -2194,10 +2205,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
+    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-cl-listname], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
     if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
-    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length && !project.mirrors?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
-    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml() + twinListHtml(tSets);
+    else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length && !project.mirrors?.length && !project.clouds?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
+    else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + clouds.listHtml() + mirror.listHtml() + twinListHtml(tSets);
     else itemsEl.innerHTML = gs.map((g) => {
       const closed = areasClosed.has(g.area.id);
       const range = rangeText(g, (u) => nums.get(u)?.pos);
@@ -2221,7 +2232,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="icon-btn" data-action="area-menu" data-area="${id}" title="Bereich: umbenennen, Farbe, gläsern, auflösen" aria-label="Bereich-Menü">⋯</button>
         </div>
         <div class="area-items" ${closed ? 'hidden' : ''}>${rows(g.uids.map((u) => byUid.get(u)!))}${areaFenceRows(g.area.id)}</div>`;
-    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml() + mirror.listHtml() + twinListHtml(tSets);
+    }).join('') + fenceRows() + walk.listHtml() + hall.listHtml() + clouds.listHtml() + mirror.listHtml() + twinListHtml(tSets);
     // teils an, teils aus: Kästchen halb gefüllt
     itemsEl.querySelectorAll<HTMLInputElement>('[data-mixed]').forEach((c) => { c.indeterminate = true; });
     const offAll = project.items.filter((x) => x.off).length;
@@ -2576,16 +2587,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
-  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement) || mirror.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
+  itemsEl.addEventListener('click', (e) => { if (fences.onListAction(e.target as HTMLElement) || hall.onListAction(e.target as HTMLElement) || clouds.onListAction(e.target as HTMLElement) || walk.onListAction(e.target as HTMLElement) || mirror.onListAction(e.target as HTMLElement)) e.stopPropagation(); });
   // 0.313 (Basti): Halle in der Positionsliste umbenennen
   itemsEl.addEventListener('change', (e) => {
     // 0.356: Name einer Spiegel-Variante
     const tn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-twin-name]');
     if (tn) { twinRename(tn.dataset.twinName!, tn.value); return; }
+    if (clouds.onListChange(e.target as HTMLElement)) return;
     if (!walk.onListChange(e.target as HTMLElement) && !mirror.onListChange(e.target as HTMLElement)) hall.onListChange(e.target as HTMLElement);
   });
   itemsEl.addEventListener('keydown', (e) => {
-    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
+    const hn = (e.target as HTMLElement).closest<HTMLInputElement>('[data-hall-name], [data-cl-listname], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
     if (hn && e.key === 'Enter') { e.preventDefault(); hn.blur(); return; }
     if (hn && e.key === 'Escape') { e.preventDefault(); hn.value = hn.defaultValue; hn.blur(); return; }
     const g = (e.target as HTMLElement).closest<HTMLElement>('[data-grip]');
@@ -2704,6 +2716,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });
     scene.setGrid(grid);
     backdrops.attach(scene);
+    clouds.attach(scene);
     fences.attach(scene);
     hall.attach(scene);
     walk.attach(scene);
@@ -3766,6 +3779,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     disposed = true;
     drawingApi?.();
     backdrops.dispose();
+    clouds.dispose();
     fences.dispose();
     hall.dispose();
     walk.dispose();

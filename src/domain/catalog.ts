@@ -784,6 +784,8 @@ export interface Project {
   sim?: Partial<SimSettings>;
   /** 0.219 Hintergründe (DWG/DXF) als Referenz im 3D/Grundriss, siehe domain/backdrop.ts */
   backdrops?: import('./backdrop').Backdrop[];
+  /** Punktwolken (3D-Scans) als Referenz im 3D, siehe domain/cloud.ts */
+  clouds?: import('./cloud').PointCloud[];
   /** 0.280 Sicherheitszaun: gezeichnete Zaunverläufe (Felder werden daraus berechnet), siehe domain/fence.ts */
   fences?: import('./fence').Fence[];
   /** 0.286 (Basti): alle Zäune im Angebot als eine Position ganz am Schluss, ohne Positionsnummer */

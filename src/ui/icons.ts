@@ -26,6 +26,8 @@ export const UI_ICONS = {
   sub: svg('<path d="M2 6h20"/><path d="M3 21V9h7v12M14 21V9h7v12"/><path d="M5.5 21v-7h2v7M16.5 21v-7h2v7" opacity=".55"/><path d="M1 21h22"/>'),
   // 0.338 Linie spiegeln: Spiegelachse gestrichelt, Linie links, gespiegelte Kopie rechts
   mirror: svg('<path d="M12 2v20" stroke-dasharray="2.5 2"/><path d="M9 5L3 8v11l6-3z"/><path d="M15 5l6 3v11l-6-3z" opacity=".55"/>'),
+  /** Punktwolke (3D-Scan): Punkte in Form einer Halle */
+  cloud: svg('<path d="M3 20h18" opacity=".55"/><g fill="currentColor" stroke="none"><circle cx="4" cy="17" r="1.1"/><circle cx="4" cy="12.5" r="1.1"/><circle cx="4" cy="8" r="1.1"/><circle cx="8" cy="5" r="1.1"/><circle cx="12" cy="3.5" r="1.1"/><circle cx="16" cy="5" r="1.1"/><circle cx="20" cy="8" r="1.1"/><circle cx="20" cy="12.5" r="1.1"/><circle cx="20" cy="17" r="1.1"/><circle cx="9" cy="16" r="1.1"/><circle cx="14" cy="13" r="1.1"/><circle cx="12" cy="17.5" r="1.1"/></g>'),
   hall: svg('<path d="M3 21V5M21 21V5M8 21V5M16 21V5" opacity=".55"/><rect x="2" y="4" width="3" height="17"/><rect x="19" y="4" width="3" height="17"/><path d="M2 13h20"/><path d="M1 21h22"/>'),
   fence: svg('<path d="M4 3v18M12 3v18M20 3v18"/><path d="M4 7h16M4 17h16"/><path d="M4 12h16" opacity=".5"/><path d="M8 7v10M16 7v10" opacity=".5"/><path d="M2.5 21h3M10.5 21h3M18.5 21h3"/>'),
   film: svg('<rect x="3" y="9" width="18" height="11" rx="1.5"/><path d="M3 9l1.6-4.6 16 1.6L21 9"/><path d="M8 4.9L7 9M13 5.4L12 9M18 5.9L17 9"/>'),
