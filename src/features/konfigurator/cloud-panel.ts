@@ -45,6 +45,8 @@ export function createCloudPanel(o: {
   let layer: CloudLayer | null = null;
   let picking: { id: string; mode: 'basis' | 'align'; off: () => void } | null = null;
   let busy: { abort(): void } | null = null;
+  /** letzter Fehler beim Einfügen – bleibt im Fenster stehen, bis man ihn wegklickt oder neu einfügt */
+  let lastError: string | null = null;
   const open = new Set<string>();
   let lastRo = false;
 
@@ -151,6 +153,7 @@ export function createCloudPanel(o: {
         ${ro ? '' : `<button type="button" class="btn small primary" data-cl-act="add" ${list.length >= MAX_CLOUDS || busy ? 'disabled' : ''}>＋ Scan einfügen</button>`}
         <button type="button" class="icon-btn" data-cl-act="close" aria-label="Schließen" title="Schließen">✕</button></div>
       <div class="bd-progress cl-progress" data-cl-progress ${busy ? '' : 'hidden'}><span data-cl-ptext>Wird gelesen …</span><progress max="1" value="0" data-cl-pbar></progress><button type="button" class="btn small" data-cl-act="abort">Abbrechen</button></div>
+      ${lastError ? `<div class="cl-error" role="alert"><span>⚠ ${esc(lastError)}</span><button type="button" class="icon-btn" data-cl-act="errclose" aria-label="Meldung schließen" title="Meldung schließen">✕</button></div>` : ''}
       ${rows || `<p class="muted small bd-empty">Noch keine Punktwolke. Mit <b>＋ Scan einfügen</b> einen 3D-Scan (${CLOUD_FORMATS_TEXT}) als Referenz in die Anlage legen – z. B. die Bestandshalle des Kunden. Datei auch einfach hierher ziehen.</p>`}
       <p class="note">Die Scan-Datei wird auf deinem Rechner gelesen und ausgedünnt (ein Punkt je ca. 2 cm, höchstens 3,5 Mio. Punkte) – nur das Ergebnis wird gespeichert (max. 15 MB). Auch Dateien mit mehreren GB gehen, das Lesen dauert dann einige Minuten. Punktwolken sind nicht anklickbar, beim 📏 Messen rasten Scanpunkte ein. Nicht im Angebot.</p>
     </div>`);
@@ -195,18 +198,40 @@ export function createCloudPanel(o: {
   o.button.addEventListener('click', () => show(pop.hidden));
 
   // ---------- Einfügen ----------
+  function fail(f: File, e: unknown) {
+    busy = null;
+    lastError = `${f.name}: ${errorText(e)}`;
+    draw();
+    toast(lastError, 'err');
+  }
   async function addFile(f: File) {
-    if (busy) return;
+    if (busy) { toast('Es wird schon eine Datei gelesen – bitte warten oder abbrechen.', 'err'); return; }
     if (list.length >= MAX_CLOUDS) { toast(`Höchstens ${MAX_CLOUDS} Punktwolken je Anlage.`, 'err'); return; }
-    const { importCloudFile, cloudKind } = await import('@/render3d/cloud-import');
-    if (!cloudKind(f.name)) { toast(`„${f.name}“: erlaubt sind ${CLOUD_FORMATS_TEXT}.`, 'err'); return; }
-    const job = importCloudFile(f, (text, frac) => {
+    lastError = null;
+    // sofort zeigen, dass etwas passiert (der Leser wird erst jetzt nachgeladen)
+    let stopped = false;
+    busy = { abort: () => { stopped = true; } };
+    draw();
+    const say = (text: string, frac: number) => {
       const t = pop.querySelector<HTMLElement>('[data-cl-ptext]'), b = pop.querySelector<HTMLProgressElement>('[data-cl-pbar]');
       if (t) t.textContent = `${f.name}: ${text}`;
       if (b) b.value = frac;
-    });
+    };
+    say(`wird vorbereitet (${fmtMb(f.size)}) …`, 0);
+    let mod: typeof import('@/render3d/cloud-import');
+    try {
+      mod = await import('@/render3d/cloud-import');
+    } catch (e) {
+      fail(f, new Error(`Der Leser konnte nicht geladen werden (${errorText(e)}). Bitte die Seite mit Strg + Umschalt + R neu laden.`));
+      return;
+    }
+    if (stopped) { busy = null; draw(); return; }
+    if (!mod.cloudKind(f.name)) { fail(f, new Error(`erlaubt sind ${CLOUD_FORMATS_TEXT}.`)); return; }
+    let job: ReturnType<typeof mod.importCloudFile>;
+    try {
+      job = mod.importCloudFile(f, say);
+    } catch (e) { fail(f, e); return; }
     busy = job;
-    draw();
     try {
       const res = await job.done;
       const t = pop.querySelector<HTMLElement>('[data-cl-ptext]');
@@ -228,9 +253,8 @@ export function createCloudPanel(o: {
       toast(`„${f.name}“ eingefügt: ${res.count.toLocaleString('de-DE')} Punkte (von ${res.srcCount.toLocaleString('de-DE')})${res.floor !== undefined ? ', Boden liegt auf Z = 0' : ''}. Jetzt mit 📍 und ↕ ausrichten.`, 'ok');
       setTimeout(() => fitTo(c.id), 80);
     } catch (e) {
-      busy = null;
-      draw();
-      if (errorText(e) !== 'Abgebrochen.') toast(`${f.name}: ${errorText(e)}`, 'err');
+      if (errorText(e) === 'Abgebrochen.') { busy = null; draw(); return; }
+      fail(f, e);
     }
   }
   file.addEventListener('change', () => {
@@ -324,6 +348,7 @@ export function createCloudPanel(o: {
     if (act === 'close') { show(false); return; }
     if (act === 'add') { file.click(); return; }
     if (act === 'abort') { busy?.abort(); busy = null; draw(); return; }
+    if (act === 'errclose') { lastError = null; draw(); return; }
     if (!id) return;
     const c = byId(id);
     if (!c) return;

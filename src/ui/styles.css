@@ -3903,3 +3903,5 @@ input, select, textarea { min-height: var(--touch); }
 .cl-ranges { display: grid; gap: 0; min-width: 0; }
 .cl-ranges input[type="range"] { width: 100%; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
 .cl-row input[type="number"] { min-height: 0; height: 30px; padding: 0 4px; font-size: .85rem; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.cloud-pop .cl-error { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); font-size: .88rem; overflow-wrap: anywhere; }
+.cloud-pop .cl-error span { flex: 1; }
