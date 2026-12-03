@@ -40,6 +40,8 @@ export interface DrawingEditorOptions {
   fixedColors?: Map<string, string>;
   /** 0.221 Anzeigename je Linien-Besitzer, der keine Maschine ist (z. B. „bg:…“ → Hintergrund) */
   ownerNames?: Map<string, string>;
+  /** 0.381 Art je Teil eines 3D-Imports (Kennung „imp:<id>:<Teil>“ → z. B. „Stützen“) – Untergruppen unter „Elemente“ */
+  ownerKinds?: Map<string, string>;
   /** 0.338 (Basti): Spiegelungen der Linie (id → Name) – je Spiegelung eine eigene Gruppe unter „Elemente“ */
   mirrorNames?: Map<string, string>;
   /** 0.356 (Basti): Spiegel-Varianten (Namen, Stand im 3D) und welche Positionen dazugehören – je Ansicht umschaltbar */
@@ -80,13 +82,21 @@ interface ViewGeo {
 }
 const BLACK = '#000000';
 /** 0.320 Gruppen unter „Elemente“ einer Ansicht */
-type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'imp' | 'bg';
-/** feste Gruppe oder 0.338 Spiegelung „mir:<id>“ */
-type VisGroup = FixedGroup | `mir:${string}`;
+type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'bg';
+/** feste Gruppe oder 0.338 Spiegelung „mir:<id>“ oder 0.381 3D-Import „imp:<id>“ */
+type VisGroup = FixedGroup | `mir:${string}` | `imp:${string}`;
 type VisState = 'show' | 'glass' | 'off';
-const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', imp: '3D-Importe (IFC/STEP)', bg: 'Hintergründe (DWG/DXF)' };
-const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : u.startsWith('imp:') ? 'imp' : 'mach');
+const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', bg: 'Hintergründe (DWG/DXF)' };
+const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : u.startsWith('imp:') ? `imp:${u.split(':')[1]}` : 'mach');
 /** 0.320 aufgeklappte Gruppen (Maschinen standardmäßig zu) – je Browser gemerkt */
+/**
+ * 0.381 Zugehörigkeit zu einer Zeile unter „Elemente“: Gruppe (z. B. „imp:<id>“) oder Untergruppe „imp:<id>|<Typ>“
+ * (Teile eines 3D-Imports nach Art, z. B. alle Stützen); `kinds` = Art je Kennung.
+ */
+const inVisGroup = (u: string, key: string, kinds?: Map<string, string>): boolean => {
+  const i = key.indexOf('|');
+  return i < 0 ? visGroupOf(u) === key : visGroupOf(u) === key.slice(0, i) && kinds?.get(u) === key.slice(i + 1);
+};
 const visOpen = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('drw-vis-open') ?? '[]') as string[]; } catch { return []; } })());
 /** 0.263 Hilfetexte der Werkzeuge für Formen */
 const SHP_TIPS: Record<ShapeToolKind, string> = {
@@ -1037,7 +1047,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (pu) { if (d.open) psymOpen.add(pu); else psymOpen.delete(pu); return; }
     // 0.320 Gruppen unter „Elemente“ offen/zu merken
     const vg = d.dataset?.visGrp;
-    if (vg) { if (d.open) visOpen.add(vg); else visOpen.delete(vg); try { localStorage.setItem('drw-vis-open', JSON.stringify([...visOpen])); } catch { /* egal */ } return; }
+    if (vg) {
+      if (d.open) visOpen.add(vg); else visOpen.delete(vg);
+      try { localStorage.setItem('drw-vis-open', JSON.stringify([...visOpen])); } catch { /* egal */ }
+      // 0.381: Teile eines 3D-Imports erst beim Aufklappen aufbauen (können sehr viele sein)
+      if (d.open && d.hasAttribute('data-lazy') && !d.querySelector('.drw-vrow')) keepScroll(() => drawSide());
+      return;
+    }
     const k = d.dataset?.acc;
     if (!k) return;
     if (d.open) accOpen.add(k); else accOpen.delete(k);
@@ -1125,6 +1141,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (grp.startsWith('mir:')) return { ...ownerLabel(uid.slice(grp.length + 1)), grp };
     const extra = o.ownerNames?.get(uid);
     if (grp === 'bg') return { text: extra ?? 'Hintergrund', sub: 'DWG/DXF', bg: true, grp };
+    if (grp.startsWith('imp:')) return { text: extra ?? 'Teil', sub: '', bg: false, grp };
     if (grp !== 'mach') return { text: extra ?? groupTitle(grp), sub: '', bg: false, grp };
     const m = o.marks.get(uid);
     const name = o.bom.rows.find((r) => r.uid === uid)?.name ?? '';
@@ -1134,6 +1151,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** Überschrift einer Gruppe unter „Elemente“ (0.338: Spiegelung mit ihrem Namen) */
   function groupTitle(grp: VisGroup): string {
     if (grp.startsWith('mir:')) return o.mirrorNames?.get(grp.slice(4)) ?? 'Spiegelung';
+    if (grp.startsWith('imp:')) return o.ownerNames?.get(grp) ?? '3D-Import';
     return VIS_GROUPS[grp as FixedGroup];
   }
   /** 0.320 Zustand eines Elements in einer Ansicht: sichtbar, gläsern oder ausgeblendet */
@@ -1188,7 +1206,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     // 0.338: nach den festen Gruppen je Spiegelung eine Gruppe (Reihenfolge wie im Spiegeln-Fenster)
     const mirGroups = [...new Set(list.map((x) => x.grp).filter((g) => g.startsWith('mir:')))]
       .sort((a, c) => [...(o.mirrorNames?.keys() ?? [])].indexOf(a.slice(4)) - [...(o.mirrorNames?.keys() ?? [])].indexOf(c.slice(4)));
-    const groups = [...(Object.keys(VIS_GROUPS) as VisGroup[]), ...mirGroups].map((grp) => {
+    // 0.381: je 3D-Import eine Gruppe (Reihenfolge wie in der Positionsliste)
+    const impOrder = [...(o.ownerNames?.keys() ?? [])];
+    const impGroups = [...new Set(list.map((x) => x.grp).filter((g) => g.startsWith('imp:')))].sort((a, c) => impOrder.indexOf(a) - impOrder.indexOf(c));
+    const groups = [...(Object.keys(VIS_GROUPS) as VisGroup[]), ...mirGroups, ...impGroups].map((grp) => {
       const items = list.filter((x) => x.grp === grp);
       const ord = (u: string) => order.get(grp === 'mach' ? u : u.slice(grp.length + 1)) ?? 1e9;
       if (grp === 'mach' || grp.startsWith('mir:')) items.sort((a, c) => ord(a.u) - ord(c.u) || a.text.localeCompare(c.text, 'de', { numeric: true }));
@@ -1196,10 +1217,28 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const sts = new Set(items.map((x) => visState(v, x.u)));
       const all = sts.size === 1 ? [...sts][0] : null;
       const badge = `${items.filter((x) => visState(v, x.u) !== 'off').length} / ${items.length}`;
-      const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht"${grp.startsWith('mir:') ? ` title="${esc(`Spiegelung „${groupTitle(grp)}“ – gespiegelte Linie`)}"` : ''}>${esc(groupTitle(grp))}</span><span class="drw-acc-b">${badge}</span>
+      const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht"${grp.startsWith('mir:') ? ` title="${esc(`Spiegelung „${groupTitle(grp)}“ – gespiegelte Linie`)}"` : grp.startsWith('imp:') ? ` title="${esc(`3D-Import „${groupTitle(grp)}“ – ganze Datei auf einmal`)}"` : ''}>${esc(groupTitle(grp))}</span><span class="drw-acc-b">${badge}</span>
           ${(() => { const cs = new Set(items.map((x) => v.tint?.[x.u] ?? '')); const one = cs.size === 1 ? [...cs][0] : ''; return colIn(`data-drw-vgcol="${esc(grp)}"`, one || undefined, `Alle ${groupTitle(grp)}`); })()}
           ${stBtns(`data-drw-vgrp="${esc(grp)}"`, all, grp === 'bg', `Alle ${groupTitle(grp)}`)}</summary>`;
       const open = visOpen.has(grp) || (grp !== 'mach' && items.length <= 3);
+      // 0.381 (Basti): 3D-Import – Teile nach Art (Stützen, Träger …), jede Art auf einmal oder je Teil
+      if (grp.startsWith('imp:')) {
+        const kinds = new Map<string, typeof items>();
+        for (const x of items) { const k = o.ownerKinds?.get(x.u) || 'Bauteile'; (kinds.get(k) ?? kinds.set(k, []).get(k)!).push(x); }
+        items.sort((a, c) => a.text.localeCompare(c.text, 'de', { numeric: true }));
+        const subs = [...kinds.entries()].sort((a, c) => c[1].length - a[1].length || a[0].localeCompare(c[0], 'de')).map(([k, xs]) => {
+          const key = `${grp}|${k}`;
+          const kst = new Set(xs.map((x) => visState(v, x.u)));
+          const kcs = new Set(xs.map((x) => v.tint?.[x.u] ?? ''));
+          const kOpen = visOpen.has(key);
+          xs.sort((a, c) => a.text.localeCompare(c.text, 'de', { numeric: true }));
+          return `<details class="drw-vis-g drw-vis-sub" data-vis-grp="${esc(key)}" data-lazy${kOpen ? ' open' : ''}><summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht">${esc(k)}</span><span class="drw-acc-b">${xs.filter((x) => visState(v, x.u) !== 'off').length} / ${xs.length}</span>
+            ${colIn(`data-drw-vgcol="${esc(key)}"`, kcs.size === 1 ? [...kcs][0] || undefined : undefined, `Alle ${k}`)}
+            ${stBtns(`data-drw-vgrp="${esc(key)}"`, kst.size === 1 ? [...kst][0] : null, false, `Alle ${k}`)}</summary>
+            <div class="drw-vis-list">${kOpen ? xs.slice(0, 400).map(row).join('') + (xs.length > 400 ? `<p class="muted small">… und ${xs.length - 400} weitere – für einzelne Teile bitte im 3D unter 3D-Import ⚙ ausblenden.</p>` : '') : ''}</div></details>`;
+        }).join('');
+        return `<details class="drw-vis-g" data-vis-grp="${grp}"${open ? ' open' : ''}>${head}<div class="drw-vis-list">${subs}</div></details>`;
+      }
       return `<details class="drw-vis-g" data-vis-grp="${grp}"${open ? ' open' : ''}>${head}<div class="drw-vis-list">${items.map(row).join('')}</div></details>`;
     }).join('');
     return {
@@ -1721,7 +1760,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     else if (v && t.matches('[data-drw-hiddenw]')) { v.hiddenW = Number(t.value); changed(); }
     else if (v && t.matches('[data-drw-hidden]')) { v.hidden = t.checked; changed(); }
     else if (v && t.matches('[data-drw-vcol]')) setTint(v, [t.dataset.drwVcol!], t.value || null);
-    else if (v && t.matches('[data-drw-vgcol]')) setTint(v, [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === t.dataset.drwVgcol), t.value || null);
+    else if (v && t.matches('[data-drw-vgcol]')) setTint(v, [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => inVisGroup(u, t.dataset.drwVgcol!, o.ownerKinds)), t.value || null);
     // 0.335 gemeinsame Farbauswahl
     else if (t.matches('[data-drw-pcol]')) {
       const u = t.dataset.drwPcol!;
@@ -1881,7 +1920,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     // 0.320 sichtbar / gläsern / ausgeblendet – je Element oder ganze Gruppe
     if ((d.drwVstate || d.drwVgrp) && v && d.st) {
       e.preventDefault();
-      const uids = d.drwVstate ? [d.drwVstate] : [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => visGroupOf(u) === d.drwVgrp);
+      const uids = d.drwVstate ? [d.drwVstate] : [...new Set(baseOf(v)?.p.uids ?? [])].filter((u) => inVisGroup(u, d.drwVgrp!, o.ownerKinds));
       setVisState(v, uids, d.st as VisState);
       visChanged(v);
       return;
