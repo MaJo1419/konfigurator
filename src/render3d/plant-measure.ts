@@ -22,8 +22,8 @@ export interface PlantMeasure {
   dispose(): void;
 }
 
-type Kind = 'Ecke' | 'Kreismitte' | 'Bogenmitte' | 'Kantenmitte' | 'Kante' | 'Fläche' | 'DWG-Punkt' | 'Boden';
-const PRIO: Record<Kind, number> = { Ecke: 0, 'DWG-Punkt': 0, Kreismitte: 1, Bogenmitte: 1, Kantenmitte: 2, Kante: 3, Fläche: 4, Boden: 5 };
+type Kind = 'Ecke' | 'Kreismitte' | 'Bogenmitte' | 'Kantenmitte' | 'Kante' | 'Fläche' | 'DWG-Punkt' | 'Scanpunkt' | 'Boden';
+const PRIO: Record<Kind, number> = { Ecke: 0, 'DWG-Punkt': 0, Scanpunkt: 3, Kreismitte: 1, Bogenmitte: 1, Kantenmitte: 2, Kante: 3, Fläche: 4, Boden: 5 };
 interface Hit { p: THREE.Vector3; kind: Kind; label: string; d: number }
 interface Measure { a: Hit; b: Hit; line: THREE.Line; marks: THREE.Mesh[]; tag: HTMLElement }
 
@@ -43,6 +43,8 @@ export function createPlantMeasure(ctx: {
   sources(): MeasureSource[];
   /** Linienenden der sichtbaren Hintergründe (x, y, z, x, y, z …, Welt-mm) */
   backdropPoints(): Float32Array | null;
+  /** Punktwolken: vorderster Scanpunkt am Sichtstrahl (höchstens `tol` mm daneben) */
+  cloudPick?(ray: THREE.Ray, tol: number): THREE.Vector3 | null;
   /** Werkzeug an/aus (Knopf oben) */
   onActive?(on: boolean): void;
 }): PlantMeasure {
@@ -191,6 +193,13 @@ export function createPlantMeasure(ctx: {
         if (d < bd) { bd = d; best = i; }
       }
       if (best >= 0) hits.push({ p: new THREE.Vector3(bg[best], bg[best + 1], bg[best + 2]), kind: 'DWG-Punkt', label: 'Hintergrund · Linienende', d: bd });
+    }
+    // Punktwolken: vorderster Scanpunkt unter dem Zeiger
+    if (ctx.cloudPick) {
+      ndc.set((px / rect.width) * 2 - 1, -(py / rect.height) * 2 + 1);
+      rc.setFromCamera(ndc, camera);
+      const q = ctx.cloudPick(rc.ray, worldPerPx() * BG_PX * 0.5);
+      if (q) { const s = screenOf(q, rect); hits.push({ p: q, kind: 'Scanpunkt', label: 'Punktwolke · Scanpunkt', d: Math.hypot(s.x - px, s.y - py) }); }
     }
     hits.sort((a, b) => PRIO[a.kind] - PRIO[b.kind] || a.d - b.d);
     const objs = srcs.map((s) => s.obj);
