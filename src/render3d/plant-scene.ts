@@ -239,6 +239,8 @@ export interface PlantScene {
    * (Fenster-Koordinaten) – für „Nach Typ ansetzen“. Leer = Maschine noch nicht geladen oder ausgeblendet.
    */
   freeTargets(uid: string): { ref: PortRef; port: Port; x: number; y: number }[];
+  /** 0.394: Umriss der Maschine auf dem Bildschirm (Fenster-Koordinaten), null = nicht geladen */
+  screenRect(uid: string): DOMRect | null;
   /**
    * 0.058: nächster freier Punkt zum Weiterbauen an Element `uid` (null = noch nicht geladen oder keiner frei).
    * Bevorzugt die Richtung, in der angesetzt wurde (`from` = Punkt, an dem `uid` hängt), sonst Förderrichtung +Y.
@@ -620,16 +622,17 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return b;
   }
 
-  function fitAll(extra?: THREE.Box3) {
+  /** keep (0.394, Basti): beim Platzieren die aktuelle Blickrichtung behalten – nur Ausschnitt nachführen */
+  function fitAll(extra?: THREE.Box3, keep = false) {
     const box = sceneBox(true, true);
     if (extra && !extra.isEmpty()) box.union(extra);
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
     // Achsenkreuz sichtbar: den Nullpunkt der Anlage mit ins Bild nehmen (0.051)
     else if (display.axes) box.expandByPoint(new THREE.Vector3(0, 0, 0));
-    frameBox(box, 6000);
+    frameBox(box, 6000, keep);
   }
   /** Ausschnitt auf diesen Bereich (mindestens `minR` mm groß) */
-  function frameBox(box: THREE.Box3, minR: number) {
+  function frameBox(box: THREE.Box3, minR: number, keep = false) {
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const r = Math.max(size.x, size.y, size.z, minR);
@@ -638,6 +641,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // gesperrte Ansicht (0.110): Blickrichtung behalten, nur Ausschnitt anpassen
     let dir = view === 'plan' ? plumbDir(1) : homeDir();
     if (view === '3d' && cube.locked && lockedDir) dir = lockedDir.clone();
+    if (keep && view === '3d') dir = camera.position.clone().sub(controls.target);
     camera.position.copy(center).addScaledVector(dir.normalize(), r * 20);
     controls.target.copy(center);
     camera.zoom = 1;
@@ -1575,7 +1579,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     autoPlace();
     drawAxes();
     if (!fitted && [...nodes.values()].every((x) => x.obj)) { fitted = true; fitAll(); }
-    else if (fitted && fresh && !inView(n)) fitAll(); // neues Element außerhalb des Bildes: alles zeigen
+    // neues Element außerhalb des Bildes: alles zeigen – 0.394: Blickrichtung bleibt wie gerade aktiv
+    else if (fitted && fresh && !inView(n)) fitAll(undefined, true);
     else updateGrid();
   }
 
@@ -3246,6 +3251,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const q = toScreen(t.show);
         return { ref: { uid: t.uid, port: t.port }, port: n.ports[t.port], x: r.left + q.x, y: r.top + q.y };
       });
+    },
+    screenRect(uid) {
+      const n = nodes.get(uid);
+      const b = n?.obj ? wbox(n) : null;
+      if (!b) return null;
+      const r = container.getBoundingClientRect();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
+        const q = toScreen(new THREE.Vector3(x, y, z));
+        x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+      return new DOMRect(r.left + x0, r.top + y0, x1 - x0, y1 - y0);
     },
     openPoints(uid) {
       const n = nodes.get(uid);

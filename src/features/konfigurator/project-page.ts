@@ -285,12 +285,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
       </section>
       <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
-      <div class="quick-add type-pick" data-type-pick="behind" hidden role="dialog" aria-label="Nach Typ dahinter setzen">
-        <div class="quick-head" data-type-pick-head></div>
+      <div class="quick-add type-pick pts-pick" data-type-pick="points" hidden role="dialog" aria-label="An Anschlusspunkt ansetzen">
+        <div class="quick-head">Anschlusspunkte</div>
         <div class="type-pick-list" data-type-pick-list></div>
       </div>
-      <div class="quick-add type-pick" data-type-pick="before" hidden role="dialog" aria-label="Nach Typ davor setzen">
-        <div class="quick-head" data-type-pick-head></div>
+      <div class="quick-add type-pick" data-type-pick="types" hidden role="dialog" aria-label="Nach Typ ansetzen">
+        <div class="quick-head">Nach Typ-Regel</div>
         <div class="type-pick-list" data-type-pick-list></div>
       </div>
       <div class="quick-add" data-quick hidden role="dialog" aria-label="Maschine am Punkt suchen">
@@ -1140,18 +1140,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Nur wo die Stelle frei ist. Ein ⊕ (grüner Punkt) antippen = Anschlusspunkt-Logik wie bisher.
    */
   type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[] };
-  /** 0.393 (Basti): zwei kleine Fenster – vorne „dahinter“, hinten „davor“ (beides kann gleichzeitig gehen) */
-  const typeEls = { behind: $('[data-type-pick="behind"]'), before: $('[data-type-pick="before"]') };
-  let typePick: { uid: string; offers: TypeOffer[] } | null = null;
-  /** für welche Maschine das Feld zuletzt aufging – nach Esc erst bei einer anderen Auswahl wieder */
+  type PointOffer = { ref: PortRef; port: Port; x: number; y: number };
+  /**
+   * 0.394 (Basti): zwei kleine Fenster neben der aktiven Maschine, ohne sie zu verdecken –
+   * links „Anschlusspunkte“ (alle freien Punkte, grün und grau; antippen = Suche wie am ⊕),
+   * rechts „Nach Typ-Regel“ (dahinter an Vorne, davor an YE).
+   */
+  const typeEls = { points: $('[data-type-pick="points"]'), types: $('[data-type-pick="types"]') };
+  let typePick: { uid: string; offers: TypeOffer[]; points: PointOffer[] } | null = null;
+  /** für welche Maschine die Fenster zuletzt aufgingen – nach Esc erst bei einer anderen Auswahl wieder */
   let typeShownFor: string | null = null;
   let typeWait = 0;
+  let typeTimer = 0;
   function closeTypePick() {
     if (!typePick) return;
     typePick = null;
-    typeEls.behind.hidden = true;
-    typeEls.before.hidden = true;
+    typeEls.points.hidden = true;
+    typeEls.types.hidden = true;
+    window.clearInterval(typeTimer);
     scene?.previewAt(null);
+    scene?.setActivePlus(strip?.kind === 'plus' ? strip.target : null);
   }
   function typeOffersOf(uid: string): TypeOffer[] {
     const host = assetOfItem(uid);
@@ -1182,42 +1190,120 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     return out;
   }
+  /** alle freien Punkte der Maschine: grüne/eigene zuerst, dann YE, dann die grauen automatischen */
+  function pointOffersOf(uid: string): PointOffer[] {
+    if (!scene) return [];
+    const items = project?.items ?? [];
+    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
+    const rank = (p: Port) => (p.source === 'auto' ? 2 : p.source === 'ins' ? 1 : 0);
+    return scene.freeTargets(uid).filter((p) => !hangsAt(p.port.name))
+      .sort((a, b) => rank(a.port) - rank(b.port) || a.ref.port - b.ref.port);
+  }
+  const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
   function openTypePick(uid: string) {
     if (readOnly || !scene) return;
-    const offers = typeOffersOf(uid);
-    if (!offers.length) { closeTypePick(); return; }
-    typePick = { uid, offers };
-    const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
-    const at = scene.portTitle(offers[0].target).split(' · ')[0];
-    const placed: DOMRect[] = [];
-    for (const back of [false, true]) {
-      const el = back ? typeEls.before : typeEls.behind;
+    const offers = typeOffersOf(uid), points = pointOffersOf(uid);
+    if (!offers.length && !points.length) { closeTypePick(); return; }
+    typePick = { uid, offers, points };
+    typeEls.points.hidden = !points.length;
+    typeEls.points.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = points.map((p, i) => {
+      const kind = p.port.source === 'auto' ? 'auto' : p.port.source === 'ins' ? 'ins' : 'own';
+      const name = scene!.portTitle(p.ref).split(' · ').slice(1).join(' · ') || p.port.name;
+      return `<button type="button" class="type-pick-item pt-item" data-type-point="${i}" title="An ${esc(name)} ansetzen – Maschine suchen">
+          <i class="pt-dot ${kind}"></i><strong>${esc(name)}</strong>
+          <span class="muted small">${kind === 'auto' ? 'automatisch' : kind === 'ins' ? 'Einfügepunkt' : 'Anschluss'}</span>
+        </button>`;
+    }).join('');
+    typeEls.types.hidden = !offers.length;
+    const section = (back: boolean) => {
       const list = offers.map((o, i) => ({ o, i })).filter((x) => x.o.back === back);
-      el.hidden = !list.length;
-      if (!list.length) continue;
-      el.querySelector<HTMLElement>('[data-type-pick-head]')!.textContent = back ? `Davor setzen an ${at} (YE)` : `Dahinter setzen an ${at} (Vorne)`;
-      el.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
+      if (!list.length) return '';
+      return `<div class="tp-sec muted small">${back ? 'Davor setzen (an YE)' : 'Dahinter setzen (an Vorne)'}</div>` + list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
           title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
           <strong>${esc(o.type)}</strong>
           <span class="small">${o.back ? '◂' : '▸'} ${esc(fmtGap(o.gap))}</span>
           <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
         </button>`).join('');
-      // jedes Fenster neben seinen Punkt; liegen beide übereinander, das zweite darunter schieben
-      const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
-      const ax = list[0].o.x, ay = list[0].o.y;
-      // „dahinter“ rechts vom Punkt Vorne, „davor“ links vom YE (reicht der Platz nicht, auf die andere Seite)
-      const right = ax + 24, left = ax - w - 24;
-      const x = back ? (left >= 8 ? left : Math.min(right, vw - w - 8)) : (right + w <= vw - 8 ? right : Math.max(8, left));
-      let y = Math.max(8, Math.min(ay - 20, vh - h - 8));
-      for (const r of placed) if (x < r.right && x + w > r.left && y < r.bottom && y + h > r.top) y = Math.min(vh - h - 8, r.bottom + 8);
-      el.style.left = `${x}px`;
-      el.style.top = `${y}px`;
-      placed.push(new DOMRect(x, y, w, h));
-    }
+    };
+    typeEls.types.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = section(false) + section(true);
+    placeTypePick(true);
+    // dreht/schiebt man die Ansicht, wandern die Fenster mit der Maschine mit
+    window.clearInterval(typeTimer);
+    typeTimer = window.setInterval(() => { if (typePick) placeTypePick(); }, 300);
+  }
+  /**
+   * Fenster neben die Maschine – nie über sie und möglichst nicht über andere Fenster/Leisten (Positionen, Leiste unten …).
+   * Probiert links/rechts/darüber/darunter in mehreren Höhen und nimmt die Stelle, an der am wenigsten verdeckt wird.
+   */
+  let typeLastRect = '';
+  function placeTypePick(force = false) {
+    if (!typePick || !scene) return;
+    const r = scene.screenRect(typePick.uid);
+    if (!r) return;
+    const key = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+    if (!force && key === typeLastRect) return;
+    typeLastRect = key;
+    const area = host.getBoundingClientRect();
+    const gap = 16, pad = 8;
+    // nicht über die Kopfleiste oben und nicht über die Leiste unten
+    const head = host.parentElement?.querySelector('header')?.getBoundingClientRect();
+    const low = !stripEl.hidden ? stripEl.getBoundingClientRect().top : area.bottom;
+    const minX = area.left + pad, maxX = area.right - pad;
+    const minY = Math.max(area.top, head?.bottom ?? 0) + pad, maxY = Math.min(area.bottom, low) - pad;
+    const els = [typeEls.points, typeEls.types].filter((el) => !el.hidden);
+    const mine = (el: Element | null) => !!el && (typeEls.points.contains(el) || typeEls.types.contains(el));
+    /** Anteil der Stichproben, an denen etwas anderes als das 3D-Bild oben liegt (Fenster, Leisten, Menüs, ⊕, Kurzzeichen) */
+    const blocked = (x: number, y: number, w: number, h: number) => {
+      let n = 0, k = 0;
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) {
+        const px = x + (w * (i + 0.5)) / 6, py = y + (h * (j + 0.5)) / 5;
+        const top = document.elementsFromPoint(px, py).find((e) => !mine(e));
+        k++;
+        if (!top || top.tagName !== 'CANVAS' || !host.contains(top)) n++;
+      }
+      return n / k;
+    };
+    const overlap = (x: number, y: number, w: number, h: number, o: DOMRect) =>
+      Math.max(0, Math.min(x + w, o.right) - Math.max(x, o.left)) * Math.max(0, Math.min(y + h, o.bottom) - Math.max(y, o.top)) / (w * h);
+    // andere Maschinen möglichst auch nicht verdecken (weniger schlimm als die aktive)
+    const others = (project?.items ?? []).filter((x) => x.uid !== typePick!.uid).slice(0, 80)
+      .map((x) => scene!.screenRect(x.uid)).filter((x): x is DOMRect => !!x);
+    // die ⊕ der aktiven Maschine nie zudecken
+    const dots = scene.freeTargets(typePick.uid);
+    const covers = (x: number, y: number, w: number, h: number) => dots.filter((d) => d.x > x - 20 && d.x < x + w + 20 && d.y > y - 20 && d.y < y + h + 20).length;
+    const placed: DOMRect[] = [];
+    els.forEach((el, k) => {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const clampX = (x: number) => Math.max(minX, Math.min(x, maxX - w));
+      const clampY = (y: number) => Math.max(minY, Math.min(y, maxY - h));
+      const ys = [r.top + r.height / 2 - h / 2, r.top, r.bottom - h, r.top - h / 2, r.bottom - h / 2];
+      const xs = [r.left + r.width / 2 - w / 2, r.left, r.right - w, r.left - w / 2, r.right - w / 2];
+      // bevorzugte Seite: Punkte links, Typ-Regeln rechts (ist nur eins offen: dort, wo mehr Platz ist)
+      const leftFirst = els.length === 2 ? k === 0 : r.left - minX >= maxX - r.right;
+      const sides = leftFirst ? ['l', 'r', 'u', 'd'] : ['r', 'l', 'u', 'd'];
+      let best: { x: number; y: number; s: number } | null = null;
+      sides.forEach((side, si) => {
+        // je Seite dicht daneben und etwas weiter weg
+        const list = [gap, gap + 140].flatMap((g) => side === 'l' ? ys.map((y) => [r.left - g - w, y]) : side === 'r' ? ys.map((y) => [r.right + g, y])
+          : side === 'u' ? xs.map((x) => [x, r.top - g - h]) : xs.map((x) => [x, r.bottom + g]));
+        list.forEach(([x0, y0], vi) => {
+          const x = clampX(x0), y = clampY(y0);
+          const s = overlap(x, y, w, h, r) * 10 + placed.reduce((a, p) => a + overlap(x, y, w, h, p) * 10, 0)
+            + blocked(x, y, w, h) * 3
+            + others.reduce((a, o) => a + overlap(x, y, w, h, o), 0) * 3 + covers(x, y, w, h) * 2 + si * 0.02 + vi * 0.005;
+          if (!best || s < best.s) best = { x, y, s };
+        });
+      });
+      const b = best as { x: number; y: number } | null;
+      if (!b) return;
+      el.style.left = `${Math.round(b.x)}px`;
+      el.style.top = `${Math.round(b.y)}px`;
+      placed.push(new DOMRect(b.x, b.y, w, h));
+    });
   }
   /**
    * Nach jedem Zeichnen: hat sich die aktive Maschine geändert (Klick im 3D, in der Positionsliste, gerade eingefügt …),
-   * das Feld für sie öffnen – sobald sie im 3D steht (eine neu eingefügte wird erst noch geladen).
+   * die Fenster für sie öffnen – sobald sie im 3D steht (eine neu eingefügte wird erst noch geladen).
    */
   function syncTypePick() {
     if (!selected) { typeShownFor = null; closeTypePick(); return; }
@@ -1243,21 +1329,42 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (o.members.length === 1) { void pickCard(o.members[0], anchor); return; }
     openQuick(o.target, anchor, o.type);
   }
-  for (const el of [typeEls.behind, typeEls.before]) {
-    el.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
-      if (b) chooseTypeOffer(Number(b.dataset.typeOffer));
-    });
-    el.addEventListener('pointerover', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
-      const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
-      // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
-      if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
-    });
-    el.addEventListener('pointerleave', () => scene?.previewAt(null));
+  /** Punkt im Fenster antippen = wie das ⊕ im 3D antippen (Suche mit passenden Maschinen) */
+  function choosePoint(i: number) {
+    const p = typePick?.points[i];
+    if (!p || !scene) return;
+    const now = scene.freeTargets(p.ref.uid).find((t) => t.ref.port === p.ref.port) ?? p;
+    closeTypePick();
+    openStrip({ kind: 'plus', target: p.ref, title: scene.portTitle(p.ref) });
+    drawProject();
+    openQuick(p.ref, new DOMRect(now.x - 12, now.y - 12, 24, 24));
   }
+  typeEls.types.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+    if (b) chooseTypeOffer(Number(b.dataset.typeOffer));
+  });
+  typeEls.types.addEventListener('pointerover', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
+    const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
+    // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
+    if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
+  });
+  typeEls.types.addEventListener('pointerleave', () => scene?.previewAt(null));
+  typeEls.points.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-point]');
+    if (b) choosePoint(Number(b.dataset.typePoint));
+  });
+  typeEls.points.addEventListener('pointerover', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-point]');
+    const p = b ? typePick?.points[Number(b.dataset.typePoint)] : undefined;
+    // Maus drüber: den Punkt im 3D hervorheben
+    if (p && scene) scene.setActivePlus(p.ref);
+  });
+  typeEls.points.addEventListener('pointerleave', () => scene?.setActivePlus(strip?.kind === 'plus' ? strip.target : null));
   const onTypeDown = (e: PointerEvent) => {
-    if (typePick && !typeEls.behind.contains(e.target as Node) && !typeEls.before.contains(e.target as Node)) closeTypePick();
+    // im 3D drehen/schieben lässt die Fenster offen (sie wandern mit) – Klick ins Leere wählt ab und schließt sie dann
+    const t = e.target as Node;
+    if (typePick && !typeEls.points.contains(t) && !typeEls.types.contains(t) && !host.contains(t)) closeTypePick();
   };
   const onTypeKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && typePick) { e.stopImmediatePropagation(); closeTypePick(); } };
   document.addEventListener('pointerdown', onTypeDown, true);
@@ -4021,6 +4128,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('keydown', onQuickKey, true);
     document.removeEventListener('pointerdown', onTypeDown, true);
     document.removeEventListener('keydown', onTypeKey, true);
+    window.clearInterval(typeTimer);
     document.removeEventListener('keydown', onMenuKey, true);
     clearTimeout(saveTimer);
     document.removeEventListener('visibilitychange', onLeave);
