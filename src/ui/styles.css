@@ -4102,3 +4102,7 @@ input, select, textarea { min-height: var(--touch); }
 .pt-dot.ins { background: #f59e0b; }
 .tp-sec { padding: 6px 2px 2px; font-weight: 600; }
 .tp-sec:first-child { padding-top: 0; }
+/* 0.395 (Basti): Leiste „1 ausgewählt“ ganz oben am Rand direkt unter der Kopfleiste, flacher – nicht im Weg */
+.plant-scene .ps-marked { top: 40px; padding: 3px 6px 3px 12px; font-size: 13px; gap: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.14); }
+.plant-scene .ps-marked button.pm-act { height: 26px; padding: 0 10px; font-size: 12.5px; }
+.plant-scene .ps-marked button { width: 24px; height: 24px; }
