@@ -125,7 +125,8 @@ export interface Dims { laenge: number; breite: number; hoehe: number }
 /** Benanntes Koordinatensystem aus der STEP-Datei (für spätere Andockpunkte). */
 /**
  * Nullpunkt (Einfügepunkt) eines Assets.
- *  - ins:         Koordinatensystem „Basis“ aus der STEP-Datei (Lage und Ausrichtung; Kennung „ins“ nur intern)
+ *  - ins:         Koordinatensystem „ksy-fliencky“ aus Solid Edge (GLB oder STEP, Lage und Ausrichtung; Kennung „ins“ nur intern).
+ *                 0.390: Modelle von vorher (ohne ModelRef.zeroKs) nehmen weiter „Basis“.
  *  - unten-mitte: Mitte der Unterkante der Außenmaße
  *  - unten-ecke:  Ecke unten bei kleinstem X und Y
  *  - cad:         Ursprung aus Solid Edge
@@ -140,7 +141,7 @@ export interface OriginDef {
   align?: number[];
 }
 export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
-  { id: 'ins', label: 'Koordinatensystem „Basis“ aus Solid Edge' },
+  { id: 'ins', label: 'Koordinatensystem „ksy-fliencky“ aus Solid Edge' },
   { id: 'unten-mitte', label: 'Unten Mitte' },
   { id: 'ya-mitte', label: 'Auslaufkante (YA) unten Mitte' },
   { id: 'ye-mitte', label: 'Einlaufkante (YE) unten Mitte' },
@@ -150,6 +151,14 @@ export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
 /** Name des Nullpunkt-Koordinatensystems in Solid Edge (Groß-/Kleinschreibung egal). Achsen: Z oben, Y = Förderrichtung. */
 export const BASIS_FRAME = 'Basis';
 export const isBasisFrame = (name: string) => name.trim().toLowerCase() === BASIS_FRAME.toLowerCase();
+/**
+ * 0.390 (Basti): neues Nullpunkt-Koordinatensystem aus Solid Edge. Groß-/Kleinschreibung egal; Zusätze, die
+ * Exporte anhängen (z. B. „ksy-fliencky_1“, „ksy-fliencky:1“), werden ignoriert.
+ */
+export const ZERO_FRAME = 'ksy-fliencky';
+export const isZeroFrame = (name: string) => name.trim().toLowerCase().replace(/[\s_]+/g, '-').startsWith(ZERO_FRAME);
+/** Nullpunkt-Koordinatensystem eines Modells: ab 0.390 (zeroKs) „ksy-fliencky“, ältere Modelle „Basis“ */
+export const zeroFrameOf = (frames?: ModelFrame[], zeroKs?: boolean) => frames?.find((f) => (zeroKs ? isZeroFrame(f.name) : isBasisFrame(f.name)));
 
 export interface ModelFrame { name: string; origin: [number, number, number]; z: [number, number, number]; x: [number, number, number] }
 
@@ -232,6 +241,11 @@ export interface ModelRef {
   /** Maße, wie sie aus dem Modell gemessen wurden (mm) */
   measured: Dims;
   frames?: ModelFrame[];
+  /**
+   * 0.390: hochgeladen ab 0.390 – Nullpunkt kommt aus „ksy-fliencky“ (fehlt = altes Modell, Nullpunkt aus „Basis“,
+   * damit bestehende Assets unverändert bleiben).
+   */
+  zeroKs?: boolean;
 }
 
 /** Art eines Zaunteils (aus dem Namen erkannt, siehe domain/fence.ts) */

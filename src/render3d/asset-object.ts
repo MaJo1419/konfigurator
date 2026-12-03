@@ -36,14 +36,15 @@ export async function buildAssetObject(asset: Asset, item?: Pick<ProjectItem, 'g
   if (!content) content = box(asset);
   // wie in der Asset-Ansicht: erst ausrichten, dann Nullpunkt
   const frames = portBox ? undefined : asset.model?.frames; // Koordinatensysteme gehören zum Modell, nicht zum Generator
-  const def = asset.origin ?? defaultOrigin(frames, !!portBox);
+  const zeroKs = asset.model?.zeroKs;
+  const def = asset.origin ?? defaultOrigin(frames, !!portBox, zeroKs);
   const holder = new THREE.Group();
   holder.add(content);
   holder.matrixAutoUpdate = false;
   holder.matrix.copy(alignMatrix(def));
   holder.updateMatrixWorld(true);
   const raw = new THREE.Box3().setFromObject(holder, true);
-  holder.matrix.copy(originMatrix(def, raw, frames));
+  holder.matrix.copy(originMatrix(def, raw, frames, zeroKs));
   holder.updateMatrixWorld(true);
   const outer = new THREE.Group();
   outer.add(holder);

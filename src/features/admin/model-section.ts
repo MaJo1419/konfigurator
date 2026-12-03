@@ -1,7 +1,7 @@
 import { errorText } from '@/core/errors';
 import { expandZips, isZip } from '@/core/unzip';
 import { MAX_FILE_BYTES, deleteModelVersion, getFile, removeModel, restoreModel, uploadModel, fileUrl } from '@/data/model-storage';
-import { isBasisFrame, ORIGIN_PRESETS, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
+import { isZeroFrame, ORIGIN_PRESETS, ZERO_FRAME, zeroFrameOf, type Asset, type Dims, type ModelRef, type OriginDef, type OriginPreset } from '@/domain/catalog';
 import { esc, num, toast } from '@/ui/dom';
 
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
@@ -56,7 +56,7 @@ export function modelFileHtml(): string {
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
       <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
-    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme (z. B. „Basis“ für den Nullpunkt) werden ausgelesen. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei. Oder einfach eine <strong>ZIP</strong>-Datei mit GLB und STEP hochladen: Das GLB wird für die 3D-Ansicht genommen, das STEP wird automatisch mitgespeichert (für den STEP/IFC-Export).</p>
+    <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme werden ausgelesen (aus GLB und STEP). Ist das Koordinatensystem <strong>„ksy-fliencky“</strong> dabei, sitzt der Nullpunkt automatisch dort. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei. Oder einfach eine <strong>ZIP</strong>-Datei mit GLB und STEP hochladen: Das GLB wird für die 3D-Ansicht genommen, das STEP wird automatisch mitgespeichert (für den STEP/IFC-Export).</p>
     <div data-model-info></div>
   </fieldset>`;
 }
@@ -66,14 +66,16 @@ export function originFieldsetHtml(a: Asset): string {
   return `<fieldset class="origin" data-origin>${originFieldsHtml(a)}</fieldset>`;
 }
 
-const hasIns = (a: Asset) => !a.gen && !!a.model?.frames?.some((f) => isBasisFrame(f.name));
-/** Nullpunkt, wie er gilt: gespeichert, sonst Koordinatensystem „Basis“, sonst unten Mitte (0.102: Generator = sein Ursprung) */
+const hasIns = (a: Asset) => !a.gen && !!zeroFrameOf(a.model?.frames, a.model?.zeroKs);
+/** Bezeichnung des Nullpunkt-Koordinatensystems (0.390: „ksy-fliencky“, ältere Modelle „Basis“) */
+const insLabel = (a: Asset) => (a.model && !a.model.zeroKs ? 'Koordinatensystem „Basis“ aus Solid Edge (älteres Modell)' : `Koordinatensystem „${ZERO_FRAME}“ aus Solid Edge`);
+/** Nullpunkt, wie er gilt: gespeichert, sonst Nullpunkt-Koordinatensystem, sonst unten Mitte (0.102: Generator = sein Ursprung) */
 const originOf = (a: Asset): OriginDef => a.origin ?? { preset: a.gen ? 'cad' : hasIns(a) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 
 function originFieldsHtml(a: Asset): string {
   const o = originOf(a);
   const ins = hasIns(a);
-  const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(id === 'cad' && a.gen ? 'Ursprung des Generators (Einlaufkante, Mitte, Boden)' : label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
+  const opt = (id: OriginPreset, label: string) => `<option value="${id}" ${o.preset === id ? 'selected' : ''} ${id === 'ins' && !ins ? 'disabled' : ''}>${esc(id === 'cad' && a.gen ? 'Ursprung des Generators (Einlaufkante, Mitte, Boden)' : id === 'ins' ? insLabel(a) : label)}${id === 'ins' && !ins ? ' – nicht in der Datei' : ''}</option>`;
   const n = (i: 0 | 1 | 2, axis: string) => `<label>${axis} (mm)<input name="origin-${axis.toLowerCase()}" type="number" inputmode="decimal" step="any" value="${o.offset[i]}" /></label>`;
   return `<legend>Nullpunkt (Einfügepunkt)</legend>
     <p class="muted small">In der 3D-Ansicht zeigt das Achsenkreuz den Nullpunkt: <span style="color:#e5484d">rot = X</span>, <span style="color:#30a46c">grün = Y (Förderrichtung)</span>, <span style="color:#3e63dd">blau = Z</span>. Tipp: Mit „Messen“ in der 3D-Ansicht einen Punkt anklicken, die gewünschten Werte (X, Y, Z) anklicken und „Nullpunkt verschieben“ wählen. Änderungen mit „Speichern“ übernehmen.</p>
@@ -130,7 +132,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   const input = box.querySelector<HTMLInputElement>('[data-file]')!;
   const takeDims = box.querySelector<HTMLButtonElement>('[data-take-dims]')!;
   const removeBtn = box.querySelector<HTMLButtonElement>('[data-remove-model]')!;
-  const setStatus = (t: string, kind: '' | 'ok' | 'err' = '') => { status.textContent = t; status.className = `small ${kind}`; };
+  const setStatus = (t: string, kind: '' | 'ok' | 'warn' | 'err' = '') => { status.textContent = t; status.className = `small ${kind}`; };
 
   type V = import('@/render3d/viewer').Viewer;
   let viewer: V | null = null;
@@ -147,7 +149,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
     const [v, o] = await Promise.all([viewerReady, originMod]);
     const def = readOrigin(new FormData(formEl)) ?? originOf(current);
     const frames = genOn ? undefined : current.model?.frames;
-    v.setOrigin((b) => o.originMatrix(def, b, frames), o.alignMatrix(def));
+    v.setOrigin((b) => o.originMatrix(def, b, frames, current.model?.zeroKs), o.alignMatrix(def));
   }
   /** Modell drehen (Ausrichten in der 3D-Ansicht) */
   async function setAlign(m: import('three').Matrix4 | null) {
@@ -210,8 +212,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
         <span class="muted">Gemessen: L ${m.measured.laenge} × B ${m.measured.breite} × H ${m.measured.hoehe} mm${m.triangles ? ` · ${m.triangles.toLocaleString('de-DE')} Dreiecke` : ''}${m.simplified ? ` · vereinfacht auf ${Math.round(m.simplified * 100)} %` : ''}${m.stepPath ? ' · STEP-Original gespeichert' : ''}</span>
         ${m.stepSkippedBytes ? `<br /><span class="muted">STEP-Original (${mb(m.stepSkippedBytes)}) war zu groß zum Speichern. Bitte in Solid Edge aufbewahren.</span>` : ''}</p>
         ${m.frames?.length ? `<details><summary class="small">${m.frames.length} benannte Koordinatensysteme gefunden</summary>
-          <ul class="small mono">${m.frames.slice(0, 50).map((f) => `<li>${esc(f.name)}: (${f.origin.join(', ')})</li>`).join('')}</ul></details>`
-          : /\.(stp|step)\b/i.test(m.fileName) ? '<p class="muted small">Keine benannten Koordinatensysteme in der STEP-Datei gefunden.</p>' : ''}
+          <ul class="small mono">${m.frames.slice(0, 50).map((f) => `<li>${m.zeroKs && isZeroFrame(f.name) ? '<strong>Nullpunkt</strong> ' : ''}${esc(f.name)}: (${f.origin.join(', ')})</li>`).join('')}</ul></details>`
+          : '<p class="muted small">Keine benannten Koordinatensysteme in der Datei gefunden.</p>'}
         <div class="row wrap">${dlButtons(m)}</div>`
         : '<p class="muted small">Noch kein Modell. Angezeigt wird ein Quader mit den Maßen oben.</p>'}
       ${hist.length ? `<details><summary class="small">Frühere Versionen (${hist.length})</summary>
@@ -304,17 +306,22 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       const measured = measure(imported.object);
       await new Promise((r) => setTimeout(r, 100));
       const preview = await v.snapshot(480, 360, 'image/jpeg');
+      const zero = imported.frames?.find((f) => isZeroFrame(f.name));
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
         glb: imported.glb, preview, step: keepStep.checked || fromZip ? step : undefined, fileName: (fromZip ? `${picked.filter(isZip).map((f) => f.name).join(', ')}: ` : '') + (glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name), measured, frames: imported.frames,
         triangles: imported.triangles, ratio: imported.ratio,
+        // 0.390 (Basti): „ksy-fliencky“ in der Datei → Nullpunkt sitzt automatisch dort (auch wenn vorher ein anderer eingestellt war)
+        origin: zero ? { preset: 'ins', offset: [0, 0, 0], rotZ: 0 } : undefined,
       });
       // Maße übernehmen, wenn noch keine eingetragen sind
       const empty = (['laenge', 'breite', 'hoehe'] as const).every((k) => !dlg.querySelector<HTMLInputElement>(`[name=dim-${k}]`)!.value);
       if (empty) takeDims.click();
-      setStatus('Modell gespeichert.', 'ok');
+      setStatus(zero
+        ? `Modell gespeichert. Nullpunkt sitzt automatisch auf „${zero.name}“.`
+        : `Modell gespeichert. Kein Koordinatensystem „${ZERO_FRAME}“ in der Datei – Nullpunkt bitte unten einstellen.`, zero ? 'ok' : 'warn');
       drawInfo();
-      if (!current.origin) originBox.innerHTML = originFieldsHtml(current);
+      if (zero || !current.origin) originBox.innerHTML = originFieldsHtml(current);
       await applyOrigin();
     } catch (e) {
       setStatus(`Fehler: ${errorText(e)}`, 'err');

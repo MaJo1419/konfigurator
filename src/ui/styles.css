@@ -57,7 +57,7 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: .05em; color:
 a { color: var(--accent); }
 .muted { color: var(--muted); }
 .small { font-size: 0.875rem; }
-.ok { color: var(--ok); } .err { color: var(--err); }
+.ok { color: var(--ok); } .err { color: var(--err); } [data-model-status].warn { color: #b45309; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
 
 /* ---------- Seitenrahmen ---------- */

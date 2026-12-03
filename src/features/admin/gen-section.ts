@@ -1,4 +1,4 @@
-import { formatEuro, type Asset, type Part } from '@/domain/catalog';
+import { formatEuro, zeroFrameOf, type Asset, type Part } from '@/domain/catalog';
 import { FAMILIES, PA_FAMILY_ID, familyOf, genDerive, genFamily, genValues, newAssetGen, paramDefault, paramLimits, partValue, type AssetGen, type GenParamCfg, type GenParamDef } from '@/domain/generators';
 import { paPrices, type PaDef } from '@/domain/generators/pa';
 import { bindPaEditor, paEditorHtml } from './pa-editor';
@@ -159,7 +159,7 @@ export function bindGen(form: HTMLFormElement, asset: Asset, onChange: (keepView
     const cad = origin?.querySelector<HTMLOptionElement>('option[value="cad"]');
     if (cad) cad.textContent = fam ? 'Ursprung des Generators (Einlaufkante, Mitte, Boden)' : 'Ursprung aus Solid Edge';
     if (origin && !asset.origin) {
-      origin.value = fam ? 'cad' : asset.model?.frames?.some((f) => f.name.trim().toLowerCase() === 'basis') ? 'ins' : 'unten-mitte';
+      origin.value = fam ? 'cad' : zeroFrameOf(asset.model?.frames, asset.model?.zeroKs) ? 'ins' : 'unten-mitte';
       origin.dispatchEvent(new Event('change', { bubbles: true }));
     }
     info();
