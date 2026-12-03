@@ -41,5 +41,11 @@ export const UI_ICONS = {
   /** 0.324: Vollbild an/aus */
   fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
   fullscreenExit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),
+  /** 0.383 Radialmenü anpassen */
+  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="6.5"/>'),
+  /** 0.383 Ansicht Grundriss/3D umschalten (Seitenleiste, Radialmenü) */
+  plan: svg('<rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 12h8v9M11 3v5M15 12h6"/>'),
+  /** 0.383 Hilfe (Lupe mit ?) */
+  help: svg('<circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16 16"/><path d="M9.2 9.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4"/><circle cx="11" cy="14.6" r=".5" fill="currentColor"/>'),
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
 } as const;

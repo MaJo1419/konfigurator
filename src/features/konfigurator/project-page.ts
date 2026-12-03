@@ -61,6 +61,8 @@ import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopAncestors,
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
 import { createRadialMenu, type RadialItem } from './radial-menu';
+import { loadRadial, saveRadial, GROUP_ORDER, type PlantFn } from './plant-functions';
+import { openRadialConfig } from './radial-config';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
@@ -218,6 +220,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Raster</h4>
             <label><input type="checkbox" data-show="gridArea" ${display.gridArea !== false ? 'checked' : ''} />Rasterfläche (Boden und Rasterlinien)</label>
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
+            <h4>Radialmenü</h4>
+            <button type="button" class="btn small rad-cfg-btn" data-action="radial-config">${UI_ICONS.gear}<span>Radialmenü anpassen …</span></button>
             <h4>Seitenleiste</h4>
             <label><input type="checkbox" data-rail-show ${railShown ? 'checked' : ''} />Seitenleiste mit den Symbolen am Rand anzeigen (Fenster gehen auch über Knopfleiste und Radialmenü)</label>
             <h4>Menüs am gewählten Element</h4>
@@ -236,6 +240,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
         <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
+        <button type="button" class="pill-btn round" data-action="fn-pos" aria-expanded="false" title="Positionen: Liste aller Maschinen der Anlage mit Bereichen und Preisen" aria-label="Positionen">${UI_ICONS.list}</button>
+        <button type="button" class="pill-btn round" data-action="fn-anim" aria-expanded="false" title="Kapa / Animation: Stamm läuft durch die Linie, Kapazität, Schnittbilder" aria-label="Kapa / Animation">${UI_ICONS.capa}</button>
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
         <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
@@ -385,7 +391,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     list: () => project?.imports3d ?? [],
     save: (list) => { if (project && !readOnly) persist({ ...project, imports3d: list }); },
     onReadOnlyTry: () => readOnlyHint(),
-    // 0.384 (Basti): Kollisionsprüfung Anlage ↔ Importe, ein-/ausschaltbar
+    // 0.386 (Basti): Kollisionsprüfung Anlage ↔ Importe, ein-/ausschaltbar
     checkOn: () => project?.imports3dCheck !== false,
     setCheck: (on) => { if (project && !readOnly) persist({ ...project, imports3dCheck: on ? undefined : false }); },
     machineLabel: (uid) => {
@@ -513,7 +519,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   // 0.318 (Basti): Sicherheitszaun, Halle, Übergänge/Laufwege und Hintergründe als Karten in der Seitenleiste – abdockbar wie Kapa
   const popOf = (cls: string) => plant.querySelector<HTMLElement>(`:scope > ${cls}`)!;
-  const offPopDocks = ([
+  const POP_DOCKS = [
     ['fence', 'Sicherheitszaun', UI_ICONS.fence, '.fence-pop', '[data-fence]', 380],
     ['hall', 'Halle', UI_ICONS.hall, '.hall-pop', '[data-hall]', 360],
     ['walk', 'Übergänge und Laufwege', UI_ICONS.walk, '.walk-pop', '[data-walk]', 400],
@@ -522,33 +528,71 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['imp', '3D-Import', UI_ICONS.import3d, '.imp-pop', '[data-imp]', 400],
     ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop):not(.mir-pop):not(.cloud-pop):not(.imp-pop)', '[data-backdrops]', 360],
     ['clouds', 'Punktwolken', UI_ICONS.cloud, '.cloud-pop', '[data-clouds]', 400],
-  ] as const).map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
+  ] as const;
+  const offPopDocks = POP_DOCKS.map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
-  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken. 0.318: acht Knöpfe (+ Halle, Übergänge/Laufwege).
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
   const isOn = (q: string, attr = 'aria-expanded') => root.querySelector(q)?.getAttribute(attr) === 'true';
-  // 0.316 (Basti): im Radialmenü genau die Icons der Knöpfe oben (Auge, Messen, Zaun, Kapa, Hintergründe) bzw. der Seitenleiste (Positionen)
-  const iconOf = (q: string, fallback: string) => root.querySelector(q)?.querySelector('svg.ui-ic')?.outerHTML ?? fallback;
-  const radial = createRadialMenu((): RadialItem[] => [
-    { id: 'pos', label: 'Positionen', icon: iconOf('.rail-btn[data-rail="pos"]', UI_ICONS.list), on: () => dock.isOpen('pos'), run: () => dock.toggle('pos') },
-    { id: 'anim', label: 'Kapa / Animation', icon: iconOf('.anim-fold', UI_ICONS.film), on: () => dock.isOpen('anim'),
-      run: () => { if (animBar) dock.toggle('anim'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); }); } },
-    { id: 'measure', label: 'Messen', icon: iconOf('[data-action="measure"]', UI_ICONS.measure), on: () => isOn('[data-action="measure"]', 'aria-pressed'), run: () => pressBtn('[data-action="measure"]') },
-    { id: 'view', label: 'Anzeige', icon: iconOf('[data-action="view-menu"]', UI_ICONS.eye), on: () => isOn('[data-action="view-menu"]'), run: () => pressBtn('[data-action="view-menu"]') },
-    // 0.318 (Basti): Hintergründe, Zaun, Halle, Übergänge/Laufwege sind Karten der Seitenleiste – auch hier wie Positionen/Kapa
-    { id: 'backdrops', label: 'Hintergründe', icon: iconOf('[data-backdrops]', UI_ICONS.backdrop), on: () => dock.isOpen('backdrops'), run: () => dock.toggle('backdrops') },
-    { id: 'fence', label: 'Sicherheitszaun', icon: iconOf('[data-fence]', UI_ICONS.fence), on: () => dock.isOpen('fence'), run: () => dock.toggle('fence') },
-    { id: 'hall', label: 'Halle', icon: iconOf('[data-hall]', UI_ICONS.hall), on: () => dock.isOpen('hall'), run: () => dock.toggle('hall') },
-    { id: 'walk', label: 'Übergänge / Laufwege', icon: iconOf('[data-walk]', UI_ICONS.walk), on: () => dock.isOpen('walk'), run: () => dock.toggle('walk') },
-  ]);
+  /** Kapa-Karte öffnen/schließen – lädt die Animation, falls sie noch nicht da ist */
+  const toggleAnim = (force?: boolean) => {
+    if (animBar) { if (force) dock.open('anim', 'stay'); else dock.toggle('anim'); return; }
+    if (!project?.items.length) { toast('Kapa / Animation: erst Maschinen in die Anlage setzen'); return; }
+    void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); else toast('Kapa / Animation lädt noch – gleich noch einmal versuchen'); });
+  };
+  /**
+   * 0.383 (Basti): EINE Liste aller Funktionen – obere Knopfleiste, Seitenleiste und Radialmenü bauen sich daraus,
+   * damit jede Funktion überall erreichbar ist. Knöpfe ohne Karte drücken einfach den Knopf oben (gleiches Verhalten).
+   */
+  const topFn = (id: string, label: string, icon: string, group: PlantFn['group'], q: string, on?: () => boolean): PlantFn =>
+    ({ id, label, icon, group, on, disabled: () => !!root.querySelector<HTMLButtonElement>(q)?.disabled, run: () => pressBtn(q) });
+  const fns: PlantFn[] = [
+    { id: 'pos', label: 'Positionen', icon: UI_ICONS.list, group: 'fenster', card: true, on: () => dock.isOpen('pos'), run: () => dock.toggle('pos') },
+    { id: 'anim', label: 'Kapa / Animation', icon: UI_ICONS.capa, group: 'fenster', card: true, on: () => dock.isOpen('anim'), run: () => toggleAnim() },
+    ...POP_DOCKS.map(([pid, label, icon]): PlantFn => ({ id: pid, label, icon, group: 'fenster', card: true, on: () => dock.isOpen(pid), run: () => dock.toggle(pid) })),
+    topFn('measure', 'Messen', UI_ICONS.measure, 'werkzeug', '[data-action="measure"]', () => isOn('[data-action="measure"]', 'aria-pressed')),
+    topFn('boxsel', 'Rahmenauswahl', UI_ICONS.boxsel, 'werkzeug', '[data-action="boxsel"]', () => isOn('[data-action="boxsel"]', 'aria-pressed')),
+    topFn('view', 'Anzeige', UI_ICONS.eye, 'werkzeug', '[data-action="view-menu"]', () => isOn('[data-action="view-menu"]')),
+    { id: 'plan', label: 'Grundriss / 3D umschalten', icon: UI_ICONS.plan, group: 'werkzeug', on: () => isOn('[data-view="plan"]', 'aria-pressed'),
+      run: () => pressBtn(isOn('[data-view="plan"]', 'aria-pressed') ? '[data-view="3d"]' : '[data-view="plan"]') },
+    topFn('fit', 'Alles zeigen', UI_ICONS.fit, 'werkzeug', '[data-action="fit"]'),
+    topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
+    topFn('redo', 'Wiederholen', UI_ICONS.redo, 'werkzeug', '[data-action="redo"]'),
+    topFn('window', 'In neuem Fenster öffnen', UI_ICONS.window, 'werkzeug', '[data-action="window"]'),
+    topFn('help', 'Hilfe', UI_ICONS.help, 'werkzeug', '.plant-top [data-help-btn]'),
+    topFn('line-info', 'Verkaufs-Infos', UI_ICONS.info, 'ausgabe', '[data-action="line-info"]'),
+    topFn('offer', 'Angebot (PDF)', UI_ICONS.offer, 'ausgabe', '[data-action="offer"]'),
+    topFn('drawing', 'Zeichnung', UI_ICONS.drawing, 'ausgabe', '[data-action="drawing"]'),
+    topFn('cad-export', '3D-Export', UI_ICONS.cadExport, 'ausgabe', '[data-action="cad-export"]'),
+  ];
+  const fnById = new Map(fns.map((f) => [f.id, f]));
+  // Seitenleiste: alle Funktionen, in Gruppen. Karten (Positionen, Zaun …) bringen ihren Knopf selbst mit,
+  // alles andere ist ein Knopf – auch Kapa, solange die Animation noch nicht geladen ist.
+  for (const f of fns) dock.addAction({ id: f.id, label: f.label, icon: f.icon, run: () => f.run(), on: f.on, disabled: f.disabled });
+  dock.setOrder(GROUP_ORDER.map((g) => fns.filter((f) => f.group === g).map((f) => f.id)));
+  /** an/aus der Knöpfe (Seitenleiste ohne Karte, Positionen/Kapa oben) nachziehen, sobald sich oben oder an der Leiste etwas ändert */
+  let fnSyncQueued = false;
+  const syncFns = () => {
+    fnSyncQueued = false;
+    dock.refresh();
+    for (const id of ['pos', 'anim']) {
+      const b = root.querySelector<HTMLElement>(`[data-action="fn-${id}"]`);
+      const on = String(dock.isOpen(id));
+      if (b && b.getAttribute('aria-expanded') !== on) b.setAttribute('aria-expanded', on);
+    }
+  };
+  const fnObs = new MutationObserver(() => { if (!fnSyncQueued) { fnSyncQueued = true; requestAnimationFrame(syncFns); } });
+  fnObs.observe(plant, { subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-expanded', 'disabled'] });
+  syncFns();
+  // 0.297 (Basti): Radialmenü – Taste Q, Rechtsklick auf leeren 3D-Hintergrund, am Touch lange drücken.
+  // 0.383 (Basti): Knöpfe stellt sich jeder selbst zusammen (⚙ im Radialmenü oder Auge → „Radialmenü anpassen“)
+  const configureRadial = () => openRadialConfig({ fns, current: loadRadial(fns.map((f) => f.id)), onSave: (ids) => saveRadial(ids) });
+  const radial = createRadialMenu((): RadialItem[] => loadRadial(fns.map((f) => f.id)).map((id) => fnById.get(id)!), { onConfigure: configureRadial });
   // 0.301 Hilfe: Funktionen, die die Seite selbst öffnet (Seitenleiste, Radialmenü)
   const offHelp = setHelpRunner((fid) => {
     if (fid === 'radial') { const r = host.getBoundingClientRect(); radial.open(r.left + r.width / 2, r.top + r.height / 2); return true; }
+    if (fid === 'radial-config') { configureRadial(); return true; }
     if (fid === 'pos') { dock.open('pos', 'stay'); return true; }
-    if (fid === 'anim') {
-      if (animBar) dock.open('anim', 'stay'); else void ensureAnimation().then(() => { if (animBar) dock.open('anim', 'stay'); });
-      return true;
-    }
+    if (fid === 'anim') { toggleAnim(true); return true; }
     return false;
   });
   // 0.303 (Basti): echter Klick ins 3D (ohne Ziehen) schließt offene Fenster – Seitenleisten-Karten, Sicherheitszaun,
@@ -648,7 +692,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   const onDocDown = (e: PointerEvent) => {
     if (e.currentTarget === document) uiDoc = document;
-    if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu]')) showMenu(false);
+    // 0.383: Knopf „Anzeige“ der Seitenleiste/des Radialmenüs schaltet selbst um (sonst zu und gleich wieder auf)
+    if (!viewPop.hidden && !(e.target as HTMLElement).closest('[data-view-menu], [data-rail="view"], .radial')) showMenu(false);
     if (!popEl.hidden && !(e.target as HTMLElement).closest('[data-area-pop]')) closePop();
   };
   document.addEventListener('pointerdown', onDocDown, true);
@@ -2983,6 +3028,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     },
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
     'view-menu': () => showMenu(viewPop.hidden),
+    // 0.383 (Basti): Positionen und Kapa auch oben in der Knopfleiste
+    'fn-pos': () => dock.toggle('pos'),
+    'fn-anim': () => toggleAnim(),
+    'radial-config': () => { showMenu(false); configureRadial(); },
     // 0.251: Aufstellung als Maschinengruppe speichern
     'save-group': () => {
       if (!project || !catalog) return;
@@ -3836,6 +3885,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     dock.dispose();
     radial.dispose();
     offHelp();
+    fnObs.disconnect();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
     stopCatalog(); stopColors(); setProjectColors([], null); stopProject(); stopOthers(); setLineVars(null);

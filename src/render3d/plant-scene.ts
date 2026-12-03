@@ -210,7 +210,7 @@ export interface PlantScene {
   setAreas(list: SceneArea[]): void;
   /** alles zeigen; `extra` = zusätzlich diesen Bereich mit ins Bild nehmen (0.219: Hintergrund) */
   fitAll(extra?: THREE.Box3): void;
-  /** 0.384 nur diesen Bereich zeigen (z. B. eine Kollision) */
+  /** 0.386 nur diesen Bereich zeigen (z. B. eine Kollision) */
   zoomTo(box: THREE.Box3): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
@@ -271,7 +271,7 @@ export interface PlantScene {
   flowItems(): FlowItem[];
   /** 0.234 Außenmaße jeder Maschine in der Welt (mm) – z. B. für Prozesssymbole mittig über der Maschine */
   itemBoxes(): Map<string, { min: V3; max: V3 }>;
-  /** 0.384 Kollisionsprüfung: sichtbare Maschinen mit ihrem 3D-Objekt (Welt-Lage) */
+  /** 0.386 Kollisionsprüfung: sichtbare Maschinen mit ihrem 3D-Objekt (Welt-Lage) */
   machineObjects(): { uid: string; obj: THREE.Object3D }[];
   /** 0.235 warten, bis alle Modelle aufgebaut sind (höchstens 30 s) */
   whenBuilt(): Promise<void>;
