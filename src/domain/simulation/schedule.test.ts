@@ -150,3 +150,40 @@ describe('Rundlauf ohne Kollision (0.376)', () => {
     expect(line.loopWait).toBeGreaterThanOrEqual(0);
   });
 });
+
+/** 0.377 (Basti „sobald die Linie steht, läuft nichts mehr an“): viele Anlagen-Formen – nie festgefahren, nie Kollision */
+function shaped(passes: number, landY: number, qLen: number) {
+  const st: Station[] = [{ uid: 'zu', from: [0, -4000, 0], to: [0, 0, 0] }];
+  for (let p = 1; p <= passes; p++) {
+    const y0 = p === 1 ? 0 : landY;
+    const line: [string, number, number][] = [['Ar1', 0, 4000], ['Ar2', 4000, 8000], ['Ar3', 8000, 12000], ['S1', 12000, 15000], ['Ar4', 15000, 19000], ['Ar5', 19000, 23000]];
+    for (const [u, a0, b] of line) { const a = Math.max(a0, y0); if (b > a) st.push({ uid: k(u, p), from: [0, a, 0], to: [0, b, 0] }); }
+    if (p === passes) { st.push({ uid: k('weiter', p), from: [0, 23000, 0], to: [0, 27000, 0] }); break; }
+    st.push({ uid: k('Qm1', p), from: [0, 23000, 0], to: [qLen / 2, 23000, 0], axis: Y });
+    st.push({ uid: k('Qm2', p), from: [qLen / 2, 23000, 0], to: [qLen, 23000, 0], axis: Y });
+    const step = (23000 - landY) / 5;
+    for (let i = 0; i < 5; i++) st.push({ uid: k(`Ar${6 + i}`, p), from: [qLen, 23000 - i * step, 0], to: [qLen, 23000 - (i + 1) * step, 0], axis: Y });
+    st.push({ uid: k('Qm3', p), from: [qLen, landY, 0], to: [qLen / 2, landY, 0], axis: Y });
+    st.push({ uid: k('Qm4', p), from: [qLen / 2, landY, 0], to: [0, landY, 0], axis: Y });
+  }
+  return buildPath(st);
+}
+describe('Nie festgefahren, nie Kollision – viele Anlagen-Formen (0.377)', () => {
+  for (const passes of [2, 3]) for (const landY of [2000, 13000]) for (const qLen of [3000, 6000]) for (const loopMax of [undefined, 15]) {
+    it(`${passes} Durchgänge, Einschleusen bei ${landY}, Querförderer ${qLen}, max ${loopMax ?? '–'}`, () => {
+      const s = { ...sim, ...(loopMax ? { loopMax: { Qm4: loopMax } } : {}) } as SimSettings;
+      const path = shaped(passes, landY, qLen);
+      for (const mem of [bastiLoop, undefined]) for (const rule of ['loop', 'line', 'fill'] as LoopRule[]) {
+        const sch = loopSchedule(path, s, 20, { rule, autoGo: true, loopMembers: mem })!;
+        expect(outs(sch), `${rule} ${mem ? 'mit' : 'ohne'} Rückweg`).toBe(20);
+        if (mem) expect(firstCollision(path, s, sch, 2500, 1), rule).toBeNull();
+        if (rule === 'fill' && mem) {
+          const st0 = loopSchedule(path, s, 20, { rule, loopMembers: mem })!;
+          const go = [st0.stall! + 5, st0.stall! + 150];
+          const sg = loopSchedule(path, s, 20, { rule, go, loopMembers: mem })!;
+          expect(outs(sg) === 20 || (sg.stall ?? 0) > go[0]).toBe(true);
+        }
+      }
+    }, 60000);
+  }
+});

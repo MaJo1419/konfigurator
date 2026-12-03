@@ -396,7 +396,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             <span>${ks.length > 1 ? `Schleife ${i + 1} · ` : ''}max. Stämme im Rundlauf <small>(${esc(labelOf(k))}: ${sched!.places![at(k)]} Plätze)</small></span>
             <span class="anim-in"><input type="number" inputmode="numeric" min="1" max="999" step="1" data-loop-max="${esc(k)}" placeholder="${sched!.places![at(k)]}" value="${s.loopMax?.[k] ?? ''}" /><i>Stk.</i></span></label>`).join('');
       }
-      if (hint) hint.textContent = ks.length ? `Letzter Förderer: ${ks.map((k) => `${labelOf(k)} ${sched!.places![at(k)]} Plätze`).join(' · ')} (Länge ÷ Abstand ${fmt(sched!.sp ?? 0, 0)} mm). Im Rundlauf höchstens ${ks.map((k) => sched!.caps![at(k)]).join(' / ')} Stämme.`
+      if (hint) hint.textContent = ks.length ? `Letzter Förderer: ${ks.map((k) => `${labelOf(k)} ${sched!.places![at(k)]} Plätze`).join(' · ')} (Länge ÷ Abstand ${fmt(sched!.sp ?? 0, 0)} mm). Im Rundlauf höchstens ${ks.map((k) => sched!.caps![at(k)]).join(' / ')} Stämme${ks.some((k) => (s.loopMax?.[k] ?? 0) > sched!.caps![at(k)]) ? ' – mehr passen nicht hinein, ohne dass er bis auf die Linie zurückstaut' : ''}.`
         : s.loopRule ? 'Diese Regel passt nicht zum Fahrweg – es gilt „Rundlauf hat Vorfahrt“.' : '';
     }
     // 0.366: im Fahrweg steckt die Förderhöhe schon je Element drin – eine eigene Förderhöhe verschiebt nur noch
