@@ -4,6 +4,7 @@ import { loopSchedule, logsBySchedule, type LoopRule, type LoopSchedule } from '
 
 type V3 = [number, number, number];
 const Y: V3 = [0, 1, 0];
+const X: V3 = [1, 0, 0];
 const k = (u: string, p: number) => (p > 1 ? `${u}#${p}` : u);
 
 /** Bastis Anlage nachgebaut: Linie Ar1–Ar5, Rückweg Qm1, Qm2, Ar6–Ar10, Qm3, Qm4 zurück auf Ar1 (Rückkehrer fahren über dieselbe Linie) */
@@ -81,9 +82,9 @@ describe('Rundlauf ohne Kollision (0.376)', () => {
         const sch = loopSchedule(path, sim, 50, { rule, autoGo: true, loopMembers: mem })!;
         expect(firstCollision(path, sim, sch, 4000)).toBeNull();
         expect(outs(sch)).toBe(50);
-        // jeder Stamm hält Abstand zur Zuführung davor: nie schneller als ein Takt hintereinander los
+        // an der Halte-Stelle fährt keiner dichter auf als Stammlänge + 5 cm
         const A = sch.admit.filter(Number.isFinite);
-        for (let i = 1; i < A.length; i++) expect(A[i] - A[i - 1]).toBeGreaterThanOrEqual(sch.tau - 0.25);
+        for (let i = 1; i < A.length; i++) expect(A[i] - A[i - 1]).toBeGreaterThanOrEqual((sim.length + 25) / sch.v - 0.25);
         if (rule !== 'loop') for (let t = 0; t < 2000; t += 3) expect(inLoop(sch, t)).toBeLessThanOrEqual(sch.cap!);
       });
     }
@@ -187,3 +188,49 @@ describe('Nie festgefahren, nie Kollision – viele Anlagen-Formen (0.377)', () 
     }, 60000);
   }
 });
+
+/** Bastis Anlage aus den Videos (Grundriss), 3 Durchgänge, 2 Schleifen */
+function real() {
+  const st: Station[] = [];
+  const L = (uid: string, p: number, a: [number, number], b: [number, number], axis?: V3) => st.push({ uid: k(uid, p), from: [a[0], a[1], 0], to: [b[0], b[1], 0], ...(axis ? { axis } : {}) });
+  // Durchgang 1
+  L('Ar1', 1, [0, 0], [4000, 0]); L('Ar2', 1, [4000, 0], [8300, 0]); L('Mach', 1, [8300, 0], [15100, 0]); L('Ar3', 1, [15100, 0], [19400, 0]); L('Ar4', 1, [19400, 0], [21400, 0]);
+  const loop1 = (p: number) => {
+    L('Qm1', p, [21400, 0], [21400, 5850], X); L('Qm2', p, [21400, 5850], [21400, 11600], X);
+    L('Ar5', p, [21400, 11600], [19500, 11600]); L('Ar7', p, [19500, 11600], [15200, 11600]); L('Ar8', p, [15200, 11600], [10900, 11600]);
+    L('DV1', p, [10900, 11600], [8900, 11600]); L('Ar9', p, [8900, 11600], [4500, 11600]); L('Ar10', p, [4500, 11600], [2300, 11600]);
+    L('Qm3', p, [2300, 11600], [2300, 5850], X); L('Qm4', p, [2300, 5850], [2300, 0], X);
+  };
+  loop1(1);
+  // Durchgang 2: ab Mitte Ar1 bis Ende Ar11, dann Schleife 2 (unterhalb) zurück auf Ar6
+  L('Ar1', 2, [2300, 0], [4000, 0]); L('Ar2', 2, [4000, 0], [8300, 0]); L('Mach', 2, [8300, 0], [15100, 0]); L('Ar3', 2, [15100, 0], [19400, 0]); L('Ar4', 2, [19400, 0], [21400, 0]);
+  L('Ar6', 2, [21400, 0], [26000, 0]); L('Ar11', 2, [26000, 0], [30500, 0]);
+  L('Qm6', 2, [30500, 0], [30500, -5850], X); L('Qm5', 2, [30500, -5850], [30500, -11600], X);
+  L('Ar12', 2, [30500, -11600], [26000, -11600]); L('Ar13', 2, [26000, -11600], [24000, -11600]);
+  L('Qm7', 2, [24000, -11600], [24000, -5850], X); L('Qm8', 2, [24000, -5850], [24000, 0], X);
+  // Durchgang 3
+  L('Ar6', 3, [24000, 0], [26000, 0]); L('Ar11', 3, [26000, 0], [30500, 0]); L('weiter', 3, [30500, 0], [36000, 0]);
+  return buildPath(st);
+}
+const loopMem = new Set(['Qm1', 'Qm2', 'Ar5', 'Ar7', 'Ar8', 'DV1', 'Ar9', 'Ar10', 'Qm3', 'Qm4', 'Qm6', 'Qm5', 'Ar12', 'Ar13', 'Qm7', 'Qm8']);
+
+describe('Bastis Anlage aus den Videos: 3 Durchgänge, 2 Schleifen, Abstand 2000, max 15/10 (0.378)', () => {
+  const s = { feed: 60, length: 4000, gap: 1000, diaButt: 400, diaTop: 390, loopPitch: 2000, loopMax: { Qm4: 15, Qm8: 10 } } as SimSettings;
+  for (const rule of ['loop', 'line', 'fill'] as LoopRule[]) {
+    it(`Regel ${rule}: alle Stämme laufen durch, nie zwei übereinander`, () => {
+      const path = real();
+      const sch = loopSchedule(path, s, 40, { rule, autoGo: true, loopMembers: loopMem })!;
+      expect(outs(sch)).toBe(40);
+      expect(firstCollision(path, s, sch, 3000, 1)).toBeNull();
+    }, 60000);
+  }
+  it('Füllen: ohne Knopf steht alles, mit Knopf läuft es danach weiter', () => {
+    const path = real();
+    const st0 = loopSchedule(path, s, 40, { rule: 'fill', loopMembers: loopMem })!;
+    expect(st0.stall).toBeDefined();
+    const sg = loopSchedule(path, s, 40, { rule: 'fill', go: [st0.stall! + 5], loopMembers: loopMem })!;
+    expect(outs(sg)).toBeGreaterThan(outs(st0));
+    expect(firstCollision(path, s, sg, 1500, 1)).toBeNull();
+  }, 60000);
+});
+

@@ -170,6 +170,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
               <span class="anim-in"><input type="number" inputmode="numeric" min="50" max="5000" step="10" data-loop-pitch placeholder="auto" /><i>mm</i></span></label>
             <div class="anim-loop-rows" data-loop-rows></div>
             <p class="muted small anim-rule-hint" data-loop-hint></p>
+            <button type="button" class="btn small" data-a="diag" title="Kopiert Fahrweg und Einstellungen als Text – zum Einfügen in den Chat, damit ein Fehler im Rundlauf genau nachgestellt werden kann">⧉ Fehlersuche: Fahrweg kopieren</button>
           </div></section>
           <section class="anim-grp"><h4>Anzeige</h4><div class="anim-switches">
             ${sw('data-planes', 'Flächen zeigen', 'Farbige Flächen an den Werkzeugen, Abtransport-Stellen und Messungen. Entlang der Förderrichtung ziehen = Lage ändern')}
@@ -308,12 +309,26 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       b.querySelector('b')!.textContent = open ? '▴' : '▾';
     }
     else if (a === 'restart') { t = 0; followN = -1; if (goTimes.length) { goTimes = []; sched = schedNow(); } }
+    else if (a === 'diag') {
+      if (!path) return;
+      const txt = JSON.stringify({ v: 1, sim: s, loop: [...(o.loopSkip?.() ?? [])], path: { length: path.length, pts: path.pts, cum: path.cum, stations: path.stations } });
+      const done = () => { b.textContent = '✓ kopiert – jetzt im Chat einfügen'; setTimeout(() => { b.textContent = '⧉ Fehlersuche: Fahrweg kopieren'; }, 4000); };
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(done, () => dl(txt, b));
+      else dl(txt, b);
+    }
     else if (a === 'drain') { goTimes = [...goTimes.filter((g) => g < t), t]; sched = schedNow(); lastInfo = ''; }
     else if (a === 'follow') { follow = !follow; followN = -1; b.setAttribute('aria-pressed', String(follow)); if (!follow) o.scene.follow(null); }
     else if (a === 'fullscreen') toggleFullscreen();
     else if (a === 'close') close();
     else if (a === 'capa-pdf') { const rep = path ? capaReport(path.stations, lineProc, s, loopOf) : null; if (rep) o.capaPdf(rep); }
   };
+  /** Ersatz, wenn die Zwischenablage nicht geht: als Datei laden */
+  function dl(txt: string, b: HTMLElement) {
+    const url = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'fahrweg.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    b.textContent = '✓ als Datei geladen – bitte im Chat anhängen';
+  }
   bar.addEventListener('click', onClick);
   ctrl.addEventListener('click', onClick);
 
