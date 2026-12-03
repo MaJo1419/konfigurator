@@ -1,20 +1,23 @@
 import * as THREE from 'three';
-import { isBasisFrame, type ModelFrame, type OriginDef, type OriginPreset } from '@/domain/catalog';
-
-/** Koordinatensystem „Basis“ suchen (Groß-/Kleinschreibung egal) */
-export const findIns = (frames?: ModelFrame[]) => frames?.find((f) => isBasisFrame(f.name));
+import { zeroFrameOf, type ModelFrame, type OriginDef, type OriginPreset } from '@/domain/catalog';
 
 /**
- * Standard, wenn nichts eingestellt ist: Koordinatensystem „Basis“, sonst unten Mitte.
+ * Nullpunkt-Koordinatensystem suchen (Groß-/Kleinschreibung egal).
+ * 0.390: `zeroKs` (Modell ab 0.390 hochgeladen) → nur „ksy-fliencky“; ältere Modelle → wie bisher „Basis“.
+ */
+export const findIns = zeroFrameOf;
+
+/**
+ * Standard, wenn nichts eingestellt ist: Nullpunkt-Koordinatensystem, sonst unten Mitte.
  * 0.102: parametrische Bauteile: Ursprung des Generators (Einlaufkante, Mitte, Boden).
  */
-export function defaultOrigin(frames?: ModelFrame[], generated = false): OriginDef {
-  return { preset: generated ? 'cad' : findIns(frames) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
+export function defaultOrigin(frames?: ModelFrame[], generated = false, zeroKs?: boolean): OriginDef {
+  return { preset: generated ? 'cad' : findIns(frames, zeroKs) ? 'ins' : 'unten-mitte', offset: [0, 0, 0], rotZ: 0 };
 }
 
-/** Tatsächlich verwendete Vorgabe („Basis“ fällt auf „unten Mitte“ zurück, wenn es fehlt) */
-export function effectivePreset(def: OriginDef, frames?: ModelFrame[]): OriginPreset {
-  return def.preset === 'ins' && !findIns(frames) ? 'unten-mitte' : def.preset;
+/** Tatsächlich verwendete Vorgabe (Koordinatensystem fällt auf „unten Mitte“ zurück, wenn es fehlt) */
+export function effectivePreset(def: OriginDef, frames?: ModelFrame[], zeroKs?: boolean): OriginPreset {
+  return def.preset === 'ins' && !findIns(frames, zeroKs) ? 'unten-mitte' : def.preset;
 }
 
 /** Ausrichtung als Drehmatrix (Einheitsmatrix, wenn keine eingestellt ist) */
@@ -47,13 +50,13 @@ export function alignToDef(m: THREE.Matrix4): number[] | undefined {
  * (Nullpunkt im Ursprung, Achsen wie beim Einfügen in die Anlage).
  * `box`: Außenmaße des bereits ausgerichteten Modells (siehe alignMatrix).
  */
-export function originMatrix(def: OriginDef, box: THREE.Box3, frames?: ModelFrame[]): THREE.Matrix4 {
-  const preset = effectivePreset(def, frames);
+export function originMatrix(def: OriginDef, box: THREE.Box3, frames?: ModelFrame[], zeroKs?: boolean): THREE.Matrix4 {
+  const preset = effectivePreset(def, frames, zeroKs);
   const A = alignMatrix(def);
   const p = new THREE.Vector3();
   const rot = new THREE.Matrix4(); // Modell-Achsen → Asset-Achsen
   if (preset === 'ins') {
-    const f = findIns(frames)!;
+    const f = findIns(frames, zeroKs)!;
     const z = new THREE.Vector3(...f.z).transformDirection(A);
     const x = new THREE.Vector3(...f.x).transformDirection(A);
     const y = new THREE.Vector3().crossVectors(z, x).normalize();

@@ -5,10 +5,11 @@ import { cloneDocument, dedup, flatten, join, meshopt, prune, simplify, weld } f
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import wasmUrl from 'occt-import-js/dist/occt-import-js.wasm?url';
 import { readStepFrames } from './step-frames';
+import { readGlbFrames } from './glb-frames';
 
 /**
  * Hintergrund-Prozess für das Einlesen von 3D-Dateien (blockiert die Seite nicht).
- *  - STEP: mit OpenCascade triangulieren, benannte Koordinatensysteme auslesen
+ *  - STEP: mit OpenCascade triangulieren, benannte Koordinatensysteme auslesen (0.390: auch aus GLB)
  *  - GLB und STEP: Teile zusammenfassen, bei Bedarf vereinfachen, mit Meshopt komprimieren,
  *    bis die Datei unter die Größengrenze passt.
  * Ergebnis ist immer ein GLB nach glTF-Norm (Meter, Y oben).
@@ -110,9 +111,14 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
       doc = await stepToDocument(u8);
     } else {
       doc = (await io.readBinary(new Uint8Array(bytes))).setLogger(quiet);
+      // 0.390: Koordinatensysteme auch aus dem GLB (vor dem Zusammenlegen, das leere Knoten entfernt).
+      // Mit STEP dazu: STEP zuerst (genauer), GLB-Systeme nur, wenn der Name dort fehlt.
+      frames = readGlbFrames(doc);
       if (stepBytes) {
         progress('Koordinatensysteme werden aus der STEP-Datei gelesen …');
-        frames = readStepFrames(new TextDecoder('latin1').decode(new Uint8Array(stepBytes)));
+        const fromStep = readStepFrames(new TextDecoder('latin1').decode(new Uint8Array(stepBytes)));
+        const known = new Set(fromStep.map((f) => f.name.toLowerCase()));
+        frames = [...fromStep, ...frames.filter((f) => !known.has(f.name.toLowerCase()))];
       }
     }
 

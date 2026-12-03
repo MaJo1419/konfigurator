@@ -119,6 +119,8 @@ export function fileUrl(id: string, col: string = COLLECTIONS.modelFiles): Promi
  */
 export async function uploadModel(asset: Asset, files: {
   glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[]; triangles?: number; ratio?: number;
+  /** 0.390: Nullpunkt gleich mitspeichern (z. B. auf „ksy-fliencky“ gesetzt) */
+  origin?: Asset['origin'];
 }): Promise<Asset> {
   if (!files.measured.laenge && !files.measured.breite && !files.measured.hoehe) {
     throw new Error('Das Modell ist leer (Maße 0 × 0 × 0) und wurde nicht gespeichert.');
@@ -137,12 +139,12 @@ export async function uploadModel(asset: Asset, files: {
 
   const model: ModelRef = {
     version, glbPath, previewPath, stepPath, fileName: files.fileName,
-    sizeBytes: files.glb.size, storedBytes: stored, uploadedAt: Date.now(), measured: files.measured, frames: files.frames,
+    sizeBytes: files.glb.size, storedBytes: stored, uploadedAt: Date.now(), measured: files.measured, frames: files.frames, zeroKs: true,
     stepSkippedBytes: files.step && !stepFits ? files.step.size : undefined,
     triangles: files.triangles, simplified: files.ratio !== undefined && files.ratio < 1 ? files.ratio : undefined,
   };
   const history = asset.model ? [asset.model, ...(asset.modelHistory ?? [])] : asset.modelHistory ?? [];
-  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured };
+  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured, ...(files.origin ? { origin: files.origin } : {}) };
   await saveAsset(updated);
   return updated;
 }
