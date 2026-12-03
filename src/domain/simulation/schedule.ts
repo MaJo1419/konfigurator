@@ -44,6 +44,8 @@ export interface LoopSchedule {
   waitAt?: number[];
   /** Plätze je Schleife (Index wie waitAt, 0 = Zuführung = unbegrenzt) */
   caps?: number[];
+  /** 0.382: Zeiten, in denen der Rundlauf (Regel Füllen) leer gefahren wird: [von, bis] (bis = Infinity, solange es läuft) */
+  drains?: [number, number][];
   /** Tor am Anfang jedes Rundlaufs: Durchfahrt (gp) und Ankunft (ga) je Stamm, Lage (mm, Spitze) */
   gp?: number[][];
   ga?: number[][];
@@ -252,6 +254,7 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
     traj: cur.traj, waitAt, gateS, lenStep, sp, places, caps, room, fit,
     ...(report ? { rel: cur.rel, arr: cur.arr, gp: cur.gp, ga: cur.ga, bufKey, cap: Math.min(...caps.slice(1)), loopWait } : {}),
     ...(cur.stall !== undefined ? { stall: cur.stall } : {}),
+    ...(report ? { drains: cur.drains } : {}),
   };
 }
 
@@ -280,6 +283,8 @@ function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => vo
   const k1 = bufKey[1];
   let mode = 'fill' as 'fill' | 'frozen' | 'drain', frozenAt = 0, stall: number | undefined, gi = 0, feedReady = 0, lastSpawn = -Infinity;
   let still = 0;
+  const drains: [number, number][] = [];
+  let prevMode = mode as string;
   // Abstand zwischen zwei Stämmen: nebeneinander quer = eingestellter Abstand Mitte–Mitte, sonst nur 5 cm
   const hitP = (a: Rect, b: Rect, ml = 25) => {
     // der Abstand gilt nur für Stämme auf demselben Querförderer (Mitte auf Mitte), nicht für quer kreuzende Stämme anderer Förderer
@@ -389,7 +394,8 @@ function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => vo
       }
       // Warte-Platz: einschleusen
       arr[o.n][cp.w] = Math.min(arr[o.n][cp.w], now);
-      if (mode === 'frozen') continue;
+      // 0.382: bei „voll, wartet auf leer fahren“ leert sich der letzte Kreis trotzdem, sobald Platz da ist (nur bei mehreren Schleifen – eine einzige bleibt voll)
+      if (mode === 'frozen' && !(W > 2 && cp.w === W - 1)) continue;
       const nextK = cp.w + 1 < W ? bufKey[cp.w + 1] : null;
       const leaving = nextK !== k;
       if (nextK && leaving && !canEnter(nextK)) continue;
@@ -404,6 +410,9 @@ function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => vo
       if (mode === 'drain' && holders.get(k1)! === 0 && pending.get(k1)! === 0) mode = 'fill';
     }
     if (mode === 'drain' && holders.get(k1)! === 0) mode = 'fill';
+    if (mode === 'drain' && prevMode !== 'drain') drains.push([now, Infinity]);
+    else if (mode !== 'drain' && prevMode === 'drain' && drains.length) drains[drains.length - 1][1] = now;
+    prevMode = mode;
     // Fahren: jeder so weit, wie Halte-Punkt, Vordermann und Vorfahrt an Kreuzungen es zulassen
     let movedAny = false;
     // 0.378: Kreuzungen. Wer weiter vorn im Weg ist (z. B. ein Rückkehrer vor der Landestelle), hat Vorfahrt gegenüber einem Stamm,
@@ -489,7 +498,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => vo
   }
   for (const o of logs) if (!Number.isFinite(o.out)) { o.t.push(now); o.hs.push(o.h); }
   const traj = logs.map((o) => ({ t: o.t, h: o.hs, out: o.out, born: o.born }));
-  return { rel, arr, gp, ga, stall, traj };
+  return { rel, arr, gp, ga, stall, traj, drains };
 }
 
 const end = (c: Ctx, i: number) => c.stations[i].s1 ?? c.stations[i + 1]?.s0 ?? c.path.length;
