@@ -398,6 +398,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     list: () => project?.imports3d ?? [],
     save: (list) => { if (project && !readOnly) persist({ ...project, imports3d: list }); },
     onReadOnlyTry: () => readOnlyHint(),
+    // 0.388 (Basti): Kollisionsprüfung Anlage ↔ Importe, ein-/ausschaltbar
+    checkOn: () => project?.imports3dCheck !== false,
+    setCheck: (on) => { if (project && !readOnly) persist({ ...project, imports3dCheck: on ? undefined : false }); },
+    machineLabel: (uid) => {
+      const it = project?.items.find((x) => x.uid === uid);
+      const a = it ? maps().byId.get(it.assetId) : undefined;
+      const tag = project ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
+      return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || 'Maschine';
+    },
+    selectMachine: (uid) => { selected = uid; fences.deselect(); scene?.select(uid); drawProject(); },
   });
   // 0.314 (Basti): Übergänge und Laufwege – Steg, Treppen, Podeste, Geländer; wandern mit dem ersten Element
   const walkOrigin = () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : { x: 0, y: 0 }; };

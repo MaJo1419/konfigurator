@@ -802,6 +802,8 @@ export interface Project {
   subs?: import('./substructure').Substructure[];
   /** 0.378 (Basti): fremde 3D-Daten (IFC/STEP, z. B. Kundenhalle aus Tekla, Bestandsanlage aus Solid Edge), siehe domain/import3d.ts */
   imports3d?: import('./import3d').Import3d[];
+  /** 0.388 (Basti): Kollisionsprüfung Anlage ↔ 3D-Importe (fehlt = an) */
+  imports3dCheck?: boolean;
   /** 0.338 (Basti): Spiegelungen der ganzen Linie (über X/Y, verschiebbar, mit Namen), siehe domain/mirror.ts */
   mirrors?: import('./mirror').Mirror[];
   /** 0.356 (Basti): Spiegel-Varianten einzelner Maschinen (Ursprung / Spiegelung / beide), siehe domain/twin.ts */

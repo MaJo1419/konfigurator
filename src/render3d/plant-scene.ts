@@ -210,6 +210,8 @@ export interface PlantScene {
   setAreas(list: SceneArea[]): void;
   /** alles zeigen; `extra` = zusätzlich diesen Bereich mit ins Bild nehmen (0.219: Hintergrund) */
   fitAll(extra?: THREE.Box3): void;
+  /** 0.388 nur diesen Bereich zeigen (z. B. eine Kollision) */
+  zoomTo(box: THREE.Box3): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
   /**
@@ -269,6 +271,8 @@ export interface PlantScene {
   flowItems(): FlowItem[];
   /** 0.234 Außenmaße jeder Maschine in der Welt (mm) – z. B. für Prozesssymbole mittig über der Maschine */
   itemBoxes(): Map<string, { min: V3; max: V3 }>;
+  /** 0.388 Kollisionsprüfung: sichtbare Maschinen mit ihrem 3D-Objekt (Welt-Lage) */
+  machineObjects(): { uid: string; obj: THREE.Object3D }[];
   /** 0.235 warten, bis alle Modelle aufgebaut sind (höchstens 30 s) */
   whenBuilt(): Promise<void>;
   /** 0.144 Animation: eigenes 3D dazulegen (null = wieder weg) */
@@ -617,9 +621,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     if (box.isEmpty()) box.set(new THREE.Vector3(-2000, -2000, 0), new THREE.Vector3(2000, 2000, 1000));
     // Achsenkreuz sichtbar: den Nullpunkt der Anlage mit ins Bild nehmen (0.051)
     else if (display.axes) box.expandByPoint(new THREE.Vector3(0, 0, 0));
+    frameBox(box, 6000);
+  }
+  /** Ausschnitt auf diesen Bereich (mindestens `minR` mm groß) */
+  function frameBox(box: THREE.Box3, minR: number) {
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const r = Math.max(size.x, size.y, size.z, 6000);
+    const r = Math.max(size.x, size.y, size.z, minR);
     camera.near = 1; camera.far = r * 200;
     anim = null;
     // gesperrte Ansicht (0.110): Blickrichtung behalten, nur Ausschnitt anpassen
@@ -3257,6 +3265,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     exportObjects,
     async whenBuilt() {
       for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) await new Promise((r) => setTimeout(r, 250));
+    },
+    zoomTo(box) { if (!box.isEmpty()) frameBox(box.clone(), 1500); },
+    machineObjects() {
+      return [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj as THREE.Object3D }));
     },
     itemBoxes() {
       const out = new Map<string, { min: V3; max: V3 }>();
