@@ -457,15 +457,15 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   /** 0.371: Zustand des Rundlaufs bei „Linie hat Vorfahrt“ / „Rundlauf füllen“ + Knopf leer fahren */
   function loopState(): string {
     if (!sched?.rel) return '';
-    const rel = sched.rel, caps = sched.caps ?? [], W = rel[0]?.length ?? 0;
+    const rel = sched.rel, caps = sched.caps ?? [];
     // 0.373: Belegung je Schleife (unterwegs zum Warte-Platz oder dort); mehrere Durchgänge durch denselben Kreis zählen zusammen
     const key = sched.bufKey ?? [], keys = [...new Set(key.slice(1))];
     const gp = sched.gp ?? [];
     const occOf = (k: string) => rel.filter((r, n) => key.some((kk, w) => w > 0 && kk === k && (gp[n]?.[w] ?? Infinity) <= t && r[w] > t)).length;
     const capOf = (k: string) => caps[key.indexOf(k)] ?? 1;
     const occ1 = keys[0] ? occOf(keys[0]) : 0;
-    const g = goTimes.filter((v) => v <= t).pop();
-    const draining = g !== undefined && rel.some((r, n) => (gp[n]?.[1] ?? Infinity) <= g && r[W - 1] > t);
+    // 0.382: „wird leer gefahren“ nur, solange der Zeitplan wirklich im Leer-fahren-Zustand ist (sonst blieb der Knopf nach dem 1. Mal gesperrt)
+    const draining = (sched.drains ?? []).some(([a, b]) => t >= a && t < b);
     const stalled = sched.stall !== undefined && t >= sched.stall;
     const btn = sched.rule === 'fill' ? `<button type="button" class="btn small anim-drain${stalled ? ' primary' : ''}" data-a="drain" title="Linie anhalten und alle Stämme aus dem Rundlauf rausfahren – danach läuft die Linie wieder an"${draining ? ' disabled' : ''}>⏏ Rundlauf jetzt leer fahren</button>` : '';
     const places = keys.length > 1 ? keys.map((k, i) => `S${i + 1}: ${occOf(k)}/${capOf(k)}`).join(' · ') : `${occ1} von ${keys[0] ? capOf(keys[0]) : 0} im Rundlauf`;

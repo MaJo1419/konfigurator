@@ -34,6 +34,7 @@ import { onUsage, resetUsage } from '@/data/usage';
 import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createCloudPanel } from './cloud-panel';
+import { CLOUD_DRAW_COLOR } from '@/domain/cloud';
 import { createFencePanel } from './fence-panel';
 import { createHallPanel } from './hall-panel';
 import { createImportPanel } from './import-panel';
@@ -326,6 +327,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     readOnly: () => readOnly,
     save: (list) => { if (project && !readOnly) persist({ ...project, clouds: list }, { quiet: true, history: false }); },
     onReadOnlyTry: () => readOnlyHint(),
+    // Stufe 2: Kollisionswarnung – Außenmaße der Maschinen mit Kurzzeichen
+    machines: () => {
+      if (!scene || !project) return [];
+      const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
+      return [...scene.itemBoxes()].map(([uid, b]) => ({ uid, min: b.min, max: b.max, name: tagLine(labels.get(uid) ?? '') || undefined }));
+    },
   });
   // 0.280 Sicherheitszaun
   const chainRoot = (): { uid: string; place: NonNullable<ProjectItem['place']> } | null => {
@@ -391,7 +398,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     list: () => project?.imports3d ?? [],
     save: (list) => { if (project && !readOnly) persist({ ...project, imports3d: list }); },
     onReadOnlyTry: () => readOnlyHint(),
-    // 0.386 (Basti): Kollisionsprüfung Anlage ↔ Importe, ein-/ausschaltbar
+    // 0.388 (Basti): Kollisionsprüfung Anlage ↔ Importe, ein-/ausschaltbar
     checkOn: () => project?.imports3dCheck !== false,
     setCheck: (on) => { if (project && !readOnly) persist({ ...project, imports3dCheck: on ? undefined : false }); },
     machineLabel: (uid) => {
@@ -2145,6 +2152,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (wantDrawing) setTimeout(maybeOpenDrawing, 0);
     backdrops.sync(project?.backdrops);
     clouds.sync(project?.clouds);
+    clouds.check();
     fences.sync(project?.fences);
     hall.sync();
     imports.sync();
@@ -3351,6 +3359,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       [`bg:${b.id}`, b.color] as [string, string],
       ...(b.groups ?? []).filter((g) => g.color).map((g) => [`bg:${b.id}:${g.key}`, g.color!] as [string, string]),
     ]));
+    // Punktwolken (Stufe 2): Schnitt-Linien in ihrer Farbe
+    for (const c of p.clouds ?? []) if (c.toDrawing) fixedColors.set(`cloud:${c.id}`, c.drawColor ?? CLOUD_DRAW_COLOR);
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
     const wTags = walkTags(p.walkways ?? []);
     const fNames = fenceTags(p.fences ?? []);
@@ -3360,6 +3370,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.378 fremde 3D-Daten
       ...(p.imports3d ?? []).map((it) => [`imp:${it.id}`, importName(p.imports3d ?? [], it.id)] as [string, string]),
       ...impLabels.names,
+      ...(p.clouds ?? []).map((c) => [`cloud:${c.id}`, c.name || 'Punktwolke'] as [string, string]),
       // 0.320 Zäune mit Namen in „Elemente“ der Zeichnung
       ...(p.fences ?? []).map((f) => [`fence:${f.id}`, `${fNames.get(f.id) ?? ''} Sicherheitszaun`.trim()] as [string, string]),
       ...(p.walkways ?? []).map((w) => [`walk:${w.id}`, `${wTags.get(w.id) ?? ''} ${walkName(w)}`] as [string, string]),

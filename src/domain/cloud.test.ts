@@ -88,3 +88,67 @@ describe('Punktwolken – Lage', () => {
     expect(r.rot).toBe(90); expect(r.x).toBeCloseTo(0); expect(r.y).toBeCloseTo(1000);
   });
 });
+
+describe('Stufe 2: Schnitt-Linien', () => {
+  it('fasst eine Wand zu einer Linie zusammen und lässt Einzelpunkte weg', async () => {
+    const { sliceLines } = await import('./cloud');
+    const uv: number[] = [];
+    for (let x = 0; x <= 3000; x += 10) uv.push(x, 5);
+    uv.push(10000, 10000); // Staub
+    const s = sliceLines(uv, uv.length / 2, 30);
+    expect(s.length).toBe(4);
+    expect(s[0]).toBeCloseTo(15); expect(s[2]).toBeGreaterThan(2980);
+  });
+  it('dicke Wand (zwei Zellreihen) ohne Sprossen – nur die Enden geschlossen', async () => {
+    const { sliceLines } = await import('./cloud');
+    const uv: number[] = [];
+    for (let x = 0; x <= 3000; x += 10) uv.push(x, 5, x, 40);
+    const s = sliceLines(uv, uv.length / 2, 30);
+    expect(s.length).toBe(16);
+  });
+  it('schräge Wand bleibt durchgehend', async () => {
+    const { sliceLines } = await import('./cloud');
+    const uv: number[] = [];
+    const a = (17 * Math.PI) / 180;
+    for (let t = 0; t <= 10000; t += 10) for (const o of [0, 12]) uv.push(t * Math.cos(a) - o * Math.sin(a), t * Math.sin(a) + o * Math.cos(a));
+    const s = sliceLines(uv, uv.length / 2, 30);
+    // die Linien decken die Wand der Länge nach ab (Projektion auf die Wandrichtung, 1-cm-Raster)
+    const cov = new Set<number>();
+    for (let i = 0; i < s.length; i += 4) {
+      const p1 = s[i] * Math.cos(a) + s[i + 1] * Math.sin(a), p2 = s[i + 2] * Math.cos(a) + s[i + 3] * Math.sin(a);
+      for (let q = Math.ceil(Math.min(p1, p2) / 10); q <= Math.floor(Math.max(p1, p2) / 10); q++) cov.add(q);
+    }
+    let gaps = 0;
+    for (let q = 5; q < 995; q++) if (!cov.has(q)) gaps++;
+    expect(gaps).toBe(0);
+  });
+  it('Ecke: zwei Wände verbunden', async () => {
+    const { sliceLines } = await import('./cloud');
+    const uv: number[] = [];
+    for (let x = 0; x <= 1500; x += 10) uv.push(x, 5);
+    for (let y = 0; y <= 1500; y += 10) uv.push(5, y);
+    const s = sliceLines(uv, uv.length / 2, 30);
+    expect(s.length).toBe(8);
+  });
+});
+
+describe('Stufe 2: Kollision', () => {
+  const c = { unit: 'mm' as const, unitRead: 'mm' as const, rot: 0, x: 0, y: 0, z: 0 };
+  it('zählt Punkte in der Maschine, nicht den Boden darunter', async () => {
+    const { cloudClashes } = await import('./cloud');
+    const pos: number[] = [];
+    for (let x = 0; x < 2000; x += 50) for (let y = 0; y < 2000; y += 50) pos.push(x, y, 0); // Boden
+    for (let z = 0; z < 3000; z += 20) pos.push(1000, 1000, z); // Stütze in der Maschine
+    const r = cloudClashes(c, pos, pos.length / 3, [{ min: [500, 500, 0], max: [1500, 1500, 1200] }, { min: [3000, 0, 0], max: [4000, 1000, 1000] }]);
+    expect(r.counts[0]).toBe(54); // z = 100 … 1160 (über Boden + 80, unter Oberkante − 30)
+    expect(r.counts[1]).toBe(0);
+    expect(r.hits.length).toBe(r.counts[0] * 4);
+  });
+  it('beachtet Lage und Schnitt-Box', async () => {
+    const { cloudClashes } = await import('./cloud');
+    const pos = [0, 0, 500];
+    const box = { min: [900, 900, 0] as [number, number, number], max: [1100, 1100, 1000] as [number, number, number] };
+    expect(cloudClashes({ ...c, x: 1000, y: 1000 }, pos, 1, [box]).counts[0]).toBe(1);
+    expect(cloudClashes({ ...c, x: 1000, y: 1000, clip: { on: true, min: [0, 0, 0], max: [5000, 5000, 400] } }, pos, 1, [box]).counts[0]).toBe(0);
+  });
+});

@@ -3903,7 +3903,7 @@ input, select, textarea { min-height: var(--touch); }
 .cl-ranges { display: grid; gap: 0; min-width: 0; }
 .cl-ranges input[type="range"] { width: 100%; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
 .cl-row input[type="number"] { min-height: 0; height: 30px; padding: 0 4px; font-size: .85rem; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
-/* 0.386 Kollisionsprüfung 3D-Importe */
+/* 0.388 Kollisionsprüfung 3D-Importe */
 .imp-cstate { margin: 2px 0 4px; font-weight: 600; }
 .imp-cstate.bad { color: #e11d48; }
 .imp-hits { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; border: 1px solid color-mix(in srgb, #e11d48 35%, var(--border)); border-radius: var(--r-sm); padding: 4px; margin-bottom: 6px; }
@@ -3911,6 +3911,21 @@ input, select, textarea { min-height: var(--touch); }
 .imp-hit:hover, .imp-hit:focus-visible { background: color-mix(in srgb, #e11d48 12%, transparent); color: #e11d48; }
 .imp-coll { border: 0; border-radius: var(--r-pill); background: color-mix(in srgb, #e11d48 14%, transparent); color: #e11d48; font: inherit; font-size: .75rem; font-weight: 700; padding: 2px 8px; min-height: 0; cursor: pointer; }
 .imp-coll[hidden] { display: none; }
+.cloud-pop .cl-error { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); font-size: .88rem; overflow-wrap: anywhere; }
+.cloud-pop .cl-error span { flex: 1; }
+/* Punktwolken Stufe 2: Schnitt in die Zeichnung, Kollisionswarnung */
+.cloud-pop .cl-stage2 { display: grid; gap: 6px; }
+.cloud-pop .cl-cut { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.cloud-pop .cl-cut label { display: flex; align-items: center; gap: 6px; }
+.cloud-pop .cl-cut input[type="number"] { width: 90px; min-height: 0; height: 30px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.cloud-pop .cl-clash-txt { color: var(--err); }
+.ps-tag.clash { background: #ef4444; border-color: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .35), 0 3px 12px rgba(0,0,0,.28); }
+.ps-tag.clash::before { background: #ef4444; }
+.cl-clash { position: absolute; z-index: 6; pointer-events: auto; left: 50%; top: 124px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
+  padding: 6px 8px 6px 14px; border-radius: var(--r-pill); background: var(--surface, #fff); color: var(--err, #dc2626); border: 1.5px solid #ef4444;
+  box-shadow: 0 4px 16px rgba(0,0,0,.18); font-size: 14px; }
+.cl-clash > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-clash[hidden] { display: none; }
 
 /* ==========================================================================
    0.383 (Basti): alle Funktionen oben UND in der Seitenleiste, Radialmenü selbst zusammenstellen

@@ -441,6 +441,39 @@ export function appendFlatLines(view: ProjectedView | null, spec: ViewSpec, line
   };
 }
 
+/** Punktwolken (Stufe 2): fertige 2D-Linien (u1, v1, u2, v2 in mm) je Besitzer an die Ansicht hängen */
+export function appendSegs2d(view: ProjectedView | null, lines: { uid: string; segs: ArrayLike<number> }[]): ProjectedView | null {
+  const add = lines.filter((l) => l.segs.length >= 4);
+  if (!add.length) return view;
+  const uids = view ? [...view.uids] : [];
+  let { minX, minY, maxX, maxY } = view?.box ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  const total = add.reduce((s, l) => s + l.segs.length - (l.segs.length % 4), 0);
+  const base = view?.segs.length ?? 0;
+  const segs = new Float32Array(base + total);
+  if (view) segs.set(view.segs);
+  const segOwner = new Uint16Array(segs.length / 4);
+  if (view) segOwner.set(view.segOwner);
+  let at = base;
+  for (const l of add) {
+    const oi = uids.length;
+    uids.push(l.uid);
+    const n = l.segs.length - (l.segs.length % 4);
+    for (let i = 0; i < n; i += 2) {
+      const u = l.segs[i], v = l.segs[i + 1];
+      segs[at + i] = u; segs[at + i + 1] = v;
+      if (u < minX) minX = u; if (u > maxX) maxX = u; if (v < minY) minY = v; if (v > maxY) maxY = v;
+    }
+    segOwner.fill(oi, at / 4, (at + n) / 4);
+    at += n;
+  }
+  return {
+    segs, segOwner, uids, box: { minX, minY, maxX, maxY },
+    hidden: view?.hidden ?? new Float32Array(0), hiddenOwner: view?.hiddenOwner ?? new Uint16Array(0),
+    anchors: view?.anchors ?? [], cut: view?.cut ?? new Float32Array(0), cutOwner: view?.cutOwner ?? new Uint16Array(0),
+    ...(view?.thru ? { thru: view.thru, thruOwner: view.thruOwner } : {}),
+  };
+}
+
 /** 0.286: zusätzliche Kurzzeichen-Punkte (z. B. Zaun-Türen SHy1 …) als Anker in die Ansicht (Schnitt: nur hinter der Ebene) */
 export function addPointAnchors(view: ProjectedView | null, spec: ViewSpec, pts: { uid: string; p: THREE.Vector3 }[]): ProjectedView | null {
   if (!view || !pts.length) return view;

@@ -41,7 +41,7 @@ export function createImportPanel(o: {
   list(): Import3d[];
   save(list: Import3d[]): void;
   onReadOnlyTry(): void;
-  /** 0.386 Kollisionsprüfung an? (gespeichert in der Anlage) */
+  /** 0.388 Kollisionsprüfung an? (gespeichert in der Anlage) */
   checkOn(): boolean;
   setCheck(on: boolean): void;
   /** Kurzzeichen/Name einer Maschine (z. B. „Ar3 · Abtransport“) */
@@ -62,7 +62,7 @@ export function createImportPanel(o: {
   let pickZ = true;
   /** neu importiert: nach dem Laden ganz zeigen */
   const wantFit = new Set<string>();
-  /** 0.386 Kollisionen: Ergebnis der letzten Prüfung (null = läuft / noch nicht geprüft) */
+  /** 0.388 Kollisionen: Ergebnis der letzten Prüfung (null = läuft / noch nicht geprüft) */
   let hits: Collision[] | null = null;
   let checkTimer = 0;
   let checkRun = 0;

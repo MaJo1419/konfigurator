@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 /**
- * 0.386 (Basti): Kollisionsprüfung Anlage ↔ 3D-Importe (IFC/STEP).
+ * 0.388 (Basti): Kollisionsprüfung Anlage ↔ 3D-Importe (IFC/STEP).
  * Grob über die Welt-Hüllquader, fein über die Dreiecke (three-mesh-bvh). Nur Berühren
  * (Überlappung dünner als TOUCH_MM, z. B. Maschine steht auf der Bodenplatte) zählt nicht.
  */

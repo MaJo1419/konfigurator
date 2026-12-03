@@ -256,3 +256,22 @@ describe('Weg ohne Rückschritt bei überlappenden Maschinen (0.379)', () => {
     expect(p.length).toBeCloseTo(2000, 0);
   });
 });
+
+describe('Füllen: mehrmals leer fahren (0.382)', () => {
+  it('Nach jedem Leer-fahren füllt sich der Rundlauf wieder und lässt sich erneut leer fahren', () => {
+    const j = fixture as unknown as { sim: SimSettings; loop: string[]; path: FlowPath };
+    const s = { ...j.sim, loopRule: 'fill' } as SimSettings, mem = new Set(j.loop);
+    let go: number[] = [], st = loopSchedule(j.path, s, 120, { rule: 'fill', loopMembers: mem })!.stall;
+    let last = 0;
+    for (let i = 0; i < 3; i++) {
+      expect(st).toBeDefined();
+      go = [...go, st! + 5];
+      const sch = loopSchedule(j.path, s, 120, { rule: 'fill', go, loopMembers: mem })!;
+      expect(sch.drains!.length).toBe(i + 1);
+      expect(Number.isFinite(sch.drains![i][1])).toBe(true);
+      const o = outs(sch);
+      expect(o).toBeGreaterThan(last);
+      last = o; st = sch.stall;
+    }
+  }, 60000);
+});
