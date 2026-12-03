@@ -87,6 +87,8 @@ export interface LoopOpts {
   autoGo?: boolean;
   /** 0.374: Elemente der Rückwege (loopUids) – dort beginnt der Rundlauf */
   loopMembers?: Set<string>;
+  /** nur zur Fehlersuche: Zustand ausgeben, wenn nichts mehr fährt */
+  debug?: (s: string) => void;
 }
 
 /** Fläche eines Stamms im Grundriss (Mitte, Richtung längs/quer, halbe Länge/Breite) und ob er quer zur Fahrt liegt */
@@ -235,7 +237,7 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
     if (buffered) cps.push({ kind: 'buf', w, s: Math.max(waitAt[w], cps[cps.length - 1].s) });
   }
   const ctx = { path, s, count, rule, buffered, v, L, tau, rect, cps, bufKey, caps, room, into, loopStart, W, hold, sp, stations, passOf };
-  const cur = simulate(ctx, opts.go ?? [], !!opts.autoGo);
+  const cur = simulate(ctx, opts.go ?? [], !!opts.autoGo, opts.debug);
   const steady = rule === 'fill' && !opts.autoGo ? simulate(ctx, [], true) : cur;
   const A = steady.rel.map((r) => r[0]).filter(Number.isFinite), a = Math.floor(A.length / 3), b = A.length - 1;
   const period = b > a + 2 ? (A[b] - A[a]) / (b - a) : tau * passes;
@@ -259,10 +261,12 @@ type Ctx = {
 };
 
 /** Schritt-für-Schritt-Fahrt aller Stämme (dt 0,2 s) */
-function simulate(c: Ctx, go: number[], autoGo: boolean) {
+function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => void) {
   const { v, L, tau, rect, cps, bufKey, caps, room, W, rule, buffered, path, s } = c;
   const dt = 0.2, d = v * dt, gap = s.gap;
   const mwQ = Math.max(25, (c.sp - s.diaButt) / 2);
+  const AHEAD = L / 2 + gap, SWEEP_STEP = 500, NEAR_PATH = L * 2 + gap * 2 + AHEAD;
+  const FAR2 = (2 * L + 2 * AHEAD + 2 * s.diaButt) ** 2;
   const spawnAt = Math.min(0, c.hold);
   type Log = { next: number; n: number; h: number; cp: number; ok: boolean; moved: boolean; slots: Set<string>; pend: string | null; r: Rect; t: number[]; hs: number[]; rate: number; out: number; born: number };
   const logs: Log[] = [], live: Log[] = [];
@@ -274,7 +278,13 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
   const k1 = bufKey[1];
   let mode = 'fill' as 'fill' | 'frozen' | 'drain', frozenAt = 0, stall: number | undefined, gi = 0, feedReady = 0, lastSpawn = -Infinity;
   let still = 0;
-  const mw = (r: Rect) => (r.quer ? mwQ : 25);
+  // Abstand zwischen zwei Stämmen: nebeneinander quer = eingestellter Abstand Mitte–Mitte, sonst nur 5 cm
+  const hitP = (a: Rect, b: Rect, ml = 25) => {
+    // der Abstand gilt nur für Stämme auf demselben Querförderer (Mitte auf Mitte), nicht für quer kreuzende Stämme anderer Förderer
+    const side = a.quer && b.quer && Math.abs((a.cx - b.cx) * a.ux + (a.cy - b.cy) * a.uy) < 600;
+    const m = side ? mwQ : 25;
+    return hit(a, b, ml, m, m);
+  };
   // wer schon mit mir überlappt (Sonderfall Übergang), hält mich nicht fest – sonst stünden beide für immer
   const R2 = (L + 2 * s.diaButt + 4 * mwQ + 100) ** 2;
   const blockedBy = (me: Log, r: Rect) => {
@@ -282,7 +292,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
       if (o === me) continue;
       const dx = o.r.cx - r.cx, dy = o.r.cy - r.cy;
       if (dx * dx + dy * dy > R2) continue;
-      if (hit(r, o.r, 25, mw(r), mw(o.r)) && !hit(me.r, o.r, 25, mw(me.r), mw(o.r))) return true;
+      if (hitP(r, o.r) && !hitP(me.r, o.r)) return true;
     }
     return false;
   };
@@ -305,7 +315,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
       const r = rect(Math.min(me.h + v * tt, meStop));
       for (const o of near) {
         const oh = o.moving ? Math.min(o.h + v * tt, o.stop) : o.h;
-        if (hit(r, rect(oh), gap / 2, 25, 25)) return true;
+        if (hitP(r, rect(oh), gap / 2)) return true;
       }
     }
     return false;
@@ -334,7 +344,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
     // neuer Stamm in die Zuführung
     if (logs.length < c.count && now >= lastSpawn + tau - 1e-9) {
       const r = rect(spawnAt);
-      if (!live.some((o) => hit(r, o.r, 25, 25, mw(o.r)))) {
+      if (!live.some((o) => hitP(r, o.r))) {
         const n = logs.length;
         const o: Log = { next: 0, n, h: spawnAt, cp: 0, ok: false, moved: false, slots: new Set(), pend: null, r, t: [], hs: [], rate: 0, out: Infinity, born: now };
         knot(o, now);
@@ -392,12 +402,46 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
       if (mode === 'drain' && holders.get(k1)! === 0 && pending.get(k1)! === 0) mode = 'fill';
     }
     if (mode === 'drain' && holders.get(k1)! === 0) mode = 'fill';
-    // Fahren: jeder so weit, wie Halte-Punkt und Vordermann es zulassen
+    // Fahren: jeder so weit, wie Halte-Punkt, Vordermann und Vorfahrt an Kreuzungen es zulassen
     let movedAny = false;
+    // 0.378: Kreuzungen. Wer weiter vorn im Weg ist (z. B. ein Rückkehrer vor der Landestelle), hat Vorfahrt gegenüber einem Stamm,
+    // der an anderer Stelle des Wegs auf dieselbe Fläche zufährt. Sonst blockieren sich beide an der Kreuzung (nichts läuft mehr an).
+    const waitsAtStop = (o: Log) => o.cp < cps.length && !o.ok && o.h >= cps[o.cp].s - 0.5;
+    const sweepOf = new Map<Log, Rect[]>();
+    const sweep = (o: Log) => {
+      let s0 = sweepOf.get(o);
+      if (!s0) {
+        s0 = [o.r];
+        // wer gerade nicht fährt (steht hinter einem anderen), hat keinen Fahrweg vor sich, den ein anderer meiden müsste
+        if (!waitsAtStop(o) && o.moved) {
+          const stop = o.cp < cps.length && !o.ok ? cps[o.cp].s : Infinity, to = Math.min(o.h + AHEAD, stop);
+          for (let h = o.h + SWEEP_STEP; h < to; h += SWEEP_STEP) s0.push(rect(h));
+          if (to > o.h + 1) s0.push(rect(to));
+        }
+        sweepOf.set(o, s0);
+      }
+      return s0;
+    };
+    const overlapsAny = (r: Rect, list: Rect[]) => list.some((x) => hitP(r, x));
+    const yields = (o: Log) => {
+      if (waitsAtStop(o)) return false;
+      const mine = sweep(o);
+      for (const b of live) {
+        if (b === o || waitsAtStop(b) || !(b.h > o.h || (b.h === o.h && b.n < o.n))) continue;
+        if (b.h - o.h < NEAR_PATH) continue; // Schlange auf demselben Stück: das regelt der Abstand zum Vordermann
+        const dx = b.r.cx - o.r.cx, dy = b.r.cy - o.r.cy;
+        if (dx * dx + dy * dy > FAR2) continue;
+        const theirs = sweep(b);
+        if (overlapsAny(o.r, theirs)) continue; // steht schon im Weg des anderen – muss weg, nicht warten
+        if (mine.some((r) => overlapsAny(r, theirs))) return true;
+      }
+      return false;
+    };
     for (const o of live) {
       const h0 = o.h;
       let target = h0 + d;
       if (o.cp < cps.length && !o.ok) target = Math.min(target, cps[o.cp].s);
+      if (target > h0 + 1e-6 && yields(o)) target = h0;
       if (target > h0 + 1e-6) {
         let r = rect(target);
         if (blockedBy(o, r)) {
@@ -428,7 +472,17 @@ function simulate(c: Ctx, go: number[], autoGo: boolean) {
     still = movedAny ? 0 : still + dt;
     if (still >= tau + dt && mode === 'frozen' && stall === undefined) stall = Math.max(frozenAt, now - still + dt);
     if (movedAny && mode !== 'frozen') stall = undefined;
-    if (still > 120 && gi >= go.length) break;
+    if (still > 120 && gi >= go.length) {
+      if (dbg) {
+        dbg(`STUCK mode ${mode} holders ${JSON.stringify([...holders])} pending ${JSON.stringify([...pending])}`);
+        for (const o of live) {
+          const tr = rect(Math.min(o.h + d, o.cp < cps.length && !o.ok ? cps[o.cp].s : Infinity));
+          const culprit = live.filter((b) => b !== o && hitP(tr, b.r) && !hitP(o.r, b.r)).map((b) => 'n' + b.n);
+          dbg(`n${o.n} h${Math.round(o.h)} cp${o.cp < cps.length ? cps[o.cp].kind + cps[o.cp].w + '@' + Math.round(cps[o.cp].s) : '-'} ok${o.ok} waits${waitsAtStop(o)} yields${yields(o)} blockedBy ${culprit.join(',')} rect ${Math.round(o.r.cx)},${Math.round(o.r.cy)} ${o.r.quer ? 'quer' : 'laengs'}`);
+        }
+      }
+      break;
+    }
     if (still > 5 && gi < go.length && mode === 'frozen') { now = Math.max(now, go[gi] - dt); }
   }
   for (const o of logs) if (!Number.isFinite(o.out)) { o.t.push(now); o.hs.push(o.h); }
