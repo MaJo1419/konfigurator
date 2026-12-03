@@ -22,7 +22,7 @@ const RIGHT_HOLD_MS = 250;
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
-import { addPointAnchors, appendFlatLines, projectView, type ProjectedView, type ViewSpec } from './view-projection';
+import { addPointAnchors, appendFlatLines, appendSegs2d, projectView, type ProjectedView, type ViewSpec } from './view-projection';
 import type { FenceTagPt } from './fence-object';
 
 /**
@@ -283,7 +283,9 @@ export interface PlantScene {
    * Punktwolken (3D-Scans): eigene Ebene, nicht anklickbar, nicht im Angebotsbild (null = weg).
    * `pick` liefert beim Messen den vordersten Scanpunkt am Sichtstrahl.
    */
-  setClouds(o: THREE.Object3D | null, pick?: (ray: THREE.Ray, tol: number) => THREE.Vector3 | null): void;
+  setClouds(o: THREE.Object3D | null, pick?: (ray: THREE.Ray, tol: number) => THREE.Vector3 | null, draw?: CloudDraw): void;
+  /** Punktwolken Stufe 2: Maschinen, die in Scanpunkte ragen (Schild rot) */
+  setClash(uids: Iterable<string>): void;
   /**
    * 0.280 Sicherheitszaun: eigene Ebene (je Zaun eine Gruppe mit userData.uid „fence:<id>“) – kommt mit ins Angebotsbild,
    * in die Zeichnung und ins „Alles zeigen“. userData.normal(true) schaltet gläserne Zäune fürs Bild kurz normal.
@@ -351,6 +353,12 @@ export interface PlantScene {
    */
   exportObjects(): Promise<{ uid: string; key: string; frame: THREE.Object3D; content: THREE.Object3D }[]>;
   dispose(): void;
+}
+
+/** Punktwolken Stufe 2: Schnitt für die Zeichnung */
+export interface CloudDraw {
+  cut(spec: ViewSpec): { uid: string; segs: number[] }[];
+  pending(): number;
 }
 
 interface Node {
@@ -493,6 +501,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   let backdrop: THREE.Object3D | null = null;
   let cloudRoot: THREE.Object3D | null = null;
   let cloudPick: ((ray: THREE.Ray, tol: number) => THREE.Vector3 | null) | null = null;
+  let cloudDraw: CloudDraw | null = null;
   // 0.280 Sicherheitszaun
   let fenceRoot: THREE.Object3D | null = null;
   let fenceInput: SceneInput | null = null;
@@ -925,7 +934,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     // 0.286: Kurzzeichen der Zaun-Türen/Hydraulik/Portale (SHy1 …) über ihrem Feld
     const tagPts: { uid: string; p: THREE.Vector3 }[] = [];
     if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible) for (const t of (c.userData.tagPts ?? []) as FenceTagPt[]) if (t.uid.startsWith('fenceins:')) tagPts.push({ uid: t.uid, p: new THREE.Vector3(...t.p).applyMatrix4(c.matrixWorld) });
-    return addPointAnchors(appendFlatLines(items0, spec, flat), spec, tagPts);
+    // Punktwolken (Stufe 2): Schnitt durch den Scan (Grundriss in Schnitthöhe, Schnitt-Ansichten in ihrer Ebene)
+    let view = appendFlatLines(items0, spec, flat);
+    if (cloudDraw) {
+      for (let i = 0; i < 120 && cloudDraw.pending() > 0; i++) await new Promise((r) => setTimeout(r, 250));
+      view = appendSegs2d(view, cloudDraw.cut(spec));
+    }
+    return addPointAnchors(view, spec, tagPts);
   }
 
   /** 0.305 STEP/IFC-Export (siehe PlantScene.exportObjects) */
@@ -3265,11 +3280,16 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       backdrop = o;
       if (o) scene.add(o);
     },
-    setClouds(o, pick) {
+    setClouds(o, pick, draw) {
       if (cloudRoot) scene.remove(cloudRoot);
       cloudRoot = o;
       cloudPick = pick ?? null;
+      cloudDraw = draw ?? null;
       if (o) scene.add(o);
+    },
+    setClash(uids) {
+      const set = new Set(uids);
+      for (const n of nodes.values()) n.tag.classList.toggle('clash', set.has(n.uid));
     },
     setFence(o) {
       if (fenceRoot) scene.remove(fenceRoot);
