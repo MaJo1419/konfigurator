@@ -1,9 +1,10 @@
+import * as THREE from 'three';
 import { errorText } from '@/core/errors';
 import { deleteCloudFile, loadCloudFile, saveCloudFile } from '@/data/cloud-storage';
 import { UNIT_LABEL, UNIT_MM } from '@/domain/backdrop';
 import {
-  alignToY, cloudScale, cloudToWorld, pointToBasis, rotateAboutBasis, CLOUD_ACCEPT, CLOUD_FORMATS_TEXT, MAX_CLOUDS,
-  type CloudClip, type CloudColorMode, type CloudUnit, type PointCloud,
+  alignToY, cloudScale, cloudToWorld, pointToBasis, rotateAboutBasis, CLOUD_ACCEPT, CLOUD_CUT_Z, CLOUD_DRAW_COLOR, CLOUD_FORMATS_TEXT, MAX_CLOUDS,
+  type ClashBox, type CloudClip, type CloudColorMode, type CloudUnit, type PointCloud,
 } from '@/domain/cloud';
 import type { CloudLayer } from '@/render3d/cloud-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
@@ -25,6 +26,8 @@ export interface CloudPanel {
   onListAction(el: HTMLElement): boolean;
   /** Name in der Positionsliste geändert (true = war eine Wolke) */
   onListChange(el: HTMLElement): boolean;
+  /** Stufe 2: Kollision neu prüfen (nach Änderungen an der Anlage; rechnet nur, wenn sich etwas geändert hat) */
+  check(): void;
   dispose(): void;
 }
 
@@ -39,6 +42,8 @@ export function createCloudPanel(o: {
   readOnly(): boolean;
   save(list: PointCloud[]): void;
   onReadOnlyTry(): void;
+  /** Stufe 2: Außenmaße der Maschinen (Welt-mm) mit Kurzzeichen – für die Kollisionswarnung */
+  machines(): (ClashBox & { uid: string; name?: string })[];
 }): CloudPanel {
   let list: PointCloud[] = [];
   let scene: PlantScene | null = null;
@@ -49,6 +54,13 @@ export function createCloudPanel(o: {
   let lastError: string | null = null;
   const open = new Set<string>();
   let lastRo = false;
+  /** Stufe 2: Maschinen, die in Scanpunkte ragen (uid → Name, Punkte, Wolken) */
+  let clashes: { uid: string; name: string; count: number; clouds: string[] }[] = [];
+  let clashSig = '';
+  let clashTimer = 0;
+  /** weggeklickter Hinweis (gilt, bis sich die Liste der Maschinen ändert) */
+  let clashHidden = '';
+  let lastBoxes: (ClashBox & { uid: string })[] = [];
 
   const pop = document.createElement('div');
   pop.className = 'bd-pop cloud-pop';
@@ -56,6 +68,11 @@ export function createCloudPanel(o: {
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Punktwolken');
   o.host.append(pop);
+  const banner = document.createElement('div');
+  banner.className = 'cl-clash';
+  banner.hidden = true;
+  banner.setAttribute('role', 'status');
+  o.view.append(banner);
   const file = document.createElement('input');
   file.type = 'file';
   file.accept = CLOUD_ACCEPT;
@@ -105,6 +122,83 @@ export function createCloudPanel(o: {
     </div>`;
   }
 
+  /** Stufe 2: Schnitt in die Zeichnung + Kollisionswarnung */
+  function stage2Html(c: PointCloud, dis: string): string {
+    const mine = clashes.filter((x) => x.clouds.includes(c.id));
+    const col = c.collide !== false;
+    return `<div class="cl-box cl-stage2">
+      <label class="bd-todrw" title="Die Wolke wird für die Zeichnung geschnitten: im Grundriss waagrecht in der Schnitthöhe, in Schnitt-Ansichten (A–A) an der Schnittebene. Es entstehen Linien (Wände, Stützen, Bestand)."><input type="checkbox" class="bd-check" data-cl-drw ${c.toDrawing ? 'checked' : ''} ${dis} />📐 In die Zeichnung übernehmen (Schnitt)</label>
+      ${c.toDrawing ? `<div class="cl-cut">
+        <label title="Höhe des waagrechten Schnitts für den Grundriss (Welt-Z, Hallenboden = 0)"><span class="muted">Schnitthöhe</span><input type="number" step="any" data-cl-cutz value="${c.cutZ ?? CLOUD_CUT_Z}" ${dis} /><span class="muted">mm</span></label>
+        <label><span class="muted">Linienfarbe</span>${colorPick('data-cl-dcolor', c.drawColor ?? CLOUD_DRAW_COLOR, { title: 'Farbe der Scan-Linien in der Zeichnung', disabled: !!dis })}</label>
+      </div>
+      <p class="muted small bd-info">Grundriss: Schnitt in ${de((c.cutZ ?? CLOUD_CUT_Z) / 1000, 2)} m Höhe. In Schnitt-Ansichten (A–A) wird an der Schnittebene geschnitten. Die Schnitt-Box gilt auch hier. Ist die Zeichnung schon offen: dort „Neu berechnen“.</p>` : ''}
+      <label class="bd-todrw" title="Ragen Maschinen in Scanpunkte (Wand, Stütze, Bestand), werden sie rot markiert. Boden unter der Maschine zählt nicht."><input type="checkbox" class="bd-check" data-cl-col ${col ? 'checked' : ''} ${dis} />⚠ Kollisionswarnung (Maschine ↔ Scan)</label>
+      ${col ? `<p class="small bd-info ${mine.length ? 'cl-clash-txt' : 'muted'}">${!c.visible ? 'Wolke ist ausgeblendet – keine Prüfung.' : mine.length
+        ? `⚠ ${mine.length === 1 ? '1 Maschine ragt' : `${mine.length} Maschinen ragen`} in Scanpunkte: ${mine.map((x) => `<b>${esc(x.name)}</b>`).join(', ')} <button type="button" class="btn small" data-cl-act="clashfit">Zeigen</button>`
+        : '✓ Keine Maschine ragt in Scanpunkte.'}</p>` : ''}
+    </div>`;
+  }
+
+  // ---------- Stufe 2: Kollision ----------
+  function scheduleCheck() {
+    clearTimeout(clashTimer);
+    clashTimer = window.setTimeout(() => { void runCheck(); }, 500);
+  }
+  async function runCheck() {
+    const s = scene, l = layer;
+    if (!s || !l) return;
+    const want = list.some((c) => c.collide !== false && c.visible);
+    if (!want) { if (clashes.length || clashSig) { clashSig = ''; setClashes([], l); } return; }
+    await s.whenBuilt();
+    if (scene !== s || layer !== l) return;
+    const boxes = o.machines();
+    // Maschinen werden nach und nach geladen/verschoben – leise weiter nachsehen (rechnet nur bei Änderung)
+    clearTimeout(clashTimer);
+    clashTimer = window.setTimeout(() => { void runCheck(); }, 2000);
+    const sig = JSON.stringify([boxes.map((b) => [b.uid, b.min, b.max]), list.map((c) => [c.id, c.visible, c.collide, c.x, c.y, c.z, c.rot, c.unit, c.clip, l.loaded(c.id)])]);
+    if (sig === clashSig) return;
+    clashSig = sig;
+    lastBoxes = boxes;
+    const res = l.clash(boxes);
+    const names = new Map(boxes.map((b) => [b.uid, b.name || 'Maschine']));
+    setClashes([...res].map(([uid, r]) => ({ uid, name: names.get(uid) ?? 'Maschine', ...r })), l);
+  }
+  function setClashes(next: typeof clashes, l: CloudLayer) {
+    if (!next.length) l.clash([]);
+    const before = clashes.map((x) => x.uid).join();
+    clashes = next.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+    scene?.setClash(clashes.map((x) => x.uid));
+    drawBanner();
+    if (before !== clashes.map((x) => x.uid).join()) {
+      const a = pop.ownerDocument.activeElement;
+      if (!pop.hidden && !(a && pop.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), select'))) draw();
+    }
+  }
+  function drawBanner() {
+    const key = clashes.map((x) => x.uid).join();
+    // der 3D-Bereich wird beim Aufbau der Szene neu befüllt – Hinweis dann wieder einhängen
+    if (!banner.isConnected) o.view.append(banner);
+    banner.hidden = !clashes.length || clashHidden === key;
+    if (banner.hidden) return;
+    const names = clashes.slice(0, 6).map((x) => `<b>${esc(x.name)}</b>`).join(', ') + (clashes.length > 6 ? ` und ${clashes.length - 6} weitere` : '');
+    banner.innerHTML = `<span>⚠ ${clashes.length === 1 ? 'Maschine ragt' : 'Maschinen ragen'} in die Punktwolke: ${names}</span>
+      <button type="button" class="btn small" data-clash="fit" title="Die betroffenen Maschinen zeigen (rote Punkte = Scan in der Maschine)">Zeigen</button>
+      <button type="button" class="icon-btn" data-clash="close" aria-label="Hinweis schließen" title="Hinweis schließen (die roten Markierungen bleiben)">✕</button>`;
+  }
+  function fitClash() {
+    if (!scene || !clashes.length) return;
+    const ids = new Set(clashes.map((x) => x.uid));
+    const b = new THREE.Box3();
+    for (const x of lastBoxes) if (ids.has(x.uid)) { b.expandByPoint(new THREE.Vector3(...x.min)); b.expandByPoint(new THREE.Vector3(...x.max)); }
+    if (!b.isEmpty()) scene.fitAll(b.expandByScalar(500));
+  }
+  banner.addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-clash]')?.dataset.clash;
+    if (k === 'close') { clashHidden = clashes.map((x) => x.uid).join(); drawBanner(); }
+    else if (k === 'fit') fitClash();
+  });
+
   function draw() {
     const ro = o.readOnly();
     const dis = ro ? 'disabled' : '';
@@ -143,6 +237,7 @@ export function createCloudPanel(o: {
             <button type="button" class="btn small" data-cl-act="rot+90" title="90° nach rechts drehen (um den Nullpunkt „Basis“)">⟳ 90°</button>
           </div>`}
           ${clipHtml(c, dis)}
+          ${stage2Html(c, dis)}
           <p class="muted small bd-info">${c.count.toLocaleString('de-DE')} von ${c.srcCount.toLocaleString('de-DE')} Punkten · Punktabstand ${de(c.spacing / 10)} cm · ${sizeText(c)} · ${fmtMb(c.bytes)}</p>
         </div>
       </div>`;
@@ -166,6 +261,7 @@ export function createCloudPanel(o: {
     o.save(next);
     layer?.sync(list, loadCloudFile);
     draw();
+    scheduleCheck();
   }
   const patch = (id: string, p: Partial<PointCloud>) => setList(list.map((c) => (c.id === id ? movedClip(c, { ...c, ...p }) : c)));
   /**
@@ -349,6 +445,7 @@ export function createCloudPanel(o: {
     if (act === 'add') { file.click(); return; }
     if (act === 'abort') { busy?.abort(); busy = null; draw(); return; }
     if (act === 'errclose') { lastError = null; draw(); return; }
+    if (act === 'clashfit') { fitClash(); return; }
     if (!id) return;
     const c = byId(id);
     if (!c) return;
@@ -411,6 +508,10 @@ export function createCloudPanel(o: {
     else if (t.matches('[data-cl-color]')) { if (t.value) patch(id, { color: t.value }); }
     else if (t.matches('[data-cl-size]')) patch(id, { size: Number(t.value) || 2 });
     else if (t.matches('[data-cl-unit]')) patch(id, { unit: t.value as CloudUnit });
+    else if (t.matches('[data-cl-drw]')) patch(id, { toDrawing: t.checked || undefined });
+    else if (t.matches('[data-cl-col]')) patch(id, { collide: t.checked ? undefined : false });
+    else if (t.matches('[data-cl-cutz]')) { const v = Number(t.value.replace(',', '.')); if (Number.isFinite(v)) patch(id, { cutZ: Math.round(v) }); }
+    else if (t.matches('[data-cl-dcolor]')) { if (t.value) patch(id, { drawColor: t.value }); }
     else if (t.matches('[data-cl-on]')) patch(id, { clip: { ...(c.clip ?? { ...worldBox(c) }), on: t.checked } });
     else if (t.matches('[data-cl]')) patch(id, { clip: readClip(c, item) });
     else if (t.matches('[data-cln]')) {
@@ -427,7 +528,7 @@ export function createCloudPanel(o: {
   });
   pop.addEventListener('keydown', (e) => {
     const t = e.target as HTMLInputElement;
-    if (e.key === 'Enter' && t.matches('[data-cl-num], [data-cln], [data-cl-name]')) { e.preventDefault(); t.blur(); }
+    if (e.key === 'Enter' && t.matches('[data-cl-num], [data-cln], [data-cl-name], [data-cl-cutz]')) { e.preventDefault(); t.blur(); }
   });
 
   draw();
@@ -438,6 +539,7 @@ export function createCloudPanel(o: {
       lastRo = ro;
       list = next ?? [];
       layer?.sync(list, loadCloudFile);
+      scheduleCheck();
       const a = pop.ownerDocument.activeElement;
       if (!(a && pop.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), select'))) draw();
     },
@@ -446,9 +548,11 @@ export function createCloudPanel(o: {
       void import('@/render3d/cloud-layer').then(({ createCloudLayer }) => {
         if (scene !== s) return;
         layer?.dispose();
-        layer = createCloudLayer();
-        s.setClouds(layer.group, (ray, tol) => layer?.pick(ray, tol)?.world ?? null);
-        layer.sync(list, loadCloudFile);
+        const l = createCloudLayer(() => { clashSig = ''; scheduleCheck(); });
+        layer = l;
+        s.setClouds(l.group, (ray, tol) => l.pick(ray, tol)?.world ?? null, { cut: (spec) => l.cut(spec), pending: () => l.pending() });
+        l.sync(list, loadCloudFile);
+        scheduleCheck();
       });
     },
     listHtml() {
@@ -488,7 +592,11 @@ export function createCloudPanel(o: {
       if (c && guard()) patch(c.id, { name: inp.value.trim() || c.name });
       return true;
     },
+    check() { if (list.length) scheduleCheck(); },
     dispose() {
+      clearTimeout(clashTimer);
+      banner.remove();
+      scene?.setClash([]);
       stopPick();
       busy?.abort();
       layer?.dispose();

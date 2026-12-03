@@ -80,12 +80,14 @@ interface ViewGeo {
 }
 const BLACK = '#000000';
 /** 0.320 Gruppen unter „Elemente“ einer Ansicht */
-type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'imp' | 'bg';
+type FixedGroup = 'mach' | 'fence' | 'walk' | 'sub' | 'hall' | 'imp' | 'cloud' | 'bg';
 /** feste Gruppe oder 0.338 Spiegelung „mir:<id>“ */
 type VisGroup = FixedGroup | `mir:${string}`;
 type VisState = 'show' | 'glass' | 'off';
-const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', imp: '3D-Importe (IFC/STEP)', bg: 'Hintergründe (DWG/DXF)' };
-const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : u.startsWith('imp:') ? 'imp' : 'mach');
+const VIS_GROUPS: Record<FixedGroup, string> = { mach: 'Maschinen', fence: 'Sicherheitszaun', walk: 'Laufwege', sub: 'Unterbau', hall: 'Halle', imp: '3D-Importe (IFC/STEP)', cloud: 'Punktwolken (Scan-Schnitt)', bg: 'Hintergründe (DWG/DXF)' };
+const visGroupOf = (u: string): VisGroup => (u.startsWith('mir:') ? `mir:${u.slice(4, u.indexOf(':', 4))}` : u.startsWith('bg:') ? 'bg' : u.startsWith('fence:') ? 'fence' : u.startsWith('walk:') ? 'walk' : u.startsWith('sub:') ? 'sub' : u.startsWith('hall:') ? 'hall' : u.startsWith('imp:') ? 'imp' : u.startsWith('cloud:') ? 'cloud' : 'mach');
+/** flache Linien (Hintergründe, Scan-Schnitt) – verdecken nichts, kein „gläsern“, zählen nicht zu den Maschinen-Maßen */
+const isFlat = (u: string) => u.startsWith('bg:') || u.startsWith('cloud:');
 /** 0.320 aufgeklappte Gruppen (Maschinen standardmäßig zu) – je Browser gemerkt */
 const visOpen = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('drw-vis-open') ?? '[]') as string[]; } catch { return []; } })());
 /** 0.263 Hilfetexte der Werkzeuge für Formen */
@@ -192,7 +194,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   /** 0.320: ausgeblendete (ohne Hintergründe – die verdecken nichts) und gläserne Elemente ändern die Verdeckung */
   /** 0.356 Spiegel-Varianten: was diese Ansicht anders zeigt als das 3D */
   const twinOv = (v: SheetView) => (o.twins && v.twins ? twinViewOverride(o.twins.items, o.twins.sets, v.twins) : { on: [], off: [] });
-  const offModel = (v: SheetView) => [...new Set([...(v.off ?? []).filter((u) => !u.startsWith('bg:')), ...twinOv(v).off])].sort();
+  const offModel = (v: SheetView) => [...new Set([...(v.off ?? []).filter((u) => !isFlat(u)), ...twinOv(v).off])].sort();
   const glassOf = (v: SheetView) => (v.glass ?? []).filter((u) => !(v.off ?? []).includes(u)).sort();
   const viewKey = (v: SheetView) => {
     const off = offModel(v), gl = glassOf(v), on = twinOv(v).on.sort();
@@ -1125,6 +1127,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (grp.startsWith('mir:')) return { ...ownerLabel(uid.slice(grp.length + 1)), grp };
     const extra = o.ownerNames?.get(uid);
     if (grp === 'bg') return { text: extra ?? 'Hintergrund', sub: 'DWG/DXF', bg: true, grp };
+    if (grp === 'cloud') return { text: extra ?? 'Punktwolke', sub: 'Scan-Schnitt', bg: true, grp };
     if (grp !== 'mach') return { text: extra ?? groupTitle(grp), sub: '', bg: false, grp };
     const m = o.marks.get(uid);
     const name = o.bom.rows.find((r) => r.uid === uid)?.name ?? '';
@@ -1144,7 +1147,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       off.delete(u); gl.delete(u);
       if (st === 'off') off.add(u);
       // Hintergründe sind flache Linien – sie verdecken nichts, gläsern ist dort wie sichtbar
-      else if (st === 'glass' && !u.startsWith('bg:')) gl.add(u);
+      else if (st === 'glass' && !isFlat(u)) gl.add(u);
     }
     if (off.size) v.off = [...off]; else delete v.off;
     if (gl.size) v.glass = [...gl]; else delete v.glass;
@@ -1198,7 +1201,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const badge = `${items.filter((x) => visState(v, x.u) !== 'off').length} / ${items.length}`;
       const head = `<summary class="drw-vis-h"><span class="drw-vis-chev">${ICONS.chevron}</span><span class="drw-vis-ht"${grp.startsWith('mir:') ? ` title="${esc(`Spiegelung „${groupTitle(grp)}“ – gespiegelte Linie`)}"` : ''}>${esc(groupTitle(grp))}</span><span class="drw-acc-b">${badge}</span>
           ${(() => { const cs = new Set(items.map((x) => v.tint?.[x.u] ?? '')); const one = cs.size === 1 ? [...cs][0] : ''; return colIn(`data-drw-vgcol="${esc(grp)}"`, one || undefined, `Alle ${groupTitle(grp)}`); })()}
-          ${stBtns(`data-drw-vgrp="${esc(grp)}"`, all, grp === 'bg', `Alle ${groupTitle(grp)}`)}</summary>`;
+          ${stBtns(`data-drw-vgrp="${esc(grp)}"`, all, grp === 'bg' || grp === 'cloud', `Alle ${groupTitle(grp)}`)}</summary>`;
       const open = visOpen.has(grp) || (grp !== 'mach' && items.length <= 3);
       return `<details class="drw-vis-g" data-vis-grp="${grp}"${open ? ' open' : ''}>${head}<div class="drw-vis-list">${items.map(row).join('')}</div></details>`;
     }).join('');
@@ -2477,7 +2480,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const { g } = t;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (let i = 0; i < g.segOwner.length; i++) {
-      if (g.uids[g.segOwner[i]]?.startsWith('bg:')) continue;
+      if (isFlat(g.uids[g.segOwner[i]] ?? '')) continue;
       const s4 = i * 4;
       minX = Math.min(minX, g.segs[s4], g.segs[s4 + 2]); maxX = Math.max(maxX, g.segs[s4], g.segs[s4 + 2]);
       minY = Math.min(minY, g.segs[s4 + 1], g.segs[s4 + 3]); maxY = Math.max(maxY, g.segs[s4 + 1], g.segs[s4 + 3]);

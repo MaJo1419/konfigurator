@@ -62,6 +62,14 @@ export interface PointCloud {
   /** gespeicherte Größe (komprimiert, Bytes) */
   bytes: number;
   clip?: CloudClip;
+  /** Stufe 2: Schnitt durch die Wolke in die Zeichnung (Grundriss in `cutZ`, Schnitt-Ansichten in ihrer Ebene) */
+  toDrawing?: boolean;
+  /** Höhe des Grundriss-Schnitts (Welt-Z, mm); fehlt = 1 m */
+  cutZ?: number;
+  /** Linienfarbe in der Zeichnung; fehlt = Blau */
+  drawColor?: string;
+  /** Stufe 2: Kollisionswarnung Maschine ↔ Scanpunkte; fehlt = an */
+  collide?: boolean;
   createdAt: number;
 }
 
@@ -73,6 +81,10 @@ export const CLOUD_MAX_POINTS = 3_500_000;
 /** Dateien, die eingelesen werden können */
 export const CLOUD_ACCEPT = '.e57,.las,.ply,.xyz,.pts,.txt,.csv';
 export const CLOUD_FORMATS_TEXT = 'E57, LAS, PLY, XYZ/PTS/TXT';
+/** Grundriss-Schnitt: Standardhöhe (mm über Z = 0) */
+export const CLOUD_CUT_Z = 1000;
+/** Linienfarbe des Schnitts in der Zeichnung */
+export const CLOUD_DRAW_COLOR = '#0284c7';
 
 /** Maßstab durch Wechsel der Einheit (gespeichert ist in mm nach `unitRead`) */
 export const cloudScale = (c: Pick<PointCloud, 'unit' | 'unitRead'>) => (UNIT_MM[c.unit] ?? 1) / (UNIT_MM[c.unitRead] ?? 1);
@@ -346,4 +358,108 @@ export function decodeCloud(bytes: Uint8Array): CloudData {
 /** Einheit raten, wenn die Datei keine nennt: große Zahlen = mm, sonst m */
 export function guessUnit(extent: number): CloudUnit {
   return extent > 3000 ? 'mm' : 'm';
+}
+
+// ---------- Stufe 2: Schnitt für die Zeichnung ----------
+
+/**
+ * Schnittpunkte (2D in der Zeichnungsebene, mm) → Linien. Die Punkte kommen in ein Raster mit Zellen von `cell` mm,
+ * benachbarte belegte Zellen werden verbunden, gerade Läufe zu einer Linie zusammengefasst. Einzelne Zellen ohne
+ * Nachbarn (Staub, Personen-Reste) fallen weg, einzelne leere Zellen in einer Reihe werden geschlossen. Liegen zwei Zellreihen dicht nebeneinander (dicke Punktschicht an einer
+ * Wand), werden keine Sprossen dazwischen gezeichnet – die Wand bleibt eine (doppelte) Linie.
+ * Ergebnis: je 4 Zahlen u1, v1, u2, v2.
+ */
+export function sliceLines(uv: ArrayLike<number>, n: number, cell: number): number[] {
+  const OFF = 2097152, K = 4194304;
+  const key = (ix: number, iy: number) => (ix + OFF) * K + (iy + OFF);
+  const cells = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    const ix = Math.floor(uv[i * 2] / cell), iy = Math.floor(uv[i * 2 + 1] / cell);
+    if (Math.abs(ix) < OFF - 2 && Math.abs(iy) < OFF - 2) cells.add(key(ix, iy));
+  }
+  const has = (ix: number, iy: number) => cells.has(key(ix, iy));
+  // einzelne leere Zellen in einer Reihe schließen (dünn gescannte Wände)
+  const fill: number[] = [];
+  for (const k of cells) {
+    const ix = Math.floor(k / K) - OFF, iy = (k % K) - OFF;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) if (!has(ix + dx, iy + dy) && has(ix + 2 * dx, iy + 2 * dy)) fill.push(key(ix + dx, iy + dy));
+  }
+  for (const k of fill) cells.add(k);
+  const list: [number, number][] = [];
+  for (const k of cells) list.push([Math.floor(k / K) - OFF, (k % K) - OFF]);
+  // Sprosse zwischen zwei Reihen nur, wo nicht beide Zellen mitten in einer waagrechten Linie liegen (Treppen schräger Wände bleiben verbunden)
+  const midH = (ix: number, iy: number) => has(ix - 1, iy) && has(ix + 1, iy);
+  const midV = (ix: number, iy: number) => has(ix, iy - 1) && has(ix, iy + 1);
+  const linkE = (ix: number, iy: number) => has(ix, iy) && has(ix + 1, iy) && !(midV(ix, iy) && midV(ix + 1, iy));
+  const linkN = (ix: number, iy: number) => has(ix, iy) && has(ix, iy + 1) && !(midH(ix, iy) && midH(ix, iy + 1));
+  const c = (i: number) => (i + 0.5) * cell;
+  const out: number[] = [];
+  for (const [ix, iy] of list) {
+    // waagrechter Lauf beginnt hier
+    if (linkE(ix, iy) && !linkE(ix - 1, iy)) { let j = 1; while (linkE(ix + j, iy)) j++; out.push(c(ix), c(iy), c(ix + j), c(iy)); }
+    if (linkN(ix, iy) && !linkN(ix, iy - 1)) { let j = 1; while (linkN(ix, iy + j)) j++; out.push(c(ix), c(iy), c(ix), c(iy + j)); }
+    // schräg nur, wenn es keinen Weg über Eck gibt
+    if (has(ix + 1, iy + 1) && !has(ix + 1, iy) && !has(ix, iy + 1)) out.push(c(ix), c(iy), c(ix + 1), c(iy + 1));
+    if (has(ix + 1, iy - 1) && !has(ix + 1, iy) && !has(ix, iy - 1)) out.push(c(ix), c(iy), c(ix + 1), c(iy - 1));
+  }
+  return out;
+}
+
+// ---------- Stufe 2: Kollisionswarnung ----------
+
+export interface ClashBox { min: [number, number, number]; max: [number, number, number] }
+/** Rand, der nicht zählt (Wand direkt an der Maschine, Messrauschen), mm */
+export const CLASH_MARGIN = 30;
+/** so hoch über der Unterkante zählen Punkte nicht (Hallenboden unter der Maschine), mm */
+export const CLASH_FLOOR = 80;
+/** ab so vielen Scanpunkten im Quader gilt die Maschine als kollidierend (einzelne Punkte = Rauschen) */
+export const CLASH_MIN_POINTS = 25;
+
+/**
+ * Wie viele Scanpunkte liegen in den Quadern (Welt-mm) der Maschinen? Boden unter der Maschine und ein schmaler
+ * Rand zählen nicht, die Schnitt-Box der Wolke wird beachtet. `hits` = Welt-Koordinaten der Treffer und Quader-Nummer
+ * (je 4 Zahlen, höchstens `maxHits`).
+ */
+export function cloudClashes(c: Pick<PointCloud, 'unit' | 'unitRead' | 'rot' | 'x' | 'y' | 'z' | 'clip'>, pos: ArrayLike<number>, n: number,
+  boxes: ClashBox[], maxHits = 200_000): { counts: number[]; hits: number[] } {
+  const counts = boxes.map(() => 0);
+  const hits: number[] = [];
+  if (!boxes.length || !n) return { counts, hits };
+  // Quader verkleinert in ein grobes Raster (2 m) – je Punkt nur die Quader seiner Zelle prüfen
+  const G = 2000;
+  const bx = boxes.map((b) => ({
+    x0: b.min[0] + CLASH_MARGIN, y0: b.min[1] + CLASH_MARGIN, z0: b.min[2] + CLASH_FLOOR,
+    x1: b.max[0] - CLASH_MARGIN, y1: b.max[1] - CLASH_MARGIN, z1: b.max[2] - CLASH_MARGIN,
+  }));
+  const grid = new Map<number, number[]>();
+  const gk = (gx: number, gy: number) => (gx + 50000) * 100000 + gy + 50000;
+  let zLo = Infinity, zHi = -Infinity;
+  bx.forEach((b, i) => {
+    if (b.x0 >= b.x1 || b.y0 >= b.y1 || b.z0 >= b.z1) return;
+    zLo = Math.min(zLo, b.z0); zHi = Math.max(zHi, b.z1);
+    for (let gx = Math.floor(b.x0 / G); gx <= Math.floor(b.x1 / G); gx++) for (let gy = Math.floor(b.y0 / G); gy <= Math.floor(b.y1 / G); gy++) {
+      const k = gk(gx, gy);
+      const l = grid.get(k);
+      if (l) l.push(i); else grid.set(k, [i]);
+    }
+  });
+  if (!grid.size) return { counts, hits };
+  const s = cloudScale(c), r = (c.rot * Math.PI) / 180, co = Math.cos(r) * s, si = Math.sin(r) * s;
+  const cl = c.clip?.on ? c.clip : null;
+  for (let i = 0; i < n; i++) {
+    const lx = pos[i * 3], ly = pos[i * 3 + 1];
+    const z = s * pos[i * 3 + 2] + c.z;
+    if (z < zLo || z > zHi) continue;
+    const x = co * lx - si * ly + c.x, y = si * lx + co * ly + c.y;
+    const l = grid.get(gk(Math.floor(x / G), Math.floor(y / G)));
+    if (!l) continue;
+    if (cl && (x < cl.min[0] || x > cl.max[0] || y < cl.min[1] || y > cl.max[1] || z < cl.min[2] || z > cl.max[2])) continue;
+    let hit = -1;
+    for (const j of l) {
+      const b = bx[j];
+      if (x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1 && z > b.z0 && z < b.z1) { counts[j]++; hit = j; }
+    }
+    if (hit >= 0 && hits.length < maxHits * 4) hits.push(x, y, z, hit);
+  }
+  return { counts, hits };
 }

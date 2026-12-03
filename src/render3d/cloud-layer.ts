@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { cloudScale, decodeCloud, type CloudData, type PointCloud } from '@/domain/cloud';
+import { CLASH_MIN_POINTS, CLOUD_CUT_Z, cloudClashes, cloudScale, decodeCloud, sliceLines, type ClashBox, type CloudData, type PointCloud } from '@/domain/cloud';
 
 /**
  * Punktwolken im 3D: je Wolke ein THREE.Points (lokale mm, Lage über die Matrix). Nicht anklickbar –
@@ -18,6 +18,18 @@ export interface CloudLayer {
    * nur innerhalb der Schnitt-Box. `only` = nur diese Wolke (auch wenn ausgeblendet).
    */
   pick(ray: THREE.Ray, tol: number, only?: string): { id: string; world: THREE.Vector3; local: [number, number, number] } | null;
+  /**
+   * Stufe 2 – Zeichnung: Schnitt durch die Wolken mit Haken „In die Zeichnung“ als 2D-Linien (u/v wie die Ansicht).
+   * Grundriss: waagrecht in Schnitthöhe; Schnitt-Ansicht: in ihrer Ebene; andere Ansichten: nichts.
+   */
+  cut(spec: { d: [number, number, number]; u: [number, number, number]; clip?: number }): { uid: string; segs: number[] }[];
+  /** Wolken, die noch geladen werden */
+  pending(): number;
+  /**
+   * Stufe 2 – Kollision: Scanpunkte in den Maschinen-Quadern (nur sichtbare Wolken mit Warnung an); Treffer werden rot
+   * gezeigt (auch durch die Maschine hindurch). Ergebnis je Maschine: Anzahl Punkte und welche Wolken.
+   */
+  clash(boxes: (ClashBox & { uid: string })[]): Map<string, { count: number; clouds: string[] }>;
   dispose(): void;
 }
 
@@ -113,6 +125,19 @@ export function createCloudLayer(onLoaded?: (id: string) => void): CloudLayer {
     objs.delete(id);
   }
 
+  // rote Treffer der Kollisionsprüfung (Welt-Koordinaten, immer sichtbar)
+  const clashGroup = new THREE.Group();
+  clashGroup.name = 'cloud-clash';
+  group.add(clashGroup);
+  function clearClash() {
+    for (const ch of [...clashGroup.children]) {
+      clashGroup.remove(ch);
+      const m = ch as THREE.Points;
+      m.geometry?.dispose();
+      (m.material as THREE.Material | undefined)?.dispose();
+    }
+  }
+
   const inClip = (c: PointCloud, w: THREE.Vector3) => !c.clip?.on || (
     w.x >= c.clip.min[0] && w.x <= c.clip.max[0] && w.y >= c.clip.min[1] && w.y <= c.clip.max[1] && w.z >= c.clip.min[2] && w.z <= c.clip.max[2]);
 
@@ -192,7 +217,74 @@ export function createCloudLayer(onLoaded?: (id: string) => void): CloudLayer {
       }
       return best ? { id: best.id, world: best.world, local: best.local } : null;
     },
-    dispose() { for (const id of [...objs.keys()]) drop(id); },
+    cut(spec) {
+      const D = new THREE.Vector3(...spec.d).normalize(), U = new THREE.Vector3(...spec.u);
+      const R = U.clone().cross(D.clone().negate());
+      const top = spec.clip === undefined && Math.abs(D.z) >= 0.999;
+      if (!top && spec.clip === undefined) return [];
+      const out: { uid: string; segs: number[] }[] = [];
+      for (const c of current) {
+        const o = objs.get(c.id);
+        if (!c.toDrawing || !o?.data) continue;
+        const s = cloudScale(c), r = (c.rot * Math.PI) / 180, co = Math.cos(r) * s, si = Math.sin(r) * s;
+        const sp = Math.max(1, c.spacing) * s;
+        const band = Math.max(30, sp * 1.5), cell = Math.max(50, sp * 2.5);
+        // Ebene p·D = k
+        const k = top ? (c.cutZ ?? CLOUD_CUT_Z) * D.z : spec.clip!;
+        const cl = c.clip?.on ? c.clip : null;
+        const p = o.data.pos, n = o.data.count;
+        const uv: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const lx = p[i * 3], ly = p[i * 3 + 1];
+          const x = co * lx - si * ly + c.x, y = si * lx + co * ly + c.y, z = s * p[i * 3 + 2] + c.z;
+          const dd = x * D.x + y * D.y + z * D.z - k;
+          if (dd < -band || dd > band) continue;
+          if (cl && (x < cl.min[0] || x > cl.max[0] || y < cl.min[1] || y > cl.max[1] || z < cl.min[2] || z > cl.max[2])) continue;
+          uv.push(x * R.x + y * R.y + z * R.z, x * U.x + y * U.y + z * U.z);
+        }
+        const segs = sliceLines(uv, uv.length / 2, cell);
+        if (segs.length) out.push({ uid: `cloud:${c.id}`, segs });
+      }
+      return out;
+    },
+    pending() { return group.userData.pending ?? 0; },
+    clash(boxes) {
+      clearClash();
+      const res = new Map<string, { count: number; clouds: string[] }>();
+      const pts: number[] = [];
+      for (const c of current) {
+        const o = objs.get(c.id);
+        if (c.collide === false || !c.visible || !o?.data) continue;
+        const { counts, hits } = cloudClashes(c, o.data.pos, o.data.count, boxes, Math.max(0, 300_000 - pts.length / 3));
+        counts.forEach((k, i) => {
+          if (k < CLASH_MIN_POINTS) return;
+          const e = res.get(boxes[i].uid) ?? { count: 0, clouds: [] };
+          e.count += k; e.clouds.push(c.id);
+          res.set(boxes[i].uid, e);
+        });
+        for (let i = 0; i < hits.length; i += 4) if (counts[hits[i + 3]] >= CLASH_MIN_POINTS) pts.push(hits[i], hits[i + 1], hits[i + 2]);
+      }
+      if (res.size) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+        const m = new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, color: 0xef4444, depthTest: false, transparent: true, opacity: 0.95 });
+        const red = new THREE.Points(g, m);
+        red.raycast = () => {};
+        red.renderOrder = 30;
+        clashGroup.add(red);
+        for (const b of boxes) {
+          if (!res.has(b.uid)) continue;
+          const h = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)), new THREE.Color(0xef4444));
+          const hm = h.material as THREE.LineBasicMaterial;
+          hm.depthTest = false; hm.transparent = true; hm.opacity = 0.9;
+          h.renderOrder = 30;
+          h.raycast = () => {};
+          clashGroup.add(h);
+        }
+      }
+      return res;
+    },
+    dispose() { clearClash(); for (const id of [...objs.keys()]) drop(id); },
   };
 }
 
