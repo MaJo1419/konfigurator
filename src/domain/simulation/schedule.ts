@@ -162,7 +162,9 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
   const passes = passOf.reduce((m, p) => Math.max(m, p.pass), 1);
   if (passes < 2) return null;
   const rule: LoopRule = opts.rule ?? 'loop';
-  const buffered = rule === 'line' || rule === 'fill';
+  const report = rule === 'line' || rule === 'fill';
+  // 0.379: Plätze je Rundlauf zählen bei ALLEN Regeln (sonst läuft ein Kreis voll, der über die Linie geschlossen ist)
+  const buffered = true;
   const v = (s.feed * 1000) / 60, L = s.length, pitch = L + s.gap, tau = pitch / v;
   const end = (i: number) => stations[i].s1 ?? stations[i + 1]?.s0 ?? path.length;
   const rect = footprint(path, s);
@@ -244,11 +246,11 @@ export function loopSchedule(path: FlowPath, s: SimSettings, count = 240, opts: 
   const done = steady.traj.map((_, n) => n).filter((n) => n >= a && Number.isFinite(steady.traj[n].out) && Number.isFinite(steady.rel[n][0]));
   const mean = (f: (n: number) => number) => (done.length ? done.reduce((m, n) => m + f(n), 0) / done.length : 0);
   const through = Math.max(0, hold) / v + mean((n) => steady.traj[n].out - steady.rel[n][0]);
-  const loopWait = buffered ? mean((n) => steady.rel[n].slice(1).reduce((m, r, w) => m + Math.max(0, r - steady.arr[n][w + 1]), 0)) : undefined;
+  const loopWait = report ? mean((n) => steady.rel[n].slice(1).reduce((m, r, w) => m + Math.max(0, r - steady.arr[n][w + 1]), 0)) : undefined;
   return {
     hold, pitch, tau, v, admit: cur.rel.map((r) => r[0]), passes, period, wait: Math.max(0, period - tau), through, rule: opts.rule,
     traj: cur.traj, waitAt, gateS, lenStep, sp, places, caps, room, fit,
-    ...(buffered ? { rel: cur.rel, arr: cur.arr, gp: cur.gp, ga: cur.ga, bufKey, cap: Math.min(...caps.slice(1)), loopWait } : {}),
+    ...(report ? { rel: cur.rel, arr: cur.arr, gp: cur.gp, ga: cur.ga, bufKey, cap: Math.min(...caps.slice(1)), loopWait } : {}),
     ...(cur.stall !== undefined ? { stall: cur.stall } : {}),
   };
 }
@@ -393,7 +395,7 @@ function simulate(c: Ctx, go: number[], autoGo: boolean, dbg?: (s: string) => vo
       if (nextK && leaving && !canEnter(nextK)) continue;
       const H = Math.max(2 * tau, Math.min(60, (end(c, c.into[cp.w]) - o.h + L + gap) / v));
       const extra = mode !== 'drain' && feedFree() && holdLog && cp.w === 1 ? [holdLog] : [];
-      if (conflict(o, Infinity, lineOf(cp.w), H, extra)) continue;
+      if (rule !== 'loop' && conflict(o, Infinity, lineOf(cp.w), H, extra)) continue;
       o.ok = true;
       if (leaving) {
         o.slots.delete(k); holders.set(k, holders.get(k)! - 1);
