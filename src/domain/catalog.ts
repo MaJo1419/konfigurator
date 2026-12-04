@@ -141,7 +141,7 @@ export interface OriginDef {
   align?: number[];
 }
 export const ORIGIN_PRESETS: { id: OriginPreset; label: string }[] = [
-  { id: 'ins', label: 'Koordinatensystem „ksy-fliencky“ aus Solid Edge' },
+  { id: 'ins', label: 'Koordinatensystem „ksy-flienky“ aus Solid Edge' },
   { id: 'unten-mitte', label: 'Unten Mitte' },
   { id: 'ya-mitte', label: 'Auslaufkante (YA) unten Mitte' },
   { id: 'ye-mitte', label: 'Einlaufkante (YE) unten Mitte' },
@@ -155,8 +155,12 @@ export const isBasisFrame = (name: string) => name.trim().toLowerCase() === BASI
  * 0.390 (Basti): neues Nullpunkt-Koordinatensystem aus Solid Edge. Groß-/Kleinschreibung egal; Zusätze, die
  * Exporte anhängen (z. B. „ksy-fliencky_1“, „ksy-fliencky:1“), werden ignoriert.
  */
-export const ZERO_FRAME = 'ksy-fliencky';
-export const isZeroFrame = (name: string) => name.trim().toLowerCase().replace(/[\s_]+/g, '-').startsWith(ZERO_FRAME);
+export const ZERO_FRAME = 'ksy-flienky';
+/**
+ * Fix 0.396 (Basti): in Solid Edge heißt es „ksy-flienky“ (ohne c) – beide Schreibweisen gelten.
+ * Nur der Name selbst (evtl. mit Zähler wie „:1“ oder „-2“), nicht z. B. ein Bauteil „ksy-flienky test“.
+ */
+export const isZeroFrame = (name: string) => /^ksy-flienc?ky(?:[-:.#]?\d+)?$/.test(name.trim().toLowerCase().replace(/[\s_]+/g, '-'));
 /** Nullpunkt-Koordinatensystem eines Modells: ab 0.390 (zeroKs) „ksy-fliencky“, ältere Modelle „Basis“ */
 export const zeroFrameOf = (frames?: ModelFrame[], zeroKs?: boolean) => frames?.find((f) => (zeroKs ? isZeroFrame(f.name) : isBasisFrame(f.name)));
 
