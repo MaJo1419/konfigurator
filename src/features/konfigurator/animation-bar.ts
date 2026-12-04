@@ -177,6 +177,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
             <span class="anim-legend" aria-label="Legende der Flächen" title="Was die farbigen Flächen bedeuten">
               <span><i class="sw tool"></i>Werkzeug</span><span><i class="sw drop"></i>Abtransport</span><span><i class="sw mess"></i>Messung</span></span>
             ${sw('data-cross', 'Steuerkreuz zeigen', 'Grüne/blaue Pfeile an jedem Förderer: Stamm seitlich bzw. in der Höhe verschieben. Aus = ausgeblendet, die Einstellungen bleiben')}
+            ${sw('data-loop-arrows', 'Schleifen-Pfeile zeigen', 'Grüne gestrichelte Pfeile im 3D, die zeigen, wo ein Kreis wieder in die Linie zurückgeht. Aus = ausgeblendet, die Schleifen bleiben')}
             ${sw('data-transport', 'Abtransport der Seitenbretter', 'An: Seitenbretter laufen mit, bis eine Funktion „Abtransport“ sie abwirft. Aus: Seitenware wird nach der Maschine, die sie erzeugt, ausgeblendet')}
             ${sw('data-spread', 'Seitenbretter auseinanderziehen', 'Mehrere Seitenbretter einer Seite laufen auseinander, damit man sie einzeln erkennt (in Wirklichkeit bleiben sie zusammen)')}
           </div></section>
@@ -245,6 +246,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     $<HTMLInputElement>('[data-transport]').checked = s.transport !== false;
     $<HTMLInputElement>('[data-planes]').checked = s.planes !== false;
     $<HTMLInputElement>('[data-cross]').checked = s.cross !== false;
+    $<HTMLInputElement>('[data-loop-arrows]').checked = s.loopArrows !== false;
     $<HTMLSelectElement>('[data-loop-rule]').value = s.loopRule ?? '';
     const lp = $<HTMLInputElement>('[data-loop-pitch]');
     lp.value = s.loopPitch !== undefined ? String(s.loopPitch) : '';
@@ -257,13 +259,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let saveTimer = 0, unsaved = false;
   bar.addEventListener('change', (e) => {
     const el = e.target as HTMLElement;
-    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross], [data-loop-rule], [data-loop-pitch], [data-loop-max]')) return;
+    if (!el.matches('[data-k], [data-spread], [data-transport], [data-planes], [data-cross], [data-loop-arrows], [data-loop-rule], [data-loop-pitch], [data-loop-max]')) return;
     // 0.322: alles behalten, was nicht in diesem Formular steht (z. B. Master-Abtransport); Zahlenfelder kommen unten aus den Eingaben
     const { feed: _f, length: _l, diaButt: _b, diaTop: _t, gap: _g, height: _h, ...keep } = s;
     const next: Partial<SimSettings> = {
       ...keep,
       spread: $<HTMLInputElement>('[data-spread]').checked, transport: $<HTMLInputElement>('[data-transport]').checked,
-      planes: $<HTMLInputElement>('[data-planes]').checked, cross: $<HTMLInputElement>('[data-cross]').checked,
+      planes: $<HTMLInputElement>('[data-planes]').checked, cross: $<HTMLInputElement>('[data-cross]').checked, loopArrows: $<HTMLInputElement>('[data-loop-arrows]').checked,
       loopRule: ($<HTMLSelectElement>('[data-loop-rule]').value || undefined) as SimSettings['loopRule'], capa: s.capa, pattern: s.pattern, patterns: s.patterns, shown: s.shown,
     };
     bar.querySelectorAll<HTMLInputElement>('[data-k]').forEach((inp) => {
