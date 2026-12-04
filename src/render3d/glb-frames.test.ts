@@ -39,6 +39,8 @@ describe('0.390 Nullpunkt „ksy-fliencky“', () => {
 
   it('Fix 0.396: Solid-Edge-Schreibweise „ksy-flienky“ (ohne c) wie in Bastis Hüllmodell', () => {
     expect(isZeroFrame('ksy-flienky')).toBe(true);
+    expect(isZeroFrame('ksy-flincky')).toBe(true); // Bastis richtiger Name
+    expect(isZeroFrame('KSY-Flincky:1')).toBe(true);
     expect(isZeroFrame('ksy-flienky test')).toBe(false); // Bauteil, kein Koordinatensystem
     const doc = new Document();
     const scene = doc.createScene();
