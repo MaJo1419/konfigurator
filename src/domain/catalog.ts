@@ -792,6 +792,11 @@ export interface Project {
   id: string;
   name: string;
   items: ProjectItem[];
+  /**
+   * 0.400 (Basti): Katalog-Stand je Asset-Id beim Platzieren eingefroren – die Linie ändert sich nicht von selbst,
+   * ein neuerer Katalog-Stand wird nur aktiv übernommen. Siehe domain/frozen.ts
+   */
+  frozen?: Record<string, Asset>;
   /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
   areas?: Area[];
   /** eigene Bereichsfarben dieser Anlage (0.076), z. B. ['#ff00aa'] – kommen zur Farbauswahl dazu */
@@ -830,6 +835,8 @@ export interface Project {
   groupDraft?: import('./machine-groups').GroupDraft;
   /** 0.306: aus einer Vorlage übernommen – Linienwerte der Vorlage; beim ersten Öffnen erst damit aufbauen, dann neu rechnen (Nachfolger rücken nach) */
   reline?: import('./plant-match').RelineFrom;
+  /** 0.400 (Basti): neue Version / neue Anlage aus Vorlage – beim ersten Öffnen die aktuellen Katalogpreise ziehen (domain/frozen.ts refreshPrices) */
+  reprice?: boolean;
   createdAt: number;
   updatedAt: number;
 }

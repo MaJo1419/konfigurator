@@ -9,6 +9,7 @@ import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
+import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
@@ -145,6 +146,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let wantDrawing = routeParam('zeichnung') === '1';
 
   let catalog: Catalog | null = null;
+  /** 0.400: Katalog wie aus Firestore; `catalog` = wie diese Anlage ihn sieht (eingefrorene Stände, domain/frozen.ts) */
+  let rawCatalog: Catalog | null = null;
+  let catMemo: { raw: Catalog; frozen: Project['frozen']; c: Catalog } | null = null;
+  function syncCatalog() {
+    if (!rawCatalog) { catalog = null; return; }
+    const frozen = project?.groupDraft ? undefined : project?.frozen;
+    if (catMemo?.raw !== rawCatalog || catMemo.frozen !== frozen) {
+      catMemo = { raw: rawCatalog, frozen, c: frozen ? { ...rawCatalog, assets: frozenAssets(rawCatalog.assets, frozen) } : rawCatalog };
+    }
+    catalog = catMemo.c;
+  }
   let project: Project | null = null;
   /** alle gespeicherten Anlagen (Verkaufs-Infos, 0.232 Nutzung je Anschlusspunkt) */
   let others: Project[] = [];
@@ -191,6 +203,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge), IFC (Tekla) oder GLB – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC/GLB">${UI_ICONS.cadExport}</button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
+        <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
         <span class="spacer"></span>
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>${UI_ICONS.undo}</button>
@@ -1845,6 +1858,72 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * der Neuaufbau mit den neuen Werten schiebt die Nachfolger nach (wie beim Ändern in den Verkaufs-Infos).
    */
   let relining = false;
+  /** 0.400 (Basti): Katalog-Stand neuer Positionen (und älterer Anlagen) einfrieren – die Linie ändert sich nicht von selbst */
+  function freezeMissing(): boolean {
+    if (!project || !rawCatalog || project.groupDraft) return false;
+    const p = withFrozen(project, rawCatalog.assets);
+    if (p === project) return false;
+    persist(p, { history: false, quiet: true });
+    return true;
+  }
+
+  /** 0.400 (Basti): neue Version einer Anlage – einmal die aktuellen Katalogpreise ziehen */
+  function repriceOnce(): boolean {
+    if (!project?.reprice || !rawCatalog) return false;
+    const { reprice: _r, ...rest } = refreshPrices(project, rawCatalog.assets);
+    persist(rest as Project, { history: false, quiet: true });
+    drawCards();
+    toast('Neue Version: aktuelle Katalogpreise übernommen', 'ok');
+    return true;
+  }
+
+  /** 0.400: Katalog-Updates dieser Anlage (Asset im Admin geändert, hier noch der alte Stand) */
+  const updates = () => (project && rawCatalog && !project.groupDraft ? outdatedAssets(project, rawCatalog.assets) : []);
+
+  /** 0.400 (Basti): neuen Katalog-Stand aktiv übernehmen – alle Positionen dieses Assets, Nachfolger rücken nach */
+  function adoptUpdates(ids: string[]) {
+    if (!project || !rawCatalog || !ids.length) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const set = new Set(ids);
+    for (const x of project.items) if (set.has(x.assetId)) scene?.resizing(x.uid);
+    persist(adoptCurrent(project, ids, rawCatalog.assets));
+    drawCards();
+    toast(ids.length === 1 ? 'Neuer Katalog-Stand übernommen' : `${ids.length} neue Katalog-Stände übernommen`, 'ok');
+  }
+
+  function openUpdates(only?: string) {
+    const list = updates().filter((u) => !only || u.id === only);
+    if (!project || !list.length) { toast('Alle Maschinen sind auf dem aktuellen Katalog-Stand.'); return; }
+    const { byId } = maps();
+    const labels = itemLabels(project.items, byId, catalog ?? undefined);
+    const row = (u: (typeof list)[number]) => {
+      const tags = project!.items.filter((x) => x.assetId === u.id).map((x) => labels.get(x.uid) ?? '').filter(Boolean);
+      const parts = changedParts(u.frozen, u.current);
+      const price = u.frozen.price !== u.current.price
+        ? `<br /><span class="muted small">Preis: ${formatEuro(u.frozen.price || 0)} → ${formatEuro(u.current.price || 0)}</span>` : '';
+      return `<li class="upd-row"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
+          <br /><span class="small">${tags.length ? `${tags.length}× in der Linie: ${esc(tags.join(', '))}` : 'nur als Bestandteil'}</span>
+          <br /><span class="small">Geändert: ${esc(parts.join(' · ') || 'Kleinigkeiten')}</span>${price}</div>
+        <button type="button" class="btn small primary" data-adopt="${esc(u.id)}">Übernehmen</button></li>`;
+    };
+    const dlg = openDialog({
+      title: list.length === 1 ? 'Katalog-Update' : `${list.length} Katalog-Updates`,
+      body: `<p class="small">Diese Maschinen wurden im Katalog geändert. Die Linie behält den alten Stand, bis du ihn hier übernimmst.
+          Beim Übernehmen bekommen <b>alle</b> Positionen dieser Maschine den neuen Stand (Modell, Anschlusspunkte, Preis …), die Maschinen dahinter rücken nach.</p>
+        <ul class="upd-list">${list.map(row).join('')}</ul>`,
+      submitLabel: list.length > 1 ? 'Alle übernehmen' : undefined,
+      closeLabel: 'Schließen',
+      onSubmit: list.length > 1 ? () => adoptUpdates(list.map((u) => u.id)) : undefined,
+    });
+    dlg.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-adopt]');
+      if (!b) return;
+      adoptUpdates([b.dataset.adopt!]);
+      dlg.close();
+      dlg.remove();
+    });
+  }
+
   async function applyReline() {
     if (relining || !project?.reline) return;
     relining = true;
@@ -2333,6 +2412,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const groups = (): AreaGroup[] => (project ? areaGroups(project.items, project.areas ?? []) : []);
 
   function drawProject() {
+    syncCatalog();
     // 0.335: eigene Farben dieser Anlage stehen in jeder Farbauswahl (Bereiche, Zeichnung, Hintergründe …)
     if (project) setProjectColors(project.areaColors ?? [], readOnly ? null : (c) => {
       if (!project || (project.areaColors ?? []).includes(c)) return;
@@ -2345,6 +2425,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (reline) void applyReline();
     // 0.255: „Abstand Vorgänger“ der Positionen mit Vorkonfiguration nachführen (rechnet neu, Nachfolger rücken nach)
     if (project && !readOnly && fixFloorBase()) return;
+    if (project && !readOnly && repriceOnce()) return;
+    if (project && !readOnly && freezeMissing()) return;
     if (project && !readOnly && syncPrevDist()) return;
     void ensureAnimation();
     // 0.322 (Basti): Animation/Schnittbilder folgen dem gespeicherten Stand (anderes Fenster, Server nach Offline-Speicher)
@@ -2394,6 +2476,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       : '<strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.';
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     // 0.326 (Basti): Version aus den Verkaufs-Infos gleich neben der Nummer (immer voll ausgeschrieben)
+    // 0.400 (Basti): neuere Katalog-Stände nur anzeigen – übernommen wird aktiv
+    const upd = updates();
+    const updBtn = $<HTMLButtonElement>('[data-action="catalog-updates"]');
+    updBtn.hidden = !upd.length;
+    $('[data-upd-n]').textContent = upd.length === 1 ? '1 Katalog-Update' : `${upd.length} Katalog-Updates`;
     const verEl = $('[data-ver]');
     const ver = lineVersion(project.line, catalog.lineFields, catalog.lineLayout);
     verEl.hidden = !ver;
@@ -2992,6 +3079,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       onReadOnlyTry: () => readOnlyHint(),
       isReadOnly: () => readOnly,
       groupOf: (uid) => project?.items.find((x) => x.uid === uid)?.groupRun?.name ?? null,
+      updateOf: (uid) => {
+        const id = project?.items.find((x) => x.uid === uid)?.assetId;
+        const u = id ? updates().find((x) => x.id === id) : undefined;
+        return u ? `Neuer Katalog-Stand (${changedParts(u.frozen, u.current).join(', ') || 'Kleinigkeiten'}) – ansehen und übernehmen` : null;
+      },
     });
     scene.setGrid(grid);
     backdrops.attach(scene);
@@ -3007,7 +3099,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
 
   // ---------- Ändern, Rückgängig, Speichern ----------
-  type Snap = { items: ProjectItem[]; areas: Area[]; fences: Fence[] };
+  type Snap = { items: ProjectItem[]; areas: Area[]; fences: Fence[]; frozen?: Project['frozen'] };
   const undoStack: Snap[] = [];
   const redoStack: Snap[] = [];
   const drawUndo = () => {
@@ -3032,7 +3124,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.128 Lesemodus: nichts speichern, Ansicht auf den gespeicherten Stand zurücksetzen
     if (readOnly) { readOnlyHint(); drawProject(); return; }
     if (project && o.history !== false) {
-      undoStack.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [] });
+      undoStack.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [], frozen: project.frozen });
       if (undoStack.length > 100) undoStack.shift();
       redoStack.length = 0;
     }
@@ -3099,8 +3191,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
     const snap = from.pop();
     if (!snap) return;
-    to.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [] });
-    persist({ ...project, items: snap.items, areas: snap.areas, fences: snap.fences }, { history: false });
+    to.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [], frozen: project.frozen });
+    // 0.400: „Neuen Stand übernehmen“ lässt sich rückgängig machen (eingefrorene Stände gehören zum Schritt)
+    persist({ ...project, items: snap.items, areas: snap.areas, fences: snap.fences, ...(snap.frozen ? { frozen: snap.frozen } : {}) }, { history: false });
     scene?.select(selected);
   }
 
@@ -3222,6 +3315,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const b = document.querySelector<HTMLElement>('.ps-tools [data-tool="loop"]');
       loopMenu(uid, (b ?? root).getBoundingClientRect());
     } else if (action === 'options' || action === 'params') openSettings(uid);
+    else if (action === 'update') openUpdates(it.assetId);
     else if (action === 'swap') {
       const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
       openStrip({ kind: 'swap', uid, label: labels.get(uid) ?? '' });
@@ -3291,6 +3385,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       syncOfferPop();
     },
     'line-info': () => lineInfo(),
+    'catalog-updates': () => openUpdates(),
     'area-toggle': (el) => {
       const id = el.dataset.area!;
       if (areasClosed.has(id)) areasClosed.delete(id); else areasClosed.add(id);
@@ -3479,7 +3574,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       toast(`Im Katalog übernommen (${what}). Neue Anlagen starten mit diesen Werten.`);
     };
     if (isAdmin()) {
-      if (!confirm(`Als neuen Vorschlag in den Katalog übernehmen?\n${what}\n\nAnlagen ohne eigene Werte für diese Maschine ändern sich mit.`)) return false;
+      if (!confirm(`Als neuen Vorschlag in den Katalog übernehmen?\n${what}\n\nAndere Anlagen bekommen es als Katalog-Update angeboten.`)) return false;
       try { await save(); return true; } catch (e) { toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); return false; }
     }
     return new Promise<boolean>((resolve) => {
@@ -3487,7 +3582,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       openDialog({
         title: 'Als Katalog-Vorschlag übernehmen',
         body: `<p>${esc(what)} werden der neue Vorschlag für diese Maschine im Katalog.
-            Anlagen ohne eigene Werte für diese Maschine ändern sich mit.</p>
+            Andere Anlagen bekommen es als Katalog-Update angeboten.</p>
           <p class="muted small">Den Katalog darf nur der Admin ändern. Danach bleibst du als Admin angemeldet, die Seite lädt einmal neu.</p>
           <label>Admin-Passwort <input name="password" type="password" autocomplete="current-password" required /></label>`,
         submitLabel: 'Übernehmen',
@@ -4016,7 +4111,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // 0.335: Standardfarben (Admin) für alle Farbauswahlen
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
-  const stopCatalog = watchCatalog((c) => { catalog = c; if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
+  const stopCatalog = watchCatalog((c) => { rawCatalog = c; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen

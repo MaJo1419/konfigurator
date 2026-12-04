@@ -40,9 +40,20 @@ export function mergeProject(base: Project, local: Project, remote: Project): Pr
   const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]);
   const B = base as unknown as Record<string, unknown>, L = local as unknown as Record<string, unknown>, R = remote as unknown as Record<string, unknown>;
   for (const k of keys) {
-    if (k === 'items') continue;
+    if (k === 'items' || k === 'frozen') continue;
     const v = same(L[k], B[k]) ? R[k] : L[k];
     if (v !== undefined) out[k] = v;
+  }
+  // 0.400: eingefrorene Katalog-Stände je Asset zusammenführen
+  const fk = new Set([...Object.keys(base.frozen ?? {}), ...Object.keys(local.frozen ?? {}), ...Object.keys(remote.frozen ?? {})]);
+  if (fk.size) {
+    const fr: Record<string, unknown> = {};
+    for (const id of fk) {
+      const b = base.frozen?.[id], l = local.frozen?.[id], r = remote.frozen?.[id];
+      const v = same(l, b) ? r : l;
+      if (v !== undefined) fr[id] = v;
+    }
+    out.frozen = fr;
   }
   out.items = mergeItems(base.items ?? [], local.items ?? [], remote.items ?? []);
   return out as unknown as Project;
