@@ -26,7 +26,7 @@ export interface RouteStep {
 }
 
 /** höchstens so viele Wegpunkte je Schnittbild */
-export const MAX_ROUTE = 60;
+export const MAX_ROUTE = 500;
 
 /** gespeicherte Wegpunkte bereinigen; leer = undefined (dann gilt der gerade Stammweg) */
 export function cleanRoute(v: unknown): string[] | undefined {
