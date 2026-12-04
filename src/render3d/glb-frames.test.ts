@@ -36,4 +36,25 @@ describe('0.390 Nullpunkt „ksy-fliencky“', () => {
     k.x.forEach((v, i) => expect(v).toBeCloseTo([1, 0, 0][i], 4));
     k.z.forEach((v, i) => expect(v).toBeCloseTo([0, 0, 1][i], 4));
   });
+
+  it('Fix 0.396: Solid-Edge-Schreibweise „ksy-flienky“ (ohne c) wie in Bastis Hüllmodell', () => {
+    expect(isZeroFrame('ksy-flienky')).toBe(true);
+    expect(isZeroFrame('ksy-flincky')).toBe(true); // Bastis richtiger Name
+    expect(isZeroFrame('KSY-Flincky:1')).toBe(true);
+    expect(isZeroFrame('ksy-flienky test')).toBe(false); // Bauteil, kein Koordinatensystem
+    const doc = new Document();
+    const scene = doc.createScene();
+    // wie im Hüllmodell: Wurzel −90° um X und ×0,001, Bauteil „ksy-flienky test“, KS unter „Koordinatensysteme“
+    const root = doc.createNode('Huellmodell').setRotation([-Math.SQRT1_2, 0, 0, Math.SQRT1_2]).setScale([0.001, 0.001, 0.001]);
+    const part = doc.createNode('ksy-flienky test').setMesh(doc.createMesh('m')).setTranslation([-500, -795.5, 0]);
+    const group = doc.createNode('Koordinatensysteme');
+    group.addChild(doc.createNode('Basis')).addChild(doc.createNode('ksy-flienky').setTranslation([116.0102, -795.4987, 0]));
+    root.addChild(part).addChild(group);
+    scene.addChild(root);
+    const frames = readGlbFrames(doc);
+    expect(frames.map((f) => f.name)).toEqual(['Basis', 'ksy-flienky']);
+    const k = zeroFrameOf(frames, true)!;
+    expect(k.name).toBe('ksy-flienky');
+    k.origin.forEach((v, i) => expect(v).toBeCloseTo([116.01, -795.5, 0][i], 1));
+  });
 });
