@@ -2,7 +2,7 @@ import {
   collection, doc, Bytes,
 } from 'firebase/firestore';
 import { getDoc, getDocs, writeBatch } from './fs';
-import { assetPdfs, type Asset, type PhotoRef, type SheetRef, type ClipRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef } from '@/domain/catalog';
+import { assetPdfs, type Asset, type PhotoRef, type SheetRef, type ClipRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef, type Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
@@ -308,7 +308,17 @@ async function dropPdfFile(assetId: string, path: string): Promise<void> {
  */
 export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string>> {
   const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.assets));
-  return modelFilesOf(snap.docs.map((d) => d.data() as Asset).filter((a) => !exceptIds.includes(a.id)));
+  const own = modelFilesOf(snap.docs.map((d) => d.data() as Asset).filter((a) => !exceptIds.includes(a.id)));
+  return new Set([...own, ...(await filesInProjects())]);
+}
+
+/**
+ * 0.400 (Basti): Anlagen frieren den Katalog-Stand ihrer Maschinen ein (Project.frozen) – deren Modell-Dateien
+ * (auch frühere Versionen oder von gelöschten Assets) bleiben liegen, damit die Linie unverändert bleibt.
+ */
+export async function filesInProjects(): Promise<Set<string>> {
+  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.projects));
+  return modelFilesOf(snap.docs.flatMap((d) => Object.values((d.data() as Project).frozen ?? {})));
 }
 
 /** Eine frühere Version endgültig löschen (Dateien und Eintrag; von anderen Assets genutzte Dateien bleiben). */
@@ -351,7 +361,7 @@ function loadHeads(): Promise<Map<string, number>> {
 export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Promise<{ used: number; unused: string[]; unusedBytes: number }> {
   const heads = await loadHeads();
   // 0.113: Modelle der Bausteine zählen als benutzt
-  const referenced = new Set([...modelFilesOf(assets),
+  const referenced = new Set([...modelFilesOf(assets), ...(await filesInProjects()),
     ...parts.flatMap((p) => [...(p.model ? filesOf(p.model) : []), ...(p.build?.previewPath ? [p.build.previewPath] : [])])]);
   let used = 0;
   let unusedBytes = 0;

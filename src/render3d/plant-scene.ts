@@ -99,7 +99,7 @@ export interface NewSource { id: string; key: string; label: string; asset: Port
 
 export interface PortRef { uid: string; port: number }
 
-export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass' | 'twin' | 'loop';
+export type ToolAction = 'swap' | 'rotate' | 'options' | 'params' | 'duplicate' | 'delete' | 'group' | 'glass' | 'twin' | 'loop' | 'update';
 
 /**
  * Anzeige-Einstellungen für die ganze Anlage (0.044): welche Punkt-Arten (Farben) und ob die Kurzzeichen zu sehen sind.
@@ -137,6 +137,8 @@ export interface PlantSceneOptions {
   onMove(moves: SceneMove[], link?: SceneLink): void;
   /** 0.251: Name der Maschinengruppe, mit der das Element eingefügt wurde (null = keine) – Werkzeug „Gruppe“ */
   groupOf?(uid: string): string | null;
+  /** 0.400 (Basti): neuerer Katalog-Stand für dieses Element? Text für den Hinweis, sonst null */
+  updateOf?(uid: string): string | null;
   /** 0.128 Lesemodus: nur wählen und ansehen, nichts verschieben */
   isReadOnly?(): boolean;
   /** Element ohne Lage wurde automatisch hinten angehängt */
@@ -1823,6 +1825,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // 0.208 (Basti): „Einstellungen“ (0.143: Maße, GO und NGO) sitzt immer sichtbar direkt neben dem Werkzeug-Knopf
   tools.innerHTML = `<button type="button" class="ps-mini" data-panel="tools" aria-expanded="false" title="Werkzeuge zeigen (Tauschen, Drehen, Kopie, Löschen)" aria-label="Werkzeuge zeigen"><span aria-hidden="true">⋯</span></button>`
     + `<button type="button" class="ps-mini ps-opt" data-tool="options" title="Einstellungen (auch per Rechtsklick auf das Element)" aria-label="Einstellungen"><span aria-hidden="true">⚙</span></button>`
+    + `<button type="button" class="ps-mini ps-upd" data-tool="update" hidden aria-label="Neuer Katalog-Stand"><span aria-hidden="true">⟳</span></button>`
     + TOOLS.map((t) => `<button type="button" class="ps-tool${t.a === 'delete' ? ' danger' : ''}" data-tool="${t.a}"><span aria-hidden="true">${t.icon}</span><em>${t.text}</em></button>`).join('');
   overlay.append(tools);
 
@@ -2052,6 +2055,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     }
     tools.hidden = !!drag?.active;
     { const gname = opts.groupOf?.(n.uid) ?? null; const gb = tools.querySelector<HTMLElement>('[data-tool="group"]'); if (gb) { gb.hidden = !gname; gb.title = gname ? `Maschinengruppe „${gname}“: ganze Gruppe tauschen oder löschen` : ''; } }
+    { const ub = tools.querySelector<HTMLElement>('[data-tool="update"]'); const u = opts.updateOf?.(n.uid) ?? null; if (ub) { ub.hidden = !u; ub.title = u ?? ''; } }
     { const gl = tools.querySelector<HTMLElement>('[data-tool="glass"]'); if (gl) { gl.classList.toggle('on', !!n.glass); gl.setAttribute('aria-pressed', String(!!n.glass)); gl.title = n.glass ? 'Gläsern (durchsichtig) – antippen: wieder normal oder alle dieser Art' : 'Gläsern: durchsichtig zeigen – nur dieses, alle dieser Art oder der ganzen Kategorie (z. B. ganzer Schutzzaun)'; } }
     dims.hidden = !!drag?.active;
     // 0.143: „Maße“ steckt jetzt im Fenster „Einstellungen“

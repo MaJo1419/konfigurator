@@ -63,7 +63,8 @@ export async function deleteProject(id: string, p?: Project): Promise<void> {
  */
 export async function copyProject(src: Project, name: string, line: LineInfo): Promise<Project> {
   const now = Date.now();
-  const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, createdAt: now, updatedAt: now };
+  // 0.400 (Basti): neue Version = aktuelle Katalogpreise (Form usw. bleibt eingefroren) – beim ersten Öffnen
+  const p: Project = { ...structuredClone(src), id: newId('anl'), name, line, reprice: true, createdAt: now, updatedAt: now };
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.clouds?.length) p.clouds = await copyClouds(p.clouds, p.id);
@@ -80,7 +81,7 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
 export async function createFromTemplate(src: Project, name: string, line: LineInfo, fields: LineFieldDef[] = []): Promise<Project> {
   const now = Date.now();
   const { reline: _old, ...base } = structuredClone(src);
-  const p: Project = { ...base, ...adoptFromTemplate(src, line, fields), id: newId('anl'), name, createdAt: now, updatedAt: now };
+  const p: Project = { ...base, ...adoptFromTemplate(src, line, fields), id: newId('anl'), name, reprice: true, createdAt: now, updatedAt: now };
   // Punktwolken sind Scans der Kundenhalle – gehören nicht zur neuen Anlage (und sind groß)
   delete p.clouds;
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
