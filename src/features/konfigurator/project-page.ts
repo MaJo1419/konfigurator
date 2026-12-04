@@ -2224,11 +2224,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const sc = scene, p = project;
     if (!sc || !p) return;
     const ls = loops(p.items.filter((x) => !x.off));
-    const key = ls.map((l) => `${l.closer}>${l.target}`).join(',') + '|' + p.items.map((x) => x.place ? `${x.place.x},${x.place.y},${x.place.z},${x.place.rot}` : '').join(';');
+    const show = p.sim?.loopArrows !== false;
+    const key = (show ? '' : 'aus|') + ls.map((l) => `${l.closer}>${l.target}`).join(',') + '|' + p.items.map((x) => x.place ? `${x.place.x},${x.place.y},${x.place.z},${x.place.rot}` : '').join(';');
     if (key === loopKey) return;
     loopKey = key;
     const seq = ++loopSeq;
-    if (!ls.length) { sc.setLoopLayer(null); return; }
+    if (!ls.length || !show) { sc.setLoopLayer(null); return; }
     const [{ loopObject }] = await Promise.all([import('@/render3d/loop-object'), sc.whenBuilt()]);
     if (seq !== loopSeq || scene !== sc) return;
     const fi = new Map(sc.flowItems().map((f) => [f.uid, f]));

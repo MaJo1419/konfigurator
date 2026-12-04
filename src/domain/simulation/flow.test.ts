@@ -111,3 +111,10 @@ describe('Schnittbilder in den Einstellungen (0.176)', () => {
     expect(many.shown).toBe(many.patterns![0].id);
   });
 });
+
+describe('Schleifen-Pfeile ausblenden (0.399)', () => {
+  it('loopArrows: false bleibt erhalten, sonst fehlt das Feld', () => {
+    expect(cleanSim({ loopArrows: false }).loopArrows).toBe(false);
+    expect(cleanSim({}).loopArrows).toBeUndefined();
+  });
+});

@@ -237,6 +237,8 @@ export interface SimSettings {
   planes?: boolean;
   /** 0.370 (Basti): Steuerkreuz (Pfeile zum Verschieben des Stamms) zeigen; fehlt = an */
   cross?: boolean;
+  /** 0.399 (Basti): grüne Schleifen-Pfeile (Kreis schließen) im 3D zeigen; fehlt = an */
+  loopArrows?: boolean;
   /** 0.371 (Basti): Rundlauf – wer hat Vorfahrt an der Einschleus-Stelle; fehlt = der Stamm aus dem Kreis */
   loopRule?: 'line' | 'fill';
   /** 0.374 (Basti): Abstand der Hölzer auf dem Warte-Platz (letzter Förderer im Rundlauf), Mitte zu Mitte in mm; fehlt = Ø + 5 cm */
@@ -278,6 +280,7 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   if (v?.transport === false) s.transport = false;
   if (v?.planes === false) s.planes = false;
   if (v?.cross === false) s.cross = false;
+  if (v?.loopArrows === false) s.loopArrows = false;
   if (v?.loopRule === 'line' || v?.loopRule === 'fill') s.loopRule = v.loopRule;
   const lp = Number(v?.loopPitch);
   if (v?.loopPitch !== undefined && Number.isFinite(lp) && lp >= 50 && lp <= 5000) s.loopPitch = Math.round(lp);
