@@ -1021,7 +1021,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return { list: hits.slice(0, QUICK_MAX).map((x) => x.a), total: hits.length, fitting };
   }
   /** at (0.395): Suche genau an diese Stelle (dort, wo das angeklickte Fenster stand) */
-  function openQuick(t: PortRef, anchor: DOMRect, fam?: string, at?: { x: number; y: number }) {
+  function openQuick(t: PortRef, anchor: DOMRect, fam?: string, at?: { x: number; bottom: number }) {
     if (!scene || !catalog) return;
     closeTypePick();
     quick = { target: t, anchor, list: [], idx: 0, more: 0, fam };
@@ -1036,9 +1036,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const w = quickEl.offsetWidth, h = quickEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
     const right = anchor.right + 12, left = anchor.left - w - 12;
     const x = at ? Math.max(8, Math.min(at.x, vw - w - 8)) : right + w <= vw - 8 ? right : left >= 8 ? left : Math.max(8, Math.min(anchor.left, vw - w - 8));
-    const y = at ? Math.max(8, Math.min(at.y, vh - h - 8)) : Math.max(8, Math.min(anchor.top - 10, vh - h - 8));
+    const y = Math.max(8, Math.min(anchor.top - 10, vh - h - 8));
     quickEl.style.left = `${x}px`;
-    quickEl.style.top = `${y}px`;
+    // 0.397: aus den Fenstern unten mittig – Suche wächst von der gleichen Unterkante nach oben
+    quickEl.style.top = at ? 'auto' : `${y}px`;
+    quickEl.style.bottom = at ? `${Math.max(8, vh - at.bottom)}px` : '';
     // am Handy nicht sofort die Tastatur aufklappen – die Treffer stehen ja schon da
     if (window.matchMedia('(pointer: fine)').matches) quickInput.focus({ preventScroll: true });
   }
@@ -1233,72 +1235,25 @@ export function renderProjectPage(root: HTMLElement): () => void {
     typeTimer = window.setInterval(() => { if (typePick) placeTypePick(); }, 300);
   }
   /**
-   * Fenster neben die Maschine – nie über sie und möglichst nicht über andere Fenster/Leisten (Positionen, Leiste unten …).
-   * Probiert links/rechts/darüber/darunter in mehreren Höhen und nimmt die Stelle, an der am wenigsten verdeckt wird.
+   * 0.397 (Basti): beide Fenster fest unten mittig über der Leiste – nebeneinander, nie im Weg der Anlage.
+   * Wird regelmäßig nachgezogen (Fenstergröße, Leiste auf/zu).
    */
   let typeLastRect = '';
   function placeTypePick(force = false) {
-    if (!typePick || !scene) return;
-    const r = scene.screenRect(typePick.uid);
-    if (!r) return;
-    const key = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+    if (!typePick) return;
+    const area = host.getBoundingClientRect();
+    const low = !stripEl.hidden ? stripEl.getBoundingClientRect().top : area.bottom;
+    const els = [typeEls.points, typeEls.types].filter((el) => !el.hidden);
+    const sep = 8, pad = 10;
+    const sizes = els.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+    const w = sizes.reduce((a, x) => a + x.w, 0) + sep * (els.length - 1);
+    const key = [area.left, area.right, low, w, ...sizes.map((x) => x.h)].map(Math.round).join(',');
     if (!force && key === typeLastRect) return;
     typeLastRect = key;
-    const area = host.getBoundingClientRect();
-    const gap = 16, pad = 8;
-    // nicht über die Kopfleiste oben und nicht über die Leiste unten
-    const head = host.parentElement?.querySelector('header')?.getBoundingClientRect();
-    const low = !stripEl.hidden ? stripEl.getBoundingClientRect().top : area.bottom;
-    const minX = area.left + pad, maxX = area.right - pad;
-    const minY = Math.max(area.top, head?.bottom ?? 0) + pad, maxY = Math.min(area.bottom, low) - pad;
-    const els = [typeEls.points, typeEls.types].filter((el) => !el.hidden);
-    const mine = (el: Element | null) => !!el && (typeEls.points.contains(el) || typeEls.types.contains(el));
-    /** Anteil der Stichproben, an denen etwas anderes als das 3D-Bild oben liegt (Fenster, Leisten, Menüs, ⊕, Kurzzeichen) */
-    const blocked = (x: number, y: number, w: number, h: number) => {
-      let n = 0, k = 0;
-      for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) {
-        const px = x + (w * (i + 0.5)) / 6, py = y + (h * (j + 0.5)) / 5;
-        const top = document.elementsFromPoint(px, py).find((e) => !mine(e));
-        k++;
-        if (!top || top.tagName !== 'CANVAS' || !host.contains(top)) n++;
-      }
-      return n / k;
-    };
-    const overlap = (x: number, y: number, w: number, h: number, o: DOMRect) =>
-      Math.max(0, Math.min(x + w, o.right) - Math.max(x, o.left)) * Math.max(0, Math.min(y + h, o.bottom) - Math.max(y, o.top)) / (w * h);
-    // andere Maschinen möglichst auch nicht verdecken (weniger schlimm als die aktive)
-    const others = (project?.items ?? []).filter((x) => x.uid !== typePick!.uid).slice(0, 80)
-      .map((x) => scene!.screenRect(x.uid)).filter((x): x is DOMRect => !!x);
-    // die ⊕ der aktiven Maschine nie zudecken
-    const dots = scene.freeTargets(typePick.uid);
-    const covers = (x: number, y: number, w: number, h: number) => dots.filter((d) => d.x > x - 20 && d.x < x + w + 20 && d.y > y - 20 && d.y < y + h + 20).length;
-    // 0.395 (Basti): beide Fenster als ein Block nebeneinander (Anschlusspunkte links, Typ-Regel rechts)
-    const sep = 8;
-    const sizes = els.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight }));
-    const w = sizes.reduce((a, x) => a + x.w, 0) + sep * (els.length - 1), h = Math.max(...sizes.map((x) => x.h));
-    const clampX = (x: number) => Math.max(minX, Math.min(x, maxX - w));
-    const clampY = (y: number) => Math.max(minY, Math.min(y, maxY - h));
-    const ys = [r.top + r.height / 2 - h / 2, r.top, r.bottom - h, r.top - h / 2, r.bottom - h / 2];
-    const xs = [r.left + r.width / 2 - w / 2, r.left, r.right - w, r.left - w / 2, r.right - w / 2];
-    const sides = r.left - minX >= maxX - r.right ? ['l', 'r', 'u', 'd'] : ['r', 'l', 'u', 'd'];
-    let best: { x: number; y: number; s: number } | null = null;
-    sides.forEach((side, si) => {
-      // je Seite dicht daneben und etwas weiter weg
-      const list = [gap, gap + 140].flatMap((g) => side === 'l' ? ys.map((y) => [r.left - g - w, y]) : side === 'r' ? ys.map((y) => [r.right + g, y])
-        : side === 'u' ? xs.map((x) => [x, r.top - g - h]) : xs.map((x) => [x, r.bottom + g]));
-      list.forEach(([x0, y0], vi) => {
-        const x = clampX(x0), y = clampY(y0);
-        const s = overlap(x, y, w, h, r) * 10 + blocked(x, y, w, h) * 3
-          + others.reduce((a, o) => a + overlap(x, y, w, h, o), 0) * 3 + covers(x, y, w, h) * 2 + si * 0.02 + vi * 0.005;
-        if (!best || s < best.s) best = { x, y, s };
-      });
-    });
-    const b = best as { x: number; y: number } | null;
-    if (!b) return;
-    let x = b.x;
+    let x = Math.max(area.left + pad, (area.left + area.right) / 2 - w / 2);
     els.forEach((el, k) => {
       el.style.left = `${Math.round(x)}px`;
-      el.style.top = `${Math.round(b.y)}px`;
+      el.style.top = `${Math.round(Math.max(area.top + pad, low - pad - sizes[k].h))}px`;
       x += sizes[k].w + sep;
     });
   }
@@ -1330,7 +1285,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawProject();
     // nur eine Maschine dieses Typs → gleich setzen
     if (o.members.length === 1) { void pickCard(o.members[0], anchor); return; }
-    openQuick(o.target, anchor, o.type, { x: box.left, y: box.top });
+    openQuick(o.target, anchor, o.type, { x: box.left, bottom: box.bottom });
   }
   /** Punkt im Fenster antippen = wie das ⊕ im 3D antippen (Suche mit passenden Maschinen) */
   function choosePoint(i: number) {
@@ -1341,7 +1296,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     closeTypePick();
     openStrip({ kind: 'plus', target: p.ref, title: scene.portTitle(p.ref) });
     drawProject();
-    openQuick(p.ref, new DOMRect(now.x - 12, now.y - 12, 24, 24), undefined, { x: box.left, y: box.top });
+    openQuick(p.ref, new DOMRect(now.x - 12, now.y - 12, 24, 24), undefined, { x: box.left, bottom: box.bottom });
   }
   typeEls.types.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
