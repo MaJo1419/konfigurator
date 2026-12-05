@@ -4119,3 +4119,30 @@ input, select, textarea { min-height: var(--touch); }
 .upd-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .upd-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
 .upd-row .grow { flex: 1; min-width: 0; }
+
+/* 0.401 (Basti): Funktionszentrale – alle Karten als Reiter in EINEM eigenen Fenster (zweiter Bildschirm) */
+.plant.plant-hub > .hub { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+.hub-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+.hub-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; white-space: nowrap; padding-right: 6px; }
+.hub-title .ui-ic { width: 20px; height: 20px; color: var(--accent); }
+.hub-tabs { display: flex; gap: 4px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding: 2px; }
+.hub-tab { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.hub-tab .ui-ic { width: 18px; height: 18px; flex: none; }
+.hub-tab:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); }
+.hub-tab.on { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--fg); font-weight: 600; }
+.hub-tab.on .ui-ic { color: var(--accent); }
+.hub-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.hub-acts .hub-act[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.hub-sep { width: 1px; height: 22px; background: var(--border); margin: 0 6px; }
+.hub-back { flex: none; white-space: nowrap; }
+.plant-hub .hub-stage { position: relative; flex: 1; min-height: 0; }
+.plant-hub .hub-stage > .plant-pos.hub-card { position: absolute; inset: 0; width: auto; right: 0; left: 0; top: 0; bottom: 0; z-index: 1; pointer-events: auto; display: none; }
+.plant-hub .hub-stage > .plant-pos.hub-card.hub-on { display: block; }
+.plant-hub .hub-stage > .plant-pos.hub-card .pos-panel { transform: none; opacity: 1; pointer-events: auto; border-radius: 0; border: 0; box-shadow: none; backdrop-filter: none; background: var(--surface); }
+.plant-hub .hub-stage > .plant-pos.pop-side.hub-card .pos-panel { display: flex; }
+/* Kopf der Karte: Titel steht schon im Reiter, ⧉/✕/Seite macht die Zentrale */
+.plant-hub .hub-card .pos-head .dock-undock, .plant-hub .hub-card .pos-head .dock-flip, .plant-hub .hub-card .pos-head .dock-close { display: none; }
+.plant-hub .hub-card .pos-head { padding-left: 18px; }
+/* breite Fenster: Inhalt der kleinen Karten nicht über den ganzen Bildschirm ziehen */
+.plant-hub .hub-card.pop-side .pop-side-body > * { max-width: 1100px; }

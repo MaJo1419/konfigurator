@@ -28,6 +28,8 @@ export interface PopoutOpts {
   width?: number;
   /** wievieltes abgedocktes Fenster (0, 1 …) – nebeneinander auf dem zweiten Bildschirm */
   slot?: number;
+  /** 0.401: ganzer (zweiter) Bildschirm statt halber Breite – für die Funktionszentrale */
+  full?: boolean;
   /** im neuen Fenster: zusätzliche Ereignisse anbinden; Rückgabe = wieder lösen */
   onOpened?(doc: Document): (() => void) | void;
   /** Element ist wieder zurück im Hauptfenster */
@@ -79,7 +81,7 @@ function bindUnload() {
 /** abdocken; null = der Browser hat das Fenster blockiert */
 export function popout(o: PopoutOpts): Popout | null {
   const saved = loadBounds(o.key);
-  const w = saved?.w ?? Math.min(o.width ?? 520, screen.availWidth - 40);
+  const w = saved?.w ?? Math.min(o.full ? screen.availWidth : o.width ?? 520, screen.availWidth - 40);
   const h = saved?.h ?? Math.min(screen.availHeight - 60, 980);
   const feat = [`popup=yes`, `width=${Math.round(w)}`, `height=${Math.round(h)}`];
   if (saved) feat.push(`left=${Math.round(saved.x)}`, `top=${Math.round(saved.y)}`);
@@ -169,6 +171,12 @@ export function popout(o: PopoutOpts): Popout | null {
       if (saved) { win.moveTo(saved.x, saved.y); return; }
       if (other === 'same') return;
       const slot = o.slot ?? 0;
+      if (o.full) {
+        win.moveTo(other.availLeft, other.availTop);
+        win.resizeTo(other.availWidth, other.availHeight);
+        saveBounds(o.key, win);
+        return;
+      }
       const ww = Math.min(w, other.availWidth / 2);
       // erstes Fenster links, zweites rechts auf dem anderen Bildschirm
       win.moveTo(slot % 2 === 0 ? other.availLeft : other.availLeft + other.availWidth - ww, other.availTop);

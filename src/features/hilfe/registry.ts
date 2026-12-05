@@ -212,6 +212,8 @@ export const FEATURES: HelpFeature[] = [
     text: 'Zwischen 3D und Draufsicht (Grundriss) wechseln.', steps: ['Oben „3D“ oder „Grundriss“ antippen.'], target: '[data-view="plan"]' },
   { id: 'alles-zeigen', title: 'Alles zeigen (Zoom auf Anlage)', place: 'anlage', keywords: ['zoom', 'alles', 'einpassen', 'fit', 'ganze anlage'],
     text: 'Kamera so stellen, dass die ganze Anlage zu sehen ist.', steps: ['Oben auf „Alles zeigen“ klicken.'], target: '[data-action="fit"]' },
+  { id: 'zentrale', title: 'Funktionszentrale (alle Fenster auf dem zweiten Bildschirm)', place: 'anlage', keywords: ['zentrale', 'funktionszentrale', 'zweiter bildschirm', 'monitor', 'vollbild', 'reiter', 'dialog', 'fenster'],
+    text: 'Alle Fenster (Positionen, Kapa, Halle, Zaun …) in einem eigenen Fenster mit Reitern oben – das 3D im Hauptfenster ändert sich live.', steps: ['Oben das Symbol mit den zwei Bildschirmen drücken.', 'Fenster auf den zweiten Bildschirm, rechts oben Vollbild.', 'Oben zwischen den Reitern umschalten (Alt+1 … Alt+9).', '„Zurück ins Hauptfenster“ oder Fenster schließen – alles ist wieder wie vorher.'], target: '[data-action="hub"]' },
   { id: 'neues-fenster', title: 'Zweiter Bildschirm / abdocken', place: 'anlage', keywords: ['fenster', 'bildschirm', 'zweiter', 'abdocken', 'monitor', 'popout'],
     text: 'Anlage in neuem Fenster; Karten der Seitenleiste mit ⧉ abdocken.', steps: ['Oben „In neuem Fenster öffnen“ – oder an einer Karte oben ⧉.'], target: '[data-action="window"]' },
   { id: 'mein-name', title: 'Dein Name (für die Kollegen)', place: 'anlage', keywords: ['name', 'benutzer', 'wer', 'kollege'],

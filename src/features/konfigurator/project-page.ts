@@ -266,6 +266,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
         <button type="button" class="pill-btn round" data-imp aria-expanded="false" title="3D-Import: fremde 3D-Daten in die Anlage holen – IFC (z. B. Kundenhalle aus Tekla) oder STEP (z. B. Bestandsanlage aus Solid Edge), mehrere nacheinander" aria-label="3D-Import">${UI_ICONS.import3d}</button>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
+        <button type="button" class="pill-btn round hide-sm" data-action="hub" aria-pressed="false" title="Funktionszentrale: alle Fenster in einem eigenen Fenster (zweiter Bildschirm, Vollbild) – oben zwischen den Fenstern umschalten, das 3D hier ändert sich live" aria-label="Funktionszentrale">${UI_ICONS.hub}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
         ${helpButtonHtml('pill-btn round')}
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
@@ -587,6 +588,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
     topFn('redo', 'Wiederholen', UI_ICONS.redo, 'werkzeug', '[data-action="redo"]'),
     topFn('window', 'In neuem Fenster öffnen', UI_ICONS.window, 'werkzeug', '[data-action="window"]'),
+    // 0.401 (Basti): alle Fenster zentral in EINEM eigenen Fenster (zweiter Bildschirm), 3D bleibt hier und ändert sich live
+    topFn('hub', 'Funktionszentrale (zweiter Bildschirm)', UI_ICONS.hub, 'werkzeug', '[data-action="hub"]', () => isOn('[data-action="hub"]', 'aria-pressed')),
     topFn('help', 'Hilfe', UI_ICONS.help, 'werkzeug', '.plant-top [data-help-btn]'),
     topFn('line-info', 'Verkaufs-Infos', UI_ICONS.info, 'ausgabe', '[data-action="line-info"]'),
     topFn('offer', 'Angebot (PDF)', UI_ICONS.offer, 'ausgabe', '[data-action="offer"]'),
@@ -602,6 +605,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let fnSyncQueued = false;
   const syncFns = () => {
     fnSyncQueued = false;
+    const hb = root.querySelector<HTMLElement>('[data-action="hub"]');
+    if (hb && hb.getAttribute('aria-pressed') !== String(dock.hubOpen())) hb.setAttribute('aria-pressed', String(dock.hubOpen()));
     dock.refresh();
     for (const id of ['pos', 'anim']) {
       const b = root.querySelector<HTMLElement>(`[data-action="fn-${id}"]`);
@@ -3334,6 +3339,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     'view-menu': () => showMenu(viewPop.hidden),
     // 0.383 (Basti): Positionen und Kapa auch oben in der Knopfleiste
     'fn-pos': () => dock.toggle('pos'),
+    hub: () => dock.hub(true),
     'fn-anim': () => toggleAnim(),
     'radial-config': () => { showMenu(false); configureRadial(); },
     // 0.251: Aufstellung als Maschinengruppe speichern

@@ -18,6 +18,8 @@ export const UI_ICONS = {
   measure: svg('<path d="M3 16l13-13 5 5-13 13z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>'),
   backdrop: svg('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5" opacity=".55"/>'),
   fit: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>'),
+  /** 0.401 Funktionszentrale: zwei Bildschirme */
+  hub: svg('<rect x="2" y="5" width="9" height="7" rx="1"/><rect x="13" y="5" width="9" height="7" rx="1"/><path d="M6.5 12v3M17.5 12v3M4 17h5M15 17h5"/>'),
   window: svg('<rect x="3" y="6" width="13" height="13" rx="1.5"/><path d="M13 3h8v8M21 3l-9 9"/>'),
   /** 0.280 Sicherheitszaun: Pfosten mit Gitter */
   // 0.314 Laufwege: Steg mit Geländer und Treppe
