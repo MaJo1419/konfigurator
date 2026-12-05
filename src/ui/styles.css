@@ -4146,3 +4146,24 @@ input, select, textarea { min-height: var(--touch); }
 .plant-hub .hub-card .pos-head { padding-left: 18px; }
 /* breite Fenster: Inhalt der kleinen Karten nicht über den ganzen Bildschirm ziehen */
 .plant-hub .hub-card.pop-side .pop-side-body > * { max-width: 1100px; }
+
+/* 0.402 (Basti): Funktionszentrale in denselben Symbolen und Farben wie Knopfleiste/Seitenleiste (--ic je data-rail) */
+.plant-top [data-action="hub"], [data-rail="hub"], [data-rad-id="hub"] { --ic: #65a30d; }
+.hub-tab, .hub-act { --ic-d: var(--ic, var(--accent)); }
+:root[data-theme="dark"] :is(.hub-tab, .hub-act) { --ic-d: color-mix(in srgb, var(--ic, var(--accent)) 72%, #fff); }
+.hub-tab > .ui-ic, .hub-act > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+.hub-title .ui-ic { color: #65a30d; }
+@media (hover: hover) {
+  .hub-tab:hover, .hub-act:not(:disabled):hover { background: color-mix(in srgb, var(--ic-d) 14%, var(--surface)); color: var(--ic-d); }
+  .hub-tab:hover > .ui-ic, .hub-act:not(:disabled):hover > .ui-ic { transform: scale(1.15); }
+}
+.hub-tab.on { background: var(--ic-d); border-color: var(--ic-d); color: #fff; }
+.hub-tab.on > .ui-ic, .hub-tab.on .ui-ic { color: #fff; }
+.hub-acts .hub-act[aria-pressed="true"] { background: var(--ic-d); color: #fff; }
+.hub-acts .hub-act[aria-pressed="true"] > .ui-ic { color: #fff; }
+/* Zaun: schwarz, im Dunkel-Modus hellgrau (wie Seitenleiste) */
+:root[data-theme="dark"] .hub-tab[data-rail="fence"] { --ic-d: #e5e7eb; }
+:root[data-theme="dark"] .hub-tab.on[data-rail="fence"] > .ui-ic { color: #111827; }
+:root[data-theme="dark"] .hub-tab.on[data-rail="fence"] { color: #111827; }
+:root:not([data-theme="dark"]) .hub-tab.on[data-rail="fence"] { background: color-mix(in srgb, #111827 8%, var(--surface)); border-color: color-mix(in srgb, #111827 35%, transparent); color: #111827; }
+:root:not([data-theme="dark"]) .hub-tab.on[data-rail="fence"] > .ui-ic { color: #111827; }

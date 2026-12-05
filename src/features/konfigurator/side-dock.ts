@@ -396,7 +396,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     hub.tabs.innerHTML = ids.map((id, i) => {
       const it = items.get(id)!;
       const on = hub!.active === id;
-      return `<button type="button" class="hub-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-hub-tab="${id}" title="${esc(it.label)}${i < 9 ? ` (Alt+${i + 1})` : ''}">${it.icon}<span>${esc(it.label)}</span></button>`;
+      return `<button type="button" class="hub-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-hub-tab="${id}" data-rail="${id}" title="${esc(it.label)}${i < 9 ? ` (Alt+${i + 1})` : ''}">${it.icon}<span>${esc(it.label)}</span></button>`;
     }).join('');
     const acts: string[] = [];
     let last = '';
@@ -405,7 +405,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       if (!list.length) continue;
       if (last) acts.push('<i class="hub-sep" aria-hidden="true"></i>');
       last = g[0];
-      for (const id of list) { const a = actions.get(id)!; acts.push(`<button type="button" class="icon-btn hub-act" data-hub-act="${id}" title="${esc(a.label)}" aria-label="${esc(a.label)}">${a.icon}</button>`); }
+      for (const id of list) { const a = actions.get(id)!; acts.push(`<button type="button" class="icon-btn hub-act" data-hub-act="${id}" data-rail="${id}" title="${esc(a.label)}" aria-label="${esc(a.label)}">${a.icon}</button>`); }
     }
     hub.acts.innerHTML = acts.join('');
     refresh();
