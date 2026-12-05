@@ -15,9 +15,15 @@
  * 0.383 (Basti): ALLE Funktionen auch hier – nicht nur Karten, sondern auch Knöpfe (Messen, Anzeige, Angebot …),
  * in Gruppen mit Trennstrich (Reihenfolge aus plant-functions.ts). Zu wenig Platz → die Leiste lässt sich scrollen;
  * der Name beim Darüberfahren ist darum ein eigenes schwebendes Schild (würde sonst abgeschnitten).
+ *
+ * 0.401 (Basti): Funktionszentrale – EIN eigenes Fenster (zweiter Bildschirm, Vollbild möglich) mit ALLEN Karten als
+ * Reiter oben; man schaltet zentral hin und her, das 3D im Hauptfenster ändert sich live. Die Karten werden wie beim
+ * Abdocken nicht kopiert, sondern umgehängt. Nur der aktive Reiter gilt als „offen“ (Zaun zeichnen usw. wie bisher).
+ * Knöpfe ohne Karte (Messen, Angebot …) stehen rechts in der Zentrale und wirken im Hauptfenster.
+ * Fenster zu oder „Zurück“ = alles wieder an der Seitenleiste wie vorher. Ohne Zentrale ändert sich nichts.
  */
 import { UI_ICONS } from '@/ui/icons';
-import { toast } from '@/ui/dom';
+import { esc, toast } from '@/ui/dom';
 import { popout, type Popout } from '@/ui/popout';
 
 export interface DockItem {
@@ -59,6 +65,10 @@ export interface SideDock {
   undock(id: string): void;
   redock(id: string): void;
   setBadge(id: string, text: string): void;
+  /** 0.401: Funktionszentrale öffnen bzw. nach vorn holen (offen = schließen, wenn `toggle`) */
+  hub(toggle?: boolean): void;
+  /** 0.401: Funktionszentrale offen */
+  hubOpen(): boolean;
   /** Leiste auf die andere Seite (gleiche Höhe) */
   flip(): void;
   /** 0.300: Leiste an eine der 6 Stellen setzen */
@@ -92,6 +102,21 @@ const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 /** schmaler Bildschirm (Handy): Fenster deckt fast alles ab – nur eine Karte zur Zeit, Tippen daneben klappt ein */
 const narrowMq = () => window.matchMedia('(max-width: 700px)').matches;
 const GAP = 12;
+const HUB_TAB_KEY = 'konfigurator.zentrale-reiter';
+
+interface Hub {
+  p: Popout | null;
+  el: HTMLElement;
+  stage: HTMLElement;
+  tabs: HTMLElement;
+  acts: HTMLElement;
+  /** sichtbarer Reiter */
+  active: string | null;
+  /** Platzhalter im Hauptfenster je Karte (dorthin geht sie zurück) */
+  marks: Map<string, Comment>;
+  unbinds: Map<string, () => void>;
+  doc: Document | null;
+}
 
 export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void): SideDock {
   const rail = document.createElement('nav');
@@ -148,6 +173,9 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   let peek: string | null = null;
   /** abgedockt auf eigenem Fenster */
   const out = new Map<string, { p: Popout; unbind?: () => void }>();
+  /** 0.401: Funktionszentrale (alle Karten in einem Fenster, Reiter oben) */
+  let hub: Hub | null = null;
+  const inHub = (id: string) => !!hub?.marks.has(id);
   /** beim Laden wieder öffnen: zuletzt offen gelassene; früher angeheftete Positionen (Standard) zählen als offen */
   let raw = lsGet(OPEN_KEY);
   if (raw === null) {
@@ -165,7 +193,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     rail.dataset.pos = pos;
     host.dataset.railPos = pos;
     rail.classList.toggle('left', side === 'left');
-    for (const it of items.values()) it.el.classList.toggle('left', side === 'left' && !out.has(it.id));
+    for (const it of items.values()) it.el.classList.toggle('left', side === 'left' && !out.has(it.id) && !inHub(it.id));
     host.classList.toggle('rail-left', side === 'left');
     host.classList.toggle('rail-right', side === 'right');
     host.querySelectorAll<HTMLElement>('[data-dock-flip]').forEach((b) => {
@@ -177,14 +205,26 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   }
   /** sichtbare Karten am Rand, in Reihenfolge */
   const shown = () => {
-    const l = stay.filter((id) => items.has(id) && !out.has(id));
-    if (peek && !l.includes(peek) && items.has(peek) && !out.has(peek)) l.push(peek);
+    const l = stay.filter((id) => items.has(id) && !out.has(id) && !inHub(id));
+    if (peek && !l.includes(peek) && items.has(peek) && !out.has(peek) && !inHub(peek)) l.push(peek);
     return l;
   };
   function paint() {
     const vis = shown();
     let shift = 0;
     for (const [id, it] of items) {
+      if (inHub(id)) {
+        const on = hub!.active === id;
+        it.el.classList.toggle('open', on);
+        it.el.classList.toggle('stay', on);
+        it.el.classList.toggle('hub-on', on);
+        const b = btnOf(id);
+        b?.setAttribute('aria-pressed', String(on));
+        b?.setAttribute('aria-expanded', 'false');
+        b?.classList.add('out');
+        if (b) b.title = `${it.label} – in der Funktionszentrale. Klicken zeigt es dort`;
+        continue;
+      }
       const isOut = out.has(id);
       const on = vis.includes(id);
       if (!isOut) {
@@ -212,6 +252,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     if (id === null) { stay = []; peek = null; remember(); paint(); return; }
     const it = items.get(id);
     if (!it) return;
+    if (inHub(id)) { hubShow(id); return; }
     if (out.has(id)) { out.get(id)!.p.focus(); return; }
     const was = shown().includes(id);
     if (m === 'stay') {
@@ -244,14 +285,15 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     }, ms);
   }
   function toggle(id: string) {
-    if (out.has(id)) out.get(id)!.p.focus();
+    if (inHub(id)) hubShow(id);
+    else if (out.has(id)) out.get(id)!.p.focus();
     else if (stay.includes(id)) close(id);
     else open(id, 'stay');
   }
 
   function undock(id: string) {
     const it = items.get(id);
-    if (!it || out.has(id)) return;
+    if (!it || out.has(id) || inHub(id)) return;
     peek = peek === id ? null : peek;
     stay = stay.filter((x) => x !== id);
     over.delete('el:' + id);
@@ -300,6 +342,169 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     });
   }
 
+  // ── 0.401 (Basti): Funktionszentrale ──
+  /** Karten der Zentrale in der Reihenfolge der Leiste */
+  function hubIds(): string[] {
+    const ids = [...scroller.querySelectorAll<HTMLElement>('.rail-btn')].map((b) => b.dataset.rail!).filter((id) => inHub(id));
+    for (const id of hub?.marks.keys() ?? []) if (!ids.includes(id)) ids.push(id);
+    return ids;
+  }
+  function hubMove(it: DockItem) {
+    if (!hub || hub.marks.has(it.id)) return;
+    const mark = document.createComment(`zentrale: ${it.id}`);
+    it.el.before(mark);
+    hub.marks.set(it.id, mark);
+    it.el.classList.remove('docked', 'left');
+    it.el.classList.add('undocked', 'hub-card');
+    it.el.style.removeProperty('--dock-shift');
+    hub.stage.append(it.el);
+    if (hub.doc) hubBridge(it, hub.doc);
+    if (!hub.active) hub.active = it.id;
+  }
+  function hubBridge(it: DockItem, doc: Document) {
+    if (!hub || !it.bridge) return;
+    const off = it.bridge(doc);
+    if (typeof off === 'function') hub.unbinds.set(it.id, off);
+  }
+  function hubBack(id: string) {
+    if (!hub) return;
+    const mark = hub.marks.get(id);
+    const it = items.get(id);
+    hub.marks.delete(id);
+    try { hub.unbinds.get(id)?.(); } catch { /* egal */ }
+    hub.unbinds.delete(id);
+    if (!it) { mark?.remove(); return; }
+    if (mark?.isConnected) mark.replaceWith(it.el); else { mark?.remove(); host.append(it.el); }
+    it.el.classList.remove('undocked', 'hub-card', 'hub-on', 'open', 'stay');
+    it.el.classList.add('docked');
+    btnOf(id)?.classList.remove('out');
+  }
+  function hubShow(id: string) {
+    if (!hub || !inHub(id)) return;
+    const was = hub.active;
+    hub.active = id;
+    lsSet(HUB_TAB_KEY, id);
+    paint();
+    hubRender();
+    if (was !== id) onOpen?.(id);
+    hub.p?.focus();
+  }
+  /** Reiter (Karten) und Knöpfe (ohne Karte) der Zentrale neu zeichnen */
+  function hubRender() {
+    if (!hub) return;
+    const ids = hubIds();
+    hub.tabs.innerHTML = ids.map((id, i) => {
+      const it = items.get(id)!;
+      const on = hub!.active === id;
+      return `<button type="button" class="hub-tab${on ? ' on' : ''}" role="tab" aria-selected="${on}" data-hub-tab="${id}" title="${esc(it.label)}${i < 9 ? ` (Alt+${i + 1})` : ''}">${it.icon}<span>${esc(it.label)}</span></button>`;
+    }).join('');
+    const acts: string[] = [];
+    let last = '';
+    for (const g of order) {
+      const list = g.filter((id) => actions.has(id) && !items.has(id) && id !== 'hub');
+      if (!list.length) continue;
+      if (last) acts.push('<i class="hub-sep" aria-hidden="true"></i>');
+      last = g[0];
+      for (const id of list) { const a = actions.get(id)!; acts.push(`<button type="button" class="icon-btn hub-act" data-hub-act="${id}" title="${esc(a.label)}" aria-label="${esc(a.label)}">${a.icon}</button>`); }
+    }
+    hub.acts.innerHTML = acts.join('');
+    refresh();
+    const d = hub.doc;
+    if (d) d.title = `${hub.active ? `${items.get(hub.active)?.label ?? ''} · ` : ''}Funktionszentrale – Anlagen-Konfigurator`;
+  }
+  function openHub() {
+    if (hub) { hub.p?.focus(); return; }
+    // einzeln abgedockte Karten erst zurückholen – danach liegt alles in der Zentrale
+    for (const id of [...out.keys()]) redock(id);
+    clearTimeout(openTimer); clearTimeout(closeTimer);
+    const keepOpen = [...stay];
+    stay = []; peek = null;
+    const el = document.createElement('div');
+    el.className = 'hub';
+    el.innerHTML = `<header class="hub-bar">
+        <strong class="hub-title">${UI_ICONS.hub}<span>Funktionszentrale</span></strong>
+        <nav class="hub-tabs" role="tablist" aria-label="Fenster"></nav>
+        <div class="hub-acts" aria-label="Werkzeuge und Ausgabe"></div>
+        <button type="button" class="icon-btn" data-hub-full title="Vollbild an/aus (F11 geht auch)" aria-label="Vollbild">${UI_ICONS.fullscreen}</button>
+        <button type="button" class="btn hub-back" data-hub-close title="Zentrale schließen – alle Fenster wieder an die Seitenleiste">Zurück ins Hauptfenster</button>
+      </header>
+      <div class="hub-stage"></div>
+      <p class="hub-empty" hidden>Noch keine Fenster da.</p>`;
+    host.append(el);
+    hub = { p: null, el, stage: el.querySelector('.hub-stage')!, tabs: el.querySelector('.hub-tabs')!, acts: el.querySelector('.hub-acts')!, active: null, marks: new Map(), unbinds: new Map(), doc: null };
+    for (const id of hubOrder()) { const it = items.get(id); if (it) hubMove(it); }
+    const want = lsGet(HUB_TAB_KEY) ?? '';
+    // zuletzt gewählter Reiter, sonst die zuletzt offene Karte, sonst der erste
+    hub.active = inHub(want) ? want : keepOpen.reverse().find((id) => inHub(id)) ?? hubIds()[0] ?? null;
+    el.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const tab = t.closest<HTMLElement>('[data-hub-tab]');
+      if (tab) { hubShow(tab.dataset.hubTab!); return; }
+      const act = t.closest<HTMLElement>('[data-hub-act]');
+      if (act) { const a = actions.get(act.dataset.hubAct!); if (a && !a.disabled?.()) { a.run(); refresh(); } return; }
+      if (t.closest('[data-hub-close]')) { closeHub(); return; }
+      if (t.closest('[data-hub-full]')) {
+        const d = el.ownerDocument;
+        if (d.fullscreenElement) void d.exitFullscreen().catch(() => undefined);
+        else void d.documentElement.requestFullscreen?.().catch(() => undefined);
+      }
+    });
+    const p = popout({
+      key: 'zentrale', title: 'Funktionszentrale – Anlagen-Konfigurator', el, wrapClass: 'plant plant-undocked plant-hub', full: true,
+      onOpened: (doc) => {
+        if (!hub) return undefined;
+        hub.doc = doc;
+        for (const id of hub.marks.keys()) { const it = items.get(id); if (it) hubBridge(it, doc); }
+        // Alt+1 … Alt+9 = Reiter wechseln; Strg+Bild↑/↓ = vorheriger/nächster
+        const onKey = (e: KeyboardEvent) => {
+          if (!hub) return;
+          const ids = hubIds();
+          let to: string | undefined;
+          if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) to = ids[Number(e.code.slice(5)) - 1];
+          else if (e.ctrlKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
+            const i = Math.max(0, ids.indexOf(hub.active ?? ''));
+            to = ids[(i + (e.key === 'PageDown' ? 1 : ids.length - 1)) % ids.length];
+          }
+          if (!to) return;
+          e.preventDefault();
+          e.stopPropagation();
+          hubShow(to);
+        };
+        const onFs = () => el.querySelector('[data-hub-full]')!.innerHTML = doc.fullscreenElement ? UI_ICONS.fullscreenExit : UI_ICONS.fullscreen;
+        doc.addEventListener('keydown', onKey, true);
+        doc.addEventListener('fullscreenchange', onFs);
+        return () => { doc.removeEventListener('keydown', onKey, true); doc.removeEventListener('fullscreenchange', onFs); };
+      },
+      onClosed: () => {
+        const h = hub;
+        if (!h) return;
+        for (const id of [...h.marks.keys()]) hubBack(id);
+        hub = null;
+        el.remove();
+        if (disposed) return;
+        layout();
+        refresh();
+        remember();
+      },
+    });
+    if (!p) {
+      for (const id of [...hub.marks.keys()]) hubBack(id);
+      hub = null;
+      el.remove();
+      layout();
+      toast('Der Browser hat das neue Fenster blockiert. Bitte oben in der Adresszeile „Pop-ups zulassen“ wählen und die Funktionszentrale noch einmal öffnen.', 'err');
+      return;
+    }
+    hub.p = p;
+    remember();
+    paint();
+    hubRender();
+    if (hub.active) onOpen?.(hub.active);
+  }
+  /** Reihenfolge wie die Leiste */
+  const hubOrder = () => [...scroller.querySelectorAll<HTMLElement>('.rail-btn')].map((b) => b.dataset.rail!).filter((id) => items.has(id));
+  function closeHub() { hub?.p?.close(); }
+
   let lastPointer = 'mouse';
   /**
    * 0.314 (Basti: Ansichtswürfel kaputt): Karten werden nach dem Öffnen noch breiter (Inhalt kommt nach, Breite +60 px),
@@ -311,6 +516,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     if (w !== lastW) { lastW = w; paint(); }
   });
   function add(it: DockItem) {
+    if (inHub(it.id)) hubBack(it.id);
     const old = items.get(it.id)?.el;
     old?.classList.remove('docked');
     if (old) sizeObs?.unobserve(old);
@@ -366,9 +572,11 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       // in die Karte geklickt = man arbeitet darin → offen lassen
       else if (peek === it.id) open(it.id, 'stay');
     });
-    if (wanted.has(it.id)) { wanted.delete(it.id); open(it.id, 'stay'); }
+    if (hub) { wanted.delete(it.id); hubMove(it); }
+    else if (wanted.has(it.id)) { wanted.delete(it.id); open(it.id, 'stay'); }
     sortRail();
     layout();
+    hubRender();
   }
   /** 0.383: Knopf ohne Karte */
   function mountAction(a: RailAction) {
@@ -392,6 +600,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     mountAction(a);
     sortRail();
     refresh();
+    hubRender();
   }
   function refresh() {
     for (const a of actions.values()) {
@@ -401,6 +610,13 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on));
       if (b.disabled !== dis) b.disabled = dis;
     }
+    hub?.acts.querySelectorAll<HTMLButtonElement>('[data-hub-act]').forEach((b) => {
+      const a = actions.get(b.dataset.hubAct!);
+      if (!a) return;
+      const on = !!a.on?.(), dis = !!a.disabled?.();
+      if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', String(on));
+      if (b.disabled !== dis) b.disabled = dis;
+    });
   }
   /** Knöpfe nach Gruppen sortieren, Trennstrich zwischen den Gruppen; Unbekanntes hinten an */
   function sortRail() {
@@ -419,6 +635,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
   function remove(id: string) {
     const it = items.get(id);
     if (!it) return;
+    if (inHub(id)) hubBack(id);
     items.delete(id);
     out.get(id)?.p.close();
     it.el.classList.remove('docked', 'open', 'stay', 'undocked');
@@ -428,7 +645,9 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
     if (act) { mountAction(act); sortRail(); refresh(); }
     if (peek === id) peek = null;
     stay = stay.filter((x) => x !== id);
+    if (hub && hub.active === id) hub.active = hubIds()[0] ?? null;
     paint();
+    hubRender();
   }
   function setPos(p: RailPos) {
     pos = p;
@@ -588,8 +807,10 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       return true;
     },
     current: () => { const v = shown(); return v[v.length - 1] ?? null; },
-    isOpen: (id) => shown().includes(id) || out.has(id),
-    isOut: (id) => out.has(id),
+    isOpen: (id) => shown().includes(id) || out.has(id) || (!!hub && hub.active === id),
+    isOut: (id) => out.has(id) || (!!hub && hub.active === id),
+    hub(t) { if (hub && t) closeHub(); else openHub(); },
+    hubOpen: () => !!hub,
     setBadge(id, text) {
       const el = btnOf(id)?.querySelector<HTMLElement>('[data-rail-badge]');
       if (!el) return;
@@ -601,6 +822,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       sizeObs?.disconnect();
       clearTimeout(openTimer); clearTimeout(closeTimer);
       for (const { p } of [...out.values()]) p.close();
+      closeHub();
       document.removeEventListener('pointerdown', onDocDown, true);
       document.removeEventListener('pointerdown', onPickerDown, true);
       document.removeEventListener('keydown', onPickerKey, true);
