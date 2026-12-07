@@ -4368,3 +4368,25 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .alang-old, .lt-old { display: block; margin-top: 4px; color: #b45309; }
 .alang-old .btn, .lt-old .btn { margin-left: 4px; }
 .alang-chk { color: #b45309; margin-left: 6px; }
+
+/* 0.417 (Basti): Verlauf neben Rückgängig/Wiederholen */
+.undo-menu { position: relative; display: inline-flex; }
+.plant-top .pill-btn.undo-more { width: 22px; min-width: 0; padding: 0 !important; justify-content: center; border-color: transparent; background: none; }
+.plant-top .pill-btn.undo-more .ui-ic { width: 16px !important; height: 16px !important; color: var(--muted); }
+.plant-top .pill-btn.undo-more:hover:not(:disabled) .ui-ic, .undo-menu > .pill-btn[aria-expanded="true"] .ui-ic { color: var(--accent); }
+.plant-top .undo-menu > .pill-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent) !important; }
+.undo-pop { width: 320px; left: auto; right: 0; }
+.undo-list { display: grid; gap: 2px; max-height: min(60vh, 460px); overflow: auto; margin: 0 -6px; padding: 0 6px; }
+.plant .undo-pop button.undo-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 4px 8px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--fg) !important; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; }
+.plant .undo-pop button.undo-row:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent) !important; }
+.undo-row .ur-ic svg { width: 16px; height: 16px; display: block; }
+.undo-row .ur-ic { color: var(--muted); flex-shrink: 0; }
+.undo-row .ur-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-row .ur-at { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.undo-row.fut { opacity: .55; font-style: italic; }
+.undo-row.fut:hover { opacity: 1; }
+.undo-now { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin: 2px 0; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; font-size: .85rem; }
+.plant.ro .undo-menu { display: none; }
+@media (max-width: 600px) { .pill-btn.undo-more { width: 28px; } .undo-pop { position: fixed; top: 64px; left: 8px; right: 8px; width: auto; } }
