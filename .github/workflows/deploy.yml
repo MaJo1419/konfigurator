@@ -5,6 +5,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Der Ablauf braucht nur Leserechte aufs Repo (Code auschecken). Deploy läuft über das Dienstkonto.
+permissions:
+  contents: read
+
+# Nie zwei Deploys gleichzeitig – der neuere wartet.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
