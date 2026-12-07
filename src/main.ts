@@ -6,6 +6,7 @@ import { isConfigured, useEmulators } from '@/core/config';
 import { startRouter } from '@/core/router';
 import { watchUser } from '@/data/auth';
 import { renderLoginPage } from '@/features/anmeldung/login-page';
+import { watchAdminIdle } from '@/features/anmeldung/admin-timeout';
 import { renderHomePage } from '@/features/start/home-page';
 import { renderAdminPage } from '@/features/admin/admin-page';
 import { renderAssetPage } from '@/features/admin/asset-page';
@@ -39,6 +40,8 @@ if (!isConfigured && !useEmulators) {
     stopRouter?.();
     stopRouter = undefined;
     setHelpEnabled(!!user);
+    // 0.421: Admin nach 30 Minuten ohne Bedienung abmelden
+    watchAdminIdle(user);
     if (user) stopRouter = startRouter(root, routes);
     else renderLoginPage(root);
   });

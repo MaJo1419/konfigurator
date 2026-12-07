@@ -11,6 +11,8 @@
  *  - Tasten wie Strg+Z, S/X (Animation) werden ans Hauptfenster weitergegeben
  *  - Schließt oder verlässt man das Hauptfenster, gehen die abgedockten Fenster mit zu
  */
+import { trackActivity } from '@/core/activity';
+
 export interface Popout {
   win: Window;
   focus(): void;
@@ -126,6 +128,8 @@ export function popout(o: PopoutOpts): Popout | null {
   o.el.before(mark);
   wrap.append(o.el);
   const unbind = o.onOpened?.(doc) || undefined;
+  // 0.421: Bedienung im abgedockten Fenster zählt für die Admin-Abmeldung mit
+  const untrack = trackActivity(win);
 
   // Tasten (Strg+Z, S, X …) gehen ans Hauptfenster, solange man nicht in ein Feld tippt
   const onKey = (e: KeyboardEvent) => {
@@ -146,6 +150,7 @@ export function popout(o: PopoutOpts): Popout | null {
     saveBounds(o.key, win);
     themeObs.disconnect();
     try { unbind?.(); } catch { /* egal */ }
+    try { untrack(); } catch { /* Fenster schon weg */ }
     try { win.removeEventListener('keydown', onKey); } catch { /* Fenster schon weg */ }
     if (mark.isConnected) mark.replaceWith(o.el); else mark.remove();
     open.delete(p);
