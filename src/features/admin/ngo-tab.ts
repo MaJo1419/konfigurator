@@ -1,6 +1,9 @@
 import { normalizeKurz } from '@/domain/placement';
 import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
+import { moveTranslations } from '@/data/offer-layout-repo';
+import { ngoMoves } from '@/domain/offer-i18n';
+import { resetLangTab } from './offer-lang-tab';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
 import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, ngoPriceInput, ngoPriceText, readNgoPrice, type Asset, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
@@ -111,7 +114,12 @@ const FOLDED = new Set<string>();
 /** 0.090: Maschinen, deren Name den Vorlagennamen enthält, und die, denen die Vorlage schon zugeordnet ist */
 const membersOf = (c: Catalog, t: NgoTemplate): Asset[] =>
   c.assets.filter((a) => a.ngoTemplate === t.id || nameMatches(t.name, a.name)).sort((x, y) => x.id.localeCompare(y.id));
-const saveTypeNgos = (t: NgoTemplate, ngos: Ngo[]) => saveNgoTemplate({ ...t, ngos });
+const saveTypeNgos = async (t: NgoTemplate, ngos: Ngo[]) => {
+  await saveNgoTemplate({ ...t, ngos });
+  // 0.415: geänderte Namen/Einträge → Übersetzungen fürs Angebot mitnehmen (zu prüfen)
+  const moves = ngoMoves(t.ngos ?? [], ngos);
+  if (moves.length) void moveTranslations(moves).then((n) => { if (n) { resetLangTab(); toast('Übersetzungen zum geänderten Text übernommen – bitte prüfen (⚠)'); } }).catch(() => {});
+};
 const bausteine = (t: NgoTemplate) => (t.ngos ?? []).reduce((s, n) => s + (n.kind === 'choice' ? n.choices.length : 1), 0);
 
 /** neu zeichnen (frisches Element, damit sich Klick-Handler nicht stapeln) */

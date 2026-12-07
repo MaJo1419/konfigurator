@@ -4362,3 +4362,9 @@ input, select, textarea { min-height: var(--touch); }
 .tile-recent .tr-row small { color: var(--muted); font-weight: 400; }
 .tile-recent .tr-row:hover, .tile-recent .tr-row:focus-visible { background: color-mix(in srgb, var(--tone) 12%, var(--surface)); color: var(--tone); outline: none; }
 a.tab { text-decoration: none; display: inline-flex; align-items: center; padding: 8px 12px; }
+
+/* 0.415 Übersetzung zu prüfen */
+.alang-row.chk, .lt-row.chk { background: color-mix(in srgb, #ef4444 8%, transparent); }
+.alang-old, .lt-old { display: block; margin-top: 4px; color: #b45309; }
+.alang-old .btn, .lt-old .btn { margin-left: 4px; }
+.alang-chk { color: #b45309; margin-left: 6px; }

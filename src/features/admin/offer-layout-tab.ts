@@ -401,6 +401,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       ${b.kind === 'text' ? `
         <div class="ol-seg ol-langseg" role="group" aria-label="Sprache">${(['de', ...LANGS.map((l) => l.code)] as Lang[]).map((l) =>
           `<button type="button" class="btn small${blockLang === l ? ' accent' : ''}${l !== 'de' && b.tr?.[l]?.trim() ? ' has' : ''}" data-ol-blang="${l}" title="${l === 'de' ? 'Deutsch' : esc(LANGS.find((x) => x.code === l)!.name)}">${l.toUpperCase()}</button>`).join('')}</div>
+        ${b.trOld !== undefined ? `<p class="small lt-old">⚠ Deutsch geändert – Übersetzungen prüfen (vorher: „${esc(b.trOld)}“) <button type="button" class="btn small" data-ol="tr-ok" title="Übersetzungen passen zum neuen Text">✓ passt</button></p>` : ''}
         ${blockLang === 'de' ? `<label>Text <textarea data-ol-b="text" rows="5">${esc(b.text ?? '')}</textarea></label>`
           : `<label>Text ${esc(LANGS.find((x) => x.code === blockLang)!.name)} <textarea data-ol-btr rows="5" placeholder="leer = deutscher Text bzw. Übersetzung aus dem Reiter „Sprachen“">${esc(b.tr?.[blockLang as 'en'] ?? '')}</textarea></label>
           <p class="muted small">Deutsch: ${esc(b.text ?? '').replace(/\n/g, '<br />')}</p>`}
@@ -495,7 +496,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
             <input type="text" data-ol-vname value="${esc(g.name)}" placeholder="Name, z. B. Firma" maxlength="60" aria-label="Name" />
             <textarea data-ol-vval rows="${Math.min(6, Math.max(1, g.value.split('\n').length))}" placeholder="Wert" aria-label="Wert">${esc(g.value)}</textarea>
             <button type="button" class="icon-btn" data-ol-vdel title="Variable entfernen" aria-label="Variable entfernen">🗑</button>
-            <details class="ol-var-tr"><summary class="small muted">🌐 Übersetzungen (${LANGS.filter((l) => g.tr?.[l.code]?.trim()).length}/${LANGS.length}) – leer = deutscher Wert</summary>
+            <details class="ol-var-tr"><summary class="small muted">${g.trOld !== undefined ? '<span class="lt-old" style="display:inline">⚠ prüfen · </span>' : ''}🌐 Übersetzungen (${LANGS.filter((l) => g.tr?.[l.code]?.trim()).length}/${LANGS.length}) – leer = deutscher Wert</summary>
               ${LANGS.map((l) => `<label class="small">${esc(l.name)}<textarea data-ol-vtr="${l.code}" rows="${Math.min(6, Math.max(1, (g.tr?.[l.code] ?? g.value).split('\n').length))}" placeholder="${esc(g.value)}">${esc(g.tr?.[l.code] ?? '')}</textarea></label>`).join('')}
             </details>
           </div>`).join('') || '<p class="muted">Noch keine globalen Variablen.</p>'}
@@ -554,6 +555,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (act === 'tile-del') { if (confirm('Eigene Kachel entfernen? Im Angebot steht dann wieder der bisherige Kasten.')) change(() => { delete L.tile; selected = null; }); return; }
     if (act === 'table-new') { change(() => { L.table = defaultTable(); }); return; }
     if (act === 'table-del') { if (confirm('Eigene Tabelle entfernen? Im Angebot steht dann wieder die bisherige Positionsübersicht.')) change(() => { delete L.table; }); return; }
+    if (act === 'tr-ok' && b) { change(() => { delete b.trOld; }); return; }
     if (act === 'undo') { const s = undoStack.pop(); if (s) { redoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'redo') { const s = redoStack.pop(); if (s) { undoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'reset') {
@@ -590,7 +592,12 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const k = t.dataset.olB as keyof LayoutBlock;
       const first = !(t as HTMLElement & { _olEdit?: boolean })._olEdit;
       if (first) { undoStack.push(JSON.stringify(L)); redoStack.length = 0; (t as HTMLElement & { _olEdit?: boolean })._olEdit = true; }
-      if (k === 'text') b.text = t.value;
+      if (k === 'text') {
+        // 0.415: übersetzter Baustein – geänderten deutschen Text zum Prüfen merken
+        if (b.tr && b.trOld === undefined) b.trOld = b.text ?? '';
+        b.text = t.value;
+        if (b.trOld === b.text) delete b.trOld;
+      }
       else if (k === 'color' || k === 'fill') { (b as unknown as Record<string, string>)[k] = t.value; const none = body.querySelector<HTMLInputElement>(`[data-ol-none="${k}"]`); if (none) none.checked = false; }
       else { const v = Number(t.value.replace(',', '.')); if (Number.isFinite(v)) (b as unknown as Record<string, number>)[k] = k === 'w' || k === 'h' ? Math.max(0.2, v) : v; }
       queueSave();
@@ -652,7 +659,14 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (t.matches('[data-ol-vname], [data-ol-vval]')) {
       const i = Number(t.closest<HTMLElement>('[data-i]')?.dataset.i);
       if (!globals[i]) return;
-      globals[i] = t.matches('[data-ol-vname]') ? { ...globals[i], name: t.value } : { ...globals[i], value: t.value };
+      if (t.matches('[data-ol-vname]')) globals[i] = { ...globals[i], name: t.value };
+      else {
+        // 0.415: übersetzte Variable – geänderten deutschen Wert zum Prüfen merken
+        const g = globals[i];
+        const trOld = g.tr ? (g.trOld ?? g.value) : undefined;
+        globals[i] = { ...g, value: t.value, ...(trOld !== undefined && trOld !== t.value ? { trOld } : {}) };
+        if (trOld === t.value) delete globals[i].trOld;
+      }
       varsDirty = true;
       const btn = body.querySelector<HTMLButtonElement>('[data-ol="var-save"]'); if (btn) btn.disabled = false;
     }
@@ -660,7 +674,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
 
   const onChange = async (e: Event) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
-    if (t.matches('[data-ol-btr]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; drawProps(); return; }
+    if (t.matches('[data-ol-btr]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; body.querySelector(`[data-ol-blang="${blockLang}"]`)?.classList.toggle('has', !!t.value.trim()); return; }
     if (t.matches('[data-ol-b]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; if (t.dataset.olB === 'text') drawProps(); return; }
     if (t.matches('[data-ol-tpl]')) { switchTo(t.value); return; }
     if (t.matches('[data-ol-prices]')) { const b = findBlock(selected); if (b) change(() => { if ((t as HTMLInputElement).checked) b.prices = true; else delete b.prices; }); return; }
