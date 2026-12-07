@@ -8,7 +8,7 @@ import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
 import { loopSchedule, logsBySchedule, type LoopSchedule } from '@/domain/simulation/schedule';
 import type { PatternEntry } from '@/domain/simulation/cut-pattern';
-import { buildPath, cleanSim, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
+import { buildPath, cleanSim, lineWood, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
 import { cleanProcess, itemProcess, STEP_KINDS, type ProcessDef, type ProcessStep } from '@/domain/simulation/process';
 import { cleanCapa, type CapaTimes } from '@/domain/simulation/capacity';
 import { CAPA_FIELDS, capaReport, fmtN, type CapaReport } from '@/domain/simulation/capa-report';
@@ -103,6 +103,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   let s: SimSettings = cleanSim(o.stored().sim, o.stored().line);
   /** 0.322: zuletzt gespeicherter bzw. übernommener Stand von Project.sim */
   let storedJson = stableJson(o.stored().sim);
+  let storedWood = lineWood(o.stored().line);
   /** speichern und merken, was gespeichert ist */
   const saveSim = () => {
     const sim = { ...s };
@@ -240,6 +241,13 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       const k = inp.dataset.k as NumKey, sc = Number(inp.dataset.scale ?? 1);
       const v = s[k];
       inp.value = v === undefined ? '' : String(Math.round((v / sc) * 1000) / 1000);
+      // 0.416 (Basti): Länge kommt aus „Max Holz“ der Verkaufs-Infos – dann hier nur anzeigen
+      if (k === 'length') {
+        const w = lineWood(o.stored().line);
+        inp.disabled = w !== undefined;
+        inp.closest('.anim-num')!.querySelector('span')!.textContent = w !== undefined ? 'Länge (Max Holz)' : 'Länge';
+        inp.closest<HTMLElement>('.anim-num')!.title = w !== undefined ? 'Kommt aus den Verkaufs-Infos (Max Holz) und gilt für Animation, Kapa und alle Schnittbilder. Ändern in den Verkaufs-Infos.' : 'Stammlänge. Tipp: „Max Holz“ in den Verkaufs-Infos eintragen – dann gilt sie überall.';
+      }
       if (k === 'height') { inp.placeholder = 'auto'; inp.closest('.anim-num')!.querySelector('span')!.textContent = `Förderhöhe (auto ${fmt(autoHeight, 0)})`; }
     });
     $<HTMLInputElement>('[data-spread]').checked = s.spread !== false;
@@ -890,6 +898,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       labelOf,
       allMachines: o.allMachines,
       readOnly: o.readOnly,
+      woodFixed: () => lineWood(o.stored().line),
       updateShown(patch) {
         s = { ...s, patterns: (s.patterns ?? []).map((e) => (e.id === s.shown ? { ...e, ...patch } : e)) };
         if (patch.length !== undefined || patch.diaButt !== undefined || patch.diaTop !== undefined) {
@@ -973,7 +982,10 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     if (closed) return;
     const st = o.stored();
     const js = stableJson(st.sim);
-    if (js === storedJson) return;
+    // 0.416: Max Holz in den Verkaufs-Infos geändert → Stammlänge überall neu
+    const wood = lineWood(st.line);
+    if (js === storedJson && wood === storedWood) return;
+    storedWood = wood;
     if (unsaved || planeDrag) return;
     storedJson = js;
     s = cleanSim(st.sim, st.line);

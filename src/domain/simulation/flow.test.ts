@@ -86,8 +86,21 @@ describe('Stämme', () => {
     // Stamm 0 ist bei t = 14 s ganz durch (Spitze 14 m, Ende 10 m)
     expect(logsAt(s, 10000, 14.5).map((l) => l.n)).toEqual([1, 2]);
   });
+  it('0.416: Max Holz aus den Verkaufs-Infos ist die Stammlänge – auch in jedem Schnittbild', () => {
+    const sim = { length: 4000, patterns: [{ id: 's1', name: 'A', on: true, share: 50, length: 3000, diaButt: 300, diaTop: 250, pattern: {} }, { id: 's2', name: 'B', on: true, share: 50, length: 5000, diaButt: 300, diaTop: 250, pattern: {} }] } as never;
+    const s = cleanSim(sim, { woodMax: 6200 });
+    expect(s.length).toBe(6200);
+    expect(s.patterns!.map((e) => e.length)).toEqual([6200, 6200]);
+    expect(logPeriod({ ...s, feed: 60, gap: 1000 })).toBeCloseTo(7.2);
+    // ohne Max Holz bleibt die eingestellte Länge
+    const free = cleanSim(sim);
+    expect(free.length).toBe(4000);
+    expect(free.patterns!.map((e) => e.length)).toEqual([3000, 5000]);
+  });
   it('Standardwerte aus den Verkaufs-Infos, kaputte Werte bereinigt', () => {
-    expect(simDefaults({ speed: 120, diaMax: 600, woodMin: 200 })).toMatchObject({ feed: 120, diaButt: 600, diaTop: 200 });
+    // 0.416: Min/Max Holz sind Längen – Ø nur aus Max Durchmesser, Länge = Max Holz
+    expect(simDefaults({ speed: 120, diaMax: 600, woodMin: 3000, woodMax: 6400 })).toMatchObject({ feed: 120, length: 6400, diaButt: 600, diaTop: 480 });
+    expect(simDefaults({}).length).toBe(4000);
     expect(cleanSim({ feed: -5, diaTop: 900, diaButt: 500, height: 750 })).toMatchObject({ feed: 1, diaButt: 500, diaTop: 500, height: 750 });
     expect(cleanSim(undefined).height).toBeUndefined();
     // 0.166: Flächen ausblenden bleibt gespeichert, fehlt = an
