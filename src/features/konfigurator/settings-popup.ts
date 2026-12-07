@@ -7,6 +7,9 @@ import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/dom
 import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
 import { openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
+
+/** 0.403: Fenster kann in der Funktionszentrale (anderes Browserfenster) liegen – dort greift instanceof nicht */
+const isInput = (t: EventTarget | null | undefined): t is HTMLInputElement => !!t && (t as Element).tagName === 'INPUT';
 import { fileUrl } from '@/data/model-storage';
 
 /**
@@ -219,7 +222,7 @@ export function openSettingsPopup(opts: {
     if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
     const typing = t.closest('textarea, select, [contenteditable]')
-      || (t instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t.type));
+      || (isInput(t) && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t.type));
     if (typing) return;
     e.preventDefault();
     if (!e.repeat) form.requestSubmit();
@@ -231,7 +234,7 @@ export function openSettingsPopup(opts: {
     const out: GenValues = { ...g!.values };
     for (const p of editable) {
       const el = f.elements.namedItem(p.key) as HTMLInputElement | HTMLSelectElement | null;
-      if (el) out[p.key] = cleanValue(p, el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g!.cfg.params?.[p.key]);
+      if (el) out[p.key] = cleanValue(p, el.tagName === 'INPUT' && el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value, g!.cfg.params?.[p.key]);
     }
     for (const k of Object.keys(outside)) delete outside[k];
     return preset ? presetValues(g!.cfg.pa, out, preset, [...manual], prevDistNames(item.gen?.prevDist), outside) : out;
@@ -254,7 +257,7 @@ export function openSettingsPopup(opts: {
       if (!own) {
         el.removeAttribute('min'); el.removeAttribute('max');
         if (el.type === 'checkbox') el.checked = Number(values[p.key]) >= 0.5;
-        else if (document.activeElement !== el) el.value = String(values[p.key]);
+        else if (el.ownerDocument.activeElement !== el) el.value = String(values[p.key]);
       }
       const html = own
         ? `von Hand <button type="button" class="btn ghost small" data-pre-reset="${esc(p.key)}" title="Wieder aus der Vorkonfiguration rechnen: ${esc(r.f)}">↺ ƒ</button>`
@@ -345,9 +348,9 @@ export function openSettingsPopup(opts: {
   let preview: ((v: GenValues) => void) | null = null;
   const update = (e?: Event) => {
     // 0.255: eigene Eingabe in einem Feld der Vorkonfiguration = von Hand
-    const t = e?.target;
-    if (preset && (t instanceof HTMLInputElement) && e?.isTrusted && presetRows().some((x) => x.v === t.name)) manual.add(t.name);
-    if (hasGen) syncAngles(e?.target instanceof HTMLInputElement ? e.target : undefined);
+    const t = isInput(e?.target) ? e.target : null;
+    if (preset && t && e?.isTrusted && presetRows().some((x) => x.v === t.name)) manual.add(t.name);
+    if (hasGen) syncAngles(t ?? undefined);
     const values = hasGen ? readGen(form) : undefined;
     if (values && presets.length) showPreset(values);
     const sel = readNgo(form);

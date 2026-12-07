@@ -25,7 +25,9 @@ export function openDialog(opts: {
   /** 0.143: groß öffnen (auch außerhalb des Admin-Bereichs); ⤢ schaltet um */
   large?: boolean;
 }): HTMLDialogElement {
-  const dlg = document.createElement('dialog');
+  // 0.403 (Basti): ist die Funktionszentrale offen, gehen die Fenster dort auf (zweiter Bildschirm)
+  const doc = dialogDoc && dialogDoc.defaultView && !dialogDoc.defaultView.closed ? dialogDoc : document;
+  const dlg = doc.createElement('dialog');
   // 0.142: im Admin-Bereich groß (fast ganzer Bildschirm); ⤢ schaltet um, gemerkt im Browser
   const large = opts.large ?? isLarge();
   dlg.className = `dlg${opts.wide ? ' wide' : ''}${large ? ' large' : ''}`;
@@ -45,13 +47,15 @@ export function openDialog(opts: {
         ${opts.onSubmit ? `<button type="submit" class="btn primary-inline">${esc(opts.submitLabel ?? 'Speichern')}</button>` : ''}
       </footer>
     </form>`;
-  document.body.append(dlg);
+  doc.body.append(dlg);
+  openDlgs.add(dlg);
   const form = dlg.querySelector('form')!;
   const msg = dlg.querySelector<HTMLElement>('.msg')!;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
+    openDlgs.delete(dlg);
     opts.onClose?.();
     dlg.close();
     dlg.remove();
@@ -89,10 +93,31 @@ export function openDialog(opts: {
     if (opts.onSubmit) void run(() => opts.onSubmit!(form), form.querySelector('[type=submit]'));
   });
   dlg.querySelector<HTMLButtonElement>('[data-danger]')?.addEventListener('click', (e) => {
-    if (confirm('Wirklich löschen?')) void run(opts.danger!.onClick, e.currentTarget as HTMLButtonElement);
+    if ((dlg.ownerDocument.defaultView ?? window).confirm('Wirklich löschen?')) void run(opts.danger!.onClick, e.currentTarget as HTMLButtonElement);
   });
   dlg.showModal();
+  if (doc !== document) try { doc.defaultView?.focus(); } catch { /* egal */ }
   return dlg;
+}
+
+/** 0.403: Dokument, in dem neue Fenster aufgehen (Funktionszentrale) – null = Hauptfenster */
+let dialogDoc: Document | null = null;
+const openDlgs = new Set<HTMLDialogElement>();
+/**
+ * 0.403 (Basti): Funktionszentrale auf/zu. Beim Schließen wandern noch offene Fenster ins Hauptfenster zurück
+ * (gehen sonst mit dem Fenster verloren).
+ */
+export function setDialogDoc(doc: Document | null): void {
+  const old = dialogDoc;
+  dialogDoc = doc;
+  if (doc || !old) return;
+  for (const d of [...openDlgs]) {
+    if (!d.isConnected) { openDlgs.delete(d); continue; }
+    if (d.ownerDocument !== old) continue;
+    try { d.close(); } catch { /* egal */ }
+    document.body.append(d);
+    try { d.showModal(); } catch { /* egal */ }
+  }
 }
 
 const LARGE_KEY = 'konfigurator.dlg-large';

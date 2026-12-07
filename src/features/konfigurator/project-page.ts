@@ -771,7 +771,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
   itemsEl.addEventListener('input', (e) => {
     const el = e.target as HTMLElement;
-    if (el instanceof HTMLTextAreaElement && (el.dataset.posKurz || el.dataset.fenceKurz)) el.rows = tagRows(el.value);
+    if (el.tagName === 'TEXTAREA' && (el.dataset.posKurz || el.dataset.fenceKurz)) (el as HTMLTextAreaElement).rows = tagRows((el as HTMLTextAreaElement).value);
   });
   itemsEl.addEventListener('focusin', (e) => {
     const el = handField(e);

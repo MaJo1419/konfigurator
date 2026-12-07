@@ -25,6 +25,7 @@
 import { UI_ICONS } from '@/ui/icons';
 import { esc, toast } from '@/ui/dom';
 import { popout, type Popout } from '@/ui/popout';
+import { setDialogDoc } from '@/ui/dialog';
 
 export interface DockItem {
   id: string;
@@ -454,6 +455,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       onOpened: (doc) => {
         if (!hub) return undefined;
         hub.doc = doc;
+        setDialogDoc(doc); // 0.403: Fenster (Einstellungen, Angebot, Export …) gehen in der Zentrale auf
         for (const id of hub.marks.keys()) { const it = items.get(id); if (it) hubBridge(it, doc); }
         // Alt+1 … Alt+9 = Reiter wechseln; Strg+Bild↑/↓ = vorheriger/nächster
         const onKey = (e: KeyboardEvent) => {
@@ -478,6 +480,7 @@ export function createSideDock(host: HTMLElement, onOpen?: (id: string) => void)
       onClosed: () => {
         const h = hub;
         if (!h) return;
+        setDialogDoc(null);
         for (const id of [...h.marks.keys()]) hubBack(id);
         hub = null;
         el.remove();
