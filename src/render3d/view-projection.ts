@@ -26,6 +26,8 @@ export interface ViewSpec {
   on?: string[];
   /** 0.418 (Basti): nur die Außenkontur je Element (Störkante) – Kanten im Inneren der eigenen Fläche fallen weg */
   outline?: boolean;
+  /** 0.419 (Basti) Schnitttiefe: nur was bis zur Ebene p·d = far reicht (fehlt = unbegrenzt) */
+  far?: number;
 }
 
 export interface ViewAnchor { uid: string; u: number; v: number }
@@ -80,7 +82,7 @@ function meshesOf(roots: THREE.Object3D[]): THREE.Mesh[] {
 }
 
 /** Kanten in Ansichtskoordinaten: je 6 Zahlen u1, v1, c1, u2, v2, c2 (c = Nähe zum Betrachter) */
-function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3, clip?: number): { e: Float32Array; own: Uint16Array } {
+function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: THREE.Vector3, D: THREE.Vector3, clip?: number, far?: number): { e: Float32Array; own: Uint16Array } {
   const out: number[] = [];
   const own: number[] = [];
   let cur = 0;
@@ -91,6 +93,13 @@ function viewEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: T
     if (clip !== undefined) {
       // Schnitt: nur der Teil hinter der Ebene (p·D ≥ clip)
       const da = a.dot(D) - clip, db = b.dot(D) - clip;
+      if (da < 0 && db < 0) return;
+      if (da < 0) { t.copy(a).lerp(b, da / (da - db)); a.copy(t); }
+      else if (db < 0) { t.copy(b).lerp(a, db / (db - da)); b.copy(t); }
+    }
+    if (far !== undefined) {
+      // 0.419 Schnitttiefe: nur der Teil vor der hinteren Grenze (p·D ≤ far)
+      const da = far - a.dot(D), db = far - b.dot(D);
       if (da < 0 && db < 0) return;
       if (da < 0) { t.copy(a).lerp(b, da / (da - db)); a.copy(t); }
       else if (db < 0) { t.copy(b).lerp(a, db / (db - da)); b.copy(t); }
@@ -205,7 +214,7 @@ function cutEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: TH
  * Kanten im Inneren der eigenen Fläche fallen weg. Verdeckung durch andere Elemente kommt danach wie gewohnt.
  */
 function outlineOnly(renderer: THREE.WebGLRenderer, scene: THREE.Scene, meshes: THREE.Mesh[], owner: number[], isOff: boolean[],
-  e: Float32Array, own: Uint16Array, D: THREE.Vector3, U: THREE.Vector3, clip: number | undefined, px: number, c0: number, c1: number): { e: Float32Array; own: Uint16Array } {
+  e: Float32Array, own: Uint16Array, D: THREE.Vector3, U: THREE.Vector3, clip: number | undefined, px: number, c0: number, c1: number, far?: number): { e: Float32Array; own: Uint16Array } {
   const nSeg = own.length;
   const byOwner = new Map<number, number[]>();
   for (let i = 0; i < nSeg; i++) { let l = byOwner.get(own[i]); if (!l) byOwner.set(own[i], (l = [])); l.push(i); }
@@ -227,7 +236,7 @@ function outlineOnly(renderer: THREE.WebGLRenderer, scene: THREE.Scene, meshes: 
     scene.overrideMaterial = mat;
     scene.background = null;
     renderer.setClearColor(0x000000, 0);
-    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip)];
+    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip), ...(far !== undefined ? [new THREE.Plane(D.clone().negate(), far)] : [])];
     renderer.setRenderTarget(rt);
     for (const [k, segs] of byOwner) {
       const list = meshes.filter((_, mi) => owner[mi] === k && !isOff[owner[mi]]);
@@ -302,7 +311,8 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const D = new THREE.Vector3(...spec.d), U = new THREE.Vector3(...spec.u);
   const R = U.clone().cross(D.clone().negate());
   const clip = spec.clip;
-  let { e, own } = viewEdges(meshes, owner, R, U, D, clip);
+  const far = clip !== undefined ? spec.far : undefined;
+  let { e, own } = viewEdges(meshes, owner, R, U, D, clip, far);
   let { cut, cutOwner } = clip !== undefined ? cutEdges(meshes, owner, R, U, D, clip) : { cut: new Float32Array(0), cutOwner: new Uint16Array(0) };
 
   // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
@@ -315,9 +325,11 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     if (b.isEmpty()) continue;
     // Schnitt: Maschinen ganz vor der Ebene gehören nicht in die Ansicht
     if (clip !== undefined) {
-      let far = -Infinity;
-      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) far = Math.max(far, x * D.x + y * D.y + z * D.z);
-      if (far < clip) continue;
+      let farB = -Infinity;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) farB = Math.max(farB, x * D.x + y * D.y + z * D.z);
+      let near = Infinity;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) near = Math.min(near, x * D.x + y * D.y + z * D.z);
+      if (farB < clip || (far !== undefined && near > far)) continue;
     }
     for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
       p.set(x, y, z);
@@ -362,12 +374,12 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const ox = minX - px, oy = minY - px;
   const tol = Math.max(1.5, (c1 - c0) * 1e-4);
   // 0.418 (Basti): nur Außenkontur je Element
-  if (spec.outline && e.length) ({ e, own } = outlineOnly(renderer, scene, meshes, owner, isOff, e, own, D, U, clip, px, c0, c1));
+  if (spec.outline && e.length) ({ e, own } = outlineOnly(renderer, scene, meshes, owner, isOff, e, own, D, U, clip, px, c0, c1, far));
   // Schnitt: auch von den Schnittkanten nur die äußere Kontur je Element
   if (spec.outline && cut.length) {
     const c6 = new Float32Array((cut.length / 4) * 6);
     for (let i = 0, j = 0; i < cut.length; i += 4, j += 6) { c6[j] = cut[i]; c6[j + 1] = cut[i + 1]; c6[j + 3] = cut[i + 2]; c6[j + 4] = cut[i + 3]; }
-    const r = outlineOnly(renderer, scene, meshes, owner, isOff, c6, cutOwner, D, U, clip, px, c0, c1);
+    const r = outlineOnly(renderer, scene, meshes, owner, isOff, c6, cutOwner, D, U, clip, px, c0, c1, far);
     cut = new Float32Array((r.e.length / 6) * 4);
     for (let i = 0, j = 0; j < r.e.length; i += 4, j += 6) { cut[i] = r.e[j]; cut[i + 1] = r.e[j + 1]; cut[i + 2] = r.e[j + 3]; cut[i + 3] = r.e[j + 4]; }
     cutOwner = new Uint16Array(r.own);
@@ -430,7 +442,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
     scene.background = null;
     renderer.setClearColor(0x000000, 0);
     // Schnitt: alles vor der Ebene weglassen (behalten: D·p − clip ≥ 0)
-    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip)];
+    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip), ...(far !== undefined ? [new THREE.Plane(D.clone().negate(), far)] : [])];
     renderer.setRenderTarget(rt);
     for (let ty = 0; ty < tilesY; ty++) for (let tx = 0; tx < tilesX; tx++) {
       const t = ty * tilesX + tx;
