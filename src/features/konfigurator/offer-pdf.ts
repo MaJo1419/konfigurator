@@ -71,6 +71,27 @@ async function loadPdfMake() {
   return pdfMake;
 }
 
+/** 0.409: Angebot als PDF-Bytes (für Live-Vorschau und Herunterladen) */
+export async function offerPdfBytes(input: OfferPdfInput): Promise<Uint8Array> {
+  const pdfMake = await loadPdfMake();
+  const render = async (doc: TDocumentDefinitions) => new Uint8Array(await pdfMake.createPdf(doc).getBuffer());
+  if (input.design) {
+    const { designedOfferPdf } = await import('./offer-layout-pdf');
+    return designedOfferPdf(input, input.design, render);
+  }
+  return render(offerDocument(input));
+}
+
+/** 0.409: fertige PDF-Bytes herunterladen */
+export function saveBytes(bytes: Uint8Array, fileName: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
   const pdfMake = await loadPdfMake();
   if (input.design) {
