@@ -4,7 +4,7 @@ import { loadDrawing, saveDrawing } from '@/data/drawings-repo';
 import {
   autoRot, autoViewCenter, bestScale, COLOR_MODES, buildSheet, freeSpot, insideFrame, LABEL_MODES, LINE_DASHES, LINE_WIDTHS, newDrawingDoc, newView,
   rectAt, bomRect, titleRect, rotateTop, europeanSide, alignedCoord, newPage, rotPoint, scaleText, SCALES, sheetFormat, SHEET_FORMATS, suggestSheet, TEXT_SIZES, TITLE_FIELDS, titleValues,
-  VIEW_KINDS, viewLabel, viewBase, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
+  VIEW_KINDS, viewLabel, viewBase, sectionFar, sheetAxes, axisOf, dot3, nextLetter, type SectionDef, type CutMark, viewPath, viewSize, type DrawingDoc, type FreeText, type ModelBox, type Rect, type SheetView,
   type SheetViewDraw, type TitleKey, type ViewKind, type ShapeDraw, normalizeDrawing, markBox, symLeaderSvg, type SheetMark, cropBox, filterSegs, symShown, PROC_SYM_COLOR, PROC_SYM_DEFAULT, type ProcSymCfg, type V3,
 } from '@/domain/drawing-sheet';
 import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulation/process-symbol';
@@ -200,7 +200,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   const allViews = () => doc.pages.flatMap((p) => p.views);
   /** berechnete Ansichten je Schlüssel (Art bzw. Schnitt mit Lage und Richtung) */
   const proj = new Map<string, ProjectedView | null>();
-  const kindKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}` : v.kind);
+  const kindKey = (v: SheetView) => (v.kind === 'section' && v.section ? `sec:${v.section.axis}:${v.section.pos}:${v.section.dir}${v.section.depth ? `:t${v.section.depth}` : ''}` : v.kind);
   /** 0.320: ausgeblendete (ohne Hintergründe – die verdecken nichts) und gläserne Elemente ändern die Verdeckung */
   /** 0.356 Spiegel-Varianten: was diese Ansicht anders zeigt als das 3D */
   const twinOv = (v: SheetView) => (o.twins && v.twins ? twinViewOverride(o.twins.items, o.twins.sets, v.twins) : { on: [], off: [] });
@@ -216,7 +216,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const b = viewBase(v.kind, v.section);
     const off = offModel(v), gl = glassOf(v), on = twinOv(v).on;
     const extra = { ...(off.length ? { off } : {}), ...(gl.length ? { glass: gl } : {}), ...(on.length ? { on } : {}), ...(v.edges === 'outline' ? { outline: true } : {}) };
-    return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip, ...extra } : { d: b.d, u: b.u, ...extra };
+    const far = v.section ? sectionFar(v.section) : undefined;
+    return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip, ...(far !== undefined ? { far } : {}), ...extra } : { d: b.d, u: b.u, ...extra };
   };
   /** 0.320 zuletzt berechnete Ansicht je Art – wird gezeigt, bis die neue (nach Ausblenden/Gläsern) fertig ist */
   const lastByKind = new Map<string, ProjectedView | null>();
@@ -491,12 +492,18 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       dir.x /= dl; dir.y /= dl;
       const over = 6;
       const nr = dot3(n, ax.r), nu = dot3(n, ax.u);
+      // 0.419 Schnitttiefe: Lage der hinteren Grenze auf der Achse
+      const limPos = sec.depth ? sec.pos + dot3(d, n) * sec.depth : null;
       if (Math.abs(nr) > 0.5) {
         const x = (nr * sec.pos - cx) / scaleOf(v);
-        out.push({ id: s.id, a: { x, y: -g.size.h / 2 - over }, b: { x, y: g.size.h / 2 + over }, dir, letter: sec.letter });
+        const lx = limPos !== null ? (nr * limPos - cx) / scaleOf(v) : null;
+        out.push({ id: s.id, a: { x, y: -g.size.h / 2 - over }, b: { x, y: g.size.h / 2 + over }, dir, letter: sec.letter,
+          ...(lx !== null ? { lim: { a: { x: lx, y: -g.size.h / 2 - over }, b: { x: lx, y: g.size.h / 2 + over } } } : {}) });
       } else if (Math.abs(nu) > 0.5) {
         const y = -(nu * sec.pos - cy) / scaleOf(v);
-        out.push({ id: s.id, a: { x: -g.size.w / 2 - over, y }, b: { x: g.size.w / 2 + over, y }, dir, letter: sec.letter });
+        const ly = limPos !== null ? -(nu * limPos - cy) / scaleOf(v) : null;
+        out.push({ id: s.id, a: { x: -g.size.w / 2 - over, y }, b: { x: g.size.w / 2 + over, y }, dir, letter: sec.letter,
+          ...(ly !== null ? { lim: { a: { x: -g.size.w / 2 - over, y: ly }, b: { x: g.size.w / 2 + over, y: ly } } } : {}) });
       }
     }
     return out;
@@ -1276,6 +1283,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     return `<p class="muted small">Schnittlinie in: ${esc(parent ? titleOf(parent) : '–')}. Zum Verschieben die Linie dort anfassen und ziehen.</p>
       <div class="drw-row"><span>Lage der Schnittebene (${s.axis.toUpperCase()} in mm)</span>
         <input type="number" step="10" data-drw-cutpos value="${Math.round(s.pos)}"${dis()} /></div>
+      <div class="drw-row"><span>Schnitttiefe (mm hinter der Ebene)</span>
+        <input type="number" step="100" min="0" data-drw-cutdepth value="${s.depth ? Math.round(s.depth) : ''}" placeholder="unbegrenzt"${dis()} />
+        <p class="muted small">Nur was bis so weit hinter der Schnittebene liegt, wird gezeigt. Leer = alles bis zum Ende der Anlage. In der Ansicht mit der Schnittlinie ist die Grenze als dünne Linie eingezeichnet.</p></div>
       <div class="drw-actions">
         ${s.axis !== 'z' ? `<button type="button" class="btn small" data-drw="cut-flip"${dis()}>⇄ Blickrichtung umdrehen</button>` : ''}
         <label class="drw-inline">Buchstabe <input type="text" maxlength="2" data-drw-cutletter value="${esc(s.letter)}" style="width:4em"${dis()} /></label>
@@ -1799,6 +1809,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       if (lv) { setLeader(lv, t.dataset.drwLeader!, t.checked); keepScroll(() => changed()); }
     }
     else if (v && t.matches('[data-drw-legend]')) { v.legend = t.checked; changed(false); }
+    else if (v?.section && t.matches('[data-drw-cutdepth]')) { const n = Math.round(Number(t.value)); if (t.value.trim() && Number.isFinite(n) && n > 0) v.section.depth = n; else delete v.section.depth; void recomputeSection(v); }
     else if (v?.section && t.matches('[data-drw-cutpos]')) { const n = Number(t.value); if (Number.isFinite(n)) { v.section.pos = n; void recomputeSection(v); } }
     else if (v?.section && t.matches('[data-drw-cutletter]')) { v.section.letter = t.value.trim().toUpperCase() || v.section.letter; changed(); }
     else if (t.matches('[data-drw-dim-paren]')) { setFmt(dimTargets(), 'paren', t.checked || undefined); keepScroll(() => changed()); }

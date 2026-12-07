@@ -90,7 +90,11 @@ const AXES: Record<'x' | 'y' | 'z', V3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0
  * 0.134 Schnitt: senkrecht zu einer Weltachse an Stelle `pos` (mm), Blick in Richtung dir·Achse.
  * Gezeigt wird nur, was hinter der Schnittebene liegt (vom Betrachter aus).
  */
-export interface SectionDef { axis: 'x' | 'y' | 'z'; pos: number; dir: 1 | -1; letter: string; parent: string }
+export interface SectionDef {
+  axis: 'x' | 'y' | 'z'; pos: number; dir: 1 | -1; letter: string; parent: string;
+  /** 0.419 (Basti): Schnitttiefe in mm – nur was bis so weit hinter der Ebene liegt; fehlt = unbegrenzt */
+  depth?: number;
+}
 
 /** Blickrichtung und „oben“ eines Schnitts; waagrechter Schnitt (Z) wird immer von oben gezeigt */
 export function sectionBasis(s: SectionDef): { d: V3; u: V3; clip: number } {
@@ -98,6 +102,10 @@ export function sectionBasis(s: SectionDef): { d: V3; u: V3; clip: number } {
   const n = AXES[s.axis];
   const d: V3 = [n[0] * s.dir, n[1] * s.dir, n[2] * s.dir];
   return { d, u: [0, 0, 1], clip: s.pos * s.dir };
+}
+/** 0.419 hintere Grenze eines Schnitts (p·d ≤ far) oder undefined = unbegrenzt */
+export function sectionFar(s: SectionDef): number | undefined {
+  return s.depth && s.depth > 0 ? sectionBasis(s).clip + s.depth : undefined;
 }
 
 /** Weltrichtungen von „rechts“ und „oben“ einer Ansicht auf dem Blatt (mit Drehung der Draufsicht) */
@@ -635,7 +643,11 @@ export function bomRect(f: SheetFormat, t: Pick<BomTable, 'w' | 'h'>, cfg: Pick<
 }
 
 /** Schnittverlauf in einer Ansicht: Linie von a nach b, Blickrichtung (Einheitsvektor auf dem Blatt), Buchstabe */
-export interface CutMark { id: string; a: { x: number; y: number }; b: { x: number; y: number }; dir: { x: number; y: number }; letter: string }
+export interface CutMark {
+  id: string; a: { x: number; y: number }; b: { x: number; y: number }; dir: { x: number; y: number }; letter: string;
+  /** 0.419 hintere Grenze der Schnitttiefe (dünne Strichlinie) */
+  lim?: { a: { x: number; y: number }; b: { x: number; y: number } };
+}
 
 /** Schnittverlauf nach ISO 128: dünne Strichpunktlinie, breite Enden, Pfeile in Blickrichtung mit Buchstabe */
 export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: number; text: string }[] } {
@@ -644,6 +656,7 @@ export function cutMarkSvg(c: CutMark): { lines: string; texts: { x: number; y: 
   const len = Math.hypot(dx, dy) || 1;
   const tx = dx / len, ty = dy / len;
   L.push(`<line x1="${n2(c.a.x)}" y1="${n2(c.a.y)}" x2="${n2(c.b.x)}" y2="${n2(c.b.y)}" stroke-width="0.25" stroke-dasharray="${dashArray('dashdot', 0.25)}"/>`);
+  if (c.lim) L.push(`<line x1="${n2(c.lim.a.x)}" y1="${n2(c.lim.a.y)}" x2="${n2(c.lim.b.x)}" y2="${n2(c.lim.b.y)}" stroke-width="0.18" stroke-dasharray="${dashArray('dashed', 0.18)}"/>`);
   const texts: { x: number; y: number; text: string }[] = [];
   for (const [p, s] of [[c.a, 1], [c.b, -1]] as const) {
     // breites Endstück
