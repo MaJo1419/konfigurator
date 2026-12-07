@@ -19,6 +19,9 @@ import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
 import { bindPhoto, photoHtml } from './photo-section';
 import { bindInfo, infoHtml } from './info-section';
 import { assetLangHtml, bindAssetLang } from './asset-lang-section';
+import { resetLangTab } from './offer-lang-tab';
+import { moveTranslations } from '@/data/offer-layout-repo';
+import { textMove } from '@/domain/offer-i18n';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
@@ -118,7 +121,10 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const pdf = bindPlanPdf(form, asset);
   const photo = bindPhoto(form, asset); // 0.293
   const info = bindInfo(form, asset); // 0.304 Datenblatt + Clip
-  if (!group) bindAssetLang(form, asset, c); // 0.414 Übersetzungen fürs Angebot
+  const alang = group ? null : bindAssetLang(form, asset, c); // 0.414 Übersetzungen fürs Angebot
+  // 0.415: zuletzt gespeicherte deutsche Texte – bei Änderung Übersetzungen mitnehmen
+  const goNames = (g: unknown) => ((g as { pa?: { vars?: { name?: string; toggle?: boolean }[] } } | undefined)?.pa?.vars ?? []).map((v) => (v.toggle ? v.name ?? '' : ''));
+  let savedTexts = { name: asset.name, description: asset.description, gos: goNames(asset.gen) };
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
   const genNow = () => {
@@ -224,6 +230,13 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       await saveAsset({ ...base, ...data, gen, process, logX, logZ, planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() });
       setDirty(false);
       toast('Gespeichert');
+      if (!group) {
+        const gos = goNames(gen);
+        const moves = [...textMove(savedTexts.name, data.name), ...textMove(savedTexts.description, data.description),
+          ...(gos.length === savedTexts.gos.length ? gos.flatMap((g, i) => textMove(savedTexts.gos[i], g)) : [])];
+        savedTexts = { name: data.name ?? savedTexts.name, description: data.description ?? savedTexts.description, gos };
+        if (moves.length) void moveTranslations(moves).then((n) => { if (n) { resetLangTab(); alang?.reload(); toast('Übersetzungen zum geänderten Text übernommen – bitte prüfen (⚠)'); } }).catch(() => {});
+      }
     } catch (e) {
       msg.textContent = errorText(e);
     } finally {

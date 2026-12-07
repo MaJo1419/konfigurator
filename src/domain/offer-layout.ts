@@ -47,6 +47,8 @@ export interface LayoutBlock {
   prices?: boolean;
   /** 0.413: Text je Sprache (fehlt/leer = Wörterbuch bzw. deutsch) */
   tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
+  /** 0.415: deutscher Text geändert, Übersetzungen noch prüfen – bisheriger deutscher Text */
+  trOld?: string;
 }
 
 /**
@@ -139,6 +141,8 @@ export interface GlobalVar {
   value: string;
   /** 0.413: Wert je Sprache (leer = deutscher Wert) */
   tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
+  /** 0.415: deutscher Text geändert, Übersetzungen noch prüfen – bisheriger deutscher Text */
+  trOld?: string;
 }
 const TR_LANGS = ['en', 'fr', 'es', 'sv'] as const;
 const cleanTr = (v: unknown): GlobalVar['tr'] | undefined => {
@@ -270,7 +274,7 @@ export function cleanBlock(b: unknown): LayoutBlock | null {
   if (typeof o.lw === 'number') out.lw = num(o.lw, 1, 0.1, 20);
   const file = str(o.file); if (file) out.file = file;
   if (o.prices === true) out.prices = true;
-  const tr = cleanTr(o.tr); if (tr && out.kind === 'text') out.tr = tr;
+  const tr = cleanTr(o.tr); if (tr && out.kind === 'text') { out.tr = tr; if (typeof o.trOld === 'string' && o.trOld !== out.text) out.trOld = o.trOld; }
   return out;
 }
 const blocks = (v: unknown) => (Array.isArray(v) ? v.map(cleanBlock).filter((b): b is LayoutBlock => !!b) : []);
@@ -326,7 +330,8 @@ export function cleanGlobalVars(v: unknown): GlobalVar[] {
     if (!name || seen.has(norm(name))) continue;
     seen.add(norm(name));
     const tr = cleanTr(x?.tr);
-    out.push({ name, value: str(x?.value) ?? '', ...(tr ? { tr } : {}) });
+    const value = str(x?.value) ?? '';
+    out.push({ name, value, ...(tr ? { tr } : {}), ...(tr && typeof x?.trOld === 'string' && x.trOld !== value ? { trOld: x.trOld } : {}) });
   }
   return out;
 }

@@ -30,6 +30,8 @@ interface Row { key: string; kind: Kind; group: string; de: string; where: strin
 let dicts: Record<ForeignLang, LangDict> | null = null;
 let lang: ForeignLang = 'en';
 let onlyMissing = false;
+/** 0.415: nur Texte, deren Deutsch sich geändert hat */
+let onlyCheck = false;
 let search = '';
 let group = '';
 let limit = 150;
@@ -90,6 +92,19 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
   /** was ohne eigene Übersetzung im Angebot stünde (nur Text-Bausteine: Wörterbuch) */
   const fallback = (r: Row, l: ForeignLang) => (r.kind === 'blk' ? D[l].cat[r.de] ?? D[l].sys[r.de] ?? sysDefault(r.de, l) : '');
   const missing = (r: Row, l: ForeignLang) => !get(r, l).trim() && !fallback(r, l).trim();
+  /** 0.415: bisheriger deutscher Text, wenn die Übersetzung geprüft werden soll */
+  function checkOf(r: Row, l: ForeignLang): string | undefined {
+    if (r.kind === 'cat') return D[l].check?.[r.de];
+    if (r.kind === 'blk') return blocksOf(r.de).find((b) => b.trOld !== undefined && b.tr?.[l])?.trOld;
+    if (r.kind === 'var') { const g = varOf(r.key); return g?.tr?.[l] ? g.trOld : undefined; }
+    return undefined;
+  }
+  function clearCheck(r: Row, l: ForeignLang, quiet = false) {
+    if (checkOf(r, l) === undefined) return;
+    if (r.kind === 'cat') { delete D[l].check![r.de]; queueDict(l, quiet); }
+    else if (r.kind === 'blk') { for (const b of blocksOf(r.de)) delete b.trOld; ctx.saveTemplates(); }
+    else if (r.kind === 'var') { const g = varOf(r.key); if (g) delete g.trOld; varsChanged = true; if (!quiet) void flushVars(); }
+  }
   let varsChanged = false;
   /** Übersetzung setzen; true = geändert */
   function set(r: Row, l: ForeignLang, v0: string, quiet = false): boolean {
@@ -146,11 +161,12 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
   function langsHtml() {
     return LANGS.map((l) => {
       const miss = rows.filter((r) => missing(r, l.code)).length;
+      const chk = rows.filter((r) => checkOf(r, l.code) !== undefined).length;
       const pct = rows.length ? Math.floor(((rows.length - miss) / rows.length) * 100) : 100;
       return `<button type="button" class="lt-lang${l.code === lang ? ' on' : ''}" data-lt-lang="${l.code}" aria-pressed="${l.code === lang}">
         <span class="lt-lname"><span aria-hidden="true">${l.flag}</span> ${esc(l.name)}</span>
         <span class="lt-bar"><i style="width:${pct}%"></i></span>
-        <span class="small ${miss ? 'muted' : 'ok'}">${miss ? `${pct} % · ${miss} fehlen` : '✓ vollständig'}</span></button>`;
+        <span class="small ${miss ? 'muted' : 'ok'}">${miss ? `${pct} % · ${miss} fehlen` : '✓ vollständig'}</span>${chk ? `<span class="small alang-chk" style="margin:0">⚠ ${chk} zu prüfen</span>` : ''}</button>`;
     }).join('');
   }
   function groupsHtml() {
@@ -162,7 +178,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
     rows = buildRows();
     if (group && !rows.some((r) => r.group === group)) group = '';
     const q = search.trim().toLowerCase();
-    const filtered = rows.filter((r) => (!group || r.group === group) && (!onlyMissing || missing(r, lang))
+    const filtered = rows.filter((r) => (!group || r.group === group) && (!onlyMissing || missing(r, lang)) && (!onlyCheck || checkOf(r, lang) !== undefined)
       && (!q || r.de.toLowerCase().includes(q) || r.where.toLowerCase().includes(q) || get(r, lang).toLowerCase().includes(q)));
     shown = filtered.slice(0, limit);
     const ln = langName(lang);
@@ -173,6 +189,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
         <input type="search" data-lt-search placeholder="Suchen …" value="${esc(search)}" aria-label="Suchen" />
         <select data-lt-group aria-label="Bereich">${groupsHtml()}</select>
         <label class="ol-check small"><input type="checkbox" data-lt-missing${onlyMissing ? ' checked' : ''} /> nur fehlende</label>
+        <label class="ol-check small"><input type="checkbox" data-lt-check${onlyCheck ? ' checked' : ''} /> nur „zu prüfen“</label>
         <span class="spacer"></span>
         <span class="small muted" data-lt-status></span>
         <button type="button" class="btn" data-lt="add" title="Begriff hinzufügen, der nicht in der Liste steht (z. B. ein Wert aus einem Infofeld)">+ Begriff</button>
@@ -188,9 +205,10 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
           const fb = fallback(r, lang);
           const def = r.kind === 'sys' ? sysDefault(r.de, lang) : '';
           const changed = r.kind === 'sys' && D[lang].sys[r.de] !== undefined;
-          return `<div class="lt-row${missing(r, lang) ? ' miss' : ''}" role="row" data-i="${i}">
+          const old = checkOf(r, lang);
+          return `<div class="lt-row${missing(r, lang) ? ' miss' : ''}${old !== undefined ? ' chk' : ''}" role="row" data-i="${i}">
             <span class="lt-where"><b>${esc(r.group)}</b>${r.where ? `<br /><span class="muted">${esc(r.where)}</span>` : ''}</span>
-            <span class="lt-de">${esc(r.de)}</span>
+            <span class="lt-de">${esc(r.de)}${old !== undefined ? `<span class="lt-old small">⚠ Deutsch geändert – vorher: „${esc(old)}“ <button type="button" class="btn small" data-lt-ok title="Übersetzung passt zum neuen Text">✓ passt</button></span>` : ''}</span>
             <textarea data-lt-val rows="${Math.min(8, Math.max(1, Math.max(r.de.split('\n').length, v.split('\n').length)))}" aria-label="${esc(ln)}" placeholder="${esc(fb ? `aus festen Wörtern: ${fb}` : def ? def : 'leer = deutsch')}">${esc(v)}</textarea>
             <span class="lt-act"><button type="button" class="btn small ghost" data-lt-same title="Text bleibt wie auf Deutsch">= DE</button>${changed ? `<button type="button" class="icon-btn" data-lt-reset title="Vorschlag wiederherstellen: ${esc(def)}" aria-label="Vorschlag wiederherstellen">↺</button>` : ''}</span>
           </div>`;
@@ -238,7 +256,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
         byDe.set(de, r); byKey.set(r.key, r); added++;
       }
       for (const c of cols) {
-        if (set(r, c.l, line[c.i] ?? '', true)) { n++; if (r.kind === 'sys' || r.kind === 'cat') touched.add(c.l); }
+        if (set(r, c.l, line[c.i] ?? '', true)) { n++; if (r.kind === 'cat') clearCheck(r, c.l, true); if (r.kind === 'sys' || r.kind === 'cat') touched.add(c.l); }
       }
     }
     for (const l of touched) { clearTimeout(saveTimers[l]); await flushDict(l); }
@@ -258,6 +276,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
       const ta = row!.querySelector<HTMLTextAreaElement>('[data-lt-val]')!;
       ta.value = r.de; set(r, lang, r.de); row!.classList.remove('miss'); refreshCounts(); return;
     }
+    if (r && t.closest('[data-lt-ok]')) { clearCheck(r, lang); row!.classList.remove('chk'); row!.querySelector('.lt-old')?.remove(); refreshCounts(); return; }
     if (r && t.closest('[data-lt-reset]')) { set(r, lang, ''); draw(); return; }
     const act = t.closest<HTMLElement>('[data-lt]')?.dataset.lt;
     if (act === 'more') { limit += 300; draw(); }
@@ -283,6 +302,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
       const r = row ? shown[Number(row.dataset.i)] : undefined;
       if (!r) return;
       set(r, lang, t.value);
+      if (r.kind === 'cat' && checkOf(r, lang) !== undefined) { clearCheck(r, lang); row!.classList.remove('chk'); row!.querySelector('.lt-old')?.remove(); }
       row!.classList.toggle('miss', missing(r, lang));
     }
   });
@@ -291,6 +311,7 @@ export function drawLangTab(host: HTMLElement, ctx: LangTabCtx): void {
     if (t.matches('[data-lt-val]')) { refreshCounts(); return; }
     if (t.matches('[data-lt-group]')) { group = t.value; limit = 150; draw(); return; }
     if (t.matches('[data-lt-missing]')) { onlyMissing = t.checked; limit = 150; draw(); return; }
+    if (t.matches('[data-lt-check]')) { onlyCheck = t.checked; limit = 150; draw(); return; }
     if (t.matches('[data-lt-import]')) {
       const f = t.files?.[0]; t.value = '';
       if (!f) return;
