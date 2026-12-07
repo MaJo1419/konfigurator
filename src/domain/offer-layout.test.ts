@@ -86,3 +86,29 @@ describe('0.405 mehrere Vorlagen', async () => {
     expect([...templateFiles(d)].sort()).toEqual(['offer_bild', 'offer_logo']);
   });
 });
+
+describe('0.406 Positions-Kachel', async () => {
+  const { defaultTile, growTile, textHeight, cleanOfferLayout: clean } = await import('./offer-layout');
+  it('Optionen wachsen, darunter rutscht nach, Rahmen wächst mit', () => {
+    const t = defaultTile(176);
+    const g = growTile(t, (b) => (b.kind === 'options' ? 24 : null));
+    const by = (id: string) => g.blocks.find((b) => b.id === id)!;
+    expect(g.h).toBe(72);
+    expect(by('t-opt').h).toBe(24);
+    expect(by('t-p3').y).toBeCloseTo(61.5);
+    expect(by('t-frame').h).toBe(72);
+    expect(by('t-pos').y).toBe(1.6);
+  });
+  it('ohne Mehrbedarf bleibt alles', () => {
+    const t = defaultTile();
+    expect(growTile(t, () => 1).h).toBe(t.h);
+  });
+  it('Texthöhe wächst mit Länge', () => {
+    expect(textHeight('a'.repeat(400), 100, 9)).toBeGreaterThan(textHeight('a', 100, 9) * 3);
+  });
+  it('Kachel und Tabelle überstehen das Säubern', async () => {
+    const { defaultOfferLayout: d, defaultTable } = await import('./offer-layout');
+    const l = { ...d(), tile: defaultTile(), table: defaultTable() };
+    expect(clean(JSON.parse(JSON.stringify(l)))).toEqual(l);
+  });
+});

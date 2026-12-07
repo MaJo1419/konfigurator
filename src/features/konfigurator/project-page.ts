@@ -3983,6 +3983,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       drawing: o.drawing ? await imgOf(o.drawing) : null,
       overview: o.overview ? await imgOf(o.overview) : null,
       letter: o.letter ? { first: await bytes(layout.letterFirst?.path), follow: await bytes(layout.letterFollow?.path) } : null,
+      fields: c.fields,
     };
   }
 

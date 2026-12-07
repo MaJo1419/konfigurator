@@ -9,11 +9,13 @@
  */
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
 import {
-  A4, MM, activePages, fillVars, fitBox, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind, type VarMap,
+  A4, MM, activePages, type LayoutPage, type OfferLayout, type PageKind, type PaperKind, type VarMap,
 } from '@/domain/offer-layout';
 import { offerSectionsContent, offerStyles, withLayoutFrame, type OfferPdfInput } from './offer-pdf';
+import { blocksContent, type Img } from './offer-blocks';
 
-export interface Img { data: string; w: number; h: number }
+export type { Img };
+
 
 export interface DesignAssets {
   layout: OfferLayout;
@@ -24,6 +26,8 @@ export interface DesignAssets {
   files: Map<string, Img>;
   drawing: Img | null;
   overview: Img | null;
+  /** 0.406: Infofelder des Katalogs (Variablen/Spalten der Positionen) */
+  fields?: { key: string; label: string; unit?: string }[];
   /** Briefpapier; null = ohne Briefpapier */
   letter: { first: Uint8Array | null; follow: Uint8Array | null } | null;
 }
@@ -32,39 +36,6 @@ type Render = (doc: TDocumentDefinitions) => Promise<Uint8Array>;
 
 /** ein Blatt des fertigen Angebots */
 interface Sheet { page: LayoutPage; first: boolean; paper: PaperKind; content?: { doc: number; index: number } }
-
-/** Bausteine eines Blatts als pdfmake-Inhalt (absolut auf der Seite) */
-export function blocksContent(blocks: LayoutBlock[], vars: VarMap, a: Pick<DesignAssets, 'logo' | 'files' | 'drawing' | 'overview'>): Content[] {
-  const out: Content[] = [];
-  for (const b of blocks) {
-    const x = b.x * MM, y = b.y * MM, w = b.w * MM, h = b.h * MM;
-    if (b.fill && (b.kind === 'rect' || b.kind === 'text')) {
-      out.push({ absolutePosition: { x: 0, y: 0 }, canvas: [{ type: 'rect', x, y, w, h, color: b.fill }] } as Content);
-    }
-    if (b.kind === 'rect' && b.color) {
-      out.push({ absolutePosition: { x: 0, y: 0 }, canvas: [{ type: 'rect', x, y, w, h, lineColor: b.color, lineWidth: b.lw ?? 0.75 }] } as Content);
-    }
-    if (b.kind === 'line') {
-      const hor = b.w >= b.h;
-      const line = hor ? { x1: x, y1: y + h / 2, x2: x + w, y2: y + h / 2 } : { x1: x + w / 2, y1: y, x2: x + w / 2, y2: y + h };
-      out.push({ absolutePosition: { x: 0, y: 0 }, canvas: [{ type: 'line', ...line, lineWidth: b.lw ?? 0.75, lineColor: b.color ?? '#1f2328' }] } as Content);
-    }
-    if (b.kind === 'text') {
-      const text = fillVars(b.text ?? '', vars);
-      if (!text.trim()) continue;
-      out.push({
-        absolutePosition: { x, y },
-        columns: [{ width: w, text, fontSize: b.size ?? 9.5, bold: !!b.bold, italics: !!b.italic, color: b.color ?? '#1f2328', alignment: b.align ?? 'left', lineHeight: 1.15 }],
-      } as Content);
-    }
-    const img = b.kind === 'logo' ? a.logo : b.kind === 'image' ? (b.file ? a.files.get(b.file) : undefined) : b.kind === 'drawing' ? a.drawing : b.kind === 'overview' ? a.overview : undefined;
-    if (img) {
-      const f = fitBox({ x, y, w, h }, img, b.align ?? (b.kind === 'logo' ? 'left' : 'center'));
-      out.push({ image: img.data, width: f.w, height: f.h, absolutePosition: { x: f.x, y: f.y } } as Content);
-    }
-  }
-  return out;
-}
 
 /** Blätter planen: welche Seite, welches Blatt davon, welches Briefpapier */
 function plan(pages: LayoutPage[], counts: Map<string, number>): Sheet[] {
@@ -85,7 +56,7 @@ export async function designedOfferPdf(input: OfferPdfInput, d: DesignAssets, re
   const m = layout.margins;
   const width = (A4.w - m.left - m.right) * MM;
   const pages = activePages(layout, input.parts as Partial<Record<PageKind, boolean>>).filter((p) => p.kind !== 'cover' || input.parts.cover);
-  const contents = withLayoutFrame(layout.accent, width, () => offerSectionsContent(input));
+  const contents = withLayoutFrame(layout.accent, width, () => offerSectionsContent({ ...input, design: d }));
   // Inhaltsseiten ohne Inhalt (z. B. keine Kapazität) fallen weg
   const used = pages.filter((p) => p.kind === 'cover' || p.kind === 'text' || contents[p.kind]?.length);
 
