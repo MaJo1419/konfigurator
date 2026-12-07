@@ -52,7 +52,8 @@ async function pageImages(bytes: Uint8Array, width: number): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist');
   const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
-  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const doc = await task.promise;
   const out: string[] = [];
   try {
     for (let i = 1; i <= doc.numPages; i++) {
@@ -65,7 +66,7 @@ async function pageImages(bytes: Uint8Array, width: number): Promise<string[]> {
       await pg.render({ canvas: c, canvasContext: c.getContext('2d')!, viewport: vp }).promise;
       out.push(c.toDataURL('image/jpeg', 0.86));
     }
-  } finally { void doc.destroy(); }
+  } finally { void task.destroy(); }
   return out;
 }
 

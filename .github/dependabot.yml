@@ -1,0 +1,21 @@
+# Dependabot: meldet einmal im Monat veraltete oder unsichere Bibliotheken als Pull Request.
+# Nichts geht automatisch live – jeder Vorschlag muss erst zusammengeführt werden.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      # alle normalen Updates gesammelt in einem Vorschlag statt vieler einzelner
+      npm-updates:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
