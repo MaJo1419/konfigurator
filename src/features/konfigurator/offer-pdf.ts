@@ -63,10 +63,10 @@ export interface OfferPdfInput {
   only?: 'capa';
   /** 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot) */
   design?: DesignAssets;
-  /** 0.410: Sprache des Dokuments (fehlt = Deutsch) und ihr Wörterbuch */
+  /** 0.413: Sprache des Dokuments (fehlt = Deutsch) und ihr Wörterbuch */
   lang?: Lang;
   dict?: LangDict | null;
-  /** 0.410: hier landen fehlende Übersetzungen (deutscher Text blieb stehen) */
+  /** 0.413: hier landen fehlende Übersetzungen (deutscher Text blieb stehen) */
   missing?: string[];
 }
 
@@ -80,7 +80,7 @@ async function loadPdfMake() {
 /** 0.409: Angebot als PDF-Bytes (für Live-Vorschau und Herunterladen) */
 export async function offerPdfBytes(input0: OfferPdfInput): Promise<Uint8Array> {
   const pdfMake = await loadPdfMake();
-  // 0.410: Sprache fürs Erzeugen; Katalogtexte der Positionen vorab übersetzen
+  // 0.413: Sprache fürs Erzeugen; Katalogtexte der Positionen vorab übersetzen
   setOfferLang(input0.lang ?? 'de', input0.dict);
   try {
     const input = localizeInput(input0);
@@ -90,7 +90,7 @@ export async function offerPdfBytes(input0: OfferPdfInput): Promise<Uint8Array> 
   } finally { setOfferLang('de'); }
 }
 
-/** 0.410: Katalogtexte (Maschinenname, Infotext, Optionen, Verkaufs-Info-Namen) in die Angebotssprache */
+/** 0.413: Katalogtexte (Maschinenname, Infotext, Optionen, Verkaufs-Info-Namen) in die Angebotssprache */
 function localizeInput(input: OfferPdfInput): OfferPdfInput {
   if (offerLang() === 'de') return input;
   const pos = (p: OfferPosition): OfferPosition => ({
@@ -214,12 +214,12 @@ export async function downloadCapaPdf(o: { plantName: string; head: OfferHead; c
     drawing: null, overview: null, images: new Map(), lists: [], capa: o.capa, only: 'capa' }, fileName);
 }
 
-// 0.410: Zahlen, Euro und Datum im Format der Angebotssprache
+// 0.413: Zahlen, Euro und Datum im Format der Angebotssprache
 const date = () => dateText();
 const fmt = (n: number) => num(n);
 const formatEuro = (n: number) => euro(n);
 const withUnit = (n: number, unit?: string) => `${fmt(n)}${unit ? ` ${unit}` : ''}`;
-/** 0.410: Zeilen wie „Hauptware (5 Stück)“ der Kapazität übersetzen */
+/** 0.413: Zeilen wie „Hauptware (5 Stück)“ der Kapazität übersetzen */
 const capaLabel = (s: string) => { const m = /^(Hauptware|Seitenware) \((.+) Stück\)$/.exec(s); return m ? T(`${m[1]} ({0} Stück)`, m[2]) : T(s); };
 const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? T(one) : T(many)}`;
 
@@ -539,7 +539,7 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
 // ---------- Technische Listen ----------
 
 function infoListContent(l0: InfoList): Content[] {
-  // 0.410: Listen-, Feld- und Optionsnamen in der Angebotssprache
+  // 0.413: Listen-, Feld- und Optionsnamen in der Angebotssprache
   const optL = (o: string) => o.split(': ').map((x) => L(x)).join(': ');
   const l: InfoList = { ...l0, label: L(l0.label), ...(l0.perLabel ? { perLabel: L(l0.perLabel) } : {}),
     rows: l0.rows.map((r) => ({ ...r, option: r.option ? optL(r.option) : r.option, value: typeof r.value === 'string' ? L(r.value) : r.value })),

@@ -7,7 +7,7 @@ import { esc, toast } from '@/ui/dom';
 import { resetLangTab } from './offer-lang-tab';
 
 /**
- * 0.413 (Basti): Übersetzungen fürs Angebot direkt im Asset (Reiter „Allgemein“).
+ * 0.414 (Basti): Übersetzungen fürs Angebot direkt im Asset (Reiter „Allgemein“).
  * Name, Info und die Optionen dieses Assets je Sprache – dieselben Einträge wie unter
  * Admin › Angebots-Layout › Sprachen (Wörterbuch je Sprache, Schlüssel = deutscher Text). Wirkt sofort.
  */
@@ -18,7 +18,7 @@ export function assetLangHtml(): string {
   return `<fieldset data-alang-box>
     <legend>🌐 Übersetzungen fürs Angebot</legend>
     <p class="muted small">Leer = im Angebot bleibt der deutsche Text (z. B. VZO). „= DE“ = bewusst gleich lassen. Wird sofort gespeichert und gilt für alle Assets mit demselben deutschen Text.
-      Alle Texte auf einmal: Admin › Angebots-Layout › 🌐 Sprachen (auch Excel).</p>
+      Alle Texte auf einmal: Admin › Einstellungen › Angebots-Layout › 🌐 Sprachen (auch Excel).</p>
     <div data-alang-body><p class="muted small">Übersetzungen werden geladen …</p></div>
   </fieldset>`;
 }

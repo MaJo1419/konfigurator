@@ -64,7 +64,7 @@ export const offerFile = (path: string): Promise<Blob> => getFile(path);
 export const dropOfferFile = (path: string | undefined) => (path?.startsWith(OFFER_FILE_PREFIX) ? deleteFile(path).catch(() => {}) : Promise.resolve());
 
 /**
- * 0.410 Wörterbuch je Sprache: settings/offerLang_<code>. Gespeichert als Liste {d: deutsch, t: Übersetzung},
+ * 0.413 Wörterbuch je Sprache: settings/offerLang_<code>. Gespeichert als Liste {d: deutsch, t: Übersetzung},
  * weil lange Infotexte als Firestore-Feldnamen zu lang wären.
  */
 const langRef = (code: string) => doc(getFirebase().db, COLLECTIONS.settings, `offerLang_${code}`);

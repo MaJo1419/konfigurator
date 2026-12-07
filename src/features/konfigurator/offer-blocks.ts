@@ -37,7 +37,7 @@ export function optionsHeight(b: LayoutBlock, opts: OfferAccessory[]): number {
   return opts.reduce((s, a) => { const o = optionLines(a); return s + textHeight([o.head, ...o.rest].join('\n'), w, size) + 0.7; }, 0);
 }
 
-/** 0.410: Text eines Bausteins in der Angebotssprache – eigene Übersetzung am Baustein, sonst Wörterbuch, sonst deutsch */
+/** 0.413: Text eines Bausteins in der Angebotssprache – eigene Übersetzung am Baustein, sonst Wörterbuch, sonst deutsch */
 export function blockText(b: LayoutBlock): string {
   const de = b.text ?? '';
   const lang = offerLang();

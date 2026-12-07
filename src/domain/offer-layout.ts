@@ -45,7 +45,7 @@ export interface LayoutBlock {
   file?: string;
   /** 0.406 Optionsliste: Preis je Option zeigen */
   prices?: boolean;
-  /** 0.410: Text je Sprache (fehlt/leer = Wörterbuch bzw. deutsch) */
+  /** 0.413: Text je Sprache (fehlt/leer = Wörterbuch bzw. deutsch) */
   tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
 }
 
@@ -137,7 +137,7 @@ export interface TableDesign {
 export interface GlobalVar {
   name: string;
   value: string;
-  /** 0.410: Wert je Sprache (leer = deutscher Wert) */
+  /** 0.413: Wert je Sprache (leer = deutscher Wert) */
   tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
 }
 const TR_LANGS = ['en', 'fr', 'es', 'sv'] as const;

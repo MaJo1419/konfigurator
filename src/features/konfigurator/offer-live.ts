@@ -99,7 +99,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
   let tpl: OfferTemplate | null = null;
   let lists: { key: string; label: string; info: string }[] = [];
   let last: { bytes: Uint8Array; name: string } | null = null;
-  /** 0.410: angezeigte Sprache der Vorschau */
+  /** 0.413: angezeigte Sprache der Vorschau */
   let view: Lang = 'de';
   let dirty = true, busy = false, again = false, loaded = false;
   let timer = 0;
@@ -178,7 +178,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     }
   }
   let missingNote = '';
-  /** 0.410: Umschalter Deutsch / zweite Sprache über der Vorschau */
+  /** 0.413: Umschalter Deutsch / zweite Sprache über der Vorschau */
   function drawLangs() {
     langsEl.hidden = !ch.lang;
     if (!ch.lang) return;
@@ -229,7 +229,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     if (!ctx.ready()) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
     try {
-      // 0.410: Deutsch immer, dazu die zweite Sprache – jeweils frisch erzeugt
+      // 0.413: Deutsch immer, dazu die zweite Sprache – jeweils frisch erzeugt
       clearTimeout(timer);
       const o = await opts();
       const de = await ctx.build(o, tpl, 'de');

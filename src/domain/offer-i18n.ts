@@ -1,5 +1,5 @@
 /**
- * 0.410 (Basti): Angebot mehrsprachig – immer Deutsch, dazu wahlweise ein zweites Dokument in EN/FR/ES/SV.
+ * 0.413 (Basti): Angebot mehrsprachig – immer Deutsch, dazu wahlweise ein zweites Dokument in EN/FR/ES/SV.
  *
  * Übersetzt wird über Wörterbücher mit dem deutschen Text als Schlüssel:
  *  - `sys`: feste Wörter, die der Konfigurator selbst schreibt („Zusammenfassung“, „Seite {0} von {1}“ …).
