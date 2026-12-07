@@ -12,6 +12,8 @@ export const UI_ICONS = {
   drawing: svg('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6M7 9h4M7 12h3"/>'),
   undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
   redo: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
+  /** 0.417 kleiner Pfeil nach unten (Verlauf aufklappen) */
+  chevronDown: svg('<path d="M6 9l6 6 6-6"/>'),
   eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   /** 0.298 Rahmenauswahl: gestrichelter Rahmen mit Zeiger */
   boxsel: svg('<rect x="3" y="3" width="15" height="13" rx="1" stroke-dasharray="3 2.5"/><path d="M13 12l7 3-3 1.2L15.8 19z"/>'),

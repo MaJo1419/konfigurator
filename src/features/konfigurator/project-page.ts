@@ -19,12 +19,13 @@ import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
 import { moveItem, normalizePos, positionNumbers, targetForNumber } from '@/domain/positions';
 import { anchorPoint, carry, chainParents, followers, prevDistance, refPoint, withParents } from '@/domain/chain';
-import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type Area, type AreaGroup, type AreaState } from '@/domain/areas';
+import { areaGroups, areaOf, dissolveArea, editArea, isColor, moveManyToArea, moveToArea, normalizeAreas, rangeText, splitAt, type AreaGroup, type AreaState } from '@/domain/areas';
 import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '@/domain/ports';
 import { family, INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { FRONT_NAME, typeRelation } from '@/domain/type-gaps';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
 import { esc, onAction, toast } from '@/ui/dom';
+import { applyUndoData, describeChange, sameData, undoData, type UndoStep } from '@/domain/undo-history';
 import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
 import { openDialog } from '@/ui/dialog';
 import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
@@ -219,6 +220,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>${UI_ICONS.undo}</button>
           <button type="button" class="pill-btn round" data-action="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>${UI_ICONS.redo}</button>
+          <div class="undo-menu" data-undo-menu>
+            <button type="button" class="pill-btn undo-more" data-action="undo-list" aria-expanded="false" aria-haspopup="true" title="Verlauf: alle Schritte ansehen und zurückspringen" aria-label="Verlauf der Änderungen" disabled>${UI_ICONS.chevronDown}</button>
+            <div class="view-pop undo-pop" data-undo-pop hidden role="dialog" aria-label="Verlauf"></div>
+          </div>
         </div>
         <div class="pill seg2" role="group" aria-label="Ansicht">
           <button type="button" data-view="3d" aria-pressed="true">3D</button>
@@ -3139,12 +3144,22 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
 
   // ---------- Ändern, Rückgängig, Speichern ----------
-  type Snap = { items: ProjectItem[]; areas: Area[]; fences: Fence[]; frozen?: Project['frozen'] };
-  const undoStack: Snap[] = [];
-  const redoStack: Snap[] = [];
+  // 0.417 (Basti): jeder Schritt mit Text und Uhrzeit, Verlauf über ▾ neben den Pfeilen
+  const undoPop = $('[data-undo-pop]'), undoListBtn = $<HTMLButtonElement>('[data-action=undo-list]');
+  const undoStack: UndoStep[] = [];
+  const redoStack: UndoStep[] = [];
+  const stepName = (it: ProjectItem) => {
+    const a = (it.assetId && (project?.frozen?.[it.assetId] ?? maps().byId.get(it.assetId))) || undefined;
+    return a?.name ? (it.tag ? `${it.tag} ${a.name}` : a.name) : it.tag || 'Maschine';
+  };
   const drawUndo = () => {
-    $<HTMLButtonElement>('[data-action=undo]').disabled = !undoStack.length;
-    $<HTMLButtonElement>('[data-action=redo]').disabled = !redoStack.length;
+    const u = undoStack[undoStack.length - 1], r = redoStack[redoStack.length - 1];
+    const ub = $<HTMLButtonElement>('[data-action=undo]'), rb = $<HTMLButtonElement>('[data-action=redo]');
+    ub.disabled = !u; rb.disabled = !r;
+    ub.title = u ? `Rückgängig: ${u.label} (Strg+Z)` : 'Rückgängig (Strg+Z) – noch nichts geändert';
+    rb.title = r ? `Wiederholen: ${r.label} (Strg+Y)` : 'Wiederholen (Strg+Y)';
+    $<HTMLButtonElement>('[data-action=undo-list]').disabled = !u && !r;
+    if (!undoPop.hidden) drawUndoList();
   };
   let saveTimer = 0;
   let pending: Project | null = null;
@@ -3164,9 +3179,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.128 Lesemodus: nichts speichern, Ansicht auf den gespeicherten Stand zurücksetzen
     if (readOnly) { readOnlyHint(); drawProject(); return; }
     if (project && o.history !== false) {
-      undoStack.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [], frozen: project.frozen });
-      if (undoStack.length > 100) undoStack.shift();
-      redoStack.length = 0;
+      const before = undoData(project), after = undoData(p);
+      if (!sameData(before, after)) {
+        const label = describeChange(before, after, stepName);
+        const last = undoStack[undoStack.length - 1], now = Date.now();
+        // Tippen in einem Feld o. Ä.: gleiche Änderung kurz hintereinander = ein Schritt
+        if (last && last.label === label && now - last.at < 1200 && !redoStack.length) last.at = now;
+        else undoStack.push({ data: before, label, at: now });
+        if (undoStack.length > 100) undoStack.shift();
+        redoStack.length = 0;
+      }
     }
     drawUndo();
     // Kette fest speichern: jede Position kennt ihren Vorgänger (ältere Anlagen bekommen ihn hier)
@@ -3226,16 +3248,48 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return x.uid === head && link ? { ...x, place, parent: link.parent, parentPort: link.parentPort } : { ...x, place };
     }) });
   }
-  function undo(redo = false) {
-    if (!project) return;
+  /** 0.417: `n` Schritte zurück bzw. wieder vor – ein Speichervorgang */
+  function undo(redo = false, n = 1) {
+    if (!project || readOnly) return;
     const from = redo ? redoStack : undoStack, to = redo ? undoStack : redoStack;
-    const snap = from.pop();
-    if (!snap) return;
-    to.push({ items: project.items, areas: project.areas ?? [], fences: project.fences ?? [], frozen: project.frozen });
+    let cur = undoData(project), last: UndoStep | undefined, done = 0;
+    for (let i = 0; i < n && from.length; i++) {
+      last = from.pop()!;
+      to.push({ data: cur, label: last.label, at: last.at });
+      cur = last.data;
+      done++;
+    }
+    if (!last) return;
     // 0.400: „Neuen Stand übernehmen“ lässt sich rückgängig machen (eingefrorene Stände gehören zum Schritt)
-    persist({ ...project, items: snap.items, areas: snap.areas, fences: snap.fences, ...(snap.frozen ? { frozen: snap.frozen } : {}) }, { history: false });
+    persist(applyUndoData(project, cur), { history: false });
     scene?.select(selected);
+    toast(done > 1 ? `${redo ? 'Wiederholt' : 'Rückgängig'}: ${done} Schritte` : `${redo ? 'Wiederholt' : 'Rückgängig'}: ${last.label}`, 'ok');
   }
+  // ---------- 0.417 (Basti): Verlauf – Schritte nachvollziehen und zu einem Stand springen ----------
+  const hhmm = (t: number) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  function drawUndoList() {
+    const fut = redoStack.map((s, j) => `<button type="button" class="undo-row fut" data-redo-to="${j}" title="Bis hierher wiederholen"><span class="ur-ic">${UI_ICONS.redo}</span><span class="ur-t">${esc(s.label)}</span><span class="ur-at">${hhmm(s.at)}</span></button>`);
+    const past = undoStack.map((s, i) => `<button type="button" class="undo-row" data-undo-to="${i}" title="Diesen und alle späteren Schritte rückgängig machen"><span class="ur-ic">${UI_ICONS.undo}</span><span class="ur-t">${esc(s.label)}</span><span class="ur-at">${hhmm(s.at)}</span></button>`).reverse();
+    undoPop.innerHTML = `<h4>Verlauf</h4>
+      <div class="undo-list">${fut.join('')}<div class="undo-now"><span>● Aktueller Stand</span></div>${past.join('') || '<p class="muted small">Noch keine Änderung seit dem Öffnen.</p>'}</div>
+      <p class="note">Antippen springt zu dem Stand <b>vor</b> diesem Schritt (oben = neuester). Gilt seit dem Öffnen der Anlage, bis zu 100 Schritte.</p>`;
+  }
+  const showUndoList = (open: boolean) => {
+    undoPop.hidden = !open;
+    undoListBtn.setAttribute('aria-expanded', String(open));
+    if (open) drawUndoList();
+  };
+  undoListBtn.addEventListener('click', () => showUndoList(undoPop.hidden));
+  undoPop.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-undo-to], [data-redo-to]');
+    if (!b) return;
+    if (b.dataset.undoTo !== undefined) undo(false, undoStack.length - Number(b.dataset.undoTo));
+    else undo(true, redoStack.length - Number(b.dataset.redoTo));
+  });
+  const onUndoDocDown = (e: PointerEvent) => {
+    if (!undoPop.hidden && !(e.target as HTMLElement).closest('[data-undo-menu]')) showUndoList(false);
+  };
+  document.addEventListener('pointerdown', onUndoDocDown, true);
 
   /** Hinweis, wenn man ein fixiertes Element bewegen will (höchstens alle paar Sekunden) */
   let lockedToldAt = 0;
@@ -4338,6 +4392,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q); }
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
+    document.removeEventListener('pointerdown', onUndoDocDown, true);
     offSm();
     offPopDocks.forEach((f) => f());
     offerLive.dispose();
