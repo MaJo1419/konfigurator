@@ -15,7 +15,9 @@ export const A4 = { w: 210, h: 297 } as const;
 /** mm → pt (PDF) */
 export const MM = 72 / 25.4;
 
-export type BlockKind = 'text' | 'logo' | 'image' | 'line' | 'rect' | 'drawing' | 'overview';
+export type BlockKind = 'text' | 'logo' | 'image' | 'line' | 'rect' | 'drawing' | 'overview'
+  /** 0.406 nur in der Positions-Kachel: Bild der Maschine, Liste der gewählten Optionen */
+  | 'pic' | 'options';
 export type Align = 'left' | 'center' | 'right';
 
 export interface LayoutBlock {
@@ -41,6 +43,8 @@ export interface LayoutBlock {
   lw?: number;
   /** Bild (kind image): Datei-Id im Speicher */
   file?: string;
+  /** 0.406 Optionsliste: Preis je Option zeigen */
+  prices?: boolean;
 }
 
 /**
@@ -83,7 +87,42 @@ export interface OfferLayout {
   logo?: FileRef;
   /** Akzentfarbe der erzeugten Inhalte (Überschriften, Pos.-Kennung) */
   accent: string;
+  /** 0.406: selbst gestaltete Positions-Kachel (Positionen im Detail); fehlt = bisheriger Kasten */
+  tile?: TileDesign;
+  /** 0.406: selbst gestaltete Positionsübersicht; fehlt = bisherige Tabelle */
+  table?: TableDesign;
   updatedAt?: number;
+}
+
+/** 0.406 Positions-Kachel: Bausteine relativ zur Kachel (mm), wird je Maschine wiederholt */
+export interface TileDesign {
+  /** Höhe in mm (wächst, wenn Optionen/Text mehr Platz brauchen) */
+  h: number;
+  /** Abstand zur nächsten Kachel (mm) */
+  gap: number;
+  blocks: LayoutBlock[];
+}
+/** 0.406 Spalte der Positionsübersicht */
+export interface TableCol {
+  key: string;
+  label: string;
+  /** Breite in mm; 0 = Rest */
+  w: number;
+  align?: Align;
+}
+export interface TableDesign {
+  cols: TableCol[];
+  /** Schriftgröße pt */
+  size: number;
+  /** Kopfzeile Hintergrund/Schrift */
+  headFill: string;
+  headColor: string;
+  /** jede zweite Zeile hinterlegt */
+  zebra: boolean;
+  /** Summenzeile unten */
+  sum: boolean;
+  /** Höhe des Bildes in der Spalte „Bild“ (mm) */
+  picH: number;
 }
 
 /** 0.404 globale Variablen (Admin): Name → Wert, z. B. „Firma“ → „Muster GmbH“ */
@@ -175,7 +214,18 @@ export function defaultOfferLayout(): OfferLayout {
 const num = (v: unknown, d: number, min = -1e4, max = 1e4) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d);
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : undefined);
-const KINDS = new Set(BLOCK_KINDS.map((b) => b.kind));
+/** 0.406: Bausteine der Positions-Kachel */
+export const TILE_BLOCK_KINDS: { kind: BlockKind; label: string; icon: string }[] = [
+  { kind: 'text', label: 'Text', icon: 'T' },
+  { kind: 'pic', label: 'Bild der Maschine', icon: '🖼' },
+  { kind: 'options', label: 'Optionen', icon: '☰' },
+  { kind: 'line', label: 'Linie', icon: '―' },
+  { kind: 'rect', label: 'Fläche', icon: '■' },
+  { kind: 'logo', label: 'Logo', icon: '◈' },
+  { kind: 'image', label: 'Bild', icon: '▣' },
+];
+export const blockLabel = (k: BlockKind) => [...BLOCK_KINDS, ...TILE_BLOCK_KINDS].find((b) => b.kind === k) ?? { kind: k, label: k, icon: '?' };
+const KINDS = new Set<BlockKind>([...BLOCK_KINDS, ...TILE_BLOCK_KINDS].map((b) => b.kind));
 const PKINDS = new Set(PAGE_KINDS.map((p) => p.kind));
 
 /** Baustein säubern (aus der Datenbank oder vor dem Speichern); ungültig = null */
@@ -196,6 +246,7 @@ export function cleanBlock(b: unknown): LayoutBlock | null {
   const f = color(o.fill); if (f) out.fill = f;
   if (typeof o.lw === 'number') out.lw = num(o.lw, 1, 0.1, 20);
   const file = str(o.file); if (file) out.file = file;
+  if (o.prices === true) out.prices = true;
   return out;
 }
 const blocks = (v: unknown) => (Array.isArray(v) ? v.map(cleanBlock).filter((b): b is LayoutBlock => !!b) : []);
@@ -235,6 +286,8 @@ export function cleanOfferLayout(v: unknown): OfferLayout | null {
   const lf = fileRef(o.letterFirst); if (lf) out.letterFirst = lf;
   const lo = fileRef(o.letterFollow); if (lo) out.letterFollow = lo;
   const lg = fileRef(o.logo); if (lg) out.logo = lg;
+  const tile = cleanTile(o.tile); if (tile) out.tile = tile;
+  const table = cleanTable(o.table); if (table) out.table = table;
   if (typeof o.updatedAt === 'number') out.updatedAt = o.updatedAt;
   return out;
 }
@@ -315,7 +368,7 @@ export function activePages(layout: OfferLayout, want: Partial<Record<PageKind, 
 
 /** Welche Bilder das Layout braucht (Zeichnung/Gesamtansicht werden nur dann erzeugt) */
 export function layoutNeeds(layout: OfferLayout, pages: LayoutPage[] = layout.pages): { drawing: boolean; overview: boolean; logo: boolean; files: string[] } {
-  const all = [...pages.flatMap((p) => p.blocks), ...layout.first, ...layout.follow];
+  const all = [...pages.flatMap((p) => p.blocks), ...layout.first, ...layout.follow, ...(layout.tile?.blocks ?? [])];
   return {
     drawing: all.some((b) => b.kind === 'drawing'),
     overview: all.some((b) => b.kind === 'overview'),
@@ -326,3 +379,156 @@ export function layoutNeeds(layout: OfferLayout, pages: LayoutPage[] = layout.pa
 
 /** Rasterfang in mm */
 export const snap = (v: number, step: number) => (step > 0 ? Math.round(v / step) * step : Math.round(v * 10) / 10);
+
+/**
+ * 0.405 (Basti): mehrere Angebots-Vorlagen (z. B. „Kurzangebot“, „Ausführlich“), im Angebotsfenster wählbar.
+ * Jede Vorlage ist ein vollständiges Layout mit eigenem Namen; eine ist der Standard.
+ */
+export interface OfferTemplate extends OfferLayout { id: string; name: string }
+export interface OfferTemplates { items: OfferTemplate[]; def: string }
+
+export function cleanOfferTemplates(v: unknown): OfferTemplates | null {
+  const o = v as { items?: unknown; def?: unknown } | null;
+  if (!o || !Array.isArray(o.items)) return null;
+  const items: OfferTemplate[] = [];
+  for (const x of o.items as Record<string, unknown>[]) {
+    const l = cleanOfferLayout(x);
+    if (!l || typeof x.id !== 'string' || items.some((t) => t.id === x.id)) continue;
+    items.push({ ...l, id: x.id, name: (typeof x.name === 'string' && x.name.trim()) || 'Vorlage' });
+  }
+  if (!items.length) return null;
+  const def = typeof o.def === 'string' && items.some((t) => t.id === o.def) ? o.def : items[0].id;
+  return { items, def };
+}
+
+/** bis 0.404 gab es ein einziges Layout (settings/offerLayout) – wird zur Vorlage „Standard“ */
+export function templatesFromLayout(l: OfferLayout): OfferTemplates {
+  return { items: [{ ...l, id: 'standard', name: 'Standard' }], def: 'standard' };
+}
+
+export const findTemplate = (t: OfferTemplates | null, id: string | null | undefined): OfferTemplate | null =>
+  t ? t.items.find((x) => x.id === id) ?? t.items.find((x) => x.id === t.def) ?? t.items[0] ?? null : null;
+
+/** Haken im Angebotsfenster nach der Vorlage: Seitenart vorhanden und nicht ausgeschaltet */
+export function templateParts(l: OfferLayout): Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean> {
+  const on = (k: PageKind) => l.pages.some((p) => p.kind === k && !p.off);
+  return { cover: on('cover'), summary: on('summary'), table: on('table'), picture: on('picture'), details: on('details'), capa: on('capa') };
+}
+
+/** alle Datei-Ids, die eine Vorlage nutzt (Briefpapier, Logo, Bilder) – vor dem Löschen einer Datei prüfen */
+export function templateFiles(l: OfferLayout): Set<string> {
+  const s = new Set<string>();
+  for (const f of [l.letterFirst, l.letterFollow, l.logo]) if (f) s.add(f.path);
+  for (const b of [...l.pages.flatMap((p) => p.blocks), ...l.first, ...l.follow]) if (b.file) s.add(b.file);
+  return s;
+}
+
+// ---------- 0.406 Positions-Kachel und Positionsübersicht ----------
+
+/** Kachel-Variablen (je Position) – zusätzlich zu allen Angebots-Variablen */
+export const TILE_VARS: { name: string; hint: string }[] = [
+  { name: 'Pos', hint: 'Positionsnummer, z. B. 010' },
+  { name: 'Kurzzeichen', hint: 'Kurzzeichen in der Anlage, z. B. ZD1' },
+  { name: 'Name', hint: 'Name der Maschine' },
+  { name: 'Kennung', hint: 'Nummer-Kurz-Name-WW' },
+  { name: 'Info', hint: 'Infotext der Maschine (Katalog)' },
+  { name: 'Maße', hint: 'Maße eines Bauteils' },
+  { name: 'Maschinenpreis', hint: 'Preis ohne Optionen' },
+  { name: 'Optionenpreis', hint: 'Summe der Optionen' },
+  { name: 'Gesamtpreis', hint: 'Maschine + Optionen' },
+  { name: 'Anzahl Optionen', hint: 'gewählte Optionen' },
+];
+
+/** Spalten der Positionsübersicht (dazu je Infofeld „field:<key>“) */
+export const TABLE_COLS: { key: string; label: string; w: number; align?: Align }[] = [
+  { key: 'pic', label: 'Bild', w: 18 },
+  { key: 'pos', label: 'Pos.', w: 11 },
+  { key: 'label', label: 'Kurzz.', w: 14 },
+  { key: 'name', label: 'Name', w: 0 },
+  { key: 'kennung', label: 'Maschine', w: 0 },
+  { key: 'info', label: 'Beschreibung', w: 0 },
+  { key: 'options', label: 'Optionen', w: 0 },
+  { key: 'machine', label: 'Maschine €', w: 24, align: 'right' },
+  { key: 'optprice', label: 'Optionen €', w: 22, align: 'right' },
+  { key: 'total', label: 'Gesamt €', w: 24, align: 'right' },
+];
+
+export function defaultTile(width = 176): TileDesign {
+  const t = (id: string, x: number, y: number, w: number, h: number, text: string, o: Partial<LayoutBlock> = {}): LayoutBlock => ({ id, kind: 'text', x, y, w, h, text, size: 9.5, ...o });
+  return {
+    h: 62, gap: 5,
+    blocks: [
+      { id: 't-frame', kind: 'rect', x: 0, y: 0, w: width, h: 62, color: '#d0d7de', lw: 0.6 },
+      { id: 't-head', kind: 'rect', x: 0, y: 0, w: width, h: 8, fill: '#eef2f7' },
+      t('t-pos', 2, 1.6, 22, 5, 'Pos. {Pos}', { bold: true, color: '#2563eb' }),
+      t('t-name', 24, 1.6, width - 26, 5, '{Kurzzeichen}  {Kennung}', { bold: true }),
+      { id: 't-pic', kind: 'pic', x: 2, y: 10, w: 45, h: 45, align: 'center' },
+      t('t-info', 50, 10, width - 52, 12, '{Info}', { size: 9 }),
+      { id: 't-opt', kind: 'options', x: 50, y: 23, w: width - 52, h: 14, size: 9, prices: true },
+      t('t-p1', 50, 40, 60, 4.5, 'Maschinenpreis'), t('t-p1v', width - 52, 40, 50, 4.5, '{Maschinenpreis}', { align: 'right' }),
+      t('t-p2', 50, 45, 60, 4.5, 'Optionen'), t('t-p2v', width - 52, 45, 50, 4.5, '{Optionenpreis}', { align: 'right' }),
+      { id: 't-l', kind: 'line', x: 50, y: 50, w: width - 52, h: 1, color: '#1f2328', lw: 0.8 },
+      t('t-p3', 50, 51.5, 70, 5, 'Gesamtpreis Pos. {Pos}', { bold: true, size: 10 }), t('t-p3v', width - 52, 51.5, 50, 5, '{Gesamtpreis}', { bold: true, size: 10, align: 'right' }),
+    ],
+  };
+}
+
+export function defaultTable(): TableDesign {
+  const pick = (k: string) => { const c = TABLE_COLS.find((x) => x.key === k)!; return { key: c.key, label: c.label, w: c.w, ...(c.align ? { align: c.align } : {}) }; };
+  return { cols: ['pos', 'label', 'kennung', 'machine', 'optprice', 'total'].map(pick), size: 8.5, headFill: '#eef2f7', headColor: '#57606a', zebra: false, sum: true, picH: 12 };
+}
+
+function cleanTile(v: unknown): TileDesign | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object' || !Array.isArray(o.blocks)) return undefined;
+  return { h: num(o.h, 60, 5, 280), gap: num(o.gap, 5, 0, 50), blocks: blocks(o.blocks) };
+}
+function cleanTable(v: unknown): TableDesign | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object' || !Array.isArray(o.cols)) return undefined;
+  const cols: TableCol[] = [];
+  for (const c of o.cols as Record<string, unknown>[]) {
+    if (!c || typeof c.key !== 'string' || cols.some((x) => x.key === c.key)) continue;
+    const col: TableCol = { key: c.key, label: str(c.label) ?? '', w: num(c.w, 0, 0, 200) };
+    if (c.align === 'center' || c.align === 'right' || c.align === 'left') col.align = c.align;
+    cols.push(col);
+  }
+  if (!cols.length) return undefined;
+  return {
+    cols, size: num(o.size, 8.5, 5, 20), headFill: color(o.headFill) ?? '#eef2f7', headColor: color(o.headColor) ?? '#57606a',
+    zebra: o.zebra === true, sum: o.sum !== false, picH: num(o.picH, 12, 4, 60),
+  };
+}
+
+/**
+ * Kachel an den Inhalt anpassen: Blöcke, die mehr Platz brauchen (geschätzt über `need`), wachsen;
+ * alles darunter rutscht entsprechend nach unten, die Kachel wird höher.
+ */
+export function growTile(tile: TileDesign, need: (b: LayoutBlock) => number | null): { h: number; blocks: LayoutBlock[] } {
+  const bs = tile.blocks.map((b) => ({ ...b }));
+  const grows: { bottom: number; extra: number }[] = [];
+  for (const b of bs) {
+    const n = need(b);
+    if (n !== null && n > b.h + 0.01) grows.push({ bottom: b.y + b.h, extra: n - b.h });
+  }
+  if (!grows.length) return { h: tile.h, blocks: bs };
+  const shift = (y: number) => grows.filter((g) => g.bottom <= y + 0.01).reduce((s, g) => s + g.extra, 0);
+  tile.blocks.forEach((o, i) => {
+    const top = shift(o.y);
+    bs[i].y = o.y + top;
+    // ein wachsender Block bekommt seine nötige Höhe; Rahmen/Flächen, die über ihn reichen, wachsen mit
+    bs[i].h = o.h + shift(o.y + o.h) - top;
+  });
+  const total = grows.reduce((s, g) => s + g.extra, 0);
+  return { h: tile.h + total, blocks: bs };
+}
+
+/** grobe Höhe eines Texts in mm (Schätzung, lieber etwas zu hoch) */
+export function textHeight(text: string, widthMm: number, sizePt: number, lineHeight = 1.18): number {
+  // Roboto ≈ 0,55 em je Zeichen; Wortumbruch kostet etwas Platz am Zeilenende
+  const charMm = sizePt * 0.55 * 25.4 / 72;
+  const perLine = Math.max(1, Math.floor(widthMm / charMm * 0.92));
+  let lines = text.split('\n').reduce((s, l) => s + Math.max(1, Math.ceil(l.length / perLine)), 0);
+  if (lines > 1) lines += 0.5;
+  return lines * sizePt * lineHeight * 25.4 / 72 + 0.6;
+}

@@ -4231,3 +4231,37 @@ input, select, textarea { min-height: var(--touch); }
   .ol-var-row { grid-template-columns: 1fr auto; }
   .ol-var-row textarea { grid-column: 1 / -1; grid-row: 2; }
 }
+/* 0.405 mehrere Angebots-Vorlagen */
+.ol-tpl { flex-wrap: wrap; gap: 8px; align-items: end; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 8px; }
+.ol-tpl-pick { display: grid; gap: 2px; font-size: .8rem; color: var(--muted); min-width: 240px; }
+.ol-tpl-pick select { font-size: 1rem; font-weight: 600; color: var(--fg); }
+.offer-pop .offer-tpl { display: grid; gap: 4px; }
+.offer-pop .offer-tpl select { width: 100%; }
+/* 0.406 Inhalte gestalten: Positions-Kachel + Positionsübersicht */
+.ol-sheet.ol-tile-sheet { background-image: linear-gradient(to bottom, transparent calc(100% - 1px), rgb(37 99 235 / .35) 0); }
+.ol-sheet.ol-tile-sheet .ol-tbl { margin: 0; }
+.ol-empty { display: grid; gap: 10px; justify-items: center; align-content: center; text-align: center; padding: 28px 20px; color: #475569; font-size: 14px; min-height: 160px; }
+.ol-empty p { margin: 0; max-width: 46ch; }
+.ol-tbl { width: 100%; border-collapse: collapse; color: #1f2328; font-family: Roboto, system-ui, sans-serif; }
+.ol-tbl th, .ol-tbl td { padding: 3px 5px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.ol-tbl th { font-weight: 700; }
+.ol-tbl tr.z td { background: #f1f5f9; }
+.ol-tbl tr.sum td { font-weight: 700; border-top: 1.5px solid #1f2328; border-bottom: 0; }
+.ol-tpic { display: inline-block; width: 100%; min-width: 24px; background: rgb(148 163 184 / .25); border: 1px dashed #94a3b8; box-sizing: border-box; }
+.ol-tbl-note { margin: 10px 0 0; color: #64748b; }
+.ol-opts { position: absolute; inset: 0; display: grid; align-content: start; gap: 1px; overflow: hidden; font-size: inherit; }
+.ol-optrow { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid #e2e8f0; padding: 1px 0; }
+.ol-optnote { color: #64748b; font-size: .85em; padding-top: 2px; }
+.ol-tcols { display: grid; gap: 6px; }
+.ol-tcol { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.ol-tcol .grow { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.ol-tcol-sub { display: grid; grid-template-columns: minmax(0, 1fr) 64px 92px; gap: 4px; align-items: center; }
+.ol-tcol-sub .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ol-tcol select { min-height: 30px; padding: 2px 4px; width: 100%; }
+.ol-props label.ol-check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.ol-props label.ol-check input { width: auto; min-height: 0; }
+.ol-tcol input[type=text] { min-height: 30px; padding: 2px 6px; width: 100%; box-sizing: border-box; }
+.ol-tcol input[type=number] { width: 100%; min-height: 30px; padding: 2px 6px; box-sizing: border-box; }
+.ol-tcol .icon-btn { width: 28px; height: 28px; min-width: 0; min-height: 0; flex: none; }
+.ol-tcol .drag-handle { min-width: 0; min-height: 0; width: 16px; flex: none; }
+.ol-tbl tr.sum td:last-child { white-space: nowrap; }

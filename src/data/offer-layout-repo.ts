@@ -1,5 +1,5 @@
 import { doc } from 'firebase/firestore';
-import { cleanGlobalVars, cleanOfferLayout, type FileRef, type GlobalVar, type OfferLayout } from '@/domain/offer-layout';
+import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { getDoc, onSnapshot, setDoc } from './fs';
@@ -22,6 +22,26 @@ export function watchGlobalVars(cb: (l: GlobalVar[]) => void, onError?: (e: Erro
 export async function getOfferLayout(): Promise<OfferLayout | null> {
   const s = await getDoc(layoutRef());
   return s.exists() ? cleanOfferLayout(s.data()) : null;
+}
+
+/**
+ * 0.405 mehrere Vorlagen: settings/offerTemplates { items, def }.
+ * Gibt es das noch nicht, wird das Layout von 0.404 (settings/offerLayout) zur Vorlage „Standard“
+ * (gespeichert erst, wenn der Admin etwas ändert). null = noch gar kein Layout → bisheriges Angebot.
+ */
+const templatesRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerTemplates');
+export async function getOfferTemplates(): Promise<OfferTemplates | null> {
+  const s = await getDoc(templatesRef());
+  if (s.exists()) return cleanOfferTemplates(s.data());
+  const old = await getOfferLayout();
+  return old ? templatesFromLayout(old) : null;
+}
+export const saveOfferTemplates = (t: OfferTemplates) =>
+  setDoc(templatesRef(), plain({ items: t.items.map((x) => ({ ...cleanOfferLayout(x), id: x.id, name: x.name })), def: t.def, updatedAt: Date.now() }));
+/** Datei löschen, außer eine Vorlage nutzt sie noch */
+export function dropUnusedOfferFile(path: string | undefined, t: OfferTemplates | null): Promise<void> {
+  if (!path || t?.items.some((x) => templateFiles(x).has(path))) return Promise.resolve();
+  return dropOfferFile(path);
 }
 export async function getGlobalVars(): Promise<GlobalVar[]> {
   return cleanGlobalVars((await getDoc(varsRef())).data()?.list);

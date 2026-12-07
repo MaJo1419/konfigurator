@@ -1,12 +1,12 @@
 import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import {
-  dropOfferFile, getGlobalVars, getOfferLayout, offerFile, saveGlobalVars, saveOfferLayout, uploadOfferFile,
+  dropUnusedOfferFile, getGlobalVars, getOfferTemplates, offerFile, saveGlobalVars, saveOfferTemplates, uploadOfferFile,
 } from '@/data/offer-layout-repo';
 import { layoutFields } from '@/domain/line-layout';
 import {
   A4, BLOCK_KINDS, PAGE_KINDS, SYSTEM_VARS, buildVars, cleanGlobalVars, defaultOfferLayout, isContent, kindLabel, newBlockId, snap,
-  unknownLayoutVars, type BlockKind, type FileRef, type GlobalVar, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind,
+  unknownLayoutVars, findTemplate, templateFiles, TILE_BLOCK_KINDS, TILE_VARS, TABLE_COLS, blockLabel, defaultTile, defaultTable, type OfferTemplate, type OfferTemplates, type BlockKind, type FileRef, type GlobalVar, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind,
 } from '@/domain/offer-layout';
 import { esc, toast } from '@/ui/dom';
 import { pdfPageCount, pdfPageImage } from '@/ui/pdf-thumb';
@@ -22,10 +22,13 @@ import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 type Sub = 'pages' | 'paper' | 'vars';
 /** was gerade bearbeitet wird: eine Seite oder ein Rahmen */
-type Target = { t: 'page'; id: string } | { t: 'frame'; which: 'first' | 'follow' };
+type Target = { t: 'page'; id: string } | { t: 'frame'; which: 'first' | 'follow' } | { t: 'tile' } | { t: 'table' };
 
 // Zustand bleibt beim Neuzeichnen des Admin-Bereichs (Katalog-Änderungen) erhalten
-let layout: OfferLayout | null = null;
+/** 0.405: alle Vorlagen; `layout` = die gerade bearbeitete */
+let templates: OfferTemplates | null = null;
+let curId = '';
+let layout: OfferTemplate | null = null;
 let globals: GlobalVar[] = [];
 let loaded = false;
 let sub: Sub = 'pages';
@@ -46,15 +49,20 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   detach = null;
   if (!loaded) {
     panel.innerHTML = '<p class="muted">Angebots-Layout wird geladen …</p>';
-    void Promise.all([getOfferLayout(), getGlobalVars()]).then(([l, g]) => {
-      layout = l; globals = g; loaded = true;
+    void Promise.all([getOfferTemplates(), getGlobalVars()]).then(([t, g]) => {
+      templates = t; globals = g; loaded = true;
       if (panel.isConnected) renderOfferLayoutTab(panel, c);
     }).catch((e) => { panel.innerHTML = `<p class="err">Angebots-Layout konnte nicht geladen werden: ${esc(errorText(e))}</p>`; });
     return;
   }
   const lineViews = layoutFields(c.lineLayout, c.lineFields);
-  const varMap = () => buildVars({ system: Object.fromEntries(SYSTEM_VARS.map((v) => [v.name, ''])), line: lineViews.map((f) => ({ key: f.key, label: f.label, short: f.short, value: '' })), globals });
+  const varMap = () => buildVars({
+    system: Object.fromEntries([...SYSTEM_VARS, ...(target.t === 'tile' ? [...TILE_VARS, ...c.fields.map((f) => ({ name: f.label }))] : [])].map((v) => [v.name, ''])),
+    line: lineViews.map((f) => ({ key: f.key, label: f.label, short: f.short, value: '' })), globals,
+  });
 
+  layout = findTemplate(templates, curId);
+  if (layout) curId = layout.id;
   if (!layout) {
     panel.innerHTML = `<div class="card ol-intro">
       <h2>Angebots-Layout</h2>
@@ -64,17 +72,28 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       <button type="button" class="btn accent" data-ol="start">Mit Standard-Layout beginnen</button>
     </div>`;
     panel.querySelector('[data-ol="start"]')!.addEventListener('click', () => {
-      layout = defaultOfferLayout();
-      target = { t: 'page', id: layout.pages[0].id };
-      void saveOfferLayout(layout).catch((e) => toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'));
+      templates = { items: [{ ...defaultOfferLayout(), id: 'standard', name: 'Standard' }], def: 'standard' };
+      curId = 'standard';
+      target = { t: 'page', id: templates.items[0].pages[0].id };
+      void saveOfferTemplates(templates).catch((e) => toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'));
       renderOfferLayoutTab(panel, c);
     });
     return;
   }
   const L = layout;
+  const T = templates!;
   if (target.t === 'page' && !L.pages.some((p) => p.id === (target as { id: string }).id)) target = L.pages[0] ? { t: 'page', id: L.pages[0].id } : { t: 'frame', which: 'first' };
 
   panel.innerHTML = `
+    <div class="toolbar ol-tpl">
+      <label class="ol-tpl-pick">Vorlage
+        <select data-ol-tpl>${T.items.map((x) => `<option value="${esc(x.id)}"${x.id === L.id ? ' selected' : ''}>${esc(x.name)}${x.id === T.def ? ' ★' : ''}</option>`).join('')}</select></label>
+      <button type="button" class="btn" data-ol="tpl-new" title="Neue Vorlage mit Standard-Aufbau">+ Neu</button>
+      <button type="button" class="btn" data-ol="tpl-copy" title="Diese Vorlage kopieren">⧉ Kopieren</button>
+      <button type="button" class="btn" data-ol="tpl-rename">✎ Umbenennen</button>
+      <button type="button" class="btn" data-ol="tpl-def"${L.id === T.def ? ' disabled' : ''} title="Diese Vorlage ist im Angebotsfenster vorausgewählt">★ Als Standard</button>
+      <button type="button" class="btn ghost danger" data-ol="tpl-del"${T.items.length < 2 ? ' disabled title="Die letzte Vorlage kann nicht gelöscht werden"' : ''}>Löschen</button>
+    </div>
     <div class="toolbar ol-top">
       <nav class="ol-sub" role="tablist">
         <button type="button" class="tab" data-ol-sub="pages" aria-selected="${sub === 'pages'}">Seiten</button>
@@ -110,9 +129,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     status = 'dirty'; showStatus();
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(async () => {
-      if (!layout) return;
+      if (!templates) return;
       status = 'saving'; showStatus();
-      try { await saveOfferLayout(layout); status = 'saved'; } catch (e) { status = 'error'; toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'); }
+      try { await saveOfferTemplates(templates); status = 'saved'; } catch (e) { status = 'error'; toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'); }
       if (statusEl.isConnected) showStatus();
     }, delay);
   }
@@ -125,8 +144,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
 
   // ---------- Hilfen ----------
   const curPage = (): LayoutPage | null => (target.t === 'page' ? L.pages.find((p) => p.id === (target as { id: string }).id) ?? null : null);
-  const curBlocks = (): LayoutBlock[] => (target.t === 'page' ? curPage()?.blocks ?? [] : L[target.which]);
-  const curPaper = (): PaperKind => (target.t === 'page' ? curPage()?.paper ?? 'follow' : target.which);
+  const curBlocks = (): LayoutBlock[] => (target.t === 'page' ? curPage()?.blocks ?? [] : target.t === 'frame' ? L[target.which] : target.t === 'tile' ? L.tile?.blocks ?? [] : []);
+  const curPaper = (): PaperKind => (target.t === 'page' ? curPage()?.paper ?? 'follow' : target.t === 'frame' ? target.which : 'none');
+  const innerW = () => A4.w - L.margins.left - L.margins.right;
   const findBlock = (id: string | null) => (id ? curBlocks().find((b) => b.id === id) ?? null : null);
 
   function draw() {
@@ -154,6 +174,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
             <button type="button" class="icon-btn" data-ol-pageoff="${esc(p.id)}" title="${p.off ? 'Seite wieder ausgeben' : 'Seite vorübergehend nicht ausgeben'}" aria-label="an/aus">${p.off ? '◌' : '👁'}</button>
           </div>`).join('')}
         </div>
+        <h3>Inhalte gestalten</h3>
+        <button type="button" class="ol-item${isT({ t: 'tile' }) ? ' on' : ''}" data-ol-target="tile"><span class="ol-ic">▤</span><span class="grow">Positions-Kachel<br /><span class="muted small">${L.tile ? 'eigene' : 'bisheriger Kasten'} · Positionen im Detail</span></span></button>
+        <button type="button" class="ol-item${isT({ t: 'table' }) ? ' on' : ''}" data-ol-target="table"><span class="ol-ic">▦</span><span class="grow">Positionsübersicht<br /><span class="muted small">${L.table ? 'eigene Tabelle' : 'bisherige Tabelle'}</span></span></button>
         <label class="small">Seite hinzufügen
           <select data-ol-add-page>
             <option value="">+ Seite …</option>
@@ -164,14 +187,16 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       </aside>
       <section class="ol-stage">
         <div class="ol-tools">
-          ${BLOCK_KINDS.map((b) => `<button type="button" class="btn small" data-ol-addblock="${b.kind}" title="${esc(b.label)} einfügen"><span aria-hidden="true">${b.icon}</span> ${esc(b.label)}</button>`).join('')}
+          ${(target.t === 'table' ? [] : target.t === 'tile' ? (L.tile ? TILE_BLOCK_KINDS : []) : BLOCK_KINDS).map((b) => `<button type="button" class="btn small" data-ol-addblock="${b.kind}" title="${esc(b.label)} einfügen"><span aria-hidden="true">${b.icon}</span> ${esc(b.label)}</button>`).join('')}
           <span class="spacer"></span>
           <label class="small ol-grid">Raster <select data-ol-grid>
             ${[0, 1, 2, 5, 10].map((g) => `<option value="${g}"${g === grid ? ' selected' : ''}>${g ? `${g} mm` : 'aus'}</option>`).join('')}
           </select></label>
         </div>
         <div class="ol-sheet-wrap"><div class="ol-sheet" data-ol-sheet tabindex="0" aria-label="A4-Seite"></div></div>
-        <p class="muted small">${target.t === 'frame'
+        <p class="muted small">${target.t === 'tile' ? 'Die Kachel steht im Angebot einmal je Maschine untereinander. Optionen und lange Texte schieben alles darunter nach unten, die Kachel wächst mit.'
+          : target.t === 'table' ? 'Vorschau mit Beispielzeilen. Spalten rechts auswählen, ziehen zum Sortieren, Breite 0 = Rest.'
+          : target.t === 'frame'
           ? `Diese Bausteine liegen auf jeder ${target.which === 'first' ? 'Seite mit „Erstseite“' : 'Folgeseite'} (Kopf- und Fußzeile). {Seite} und {Seiten} zählen die Blätter.`
           : pg && isContent(pg.kind) ? 'Die graue Fläche füllt der Konfigurator (läuft über so viele Blätter wie nötig). Eigene Bausteine stehen nur auf dem ersten Blatt.'
             : 'Klicken = auswählen · ziehen = verschieben · Eck unten rechts = Größe · Pfeiltasten = 1 mm (Umschalt 5 mm) · Entf = löschen · Strg+D = doppeln'}</p>
@@ -191,6 +216,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const sheet = body.querySelector<HTMLElement>('[data-ol-sheet]');
     if (!sheet) return;
     const wrap = sheet.parentElement!;
+    if (target.t === 'tile' || target.t === 'table') { drawInner(sheet, wrap); return; }
+    sheet.classList.remove('ol-tile-sheet');
     // ganze Seite sichtbar: nach Breite und Höhe des Fensters einpassen
     const room = window.innerHeight - wrap.getBoundingClientRect().top - 50;
     pxmm = Math.max(1.6, Math.min(4, (wrap.clientWidth - 4) / A4.w || 2.5, room > 300 ? room / A4.h : 4));
@@ -213,6 +240,44 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     sheet.innerHTML = html;
     void showLetter(sheet.querySelector<HTMLImageElement>('[data-ol-letter]')!, paper);
   }
+  /** 0.406: Kachel (Bausteine) bzw. Tabellen-Vorschau statt A4-Blatt */
+  function drawInner(sheet: HTMLElement, wrap: HTMLElement) {
+    const w = innerW();
+    pxmm = Math.max(1.6, Math.min(5, (wrap.clientWidth - 4) / w || 3));
+    sheet.classList.add('ol-tile-sheet');
+    sheet.style.width = `${w * pxmm}px`;
+    if (target.t === 'tile') {
+      if (!L.tile) {
+        sheet.style.height = 'auto';
+        sheet.innerHTML = `<div class="ol-empty"><p>Noch keine eigene Kachel – im Angebot steht der bisherige Kasten je Maschine.</p>
+          <button type="button" class="btn accent" data-ol="tile-new">Eigene Kachel anlegen</button></div>`;
+        return;
+      }
+      sheet.style.height = `${L.tile.h * pxmm}px`;
+      sheet.innerHTML = L.tile.blocks.map((b) => blockHtml(b, false)).join('');
+      void fillImages();
+      return;
+    }
+    // Tabelle
+    sheet.style.height = 'auto';
+    const t = L.table ?? defaultTable();
+    const sample = [
+      { pic: '▣', pos: '010', label: 'ZD1', name: 'Zerspaner', kennung: '00012-ZD-Zerspaner-WWR', info: 'Kurzer Infotext der Maschine …', options: 'Motoren: 2 × 200 kW\nAbsaugung', machine: '120.000,00 €', optprice: '8.500,00 €', total: '128.500,00 €' },
+      { pic: '▣', pos: '020', label: 'PS1', name: 'Profilspaner', kennung: '00031-PS-Profilspaner-WWL', info: 'Kurzer Infotext …', options: '', machine: '95.000,00 €', optprice: '0,00 €', total: '95.000,00 €' },
+      { pic: '▣', pos: '030', label: 'Ar1', name: 'Rollengang', kennung: '00101-Ar-Rollengang', info: '', options: 'Antrieb links', machine: '12.400,00 €', optprice: '600,00 €', total: '13.000,00 €' },
+    ] as Record<string, string>[];
+    const fs = (t.size * ptpx()).toFixed(1);
+    const al = (c: { key: string; align?: string }) => c.align ?? (['machine', 'optprice', 'total'].includes(c.key) ? 'right' : 'left');
+    const fixed = t.cols.reduce((s2, c) => s2 + c.w, 0);
+    const rest = Math.max(1, t.cols.filter((c) => !c.w).length);
+    const cw = (c: { w: number }) => (c.w ? c.w : Math.max(8, (w - fixed) / rest)) * pxmm;
+    sheet.innerHTML = `<table class="ol-tbl" style="font-size:${fs}px">
+      <colgroup>${t.cols.map((c) => `<col style="width:${cw(c)}px" />`).join('')}</colgroup>
+      <thead><tr>${t.cols.map((c) => `<th style="background:${t.headFill};color:${t.headColor};text-align:${al(c)}">${esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${sample.map((r, i) => `<tr${t.zebra && i % 2 ? ' class="z"' : ''}>${t.cols.map((c) => `<td style="text-align:${al(c)}">${c.key === 'pic' ? `<span class="ol-tpic" style="height:${t.picH * pxmm}px"></span>` : esc(r[c.key] ?? (c.key.startsWith('field:') ? '55 kW' : '')).replace(/\n/g, '<br />')}</td>`).join('')}</tr>`).join('')}
+      ${t.sum ? `<tr class="sum"><td colspan="${Math.max(1, t.cols.length - 1)}">Summe netto (3 Positionen)</td>${t.cols.length > 1 ? '<td style="text-align:right">236.500,00 €</td>' : ''}</tr>` : ''}</tbody></table>
+      ${L.table ? '' : '<p class="muted small ol-tbl-note">So sieht die bisherige Tabelle aus. Rechts „Eigene Tabelle anlegen“, um sie anzupassen.</p>'}`;
+  }
   const box = (b: { x: number; y: number; w: number; h: number }) => `left:${b.x * pxmm}px;top:${b.y * pxmm}px;width:${b.w * pxmm}px;height:${b.h * pxmm}px`;
   const ptpx = () => pxmm * 25.4 / 72;
   function blockHtml(b: LayoutBlock, ghost: boolean): string {
@@ -229,9 +294,13 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     } else if (b.kind === 'line') {
       const hor = b.w >= b.h;
       inner = `<i class="ol-line" style="${hor ? `top:50%;left:0;right:0;border-top:${Math.max(1, (b.lw ?? 0.75) * ptpx())}px solid ${b.color ?? '#1f2328'}` : `left:50%;top:0;bottom:0;border-left:${Math.max(1, (b.lw ?? 0.75) * ptpx())}px solid ${b.color ?? '#1f2328'}`}"></i>`;
+    } else if (b.kind === 'options') {
+      st.push(`font-size:${(b.size ?? 9) * ptpx()}px`, `color:${b.color ?? '#1f2328'}`);
+      const row = (t: string, pr: string) => `<div class="ol-optrow"><span>${t}</span>${b.prices ? `<span>${pr}</span>` : ''}</div>`;
+      inner = `<div class="ol-opts">${row('<b style="color:#2563eb">Me1</b> Motoren: 2 × 200 kW', '8.000,00 €')}${row('Absaugung', '500,00 €')}<div class="ol-optnote">☰ Optionen (so viele wie gewählt)</div></div>`;
     } else {
-      const label = BLOCK_KINDS.find((k) => k.kind === b.kind)!;
-      inner = `<span class="ol-ph" data-ol-img="${b.kind === 'logo' ? 'logo' : b.kind === 'image' ? esc(b.file ?? '') : ''}" style="justify-content:${b.align === 'right' ? 'flex-end' : b.align === 'center' || b.kind !== 'logo' ? 'center' : 'flex-start'}">${label.icon} ${esc(label.label)}</span>`;
+      const label = blockLabel(b.kind);
+      inner = `<span class="ol-ph" data-ol-img="${b.kind === 'logo' ? 'logo' : b.kind === 'image' ? esc(b.file ?? '') : ''}" style="justify-content:${b.align === 'right' ? 'flex-end' : b.align === 'center' || (b.kind !== 'logo') ? 'center' : 'flex-start'}">${label.icon} ${esc(label.label)}</span>`;
     }
     return `<div class="ol-block k-${b.kind}${ghost ? ' ghost' : ''}${!ghost && b.id === selected ? ' sel' : ''}" ${ghost ? '' : `data-ol-block="${esc(b.id)}"`} style="${st.filter(Boolean).join(';')}">${inner}${ghost ? '' : '<i class="ol-rs" data-ol-rs title="Größe ändern"></i>'}</div>`;
   }
@@ -266,6 +335,18 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (!host) return;
     const b = findBlock(selected);
     const pg = curPage();
+    if (target.t === 'table') { host.innerHTML = tableProps(); bindTableSort(host); return; }
+    if (!b && target.t === 'tile') {
+      host.innerHTML = L.tile ? `<h3>Positions-Kachel</h3>
+        <div class="ol-xywh"><label class="ol-n">Höhe (mm)<input type="number" min="5" max="280" step="1" data-ol-tile="h" value="${Math.round(L.tile.h)}" /></label>
+          <label class="ol-n">Abstand (mm)<input type="number" min="0" max="50" step="1" data-ol-tile="gap" value="${L.tile.gap}" /></label></div>
+        <p class="muted small">Breite = Seite ohne Ränder (${Math.round(innerW())} mm). Baustein oben einfügen oder anklicken.</p>
+        <p class="muted small">Variablen je Maschine: ${TILE_VARS.map((v) => `{${esc(v.name)}}`).join(', ')} und alle Infofelder.</p>
+        <div class="row wrap"><button type="button" class="btn" data-ol="tile-reset">Kachel zurücksetzen</button>
+          <button type="button" class="btn danger" data-ol="tile-del" title="Wieder den bisherigen Kasten verwenden">Eigene Kachel entfernen</button></div>`
+        : '<h3>Positions-Kachel</h3><p class="muted small">Mit einer eigenen Kachel bestimmst du, wo Bild, Texte, Optionen und Preise je Maschine stehen.</p>';
+      return;
+    }
     if (!b) {
       if (target.t === 'frame') {
         host.innerHTML = `<h3>Kopf &amp; Fuß – ${target.which === 'first' ? 'Erstseite' : 'Folgeseiten'}</h3>
@@ -299,13 +380,15 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const align = () => `<div class="ol-seg" role="group" aria-label="Ausrichtung">${(['left', 'center', 'right'] as const).map((a) =>
       `<button type="button" class="btn small${(b.align ?? (b.kind === 'text' || b.kind === 'logo' ? 'left' : 'center')) === a ? ' accent' : ''}" data-ol-align="${a}">${a === 'left' ? '⇤ links' : a === 'center' ? '↔ Mitte' : 'rechts ⇥'}</button>`).join('')}</div>`;
     const unknown = b.kind === 'text' ? unknownLayoutVars(b.text ?? '', varMap()) : [];
-    host.innerHTML = `<h3>${esc(BLOCK_KINDS.find((k) => k.kind === b.kind)!.label)}</h3>
+    host.innerHTML = `<h3>${esc(blockLabel(b.kind).label)}</h3>
       <div class="ol-xywh">${n('x', 'X')}${n('y', 'Y')}${n('w', 'Breite', 1, 0.2)}${n('h', 'Höhe', 1, 0.2)}</div>
       <p class="muted small">mm von links oben</p>
       ${b.kind === 'text' ? `
         <label>Text <textarea data-ol-b="text" rows="5">${esc(b.text ?? '')}</textarea></label>
         ${unknown.length ? `<p class="small err">Unbekannt: ${unknown.map((u) => `{${esc(u)}}`).join(', ')} – bleibt so im Angebot stehen.</p>` : ''}
         <label>Variable einfügen <select data-ol-var><option value="">{ … }</option>
+          ${target.t === 'tile' ? `<optgroup label="Je Maschine">${TILE_VARS.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} – ${esc(v.hint)}</option>`).join('')}</optgroup>
+          <optgroup label="Infofelder">${c.fields.map((f) => `<option value="${esc(f.label)}">${esc(f.label)}</option>`).join('')}</optgroup>` : ''}
           <optgroup label="Fest">${SYSTEM_VARS.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} – ${esc(v.hint)}</option>`).join('')}</optgroup>
           <optgroup label="Verkaufs-Infos">${lineViews.map((f) => `<option value="${esc(f.label)}">${esc(f.label)}</option>`).join('')}</optgroup>
           <optgroup label="Globale Variablen">${globals.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('') || '<option disabled>keine – Reiter „Globale Variablen“</option>'}</optgroup>
@@ -320,6 +403,10 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       ${b.kind === 'logo' ? `${align()}<p class="muted small">${L.logo ? `Logo: ${esc(L.logo.fileName)}` : 'Noch kein Logo – unter „Briefpapier, Logo &amp; Ränder“ hochladen.'} Wird eingepasst, Seitenverhältnis bleibt.</p>` : ''}
       ${b.kind === 'image' ? `${align()}<label class="btn file-btn">${b.file ? 'Anderes Bild …' : 'Bild hochladen …'}<input type="file" accept="image/png,image/jpeg,image/webp" data-ol-imgfile hidden /></label>
         <p class="muted small">PNG oder JPG, wird auf höchstens 1600 px verkleinert.</p>` : ''}
+      ${b.kind === 'pic' ? `${align()}<p class="muted small">Bild der Maschine (Angebotsbild aus dem Katalog, sonst das 3D-Bild) – nur wenn im Angebotsfenster „Vorschaubilder“ an ist. Wird eingepasst.</p>` : ''}
+      ${b.kind === 'options' ? `<div class="ol-xywh">${n('size', 'Schrift pt', 0.5, 4)}${col('color', 'Schriftfarbe')}</div>
+        <label class="ol-check small"><input type="checkbox" data-ol-prices${b.prices ? ' checked' : ''} /> Preis je Option zeigen</label>
+        <p class="muted small">Je gewählter Option eine Zeile (Kurzzeichen, Art: Bezeichnung). Bei vielen Optionen wird die Liste länger und schiebt alles darunter nach unten.</p>` : ''}
       ${b.kind === 'drawing' || b.kind === 'overview' ? `${align()}<p class="muted small">${b.kind === 'drawing' ? 'Die Anlage als Zeichnung (wie bisher auf dem Deckblatt).' : 'Bild der Anlage aus dem 3D mit Positionsnummern.'} Wird beim Erstellen des Angebots eingesetzt.</p>` : ''}
       <div class="row wrap ol-actions">
         <button type="button" class="btn small" data-ol="front" title="nach vorne">⤒ vorne</button>
@@ -412,6 +499,10 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (off) { const p = L.pages.find((x) => x.id === off.dataset.olPageoff); if (p) change(() => { if (p.off) delete p.off; else p.off = true; }); return; }
     const pr = t.closest<HTMLElement>('[data-ol-page]');
     if (pr && !t.closest('[data-drag-handle]')) { target = { t: 'page', id: pr.dataset.olPage! }; selected = null; drawPages(); return; }
+    const tg2 = t.closest<HTMLElement>('[data-ol-target]');
+    if (tg2) { target = { t: tg2.dataset.olTarget as 'tile' | 'table' }; selected = null; drawPages(); return; }
+    const tc = t.closest<HTMLElement>('[data-ol-tcol-del]');
+    if (tc && L.table) { const k = tc.dataset.olTcolDel; change(() => { L.table!.cols = L.table!.cols.filter((x) => x.key !== k); }); return; }
     const ab = t.closest<HTMLElement>('[data-ol-addblock]');
     if (ab) { addBlock(ab.dataset.olAddblock as BlockKind); return; }
     const al = t.closest<HTMLElement>('[data-ol-align]');
@@ -421,20 +512,28 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const cp = t.closest<HTMLElement>('[data-ol-copy]');
     if (cp) { void navigator.clipboard?.writeText(`{${cp.dataset.olCopy}}`).then(() => toast(`{${cp.dataset.olCopy}} kopiert`)).catch(() => {}); return; }
     const ld = t.closest<HTMLElement>('[data-ol-letterdel]');
-    if (ld) { const k = ld.dataset.olLetterdel as 'letterFirst' | 'letterFollow'; const old = L[k]; change(() => { delete L[k]; }); void dropOfferFile(old?.path); return; }
-    if (t.closest('[data-ol-logodel]')) { const old = L.logo; change(() => { delete L.logo; }); void dropOfferFile(old?.path); return; }
+    if (ld) { const k = ld.dataset.olLetterdel as 'letterFirst' | 'letterFollow'; const old = L[k]; change(() => { delete L[k]; }); void dropUnusedOfferFile(old?.path, T); return; }
+    if (t.closest('[data-ol-logodel]')) { const old = L.logo; change(() => { delete L.logo; }); void dropUnusedOfferFile(old?.path, T); return; }
     if (t.closest('[data-ol-vdel]')) { const i = Number(t.closest<HTMLElement>('[data-i]')?.dataset.i); globals = globals.filter((_, k) => k !== i); varsDirty = true; drawVars(); return; }
     // Klick auf leere Blattfläche = Auswahl aufheben
-    if (t.closest('[data-ol-sheet]') && !t.closest('[data-ol-block]')) { if (selected) { selected = null; drawSheet(); drawProps(); } return; }
+    if (t.closest('[data-ol-sheet]') && !t.closest('[data-ol-block]') && !t.closest('[data-ol]')) { if (selected) { selected = null; drawSheet(); drawProps(); } return; }
     const act = t.closest<HTMLElement>('[data-ol]')?.dataset.ol;
     if (!act) return;
     const b = findBlock(selected);
     const list = curBlocks();
+    if (act.startsWith('tpl-')) { tplAction(act); return; }
+    if (act === 'tile-new' || act === 'tile-reset') {
+      if (act === 'tile-reset' && !confirm('Kachel auf den Vorschlag zurücksetzen?')) return;
+      change(() => { L.tile = defaultTile(innerW()); selected = null; }); return;
+    }
+    if (act === 'tile-del') { if (confirm('Eigene Kachel entfernen? Im Angebot steht dann wieder der bisherige Kasten.')) change(() => { delete L.tile; selected = null; }); return; }
+    if (act === 'table-new') { change(() => { L.table = defaultTable(); }); return; }
+    if (act === 'table-del') { if (confirm('Eigene Tabelle entfernen? Im Angebot steht dann wieder die bisherige Positionsübersicht.')) change(() => { delete L.table; }); return; }
     if (act === 'undo') { const s = undoStack.pop(); if (s) { redoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'redo') { const s = redoStack.pop(); if (s) { undoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'reset') {
-      if (!confirm('Das ganze Angebots-Layout auf den Standard zurücksetzen? Eigene Seiten und Bausteine gehen verloren (Rückgängig ↶ geht danach noch).')) return;
-      change(() => { const d = defaultOfferLayout(); Object.assign(L, { ...d, letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo }); selected = null; target = { t: 'page', id: d.pages[0].id }; });
+      if (!confirm('Diese Vorlage auf den Standard-Aufbau zurücksetzen? Eigene Seiten und Bausteine gehen verloren (Rückgängig ↶ geht danach noch).')) return;
+      change(() => { const d = defaultOfferLayout(); Object.assign(L, { ...d, id: L.id, name: L.name, letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo }); selected = null; target = { t: 'page', id: d.pages[0].id }; });
     } else if (act === 'probe') void probePdf(t.closest('button'));
     else if (act === 'del' && b) change(() => { list.splice(list.indexOf(b), 1); selected = null; });
     else if (act === 'dup' && b) dupBlock(b);
@@ -479,6 +578,25 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       if (t.dataset.olP === 'title') { p.title = t.value; queueSave(); const row = body.querySelector(`[data-ol-page="${CSS.escape(p.id)}"] b`); if (row) row.textContent = t.value; }
       return;
     }
+    if (t.dataset.olTile && L.tile) {
+      const v = Number(t.value);
+      if (Number.isFinite(v)) { L.tile[t.dataset.olTile as 'h' | 'gap'] = Math.max(t.dataset.olTile === 'h' ? 5 : 0, v); queueSave(); drawSheet(); }
+      return;
+    }
+    if (t.dataset.olTcol && L.table) {
+      const [k, f] = t.dataset.olTcol.split('|');
+      const col = L.table.cols.find((x) => x.key === k);
+      if (!col) return;
+      if (f === 'label') col.label = t.value;
+      if (f === 'w') { const v = Number(t.value); if (Number.isFinite(v)) col.w = Math.max(0, v); }
+      queueSave(); drawSheet(); return;
+    }
+    if (t.dataset.olTset && L.table) {
+      const k = t.dataset.olTset as 'size' | 'picH' | 'headFill' | 'headColor';
+      if (k === 'headFill' || k === 'headColor') L.table[k] = t.value;
+      else { const v = Number(t.value); if (Number.isFinite(v)) L.table[k] = v; }
+      queueSave(); drawSheet(); return;
+    }
     if (t.dataset.olMargin) {
       const v = Number(t.value);
       if (Number.isFinite(v)) { L.margins[t.dataset.olMargin as keyof OfferLayout['margins']] = Math.max(0, v); queueSave(); }
@@ -497,6 +615,17 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   const onChange = async (e: Event) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     if (t.matches('[data-ol-b]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; if (t.dataset.olB === 'text') drawProps(); return; }
+    if (t.matches('[data-ol-tpl]')) { switchTo(t.value); return; }
+    if (t.matches('[data-ol-prices]')) { const b = findBlock(selected); if (b) change(() => { if ((t as HTMLInputElement).checked) b.prices = true; else delete b.prices; }); return; }
+    if (t.matches('[data-ol-tflag]') && L.table) { const k = (t as HTMLInputElement).dataset.olTflag as 'zebra' | 'sum'; change(() => { L.table![k] = (t as HTMLInputElement).checked; }); return; }
+    if (t.matches('[data-ol-talign]') && L.table) { const col = L.table.cols.find((x) => x.key === (t as HTMLSelectElement).dataset.olTalign); if (col) change(() => { col.align = t.value as LayoutBlock['align']; }); return; }
+    if (t.matches('[data-ol-tadd]') && L.table) {
+      const k = t.value; t.value = '';
+      const def = TABLE_COLS.find((x) => x.key === k);
+      const f = c.fields.find((x) => `field:${x.key}` === k);
+      if (def || f) change(() => { L.table!.cols.push(def ? { key: def.key, label: def.label, w: def.w, ...(def.align ? { align: def.align } : {}) } : { key: k, label: f!.label, w: 20, align: 'right' }); });
+      return;
+    }
     if (t.matches('[data-ol-grid]')) { grid = Number(t.value); return; }
     if (t.matches('[data-ol-none]')) {
       const b = findBlock(selected); const k = (t as HTMLInputElement).dataset.olNone as 'color' | 'fill';
@@ -546,7 +675,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const ref = await uploadOfferFile(file, 'application/pdf', file.name, k === 'letterFirst' ? 'brief1' : 'brief2');
       const old = L[k];
       change(() => { L[k] = ref; });
-      void dropOfferFile(old?.path);
+      void dropUnusedOfferFile(old?.path, T);
       toast(pages > 1 && k === 'letterFirst' && !L.letterFollow ? 'Briefpapier gespeichert – Seite 2 gilt als Folgeseite' : 'Briefpapier gespeichert');
       return;
     }
@@ -555,7 +684,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const ref = await uploadOfferFile(png, 'image/png', file.name, 'logo');
       const old = L.logo;
       change(() => { L.logo = ref; });
-      void dropOfferFile(old?.path);
+      void dropUnusedOfferFile(old?.path, T);
       toast('Logo gespeichert');
       return;
     }
@@ -564,10 +693,95 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const ref: FileRef = await uploadOfferFile(png, 'image/png', file.name, 'bild');
     const old = b.file;
     change(() => { b.file = ref.path; });
-    if (old && !L.pages.some((p) => p.blocks.some((x) => x.file === old)) && ![...L.first, ...L.follow].some((x) => x.file === old)) void dropOfferFile(old);
+    void dropUnusedOfferFile(old, T);
+  }
+
+  /** 0.405 Vorlagen verwalten */
+  function switchTo(id: string) {
+    curId = id; selected = null; undoStack.length = 0; redoStack.length = 0;
+    const t = findTemplate(T, id)!;
+    target = t.pages[0] ? { t: 'page', id: t.pages[0].id } : { t: 'frame', which: 'first' };
+    renderOfferLayoutTab(panel, c);
+  }
+  function tplAction(act: string) {
+    const uniq = (n: string) => { let k = n, i = 2; while (T.items.some((x) => x.name === k)) k = `${n} ${i++}`; return k; };
+    if (act === 'tpl-new' || act === 'tpl-copy') {
+      const name = prompt('Name der neuen Vorlage (z. B. Kurzangebot):', uniq(act === 'tpl-copy' ? `${L.name} (Kopie)` : 'Neue Vorlage'));
+      if (!name?.trim()) return;
+      const base: OfferLayout = act === 'tpl-copy' ? JSON.parse(JSON.stringify(L)) as OfferLayout
+        : { ...defaultOfferLayout(), letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo };
+      const t: OfferTemplate = { ...base, id: newBlockId('v'), name: name.trim() };
+      T.items.push(t);
+      queueSave(0);
+      switchTo(t.id);
+      toast(`Vorlage „${t.name}“ angelegt`);
+    } else if (act === 'tpl-rename') {
+      const name = prompt('Neuer Name der Vorlage:', L.name);
+      if (!name?.trim() || name.trim() === L.name) return;
+      L.name = name.trim(); queueSave(0); renderOfferLayoutTab(panel, c);
+    } else if (act === 'tpl-def') {
+      T.def = L.id; queueSave(0); renderOfferLayoutTab(panel, c);
+      toast(`„${L.name}“ ist jetzt im Angebotsfenster vorausgewählt`);
+    } else if (act === 'tpl-del') {
+      if (T.items.length < 2 || !confirm(`Vorlage „${L.name}“ endgültig löschen?`)) return;
+      const files = [...templateFiles(L)];
+      T.items = T.items.filter((x) => x !== L);
+      if (T.def === L.id) T.def = T.items[0].id;
+      queueSave(0);
+      for (const f of files) void dropUnusedOfferFile(f, T);
+      switchTo(T.def);
+    }
+  }
+
+  /** 0.406 Einstellungen der Positionsübersicht */
+  function tableProps(): string {
+    if (!L.table) return `<h3>Positionsübersicht</h3><p class="muted small">Mit einer eigenen Tabelle bestimmst du Spalten, Reihenfolge, Breiten, Überschriften und Farben.</p>
+      <button type="button" class="btn accent" data-ol="table-new">Eigene Tabelle anlegen</button>`;
+    const t = L.table;
+    const all = [...TABLE_COLS.map((x) => ({ key: x.key, label: x.label })), ...c.fields.map((f) => ({ key: `field:${f.key}`, label: `${f.label} (Infofeld)` }))];
+    const unused = all.filter((x) => !t.cols.some((y) => y.key === x.key));
+    return `<h3>Spalten</h3>
+      <div class="ol-tcols" data-ol-tcols>
+        ${t.cols.map((col) => `<div class="ol-tcol" data-key="${esc(col.key)}">
+          ${dragHandleHtml(`Spalte ${esc(col.label)} verschieben`)}
+          <span class="grow"><input type="text" data-ol-tcol="${esc(col.key)}|label" value="${esc(col.label)}" aria-label="Überschrift" title="Überschrift" />
+            <span class="ol-tcol-sub"><span class="muted small">${esc(all.find((x) => x.key === col.key)?.label ?? col.key)}</span>
+            <input type="number" min="0" max="200" step="1" data-ol-tcol="${esc(col.key)}|w" value="${col.w}" title="Breite in mm (0 = Rest)" aria-label="Breite in mm" />
+            <select data-ol-talign="${esc(col.key)}" title="Ausrichtung" aria-label="Ausrichtung">${(['left', 'center', 'right'] as const).map((a) => `<option value="${a}"${(col.align ?? (['machine', 'optprice', 'total'].includes(col.key) ? 'right' : 'left')) === a ? ' selected' : ''}>${a === 'left' ? '⇤ links' : a === 'center' ? '↔ mitte' : '⇥ rechts'}</option>`).join('')}</select></span></span>
+          <button type="button" class="icon-btn" data-ol-tcol-del="${esc(col.key)}" title="Spalte entfernen" aria-label="Spalte entfernen">✕</button>
+        </div>`).join('')}
+      </div>
+      <label class="small">Spalte hinzufügen <select data-ol-tadd><option value="">+ Spalte …</option>${unused.map((x) => `<option value="${esc(x.key)}">${esc(x.label)}</option>`).join('')}</select></label>
+      <h3>Aussehen</h3>
+      <div class="ol-xywh">
+        <label class="ol-n">Schrift pt<input type="number" min="5" max="20" step="0.5" data-ol-tset="size" value="${t.size}" /></label>
+        <label class="ol-n">Bildhöhe mm<input type="number" min="4" max="60" step="1" data-ol-tset="picH" value="${t.picH}" /></label>
+        <label class="ol-n">Kopf Hintergrund<input type="color" data-ol-tset="headFill" value="${esc(t.headFill)}" /></label>
+        <label class="ol-n">Kopf Schrift<input type="color" data-ol-tset="headColor" value="${esc(t.headColor)}" /></label>
+      </div>
+      <label class="ol-check small"><input type="checkbox" data-ol-tflag="zebra"${t.zebra ? ' checked' : ''} /> jede zweite Zeile hinterlegt</label>
+      <label class="ol-check small"><input type="checkbox" data-ol-tflag="sum"${t.sum ? ' checked' : ''} /> Summenzeile unten</label>
+      <p class="muted small">Bilder erscheinen, wenn im Angebotsfenster „Vorschaubilder“ an ist. Mit Bereichen kommen Zwischensummen dazu.</p>
+      <button type="button" class="btn danger" data-ol="table-del">Eigene Tabelle entfernen</button>`;
+  }
+  function bindTableSort(host: HTMLElement) {
+    const list = host.querySelector<HTMLElement>('[data-ol-tcols]');
+    if (!list || !L.table) return;
+    makeSortable(list, { item: '.ol-tcol', onChange: (rows) => change(() => { const keys = rows.map((r) => r.dataset.key); L.table!.cols.sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)); }) });
   }
 
   function addBlock(kind: BlockKind) {
+    if (target.t === 'tile') {
+      const tw = innerW();
+      const b: LayoutBlock = { id: newBlockId(), kind, x: 2, y: 2, w: kind === 'pic' ? 40 : kind === 'line' ? tw - 4 : kind === 'options' ? 90 : 60, h: kind === 'pic' ? 40 : kind === 'line' ? 1 : kind === 'options' ? 15 : 8 };
+      if (kind === 'text') Object.assign(b, { text: '{Name}', size: 9.5 });
+      if (kind === 'options') Object.assign(b, { size: 9, prices: true });
+      if (kind === 'pic') b.align = 'center';
+      if (kind === 'rect') b.fill = '#eef2f7';
+      if (kind === 'line') Object.assign(b, { color: '#1f2328', lw: 0.75 });
+      change(() => { L.tile?.blocks.push(b); selected = b.id; });
+      return;
+    }
     const m = L.margins;
     const w = kind === 'line' ? 80 : kind === 'logo' ? 45 : kind === 'text' ? 80 : 60;
     const h = kind === 'line' ? 2 : kind === 'logo' ? 16 : kind === 'text' ? 12 : 40;
@@ -654,7 +868,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const blob = async (p?: string) => (p ? offerFile(p).catch(() => null) : null);
       const bytes = async (p?: string) => { const b = await blob(p); return b ? new Uint8Array(await b.arrayBuffer()) : null; };
       const files = new Map<string, NonNullable<Awaited<ReturnType<typeof imgOf>>>>();
-      for (const p of [...L.pages.flatMap((x) => x.blocks), ...L.first, ...L.follow]) {
+      for (const p of [...L.pages.flatMap((x) => x.blocks), ...L.first, ...L.follow, ...(L.tile?.blocks ?? [])]) {
         if (p.kind === 'image' && p.file && !files.has(p.file)) { const b = await blob(p.file); const i = b ? await imgOf(b) : null; if (i) files.set(p.file, i); }
       }
       const logoBlob = await blob(L.logo?.path);
@@ -664,7 +878,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
         offer: { positions: [], total: 123456, missing: 0 } as never,
         parts: { cover: true, summary: true, table: true, picture: true, details: true, capa: false },
         drawing: null, overview: ph?.data ?? null, images: new Map(), lists: [],
-        design: { layout: L, vars, logo: logoBlob ? await imgOf(logoBlob) : null, files, drawing: ph, overview: ph, letter: { first: await bytes(L.letterFirst?.path), follow: await bytes(L.letterFollow?.path) } },
+        design: { layout: L, vars, logo: logoBlob ? await imgOf(logoBlob) : null, files, drawing: ph, overview: ph, letter: { first: await bytes(L.letterFirst?.path), follow: await bytes(L.letterFollow?.path) }, fields: c.fields },
       }, 'Probe-Angebot.pdf');
     } catch (err) {
       toast(`Probe-PDF fehlgeschlagen: ${errorText(err)}`, 'err');
@@ -677,7 +891,12 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   panel.addEventListener('pointerdown', onDown);
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', onResize);
-  detach = () => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
+  // 0.405: beim Neuzeichnen derselben Fläche (Vorlagenwechsel) die alten Handler wieder abmelden
+  detach = () => {
+    window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
+    panel.removeEventListener('click', onClick); panel.removeEventListener('input', onInput);
+    panel.removeEventListener('change', onChange); panel.removeEventListener('pointerdown', onDown);
+  };
   draw();
 }
 

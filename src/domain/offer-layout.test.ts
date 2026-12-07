@@ -58,3 +58,57 @@ describe('offer-layout Daten', () => {
     expect(fitBox({ x: 0, y: 0, w: 100, h: 50 }, { w: 200, h: 200 }, 'center')).toEqual({ x: 25, y: 0, w: 50, h: 50 });
   });
 });
+
+describe('0.405 mehrere Vorlagen', async () => {
+  const { cleanOfferTemplates, templatesFromLayout, findTemplate, templateParts, templateFiles } = await import('./offer-layout');
+  it('altes Layout wird Vorlage „Standard“ und übersteht das Säubern', () => {
+    const t = templatesFromLayout(defaultOfferLayout());
+    expect(cleanOfferTemplates(JSON.parse(JSON.stringify(t)))).toEqual(t);
+  });
+  it('Standard fällt auf die erste zurück, doppelte Ids fliegen raus', () => {
+    const d = defaultOfferLayout();
+    const t = cleanOfferTemplates({ items: [{ ...d, id: 'a', name: 'A' }, { ...d, id: 'a', name: 'B' }, { ...d, id: 'k', name: '' }], def: 'weg' })!;
+    expect(t.items.map((x) => x.name)).toEqual(['A', 'Vorlage']);
+    expect(t.def).toBe('a');
+    expect(findTemplate(t, 'k')?.id).toBe('k');
+    expect(findTemplate(t, 'gibtsnicht')?.id).toBe('a');
+  });
+  it('Haken nach Vorlage', () => {
+    const d = defaultOfferLayout();
+    d.pages = d.pages.filter((p) => p.kind !== 'table');
+    d.pages.find((p) => p.kind === 'capa')!.off = true;
+    expect(templateParts(d)).toEqual({ cover: true, summary: true, table: false, picture: true, details: true, capa: false });
+  });
+  it('Dateien einer Vorlage', () => {
+    const d = defaultOfferLayout();
+    d.logo = { path: 'offer_logo', fileName: 'l', sizeBytes: 1 };
+    d.pages[0].blocks.push({ id: 'i', kind: 'image', x: 0, y: 0, w: 1, h: 1, file: 'offer_bild' });
+    expect([...templateFiles(d)].sort()).toEqual(['offer_bild', 'offer_logo']);
+  });
+});
+
+describe('0.406 Positions-Kachel', async () => {
+  const { defaultTile, growTile, textHeight, cleanOfferLayout: clean } = await import('./offer-layout');
+  it('Optionen wachsen, darunter rutscht nach, Rahmen wächst mit', () => {
+    const t = defaultTile(176);
+    const g = growTile(t, (b) => (b.kind === 'options' ? 24 : null));
+    const by = (id: string) => g.blocks.find((b) => b.id === id)!;
+    expect(g.h).toBe(72);
+    expect(by('t-opt').h).toBe(24);
+    expect(by('t-p3').y).toBeCloseTo(61.5);
+    expect(by('t-frame').h).toBe(72);
+    expect(by('t-pos').y).toBe(1.6);
+  });
+  it('ohne Mehrbedarf bleibt alles', () => {
+    const t = defaultTile();
+    expect(growTile(t, () => 1).h).toBe(t.h);
+  });
+  it('Texthöhe wächst mit Länge', () => {
+    expect(textHeight('a'.repeat(400), 100, 9)).toBeGreaterThan(textHeight('a', 100, 9) * 3);
+  });
+  it('Kachel und Tabelle überstehen das Säubern', async () => {
+    const { defaultOfferLayout: d, defaultTable } = await import('./offer-layout');
+    const l = { ...d(), tile: defaultTile(), table: defaultTable() };
+    expect(clean(JSON.parse(JSON.stringify(l)))).toEqual(l);
+  });
+});
