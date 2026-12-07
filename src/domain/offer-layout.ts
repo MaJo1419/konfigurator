@@ -67,6 +67,8 @@ export interface LayoutPage {
   top?: number;
   /** Seite vorübergehend nicht ausgeben */
   off?: boolean;
+  /** 0.408: erzeugten Inhalt weglassen – Seite besteht nur aus eigenen Bausteinen (mit Variablen wie {Summe netto}) */
+  own?: boolean;
 }
 
 export interface FileRef { path: string; fileName: string; sizeBytes: number }
@@ -101,6 +103,10 @@ export interface TileDesign {
   /** Abstand zur nächsten Kachel (mm) */
   gap: number;
   blocks: LayoutBlock[];
+  /** 0.408: Überschrift „Positionen im Detail“ weglassen */
+  noTitle?: boolean;
+  /** 0.408: Summenzeile am Ende weglassen */
+  noSum?: boolean;
 }
 /** 0.406 Spalte der Positionsübersicht */
 export interface TableCol {
@@ -157,6 +163,9 @@ export const SYSTEM_VARS: { name: string; hint: string }[] = [
   { name: 'Anlage', hint: 'Name der Anlage' },
   { name: 'Standort', hint: 'Verkaufs-Feld mit „Standort“ im Namen' },
   { name: 'Summe netto', hint: 'Gesamtpreis' },
+  { name: 'Summe Maschinen', hint: 'alle Maschinenpreise zusammen' },
+  { name: 'Summe Optionen', hint: 'alle Optionen zusammen' },
+  { name: 'Bereiche', hint: 'Anzahl Bereiche' },
   { name: 'Positionen', hint: 'Anzahl Positionen' },
   { name: 'Seite', hint: 'Seitennummer' },
   { name: 'Seiten', hint: 'Anzahl Seiten' },
@@ -273,6 +282,7 @@ export function cleanOfferLayout(v: unknown): OfferLayout | null {
     };
     if (typeof p.top === 'number' && isContent(kind)) page.top = num(p.top, 20, 0, 280);
     if (p.off === true) page.off = true;
+    if (p.own === true && isContent(kind)) page.own = true;
     pages.push(page);
   }
   const m = (o.margins ?? {}) as Record<string, unknown>;
@@ -348,7 +358,8 @@ export function fillVars(text: string, vars: VarMap): string {
 
 /** Variablen in einem Text, die es nicht gibt (für Hinweise im Designer) */
 export function unknownLayoutVars(text: string, vars: VarMap): string[] {
-  return [...text.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).filter((n) => !vars.has(norm(n)));
+  // 0.408: {Summe <Bereich>} und {<Liste> gesamt} entstehen erst im Angebot
+  return [...text.matchAll(/\{([^{}]+)\}/g)].map((m) => m[1]).filter((n) => !vars.has(norm(n)) && !/^summe\s|\sgesamt$/i.test(n.trim()));
 }
 
 /** Bild in einen Kasten einpassen (Seitenverhältnis bleibt), ausgerichtet nach `align`, oben bündig */
@@ -481,7 +492,10 @@ export function defaultTable(): TableDesign {
 function cleanTile(v: unknown): TileDesign | undefined {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== 'object' || !Array.isArray(o.blocks)) return undefined;
-  return { h: num(o.h, 60, 5, 280), gap: num(o.gap, 5, 0, 50), blocks: blocks(o.blocks) };
+  const t: TileDesign = { h: num(o.h, 60, 5, 280), gap: num(o.gap, 5, 0, 50), blocks: blocks(o.blocks) };
+  if (o.noTitle === true) t.noTitle = true;
+  if (o.noSum === true) t.noSum = true;
+  return t;
 }
 function cleanTable(v: unknown): TableDesign | undefined {
   const o = v as Record<string, unknown> | null;

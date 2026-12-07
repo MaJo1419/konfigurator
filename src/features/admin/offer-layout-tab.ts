@@ -170,7 +170,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
         <div class="ol-pages" data-ol-pages>
           ${L.pages.map((p) => `<div class="ol-item ol-page${target.t === 'page' && target.id === p.id ? ' on' : ''}${p.off ? ' off' : ''}" data-ol-page="${esc(p.id)}" role="button" tabindex="0">
             ${dragHandleHtml(`Seite ${esc(p.title)} verschieben`)}
-            <span class="grow"><b>${esc(p.title)}</b><br /><span class="muted small">${esc(kindLabel(p.kind))}${isContent(p.kind) ? ' · erzeugt' : ''}</span></span>
+            <span class="grow"><b>${esc(p.title)}</b><br /><span class="muted small">${esc(kindLabel(p.kind))}${isContent(p.kind) ? (p.own ? ' · eigene Bausteine' : ' · erzeugt') : ''}</span></span>
             <button type="button" class="icon-btn" data-ol-pageoff="${esc(p.id)}" title="${p.off ? 'Seite wieder ausgeben' : 'Seite vorübergehend nicht ausgeben'}" aria-label="an/aus">${p.off ? '◌' : '👁'}</button>
           </div>`).join('')}
         </div>
@@ -198,6 +198,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
           : target.t === 'table' ? 'Vorschau mit Beispielzeilen. Spalten rechts auswählen, ziehen zum Sortieren, Breite 0 = Rest.'
           : target.t === 'frame'
           ? `Diese Bausteine liegen auf jeder ${target.which === 'first' ? 'Seite mit „Erstseite“' : 'Folgeseite'} (Kopf- und Fußzeile). {Seite} und {Seiten} zählen die Blätter.`
+          : pg && isContent(pg.kind) && pg.own ? 'Selbst gestaltete Seite: ein Blatt, nur deine Bausteine. Summen als Variablen, z. B. {Summe netto}.'
           : pg && isContent(pg.kind) ? 'Die graue Fläche füllt der Konfigurator (läuft über so viele Blätter wie nötig). Eigene Bausteine stehen nur auf dem ersten Blatt.'
             : 'Klicken = auswählen · ziehen = verschieben · Eck unten rechts = Größe · Pfeiltasten = 1 mm (Umschalt 5 mm) · Entf = löschen · Strg+D = doppeln'}</p>
       </section>
@@ -229,7 +230,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const frame = target.t === 'page' ? (paper === 'first' ? L.first : paper === 'follow' ? L.follow : []) : [];
     const m = L.margins;
     let html = '<img class="ol-letter" data-ol-letter alt="" hidden />';
-    if (pg && isContent(pg.kind)) {
+    if (pg && isContent(pg.kind) && !pg.own) {
       const top = Math.max(pg.top ?? m.top, 0);
       html += `<div class="ol-content" style="${box({ x: m.left, y: top, w: A4.w - m.left - m.right, h: A4.h - m.bottom - top })}"><span>${esc(kindLabel(pg.kind))}<br /><small>wird vom Konfigurator erzeugt</small></span></div>`;
     } else {
@@ -340,6 +341,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       host.innerHTML = L.tile ? `<h3>Positions-Kachel</h3>
         <div class="ol-xywh"><label class="ol-n">Höhe (mm)<input type="number" min="5" max="280" step="1" data-ol-tile="h" value="${Math.round(L.tile.h)}" /></label>
           <label class="ol-n">Abstand (mm)<input type="number" min="0" max="50" step="1" data-ol-tile="gap" value="${L.tile.gap}" /></label></div>
+        <label class="ol-check small"><input type="checkbox" data-ol-tileflag="noTitle"${L.tile.noTitle ? '' : ' checked'} /> Überschrift „Positionen im Detail“</label>
+        <label class="ol-check small"><input type="checkbox" data-ol-tileflag="noSum"${L.tile.noSum ? '' : ' checked'} /> Summenzeile am Ende</label>
         <p class="muted small">Breite = Seite ohne Ränder (${Math.round(innerW())} mm). Baustein oben einfügen oder anklicken.</p>
         <p class="muted small">Variablen je Maschine: ${TILE_VARS.map((v) => `{${esc(v.name)}}`).join(', ')} und alle Infofelder.</p>
         <div class="row wrap"><button type="button" class="btn" data-ol="tile-reset">Kachel zurücksetzen</button>
@@ -364,7 +367,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
             <option value="follow"${pg.paper === 'follow' ? ' selected' : ''}>Folgeseite</option>
             <option value="none"${pg.paper === 'none' ? ' selected' : ''}>ohne (leeres Blatt)</option>
           </select></label>
-        ${isContent(pg.kind) ? `<label>Inhalt beginnt auf dem ersten Blatt bei (mm von oben)
+        ${isContent(pg.kind) ? `<label class="ol-check small"><input type="checkbox" data-ol-p="own"${pg.own ? ' checked' : ''} /> Selbst gestalten: erzeugten Inhalt weglassen, nur eigene Bausteine</label>
+          <p class="muted small">${pg.own ? 'Setze Texte mit Variablen wie {Summe netto}, {Summe Maschinen}, {Summe Optionen}, {Summe &lt;Bereich&gt;} oder {&lt;Liste&gt; gesamt}, Bilder, Linien und Flächen frei aufs Blatt.' : 'Haken setzen, um die Seite komplett selbst zu gestalten.'}</p>` : ''}
+        ${isContent(pg.kind) && !pg.own ? `<label>Inhalt beginnt auf dem ersten Blatt bei (mm von oben)
           <input type="number" data-ol-p="top" min="0" max="270" step="1" value="${Math.round(pg.top ?? L.margins.top)}" /></label>` : ''}
         <p class="muted small">${esc(PAGE_KINDS.find((k) => k.kind === pg.kind)?.hint ?? '')}</p>
         ${pg.kind === 'cover' || isContent(pg.kind) ? '<p class="muted small">Ob die Seite ins Angebot kommt, entscheiden weiter die Haken im Angebotsfenster der Anlage.</p>' : '<p class="muted small">Textseiten kommen immer ins Angebot (außer ◌ aus).</p>'}
@@ -389,6 +394,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
         <label>Variable einfügen <select data-ol-var><option value="">{ … }</option>
           ${target.t === 'tile' ? `<optgroup label="Je Maschine">${TILE_VARS.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} – ${esc(v.hint)}</option>`).join('')}</optgroup>
           <optgroup label="Infofelder">${c.fields.map((f) => `<option value="${esc(f.label)}">${esc(f.label)}</option>`).join('')}</optgroup>` : ''}
+          <optgroup label="Summen technischer Listen">${c.fields.filter((f) => f.type === 'number').map((f) => `<option value="${esc(f.label)} gesamt">${esc(f.label)} gesamt</option>`).join('')}</optgroup>
           <optgroup label="Fest">${SYSTEM_VARS.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} – ${esc(v.hint)}</option>`).join('')}</optgroup>
           <optgroup label="Verkaufs-Infos">${lineViews.map((f) => `<option value="${esc(f.label)}">${esc(f.label)}</option>`).join('')}</optgroup>
           <optgroup label="Globale Variablen">${globals.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('') || '<option disabled>keine – Reiter „Globale Variablen“</option>'}</optgroup>
@@ -642,6 +648,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       return;
     }
     if (t.matches('[data-ol-p="paper"]')) { const p = curPage(); if (p) change(() => { p.paper = t.value as PaperKind; }); return; }
+    if (t.matches('[data-ol-p="own"]')) { const p = curPage(); if (p) change(() => { if ((t as HTMLInputElement).checked) p.own = true; else delete p.own; }); return; }
+    if (t.matches('[data-ol-tileflag]') && L.tile) { const k = (t as HTMLInputElement).dataset.olTileflag as 'noTitle' | 'noSum'; change(() => { if ((t as HTMLInputElement).checked) delete L.tile![k]; else L.tile![k] = true; }); return; }
     if (t.matches('[data-ol-p="top"]')) { const p = curPage(); const v = Number(t.value); if (p && Number.isFinite(v)) change(() => { p.top = Math.max(0, v); }); return; }
     if (t.matches('[data-ol-add-page]')) {
       const kind = t.value as PageKind; t.value = '';
@@ -860,7 +868,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const vars = buildVars({
         system: {
           Datum: new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }), Anlage: sample('Anlage'),
-          'Summe netto': '123.456,00 €', Positionen: '12', Version: __APP_VERSION__,
+          'Summe netto': '123.456,00 €', 'Summe Maschinen': '110.000,00 €', 'Summe Optionen': '13.456,00 €', Bereiche: '2', Positionen: '12', Version: __APP_VERSION__,
         },
         line: lineViews.map((f) => ({ key: f.key, label: f.label, short: f.short, value: sample(f.label) })),
         globals,
