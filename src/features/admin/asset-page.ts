@@ -18,6 +18,7 @@ import { bindProcess, processTabHtml, readProcess, showProcessTab } from './proc
 import { bindPlanPdf, planPdfHtml } from './plan-pdf-section';
 import { bindPhoto, photoHtml } from './photo-section';
 import { bindInfo, infoHtml } from './info-section';
+import { assetLangHtml, bindAssetLang } from './asset-lang-section';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
 type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
@@ -54,7 +55,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const group = isGroup(asset);
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
-    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${photoHtml()}${planPdfHtml()}${group ? '' : infoHtml()}${parts.used}` },
+    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${photoHtml()}${planPdfHtml()}${group ? '' : infoHtml()}${group ? '' : assetLangHtml()}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
@@ -117,6 +118,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const pdf = bindPlanPdf(form, asset);
   const photo = bindPhoto(form, asset); // 0.293
   const info = bindInfo(form, asset); // 0.304 Datenblatt + Clip
+  if (!group) bindAssetLang(form, asset, c); // 0.413 Übersetzungen fürs Angebot
   let ports: ReturnType<typeof bindPorts> | null = null;
   // 0.102: parametrisches Bauteil – 3D und Bezugskasten der Punkte aus dem Generator (Einstellung im Formular)
   const genNow = () => {
@@ -193,14 +195,14 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const setDirty = (on: boolean) => { dirty = on; dirtyBadge.hidden = !on; };
   form.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return; // Messen/Hochladen ändern das Formular nicht
+    if (t.closest('.viewer, [data-alang-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return; // Messen/Hochladen ändern das Formular nicht
     if (['name', 'kurz'].includes(t.getAttribute('name') ?? '')) updateTitle();
     setDirty(true);
   });
   form.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.getAttribute('name') === 'wwSeite') updateTitle();
-    if (t.closest('.viewer') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return;
+    if (t.closest('.viewer, [data-alang-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return;
     setDirty(true);
   });
   // „Nullpunkt verschieben“ aus dem Messen ändert die Verschiebungsfelder
