@@ -1,4 +1,5 @@
 import { isAdmin, logout } from '@/data/auth';
+import { esc } from './dom';
 import { bindThemeButton, themeButtonHtml } from './theme';
 import { helpButtonHtml } from '@/features/hilfe/help';
 
@@ -7,18 +8,30 @@ export function versionHtml(): string {
   return `<span class="ver-tag" title="Anlagen-Konfigurator · Version ${__APP_VERSION__}">v${__APP_VERSION__}</span>`;
 }
 
+/** 0.410: ein Schritt im Pfad oben (Start › Admin › Assets). Ohne href = aktuelle Seite. */
+export interface Crumb { label: string; href?: string }
+
 /**
  * Gemeinsamer Rahmen nach der Anmeldung:
- * Kopfzeile (Zurück, Titel, Admin-Hinweis, Hell/Dunkel, Abmelden, Version), Inhalt.
+ * Kopfzeile (Zurück, Pfad, Admin-Hinweis, Hell/Dunkel, Abmelden, Version), Inhalt.
+ * 0.410: `back` darf ein Ziel sein (z. B. '#/admin'), `crumbs` zeigt den Pfad statt eines einzelnen Titels.
  */
-export function renderLayout(root: HTMLElement, opts: { title?: string; back?: boolean }): HTMLElement {
+export function renderLayout(root: HTMLElement, opts: { title?: string; back?: boolean | string; crumbs?: Crumb[] }): HTMLElement {
+  const crumbs: Crumb[] = opts.crumbs ?? (opts.title ? [{ label: 'Start', href: '#/' }, { label: opts.title }] : []);
+  const backHref = typeof opts.back === 'string' ? opts.back : '#/';
+  const backLabel = [...crumbs].reverse().find((c) => c.href === backHref)?.label ?? 'Start';
+  const path = crumbs.length
+    ? `<nav class="crumbs" aria-label="Pfad">${crumbs.map((c, i) => (c.href && i < crumbs.length - 1
+      ? `<a href="${c.href}">${esc(c.label)}</a>`
+      : `<strong aria-current="page">${esc(c.label)}</strong>`)).join('<span class="crumb-sep" aria-hidden="true">›</span>')}</nav>`
+    : '<strong>Anlagen-Konfigurator</strong>';
   root.innerHTML = `
     <div class="app">
       <header class="topbar">
-        ${opts.back ? '<a class="btn ghost" href="#/" aria-label="Zurück zur Übersicht">← <span class="hide-sm">Übersicht</span></a>' : ''}
-        <strong class="title">${opts.title ?? 'Anlagen-Konfigurator'}</strong>
+        ${opts.back ? `<a class="btn ghost back-btn" href="${backHref}" aria-label="Zurück zu ${esc(backLabel)}" title="Zurück zu ${esc(backLabel)}">←</a>` : ''}
+        <span class="title">${path}</span>
         <span class="spacer"></span>
-        ${isAdmin() ? '<span class="badge">Admin</span>' : ''}
+        ${isAdmin() ? '<span class="badge">Admin</span>' : '<a class="btn ghost" href="#/admin" data-admin-login title="Als Admin anmelden">Admin</a>'}
         ${helpButtonHtml()}
         ${themeButtonHtml()}
         <button type="button" class="btn" data-logout>Abmelden</button>

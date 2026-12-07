@@ -28,7 +28,7 @@ const TAB_KEY = 'konfigurator.assetTab';
  * Lässt sich auch in einem eigenen Browserfenster öffnen (…&fenster=1), z. B. auf dem zweiten Bildschirm.
  */
 export function renderAssetPage(root: HTMLElement): void | (() => void) {
-  const main = renderLayout(root, { title: 'Admin', back: true });
+  const main = renderLayout(root, { back: '#/admin?seite=assets', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Admin', href: '#/admin' }, { label: 'Assets', href: '#/admin?seite=assets' }, { label: 'Asset' }] });
   if (!isAdmin()) return renderAdminLogin(main);
   const id = routeParam('id') ?? '';
   const ownWindow = routeParam('fenster') === '1';
@@ -41,7 +41,7 @@ export function renderAssetPage(root: HTMLElement): void | (() => void) {
     (c) => {
       if (started) return; // Änderungen anderswo überschreiben keine laufende Bearbeitung
       const a = c.assets.find((x) => x.id === id);
-      if (!a) { main.innerHTML = `<p class="err">Asset „${esc(id)}“ nicht gefunden.</p><p><a class="btn" href="#/admin">Zur Asset-Liste</a></p>`; return; }
+      if (!a) { main.innerHTML = `<p class="err">Asset „${esc(id)}“ nicht gefunden.</p><p><a class="btn" href="#/admin?seite=assets">Zur Asset-Liste</a></p>`; return; }
       started = true;
       cleanup = renderEditor(main, c, a, ownWindow);
     },
@@ -73,7 +73,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   main.innerHTML = `
     <form class="asset-page${group ? ' no-view' : ''}" novalidate>
       <header class="ap-head">
-        ${ownWindow ? '' : '<a class="btn ghost" href="#/admin" data-close-link>← Assets</a>'}
+        ${ownWindow ? '' : '<a class="btn ghost" href="#/admin?seite=assets" data-close-link>← Assets</a>'}
         <strong class="ap-title" data-title>${esc(kennung(asset))}</strong>
         <span class="badge warn" data-dirty hidden>Nicht gespeichert</span>
         <span class="spacer"></span>
@@ -241,7 +241,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Trotzdem schließen?')) return;
     setDirty(false);
     if (ownWindow) window.close();
-    else navigate('/admin');
+    else navigate('/admin?seite=assets');
   };
   form.querySelector('[data-close]')!.addEventListener('click', leave);
   form.querySelector('[data-close-link]')?.addEventListener('click', (e) => { e.preventDefault(); leave(); });
@@ -249,7 +249,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     if (dirty && !confirm('Es gibt ungespeicherte Änderungen. Diese gehen hier verloren, wenn du das Asset in einem neuen Fenster öffnest. Fortfahren?')) return;
     setDirty(false);
     openAssetWindow(asset.id);
-    navigate('/admin');
+    navigate('/admin?seite=assets');
   });
   // 0.239 (Basti): Asset kopieren – kopiert den gespeicherten Stand
   form.querySelector('[data-copy]')?.addEventListener('click', () => {
@@ -266,7 +266,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       await removeAsset({ ...(model?.latest() ?? asset), planPdf: undefined, planPdfs: pdf.current().length ? pdf.current() : undefined, photo: photo.current(), ...info.current() }, parts.usedIn);
       setDirty(false);
       toast('Gelöscht');
-      if (ownWindow) window.close(); else navigate('/admin');
+      if (ownWindow) window.close(); else navigate('/admin?seite=assets');
     } catch (err) {
       msg.textContent = errorText(err);
       b.disabled = false;

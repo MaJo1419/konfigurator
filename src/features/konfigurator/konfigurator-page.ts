@@ -3,7 +3,7 @@ import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { drawingIds } from '@/data/drawings-repo';
 import { isLockActive, watchLocks, type Lock } from '@/data/locks-repo';
 import { clientId } from './soft-lock';
-import { navigate } from '@/core/router';
+import { navigate, routeParam } from '@/core/router';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { bumpVersion, versionField } from '@/domain/line-vars';
 import { openDialog } from '@/ui/dialog';
@@ -48,8 +48,9 @@ function cellText(c: Col, p: Project): string {
 }
 
 /** Übersicht der Anlagen als Tabelle wie in Excel (0.084) + neue Anlage anlegen. */
-export function renderKonfiguratorPage(root: HTMLElement): () => void {
-  const main = renderLayout(root, { title: 'Anlagen', back: true });
+export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean } = {}): () => void {
+  // 0.410: für Nutzer ist die Anlagenliste die Startseite (ohne Zurück); Admins kommen über die Kachel
+  const main = renderLayout(root, opts.home ? { crumbs: [{ label: 'Anlagen' }] } : { back: '#/', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Anlagen' }] });
   main.classList.add('sheet-page');
   main.innerHTML = `
     <div class="toolbar">
@@ -278,8 +279,21 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
     });
   }
 
-  const stopFields = watchLineFields((f) => { fields = f; cols = columns(f, layout); drawHead(); drawBody(); });
-  const stopLayout = watchLineLayout((l) => { layout = l; cols = columns(fields, l); drawHead(); drawBody(); });
+  /** 0.410: von der Startseite aus – ?neu=1 öffnet gleich „Neue Anlage“, ?oeffnen=<id> die Frage zur Anlage (einmal) */
+  let wantNew = routeParam('neu') === '1';
+  let wantOpen = routeParam('oeffnen');
+  let gotFields = false;
+  let gotLayout = false;
+  const kick = () => {
+    if (!(wantNew || wantOpen) || !gotProjects || !gotFields || !gotLayout) return;
+    history.replaceState(null, '', '#/konfigurator');
+    const p = wantOpen ? all.find((x) => x.id === wantOpen) : undefined;
+    if (wantNew) newPlant({ name: '', line: {} });
+    else if (p) openChoice(p);
+    wantNew = false; wantOpen = null;
+  };
+  const stopFields = watchLineFields((f) => { fields = f; gotFields = true; cols = columns(f, layout); drawHead(); drawBody(); kick(); });
+  const stopLayout = watchLineLayout((l) => { layout = l; gotLayout = true; cols = columns(fields, l); drawHead(); drawBody(); kick(); });
   /** 0.136: Anlagen mit Zeichnung (einmal beim Öffnen der Übersicht) */
   let drawings = new Set<string>();
   void drawingIds().then((ids) => { drawings = ids; drawBody(); }).catch(() => { /* ohne Zeichen weiter */ });
@@ -292,6 +306,6 @@ export function renderKonfiguratorPage(root: HTMLElement): () => void {
   const stopLocks = watchLocks((m) => { locks = m; redrawLocks(); });
   const lockTimer = window.setInterval(redrawLocks, 60_000);
   const stopProjects = watchProjects((projects) => { all = projects.filter((p) => !p.groupDraft); // 0.251: 3D-Räume der Maschinengruppen nicht zeigen
-    const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); });
+    const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); kick(); });
   return () => { closeFilter(); stopLocks(); clearInterval(lockTimer); stopFields(); stopLayout(); stopProjects(); };
 }

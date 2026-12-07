@@ -2505,7 +2505,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="offer"]').hidden = draft;
     $('[data-action="drawing"]').hidden = draft;
     const back = $<HTMLAnchorElement>('[data-back]');
-    back.href = draft ? '#/admin' : '#/konfigurator';
+    back.href = draft ? '#/admin?seite=groups' : '#/konfigurator';
     back.title = draft ? 'Zurück zum Admin (Maschinengruppen)' : 'Alle Anlagen';
     emptyEl.querySelector('p')!.innerHTML = draft
       ? '<strong>Neue Maschinengruppe</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine – sie wird der Einfügepunkt der Gruppe. Danach an den ⊕ weiterbauen, NGO/GO einstellen und oben „Als Maschinengruppe abspeichern“.'
