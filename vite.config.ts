@@ -22,6 +22,8 @@ function huellwerkzeugOcct(): Plugin {
       });
     },
     closeBundle() {
+      // Vitest baut mit einem Platzhalter-Ordner – dort nichts anlegen
+      if (process.env.VITEST) return;
       const to = `${outDir}/huellwerkzeug/vendor/occt/`;
       mkdirSync(to, { recursive: true });
       for (const f of OCCT_FILES) copyFileSync(occtDir + f, to + f);
