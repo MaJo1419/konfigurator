@@ -10,12 +10,13 @@
  *  5. Technische Listen (je Infofeld eine Seite): einzeln, je Bereich und gesamt
  */
 import type { Content, ContentTable, TDocumentDefinitions } from 'pdfmake/interfaces';
-import { formatEuro, kennung } from '@/domain/catalog';
+import { kennung } from '@/domain/catalog';
+import { L, T, dateText, euro, missingTexts, num, offerLang, setOfferLang, type Lang, type LangDict } from '@/domain/offer-i18n';
 import type { Offer, OfferAccessory, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
 import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
 import { MM, TILE_VARS, growTile, textHeight, fillVars, type PageKind, type TableDesign, type TileDesign, type VarMap } from '@/domain/offer-layout';
-import { blocksContent, optionLines, optionsHeight } from './offer-blocks';
+import { blockText, blocksContent, optionLines, optionsHeight } from './offer-blocks';
 import type { DesignAssets } from './offer-layout-pdf';
 
 /** 0.404: Akzentfarbe kommt im Layout-Modus aus dem Angebots-Layout */
@@ -62,6 +63,11 @@ export interface OfferPdfInput {
   only?: 'capa';
   /** 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot) */
   design?: DesignAssets;
+  /** 0.413: Sprache des Dokuments (fehlt = Deutsch) und ihr Wörterbuch */
+  lang?: Lang;
+  dict?: LangDict | null;
+  /** 0.413: hier landen fehlende Übersetzungen (deutscher Text blieb stehen) */
+  missing?: string[];
 }
 
 async function loadPdfMake() {
@@ -72,8 +78,38 @@ async function loadPdfMake() {
 }
 
 /** 0.409: Angebot als PDF-Bytes (für Live-Vorschau und Herunterladen) */
-export async function offerPdfBytes(input: OfferPdfInput): Promise<Uint8Array> {
+export async function offerPdfBytes(input0: OfferPdfInput): Promise<Uint8Array> {
   const pdfMake = await loadPdfMake();
+  // 0.413: Sprache fürs Erzeugen; Katalogtexte der Positionen vorab übersetzen
+  setOfferLang(input0.lang ?? 'de', input0.dict);
+  try {
+    const input = localizeInput(input0);
+    const out = await offerPdfBytesIn(input, pdfMake);
+    input0.missing?.push(...missingTexts());
+    return out;
+  } finally { setOfferLang('de'); }
+}
+
+/** 0.413: Katalogtexte (Maschinenname, Infotext, Optionen, Verkaufs-Info-Namen) in die Angebotssprache */
+function localizeInput(input: OfferPdfInput): OfferPdfInput {
+  if (offerLang() === 'de') return input;
+  const pos = (p: OfferPosition): OfferPosition => ({
+    ...p,
+    asset: { ...p.asset, name: L(p.asset.name) },
+    info: L(p.info),
+    accessories: p.accessories.map((a) => ({ ...a, art: L(a.art), text: a.text === a.art ? L(a.text) : L(a.text) })),
+  });
+  const offer = { ...input.offer, positions: input.offer.positions.map(pos) };
+  const byUid = new Map(offer.positions.map((p) => [p.uid, p]));
+  return {
+    ...input,
+    offer,
+    head: { ...input.head, rows: input.head.rows.map((r) => ({ ...r, label: L(r.label) })) },
+    sections: input.sections?.map((s) => ({ ...s, title: L(s.title), positions: s.positions.map((p) => byUid.get(p.uid) ?? pos(p)) })),
+  };
+}
+
+async function offerPdfBytesIn(input: OfferPdfInput, pdfMake: Awaited<ReturnType<typeof loadPdfMake>>): Promise<Uint8Array> {
   const render = async (doc: TDocumentDefinitions) => new Uint8Array(await pdfMake.createPdf(doc).getBuffer());
   if (input.design) {
     const { designedOfferPdf } = await import('./offer-layout-pdf');
@@ -130,11 +166,11 @@ export function offerSectionsContent(input: OfferPdfInput): Partial<Record<PageK
     const c: Content[] = [];
     if (grouped) {
       grouped.forEach((sec, i) => {
-        const part: Content[] = [...(i === 0 && !tile?.noTitle ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
+        const part: Content[] = [...(i === 0 && !tile?.noTitle ? [title(T('Positionen im Detail'), plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
         if (i > 0) part[0] = brk(part[0]);
         c.push(...part);
       });
-    } else c.push(...(tile?.noTitle ? [] : [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))]), ...offer.positions.map(box));
+    } else c.push(...(tile?.noTitle ? [] : [title(T('Positionen im Detail'), plural(offer.positions.length, 'Position', 'Positionen'))]), ...offer.positions.map(box));
     if (!tile?.noSum) c.push(sumLine(offer));
     if (!c.length) c.push({ text: ' ' });
     out.details = c;
@@ -178,10 +214,14 @@ export async function downloadCapaPdf(o: { plantName: string; head: OfferHead; c
     drawing: null, overview: null, images: new Map(), lists: [], capa: o.capa, only: 'capa' }, fileName);
 }
 
-const date = () => new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-const fmt = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+// 0.413: Zahlen, Euro und Datum im Format der Angebotssprache
+const date = () => dateText();
+const fmt = (n: number) => num(n);
+const formatEuro = (n: number) => euro(n);
 const withUnit = (n: number, unit?: string) => `${fmt(n)}${unit ? ` ${unit}` : ''}`;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** 0.413: Zeilen wie „Hauptware (5 Stück)“ der Kapazität übersetzen */
+const capaLabel = (s: string) => { const m = /^(Hauptware|Seitenware) \((.+) Stück\)$/.exec(s); return m ? T(`${m[1]} ({0} Stück)`, m[2]) : T(s); };
+const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? T(one) : T(many)}`;
 
 /** Seitenbreite A4 minus Ränder */
 /** 0.404: im Layout-Modus aus den Rändern des Layouts */
@@ -201,25 +241,25 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
   if (parts.summary) part(true, summary(head, offer, grouped, lists));
   if (parts.table) part(!parts.summary, overviewTable(offer, grouped, parts.summary));
   if (parts.picture && overview) {
-    part(true, title('Gesamtansicht', 'Anlage mit Positionsnummern'), { image: overview, fit: [WIDTH, 640], alignment: 'center', margin: [0, 6, 0, 0] });
+    part(true, title(T('Gesamtansicht'), T('Anlage mit Positionsnummern')), { image: overview, fit: [WIDTH, 640], alignment: 'center', margin: [0, 6, 0, 0] });
   }
   if (parts.details) {
     const box = (p: OfferPosition) => positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid));
     if (grouped) {
       grouped.forEach((sec, i) => {
-        part(true, ...(i === 0 ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec));
+        part(true, ...(i === 0 ? [title(T('Positionen im Detail'), plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec));
       });
-    } else part(true, title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
+    } else part(true, title(T('Positionen im Detail'), plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
     content.push(sumLine(offer));
   }
   if (parts.capa && input.capa) part(true, ...capaContent(input.capa));
   for (const l of lists) part(true, ...infoListContent(l));
-  if (!content.length) content.push({ text: 'Keine Abschnitte gewählt.', style: 'muted' });
+  if (!content.length) content.push({ text: T('Keine Abschnitte gewählt.'), style: 'muted' });
 
   return {
     pageSize: 'A4',
     pageMargins: [48, 58, 48, 56],
-    info: { title: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} ${head.title}`, subject: plantName },
+    info: { title: `${T(input.only === 'capa' ? 'Kapazität' : 'Angebot')} ${head.title}`, subject: plantName },
     ...offerStyles(),
     pageBreakBefore: (node, q) =>
       // Positionsübersicht passt nicht mehr unter die Zusammenfassung → auf eine neue Seite
@@ -228,21 +268,21 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
       margin: [48, 24, 48, 0],
       columns: [
         { text: head.title, style: 'caption', bold: true },
-        { text: head.layout ? `Layout ${head.layout}` : plantName, style: 'caption', alignment: 'right' },
+        { text: head.layout ? `${T('Layout')} ${head.layout}` : plantName, style: 'caption', alignment: 'right' },
       ],
     }),
     footer: (page: number, pages: number) => (parts.cover && page === 1 ? {
       margin: [48, 4, 48, 0],
       columns: [
-        { stack: [{ text: 'Datum', style: 'label' }, { text: date(), bold: true, fontSize: 9.5 }] },
-        { stack: [{ text: 'Erstellt mit', style: 'label' }, { text: `Konfigurator ${__APP_VERSION__}`, fontSize: 9.5 }], alignment: 'right' },
+        { stack: [{ text: T('Datum'), style: 'label' }, { text: date(), bold: true, fontSize: 9.5 }] },
+        { stack: [{ text: T('Erstellt mit'), style: 'label' }, { text: `${T('Konfigurator')} ${__APP_VERSION__}`, fontSize: 9.5 }], alignment: 'right' },
       ],
     } : {
       margin: [48, 22, 48, 0],
       columns: [
-        { text: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} · ${plantName}`, style: 'caption' },
-        { text: `${date()} · Konfigurator ${__APP_VERSION__}`, style: 'caption', alignment: 'center' },
-        { text: `Seite ${page} von ${pages}`, style: 'caption', alignment: 'right' },
+        { text: `${T(input.only === 'capa' ? 'Kapazität' : 'Angebot')} · ${plantName}`, style: 'caption' },
+        { text: `${date()} · ${T('Konfigurator')} ${__APP_VERSION__}`, style: 'caption', alignment: 'center' },
+        { text: T('Seite {0} von {1}', page, pages), style: 'caption', alignment: 'right' },
       ],
     }),
     background: (page: number) => (parts.cover && page === 1
@@ -268,14 +308,14 @@ function title(text: string, sub?: string): Content {
 
 function cover(head: OfferHead, plantName: string, drawing: string | null): Content {
   const lines: Content[] = [
-    { text: 'ANGEBOT', style: 'kicker', fontSize: 10, margin: [0, 18, 0, 10] },
+    { text: T('Angebot').toUpperCase(), style: 'kicker', fontSize: 10, margin: [0, 18, 0, 10] },
     { text: head.title, fontSize: 28, bold: true, lineHeight: 1.05 },
   ];
-  if (head.layout) lines.push({ text: [{ text: 'Layout  ', color: MUTED }, { text: head.layout, bold: true }], fontSize: 15, margin: [0, 8, 0, 0] });
+  if (head.layout) lines.push({ text: [{ text: `${T('Layout')}  `, color: MUTED }, { text: head.layout, bold: true }], fontSize: 15, margin: [0, 8, 0, 0] });
   if (plantName && plantName !== head.title) lines.push({ text: plantName, fontSize: 11, color: MUTED, margin: [0, 6, 0, 0] });
   const pic: Content = drawing
     ? { image: drawing, fit: [WIDTH, 520], alignment: 'center', margin: [0, 60, 0, 0] }
-    : { text: 'Keine Zeichnung (Anlage ohne 3D-Modelle)', style: 'muted', alignment: 'center', margin: [0, 200, 0, 0] };
+    : { text: T('Keine Zeichnung (Anlage ohne 3D-Modelle)'), style: 'muted', alignment: 'center', margin: [0, 200, 0, 0] };
   return {
     stack: [
       ...lines,
@@ -294,35 +334,35 @@ function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, 
     layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => (accent ? '#eaf1ff' : SOFT), paddingLeft: () => 0, paddingRight: () => 0 },
   } as Content);
   const tiles: Content[] = [
-    tile('Positionen', String(offer.positions.length)),
-    ...(grouped ? [tile('Bereiche', String(grouped.length))] : []),
-    tile('Gesamtpreis netto', formatEuro(offer.total), true),
+    tile(T('Positionen').replace(/^./, (x) => x.toUpperCase()), num(offer.positions.length)),
+    ...(grouped ? [tile(T('Bereiche'), num(grouped.length))] : []),
+    tile(T('Gesamtpreis netto'), formatEuro(offer.total), true),
   ];
   const kv = (rows: [string, string, boolean?][]): Content => ({
     table: { widths: ['auto', '*'], body: rows.map(([k, v, b]) => [{ text: k, style: 'muted' }, { text: v, bold: !!b, alignment: 'right' }]) },
     layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 3.5, paddingBottom: () => 3.5 },
   } as Content);
   const prices: [string, string, boolean?][] = [
-    ['Maschinen', formatEuro(machines)],
-    ['Optionen', formatEuro(options)],
+    [T('Maschinen'), formatEuro(machines)],
+    [T('Optionen'), formatEuro(options)],
     ...(grouped ? grouped.map((s) => [s.title, formatEuro(s.total)] as [string, string]) : []),
   ];
-  const left: Content[] = [{ text: 'Anlage', bold: true, margin: [0, 0, 0, 4] }];
-  left.push(head.rows.length ? kv(head.rows.map((r) => [r.label, r.value])) : { text: 'Keine Verkaufs-Infos eingetragen.', style: 'muted' });
-  const right: Content[] = [{ text: 'Preise', bold: true, margin: [0, 0, 0, 4] }, kv(prices), {
+  const left: Content[] = [{ text: T('Anlage'), bold: true, margin: [0, 0, 0, 4] }];
+  left.push(head.rows.length ? kv(head.rows.map((r) => [r.label, r.value])) : { text: T('Keine Verkaufs-Infos eingetragen.'), style: 'muted' });
+  const right: Content[] = [{ text: T('Preise'), bold: true, margin: [0, 0, 0, 4] }, kv(prices), {
     margin: [0, 4, 0, 0],
-    table: { widths: ['*', 'auto'], body: [[{ text: 'Summe netto', bold: true }, { text: formatEuro(offer.total), bold: true, alignment: 'right' }]] },
+    table: { widths: ['*', 'auto'], body: [[{ text: T('Summe netto'), bold: true }, { text: formatEuro(offer.total), bold: true, alignment: 'right' }]] },
     layout: { hLineWidth: (i: number) => (i === 0 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => INK, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 4 },
   } as Content];
   const sums = lists.filter((l) => l.numeric);
   if (sums.length) {
-    right.push({ text: 'Technik gesamt', bold: true, margin: [0, 14, 0, 4] });
-    right.push(kv(sums.map((l) => [l.label, withUnit(l.total, l.unit)])));
+    right.push({ text: T('Technik gesamt'), bold: true, margin: [0, 14, 0, 4] });
+    right.push(kv(sums.map((l) => [L(l.label), withUnit(l.total, l.unit)])));
   }
-  if (offer.missing) right.push({ text: `${offer.missing} Position(en) ohne Maschine im Katalog wurden weggelassen.`, style: 'caption', margin: [0, 6, 0, 0] });
+  if (offer.missing) right.push({ text: T('{0} Position(en) ohne Maschine im Katalog wurden weggelassen.', offer.missing), style: 'caption', margin: [0, 6, 0, 0] });
   return {
     stack: [
-      title('Zusammenfassung', head.layout ? `${head.title} · Layout ${head.layout}` : head.title),
+      title(T('Zusammenfassung'), head.layout ? `${head.title} · ${T('Layout')} ${head.layout}` : head.title),
       { columns: tiles.map((t) => ({ width: '*', stack: [t] })), columnGap: 8, margin: [0, 0, 0, 16] },
       { columns: [{ width: '*', stack: left }, { width: '*', stack: right }], columnGap: 24, margin: [0, 0, 0, 22] },
     ],
@@ -345,27 +385,27 @@ function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummar
   const body: unknown[][] = [];
   if (grouped) {
     for (const sec of grouped) {
-      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   Pos. ${sec.range}`, color: MUTED, bold: false, fontSize: 8 }], colSpan: 6, bold: true, fontSize: 9.5, margin: [0, 3, 0, 0] }, '', '', '', '', '']);
+      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   ${T('Pos. {0}', sec.range)}`, color: MUTED, bold: false, fontSize: 8 }], colSpan: 6, bold: true, fontSize: 9.5, margin: [0, 3, 0, 0] }, '', '', '', '', '']);
       kinds.push('area');
       for (const p of sec.positions) { body.push(row(p)); kinds.push('row'); }
-      body.push([{ text: `Zwischensumme ${sec.title}`, colSpan: 5, bold: true, alignment: 'right' }, '', '', '', '', { text: formatEuro(sec.total), bold: true, alignment: 'right' }]);
+      body.push([{ text: T('Zwischensumme {0}', sec.title), colSpan: 5, bold: true, alignment: 'right' }, '', '', '', '', { text: formatEuro(sec.total), bold: true, alignment: 'right' }]);
       kinds.push('sub');
     }
   } else for (const p of offer.positions) { body.push(row(p)); kinds.push('row'); }
-  body.push([{ text: `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`, colSpan: 5, bold: true, fontSize: 10.5 }, '', '', '', '', { text: formatEuro(offer.total), bold: true, fontSize: 10.5, alignment: 'right' }]);
+  body.push([{ text: T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen')), colSpan: 5, bold: true, fontSize: 10.5 }, '', '', '', '', { text: formatEuro(offer.total), bold: true, fontSize: 10.5, alignment: 'right' }]);
   kinds.push('total');
   const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
   const last = kinds.length - 1;
   return {
     id: 'pos-overview',
     stack: [
-      title('Positionsübersicht', afterSummary ? undefined : plural(offer.positions.length, 'Position', 'Positionen')),
+      title(T('Positionsübersicht'), afterSummary ? undefined : plural(offer.positions.length, 'Position', 'Positionen')),
       {
         table: {
           headerRows: 1,
           dontBreakRows: true,
           widths: [26, 34, '*', 66, 60, 70],
-          body: [[th('Pos.'), th('Kurzz.'), th('Maschine'), th('Maschine', true), th('Optionen', true), th('Gesamt', true)], ...body],
+          body: [[th(T('Pos.')), th(T('Kurzz.')), th(T('Maschine')), th(T('Maschine'), true), th(T('Optionen'), true), th(T('Gesamt'), true)], ...body],
         },
         layout: {
           hLineWidth: (i: number) => (i === last ? 1.2 : i === 0 ? 0 : 0.5),
@@ -385,7 +425,7 @@ function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummar
 function areaHead(sec: OfferSection): Content {
   return {
     margin: [0, 0, 0, 10],
-    table: { widths: [4, '*', 'auto'], body: [[{ text: '', fillColor: sec.color }, { text: sec.title, bold: true, fontSize: 14, margin: [6, 1, 0, 1] }, { text: `Pos. ${sec.range}`, style: 'muted', fontSize: 9, margin: [0, 5, 0, 0] }]] },
+    table: { widths: [4, '*', 'auto'], body: [[{ text: '', fillColor: sec.color }, { text: sec.title, bold: true, fontSize: 14, margin: [6, 1, 0, 1] }, { text: T('Pos. {0}', sec.range), style: 'muted', fontSize: 9, margin: [0, 5, 0, 0] }]] },
     layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingLeft: () => 0, paddingRight: () => 0 },
   } as Content;
 }
@@ -393,7 +433,7 @@ function areaHead(sec: OfferSection): Content {
 function subLine(sec: OfferSection): Content {
   return {
     margin: [0, 0, 0, 14],
-    table: { widths: ['*', 'auto'], body: [[{ text: `Zwischensumme ${sec.title}`, bold: true }, { text: formatEuro(sec.total), bold: true, alignment: 'right' }]] },
+    table: { widths: ['*', 'auto'], body: [[{ text: T('Zwischensumme {0}', sec.title), bold: true }, { text: formatEuro(sec.total), bold: true, alignment: 'right' }]] },
     layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => HEAD_BG, paddingTop: () => 5, paddingBottom: () => 5 },
   } as Content;
 }
@@ -404,7 +444,7 @@ function sumLine(offer: Offer): Content {
     table: {
       widths: ['*', 'auto'],
       body: [[
-        { text: `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`, bold: true, fontSize: 12 },
+        { text: T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen')), bold: true, fontSize: 12 },
         { text: formatEuro(offer.total), bold: true, fontSize: 12, alignment: 'right' },
       ]],
     },
@@ -426,11 +466,11 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
   };
   const options = p.accessories.map(optionRow);
   const rows: unknown[][] = [
-    [{ text: 'Optionen', bold: true, fontSize: 9.5, color: ACCENT, colSpan: 2 }, ''],
-    ...(options.length ? options : [[{ text: 'keine Optionen gewählt', style: 'muted', colSpan: 2 }, '']]),
-    ['Maschinenpreis', { text: formatEuro(p.machinePrice), alignment: 'right', noWrap: true }],
-    ['Optionen', { text: formatEuro(p.accessoryPrice), alignment: 'right', noWrap: true }],
-    [{ text: p.pos ? `Gesamtpreis Pos. ${p.pos}` : 'Gesamtpreis', bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
+    [{ text: T('Optionen'), bold: true, fontSize: 9.5, color: ACCENT, colSpan: 2 }, ''],
+    ...(options.length ? options : [[{ text: T('keine Optionen gewählt'), style: 'muted', colSpan: 2 }, '']]),
+    [T('Maschinenpreis'), { text: formatEuro(p.machinePrice), alignment: 'right', noWrap: true }],
+    [T('Optionen'), { text: formatEuro(p.accessoryPrice), alignment: 'right', noWrap: true }],
+    [{ text: p.pos ? T('Gesamtpreis Pos. {0}', p.pos) : T('Gesamtpreis'), bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
   ];
   const firstPrice = 1 + Math.max(options.length, 1);
   const last = rows.length - 1;
@@ -453,13 +493,13 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
   const picture: Content = image
     ? { image, fit: [142, 142], alignment: 'center' } // 0.293 (Basti): quadratisch 5 × 5 cm
     : {
-      table: { widths: [138], heights: [138], body: [[{ text: 'kein Vorschaubild\n(kein 3D-Modell)', alignment: 'center', style: 'caption', margin: [0, 58, 0, 0] }]] },
+      table: { widths: [138], heights: [138], body: [[{ text: T('kein Vorschaubild\n(kein 3D-Modell)'), alignment: 'center', style: 'caption', margin: [0, 58, 0, 0] }]] },
       layout: { hLineWidth: () => 0.6, vLineWidth: () => 0.6, hLineColor: () => LINE, vLineColor: () => LINE, fillColor: () => SOFT, hLineStyle: () => ({ dash: { length: 3, space: 2 } }), vLineStyle: () => ({ dash: { length: 3, space: 2 } }) },
     } as Content;
 
   // 0.249 (Basti): Kurzzeichen und Name fluchten mit der Textspalte darunter (rechts neben dem Bild)
   const PIC = 142, GAP = 12, INSET = 2;
-  const badge: Content = { table: { body: [[{ text: p.pos ? `Pos. ${p.pos}` : 'Schutzzaun', color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
+  const badge: Content = { table: { body: [[{ text: p.pos ? T('Pos. {0}', p.pos) : T('Schutzzaun'), color: '#ffffff', bold: true, fillColor: ACCENT, margin: [3, 0, 3, 0] }]] }, layout: 'noBorders' } as Content;
   return {
     unbreakable: true,
     margin: [0, 0, 0, 12],
@@ -498,11 +538,16 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
 
 // ---------- Technische Listen ----------
 
-function infoListContent(l: InfoList): Content[] {
+function infoListContent(l0: InfoList): Content[] {
+  // 0.413: Listen-, Feld- und Optionsnamen in der Angebotssprache
+  const optL = (o: string) => o.split(': ').map((x) => L(x)).join(': ');
+  const l: InfoList = { ...l0, label: L(l0.label), ...(l0.perLabel ? { perLabel: L(l0.perLabel) } : {}),
+    rows: l0.rows.map((r) => ({ ...r, option: r.option ? optL(r.option) : r.option, value: typeof r.value === 'string' ? L(r.value) : r.value })),
+    ...(l0.sections ? { sections: l0.sections.map((x) => ({ ...x, title: L(x.title), rows: x.rows.map((r) => ({ ...r, option: r.option ? optL(r.option) : r.option, value: typeof r.value === 'string' ? L(r.value) : r.value })) })) } : {}) };
   const unit = l.unit ? ` (${l.unit})` : '';
   const rows = l.rows.length;
   const sub = l.numeric
-    ? `${plural(rows, 'Eintrag', 'Einträge')}${l.perLabel ? ` · ${l.perLabel} ${fmt(l.rows.reduce((x, r) => x + (r.qty ?? 1), 0))}` : ''} · gesamt ${withUnit(l.total, l.unit)}`
+    ? `${plural(rows, 'Eintrag', 'Einträge')}${l.perLabel ? ` · ${l.perLabel} ${fmt(l.rows.reduce((x, r) => x + (r.qty ?? 1), 0))}` : ''} · ${T('gesamt')} ${withUnit(l.total, l.unit)}`
     : plural(rows, 'Eintrag', 'Einträge');
   const kinds: string[] = ['head'];
   const body: unknown[][] = [];
@@ -513,7 +558,7 @@ function infoListContent(l: InfoList): Content[] {
   const line = (r: InfoListRow) => [
     { text: r.pos, bold: true }, tagCell(r.label),
     r.option ? { stack: [{ text: r.machine, color: MUTED, fontSize: 7.5 }, { text: r.option }] } : r.machine,
-    { text: r.option ? 'Option' : 'Maschine', color: r.option ? ACCENT : MUTED, fontSize: 7.5 },
+    { text: T(r.option ? 'Option' : 'Maschine'), color: r.option ? ACCENT : MUTED, fontSize: 7.5 },
     ...(per ? [{ text: fmt(r.qty ?? 1), alignment: 'right' }, { text: fmt(r.each ?? Number(r.value)), alignment: 'right' }] : []),
     { text: typeof r.value === 'number' ? fmt(r.value) : r.value, alignment: l.numeric ? 'right' : 'left', bold: l.numeric },
   ];
@@ -529,21 +574,21 @@ function infoListContent(l: InfoList): Content[] {
       body.push([{ text: [{ text: '■ ', color: s.color }, { text: s.title }], colSpan: n, bold: true, margin: [0, 3, 0, 0] }, ...pad(n - 1)]);
       kinds.push('area');
       for (const r of s.rows) { body.push(line(r)); kinds.push('row'); }
-      if (l.numeric) sumRow(`Summe ${s.title}`, s.total, 'sub', qtyOf(s.rows));
+      if (l.numeric) sumRow(T('Summe {0}', s.title), s.total, 'sub', qtyOf(s.rows));
     }
   } else for (const r of l.rows) { body.push(line(r)); kinds.push('row'); }
-  if (l.numeric) sumRow(`Gesamt ${l.label}`, l.total, 'total', qtyOf(l.rows));
+  if (l.numeric) sumRow(T('Gesamt {0}', l.label), l.total, 'total', qtyOf(l.rows));
   const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
   const last = kinds.length - 1;
   const out: Content[] = [
-    title(`Technische Liste · ${l.label}${unit}`, sub),
+    title(T('Technische Liste · {0}', `${l.label}${unit}`), sub),
     {
       table: {
         headerRows: 1,
         dontBreakRows: true,
         widths: per ? [26, 34, '*', 40, 44, 56, 64] : [26, 34, '*', 44, l.numeric ? 70 : 150],
-        body: [[th('Pos.'), th('Kurzz.'), th('Maschine / Option'), th('Herkunft'),
-          ...(per ? [th(l.perLabel!, true), th(`je Stück${unit}`, true), th(`gesamt${unit}`, true)] : [th(`${l.label}${unit}`, l.numeric)])], ...body],
+        body: [[th(T('Pos.')), th(T('Kurzz.')), th(T('Maschine / Option')), th(T('Herkunft')),
+          ...(per ? [th(l.perLabel!, true), th(`${T('je Stück')}${unit}`, true), th(`${T('gesamt')}${unit}`, true)] : [th(`${l.label}${unit}`, l.numeric)])], ...body],
       },
       layout: {
         hLineWidth: (i: number) => (l.numeric && i === last ? 1.2 : i === 0 ? 0 : 0.5),
@@ -557,7 +602,7 @@ function infoListContent(l: InfoList): Content[] {
   ];
   // Zahlen je Bereich zusätzlich als kurze Übersicht
   if (l.numeric && l.sections && l.sections.length > 1) {
-    out.push({ unbreakable: true, stack: [{ text: 'Je Bereich', bold: true, margin: [0, 16, 0, 4] }, {
+    out.push({ unbreakable: true, stack: [{ text: T('Je Bereich'), bold: true, margin: [0, 16, 0, 4] }, {
       table: { widths: ['*', 'auto', 80], body: l.sections.map((s) => [{ text: [{ text: '■ ', color: s.color }, s.title] }, { text: plural(s.rows.length, 'Eintrag', 'Einträge'), style: 'muted' }, { text: withUnit(s.total, l.unit), alignment: 'right', bold: true }]) },
       layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingTop: () => 3, paddingBottom: () => 3 },
       fontSize: 9,
@@ -576,61 +621,61 @@ function capaContent(c: CapaReport): Content[] {
     hLineWidth: (i: number) => (i === 0 ? 0 : 0.5), vLineWidth: () => 0, hLineColor: () => LINE,
     paddingTop: () => 3.5, paddingBottom: () => 3.5, fillColor: (row: number) => (row === 0 ? HEAD_BG : null),
   };
-  const out: Content[] = [title('Kapazität', `Leistung und Mengen der Linie${many ? ` · ${act.length} Schnittbilder nach Anteil` : ''}`)];
+  const out: Content[] = [title(T('Kapazität'), `${T('Leistung und Mengen der Linie')}${many ? ` · ${T('{0} Schnittbilder nach Anteil', act.length)}` : ''}`)];
   // Kennzahlen als Kacheln
   out.push({
     columns: c.kpis.map((k) => ({
-      table: { widths: ['*'], body: [[{ stack: [{ text: k.label, style: 'label' }, { text: k.value, fontSize: 15, bold: true, color: k.hl ? ACCENT : INK, margin: [0, 2, 0, 0] }] }]] },
+      table: { widths: ['*'], body: [[{ stack: [{ text: T(k.label), style: 'label' }, { text: k.value, fontSize: 15, bold: true, color: k.hl ? ACCENT : INK, margin: [0, 2, 0, 0] }] }]] },
       layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: () => SOFT, paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 6, paddingBottom: () => 6 },
     })),
     columnGap: 8, margin: [0, 0, 0, 12],
   } as Content);
-  if (r.round) out.push({ text: 'Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.', style: 'muted', margin: [0, 0, 0, 10] });
+  if (r.round) out.push({ text: T('Die Linie macht noch kein Schnittholz (keine Spaner/Sägen mit Funktionen). Stämme und Rundholz stimmen trotzdem.'), style: 'muted', margin: [0, 0, 0, 10] });
   // Arbeitszeit
-  out.push({ text: 'Arbeitszeit', bold: true, margin: [0, 0, 0, 4] }, {
-    table: { widths: CAPA_FIELDS.map(() => '*'), body: [CAPA_FIELDS.map(([, label]) => th(label)), CAPA_FIELDS.map(([k, , unit]) => ({ text: `${fmtN(tm[k], tm[k] % 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`, bold: true }))] },
+  out.push({ text: T('Arbeitszeit'), bold: true, margin: [0, 0, 0, 4] }, {
+    table: { widths: CAPA_FIELDS.map(() => '*'), body: [CAPA_FIELDS.map(([, label]) => th(T(label))), CAPA_FIELDS.map(([k, , unit]) => ({ text: `${fmtN(tm[k], tm[k] % 1 ? 1 : 0)}${unit ? ` ${unit}` : ''}`, bold: true }))] },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
   // je Stamm
-  out.push({ text: `Je Stamm${many ? ' (Durchschnitt)' : ''}`, bold: true, margin: [0, 0, 0, 4] }, {
-    table: { widths: ['*', 90], body: c.perLog.map((x) => [x.label, { text: x.value, alignment: 'right', bold: true }]) },
+  out.push({ text: T(many ? 'Je Stamm (Durchschnitt)' : 'Je Stamm'), bold: true, margin: [0, 0, 0, 4] }, {
+    table: { widths: ['*', 90], body: c.perLog.map((x) => [capaLabel(x.label), { text: x.value, alignment: 'right', bold: true }]) },
     layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 0, paddingTop: () => 3, paddingBottom: () => 3 },
     fontSize: 9, margin: [0, 0, 0, 12],
   } as Content);
   // Mengen je Zeitraum
-  out.push({ unbreakable: true, stack: [{ text: 'Mengen je Zeitraum', bold: true, margin: [0, 0, 0, 4] }, {
+  out.push({ unbreakable: true, stack: [{ text: T('Mengen je Zeitraum'), bold: true, margin: [0, 0, 0, 4] }, {
     table: {
       headerRows: 1, widths: ['*', ...per.map(() => 62)],
-      body: [[th(''), ...per.map((p) => ({ stack: [th(p.label, true), { text: `${fmtN(p.h, p.h % 1 ? 1 : 0)} h`, fontSize: 7, color: MUTED, alignment: 'right' }] }))],
-        ...c.rows.map((x) => [{ text: [{ text: x.label, bold: true }, { text: `  ${x.unit}`, color: MUTED, fontSize: 7.5 }] }, ...x.values.map((v) => ({ text: v, alignment: 'right' }))])],
+      body: [[th(''), ...per.map((p) => ({ stack: [th(T(p.label), true), { text: `${fmtN(p.h, p.h % 1 ? 1 : 0)} h`, fontSize: 7, color: MUTED, alignment: 'right' }] }))],
+        ...c.rows.map((x) => [{ text: [{ text: T(x.label), bold: true }, { text: `  ${x.unit === 'Stück' ? T('Stück') : x.unit}`, color: MUTED, fontSize: 7.5 }] }, ...x.values.map((v) => ({ text: v, alignment: 'right' }))])],
     },
     layout: plainLayout, fontSize: 9, margin: [0, 0, 0, 10],
   }] } as Content);
-  out.push({ text: c.note, style: 'caption' });
+  out.push({ text: L(c.note), style: 'caption' });
   // 0.196 (Basti): Schnittbilder mit Bild, Anteil und Ausbeute je Schnittbild, darunter alle zusammen
   // 0.196 (Basti): am Ende, untereinander – Bild links, Daten geordnet daneben
-  out.push({ text: 'Schnittbilder', bold: true, fontSize: 11, pageBreak: 'before', margin: [0, 0, 0, 8] });
+  out.push({ text: T('Schnittbilder'), bold: true, fontSize: 11, pageBreak: 'before', margin: [0, 0, 0, 8] });
   // alle im gleichen Maßstab, damit man die Stämme vergleichen kann
   const scale = Math.max(...c.cuts.map(cutRadius));
   c.cuts.forEach((x, i) => out.push(cutRow(x, i + 1, many, scale)));
   const t = c.total;
   const right = (v: string, bold = false) => ({ text: v, alignment: 'right', bold });
   const m3 = (v: number) => `${fmtN(v, 3)} m³`;
-  out.push({ unbreakable: true, stack: [{ text: many ? 'Alle Schnittbilder im Vergleich' : 'Übersicht', bold: true, margin: [0, 6, 0, 4] }, {
+  out.push({ unbreakable: true, stack: [{ text: T(many ? 'Alle Schnittbilder im Vergleich' : 'Übersicht'), bold: true, margin: [0, 6, 0, 4] }, {
     table: {
       headerRows: 1, widths: ['*', 42, 96, 46, 52, 52, 58],
-      body: [[th('Schnittbild'), th('Anteil', true), th('Stamm'), th('Ausbeute', true), th('Hauptware', true), th('Seitenware', true), th('Schnittholz je Stamm', true)],
-        ...c.cuts.map((x) => [{ text: x.name, bold: true }, right(`${fmtN(x.sharePct, 1)} %`),
+      body: [[th(T('Schnittbild')), th(T('Anteil'), true), th(T('Stamm')), th(T('Ausbeute'), true), th(T('Hauptware'), true), th(T('Seitenware'), true), th(T('Schnittholz je Stamm'), true)],
+        ...c.cuts.map((x) => [{ text: L(x.name), bold: true }, right(`${fmtN(x.sharePct, 1)} %`),
           `${fmtN(x.length / 1000, 1)} m · Ø ${fmtN(x.diaButt)}/${fmtN(x.diaTop)} mm`,
           right(x.r.round ? '–' : `${fmtN(x.r.yieldPct, 1)} %`, true), right(m3(x.r.mainM3)), right(m3(x.r.sideM3)), right(m3(x.r.mainM3 + x.r.sideM3))]),
-        ...(t ? [[{ text: 'Alle zusammen', bold: true, color: ACCENT }, right('100,0 %', true), { text: `Ø ${m3(t.logM3).replace(' m³', ' fm')} je Stamm`, color: MUTED },
+        ...(t ? [[{ text: T('Alle zusammen'), bold: true, color: ACCENT }, right(`${num(100, 1, 1)} %`, true), { text: `Ø ${m3(t.logM3).replace(' m³', ' fm')} ${T('je Stamm')}`, color: MUTED },
           { text: r.round ? '–' : `${fmtN(t.yieldPct, 1)} %`, alignment: 'right', bold: true, color: ACCENT }, right(m3(t.mainM3), true), right(m3(t.sideM3), true), right(m3(t.mainM3 + t.sideM3), true)]] : []),
       ],
     },
     layout: { ...plainLayout, hLineWidth: (i: number, node: ContentTable) => (i === 0 ? 0 : t && i === node.table.body.length - 1 ? 1 : 0.5),
       hLineColor: (i: number, node: ContentTable) => (t && i === node.table.body.length - 1 ? INK : LINE) },
     fontSize: 8.5, margin: [0, 0, 0, 4],
-  }, { text: many ? 'Anteil = Anteil an den Stämmen. „Alle zusammen“ = Mengen je Stamm nach Anteil gemittelt, Ausbeute = Schnittholz aller Schnittbilder / Rundholz aller Schnittbilder.' : 'Ausbeute = Schnittholz / Rundholz.', style: 'caption', margin: [0, 0, 0, 12] }] } as Content);
+  }, { text: T(many ? 'Anteil = Anteil an den Stämmen. „Alle zusammen“ = Mengen je Stamm nach Anteil gemittelt, Ausbeute = Schnittholz aller Schnittbilder / Rundholz aller Schnittbilder.' : 'Ausbeute = Schnittholz / Rundholz.'), style: 'caption', margin: [0, 0, 0, 12] }] } as Content);
   return out;
 }
 
@@ -638,7 +683,7 @@ function capaContent(c: CapaReport): Content[] {
 function cutRow(x: CapaCut, no: number, many: boolean, scale: number): Content {
   const r = x.r;
   const pic: Content = x.pieces.length ? { svg: cutSvg(x, scale), width: 150 } as Content
-    : { text: 'noch rund – keine Bearbeitung', style: 'muted', fontSize: 8, alignment: 'center', margin: [0, 60, 0, 60] };
+    : { text: T('noch rund – keine Bearbeitung'), style: 'muted', fontSize: 8, alignment: 'center', margin: [0, 60, 0, 60] };
   const sizes = (side: boolean) => {
     const m = new Map<string, number>();
     for (const p of x.pieces.filter((q) => (q.kind === 'side') === side)) {
@@ -646,18 +691,18 @@ function cutRow(x: CapaCut, no: number, many: boolean, scale: number): Content {
       const k = `${fmtN(Math.max(...us) - Math.min(...us))} × ${fmtN(Math.max(...vs) - Math.min(...vs))} mm`;
       m.set(k, (m.get(k) ?? 0) + 1);
     }
-    return [...m].map(([k, n]) => `${n} Stück ${k}`).join('\n');
+    return [...m].map(([k, n]) => `${n} ${T('Stück')} ${k}`).join('\n');
   };
   const m3 = (v: number) => `${fmtN(v, 3)} m³`;
   const row = (label: string, value: string, hint = '', hl = false) => [
-    { text: label, color: MUTED },
+    { text: T(label), color: MUTED },
     { text: hint, fontSize: 7.5, color: MUTED },
     { text: value, alignment: 'right', bold: true, color: hl ? ACCENT : INK },
   ];
   const body = [
     ...(many ? [row('Anteil an den Stämmen', `${fmtN(x.sharePct, 1)} %`)] : []),
-    row('Ausbeute', r.round ? '–' : `${fmtN(r.yieldPct, 1)} %`, 'Schnittholz / Rundholz', true),
-    row('Stamm', `${fmtN(x.length / 1000, 1)} m`, `Ø ${fmtN(x.diaButt)} / ${fmtN(x.diaTop)} mm (Stockende / Zopf)`),
+    row('Ausbeute', r.round ? '–' : `${fmtN(r.yieldPct, 1)} %`, T('Schnittholz / Rundholz'), true),
+    row('Stamm', `${fmtN(x.length / 1000, 1)} m`, `Ø ${fmtN(x.diaButt)} / ${fmtN(x.diaTop)} mm ${T('(Stockende / Zopf)')}`),
     row('Rundholz', `${fmtN(r.logM3, 3)} fm`),
     row('Hauptware', m3(r.mainM3), sizes(false)),
     row('Seitenware', m3(r.sideM3), sizes(true)),
@@ -668,9 +713,9 @@ function cutRow(x: CapaCut, no: number, many: boolean, scale: number): Content {
   return {
     unbreakable: true, margin: [0, 0, 0, 10],
     table: { widths: ['*'], body: [[{ stack: [
-      { text: [{ text: `${no}  `, color: MUTED }, x.name], bold: true, fontSize: 10.5, margin: [0, 0, 0, 6] },
+      { text: [{ text: `${no}  `, color: MUTED }, L(x.name)], bold: true, fontSize: 10.5, margin: [0, 0, 0, 6] },
       { columns: [
-        { width: 160, stack: [pic, { text: [{ text: '■ ', color: '#e9c27d' }, 'Hauptware   ', { text: '■ ', color: '#f6e2b8' }, 'Seitenware   ', { text: '- - ', color: '#8c959f' }, 'Zopf'], fontSize: 7, color: MUTED, margin: [0, 4, 0, 0] }] },
+        { width: 160, stack: [pic, { text: [{ text: '■ ', color: '#e9c27d' }, `${T('Hauptware')}   `, { text: '■ ', color: '#f6e2b8' }, `${T('Seitenware')}   `, { text: '- - ', color: '#8c959f' }, T('Zopf')], fontSize: 7, color: MUTED, margin: [0, 4, 0, 0] }] },
         { width: '*', table: { widths: [92, '*', 62], body },
           layout: { hLineWidth: (i: number, node: ContentTable) => (i > 0 && i < node.table.body.length ? 0.5 : 0), vLineWidth: () => 0, hLineColor: () => LINE, paddingLeft: () => 2, paddingRight: () => 2, paddingTop: () => 3.5, paddingBottom: () => 3.5 },
           fontSize: 8.5 },
@@ -728,7 +773,7 @@ function tileContent(p: OfferPosition, tile: TileDesign, base: VarMap, d: Design
   const vars = positionVars(base, p, fields);
   const g = growTile(tile, (b) => {
     if (b.kind === 'options') return optionsHeight(b, p.accessories);
-    if (b.kind === 'text' && b.text?.includes('{')) return textHeight(fillVars(b.text, vars), b.w, b.size ?? 9.5, 1.15);
+    if (b.kind === 'text' && (b.text?.includes('{') || offerLang() !== 'de')) return textHeight(fillVars(blockText(b), vars), b.w, b.size ?? 9.5, 1.15);
     return null;
   });
   return {
@@ -763,22 +808,22 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
   };
   const widths = t.cols.map((c) => (c.w > 0 ? c.w * MM : '*'));
   const colW = (i: number) => (t.cols[i].w > 0 ? t.cols[i].w * MM : 60);
-  const body: unknown[][] = [t.cols.map((c) => ({ text: c.label, bold: true, color: t.headColor, fillColor: t.headFill, alignment: c.align ?? (priceCol(c.key) ? 'right' : 'left') }))];
+  const body: unknown[][] = [t.cols.map((c) => ({ text: L(c.label), bold: true, color: t.headColor, fillColor: t.headFill, alignment: c.align ?? (priceCol(c.key) ? 'right' : 'left') }))];
   const kinds: ('head' | 'row' | 'sec' | 'sub' | 'sum')[] = ['head'];
   const row = (p: OfferPosition) => { body.push(t.cols.map((c, i) => cell(p, c.key, c.align, colW(i)))); kinds.push('row'); };
   const pad = (k: number) => Array.from({ length: k }, () => '');
   if (grouped) {
     for (const sec of grouped) {
-      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   Pos. ${sec.range}`, color: MUTED, bold: false, fontSize: t.size - 1 }], colSpan: n, bold: true, margin: [0, 3, 0, 0] }, ...pad(n - 1)]);
+      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   ${T('Pos. {0}', sec.range)}`, color: MUTED, bold: false, fontSize: t.size - 1 }], colSpan: n, bold: true, margin: [0, 3, 0, 0] }, ...pad(n - 1)]);
       kinds.push('sec');
       sec.positions.forEach(row);
-      if (n > 1) body.push([{ text: `Zwischensumme ${sec.title}`, colSpan: n - 1, bold: true, alignment: 'right' }, ...pad(n - 2), { text: formatEuro(sec.total), bold: true, alignment: 'right', noWrap: true }]);
-      else body.push([{ text: `Zwischensumme ${sec.title}: ${formatEuro(sec.total)}`, bold: true, alignment: 'right' }]);
+      if (n > 1) body.push([{ text: T('Zwischensumme {0}', sec.title), colSpan: n - 1, bold: true, alignment: 'right' }, ...pad(n - 2), { text: formatEuro(sec.total), bold: true, alignment: 'right', noWrap: true }]);
+      else body.push([{ text: `${T('Zwischensumme {0}', sec.title)}: ${formatEuro(sec.total)}`, bold: true, alignment: 'right' }]);
       kinds.push('sub');
     }
   } else offer.positions.forEach(row);
   if (t.sum) {
-    const label = `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`;
+    const label = T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen'));
     body.push(n > 1 ? [{ text: label, colSpan: n - 1, bold: true }, ...pad(n - 2), { text: formatEuro(offer.total), bold: true, alignment: 'right', noWrap: true }]
       : [{ text: `${label}: ${formatEuro(offer.total)}`, bold: true }]);
     kinds.push('sum');
@@ -788,7 +833,7 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
   const zebraOf = kinds.map((k) => (k === 'row' ? zebra++ % 2 === 1 : (zebra = k === 'sec' ? 0 : zebra, false)));
   return {
     stack: [
-      title('Positionsübersicht', plural(offer.positions.length, 'Position', 'Positionen')),
+      title(T('Positionsübersicht'), plural(offer.positions.length, 'Position', 'Positionen')),
       {
         table: { headerRows: 1, widths, body, dontBreakRows: true },
         layout: {

@@ -8,13 +8,13 @@ export function versionHtml(): string {
   return `<span class="ver-tag" title="Anlagen-Konfigurator · Version ${__APP_VERSION__}">v${__APP_VERSION__}</span>`;
 }
 
-/** 0.410: ein Schritt im Pfad oben (Start › Admin › Assets). Ohne href = aktuelle Seite. */
+/** 0.413: ein Schritt im Pfad oben (Start › Admin › Assets). Ohne href = aktuelle Seite. */
 export interface Crumb { label: string; href?: string }
 
 /**
  * Gemeinsamer Rahmen nach der Anmeldung:
  * Kopfzeile (Zurück, Pfad, Admin-Hinweis, Hell/Dunkel, Abmelden, Version), Inhalt.
- * 0.410: `back` darf ein Ziel sein (z. B. '#/admin'), `crumbs` zeigt den Pfad statt eines einzelnen Titels.
+ * 0.413: `back` darf ein Ziel sein (z. B. '#/admin'), `crumbs` zeigt den Pfad statt eines einzelnen Titels.
  */
 export function renderLayout(root: HTMLElement, opts: { title?: string; back?: boolean | string; crumbs?: Crumb[] }): HTMLElement {
   const crumbs: Crumb[] = opts.crumbs ?? (opts.title ? [{ label: 'Start', href: '#/' }, { label: opts.title }] : []);

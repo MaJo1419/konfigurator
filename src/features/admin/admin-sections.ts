@@ -1,5 +1,5 @@
 /**
- * 0.410 (Basti): Admin aufgeräumt – zwei Bereiche (Assets, Einstellungen),
+ * 0.413 (Basti): Admin aufgeräumt – zwei Bereiche (Assets, Einstellungen),
  * darin die Seiten als Kacheln, schön gegliedert. Hier steht nur die Gliederung;
  * welche Seite was zeichnet, regelt admin-page.ts.
  */

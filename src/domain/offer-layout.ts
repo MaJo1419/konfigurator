@@ -45,6 +45,8 @@ export interface LayoutBlock {
   file?: string;
   /** 0.406 Optionsliste: Preis je Option zeigen */
   prices?: boolean;
+  /** 0.413: Text je Sprache (fehlt/leer = Wörterbuch bzw. deutsch) */
+  tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
 }
 
 /**
@@ -132,7 +134,19 @@ export interface TableDesign {
 }
 
 /** 0.404 globale Variablen (Admin): Name → Wert, z. B. „Firma“ → „Muster GmbH“ */
-export interface GlobalVar { name: string; value: string }
+export interface GlobalVar {
+  name: string;
+  value: string;
+  /** 0.413: Wert je Sprache (leer = deutscher Wert) */
+  tr?: Partial<Record<'en' | 'fr' | 'es' | 'sv', string>>;
+}
+const TR_LANGS = ['en', 'fr', 'es', 'sv'] as const;
+const cleanTr = (v: unknown): GlobalVar['tr'] | undefined => {
+  if (!v || typeof v !== 'object') return undefined;
+  const out: NonNullable<GlobalVar['tr']> = {};
+  for (const l of TR_LANGS) { const x = (v as Record<string, unknown>)[l]; if (typeof x === 'string' && x.trim()) out[l] = x; }
+  return Object.keys(out).length ? out : undefined;
+};
 
 export const PAGE_KINDS: { kind: PageKind; label: string; content: boolean; hint: string }[] = [
   { kind: 'cover', label: 'Deckblatt', content: false, hint: 'eine Seite, frei gestaltet (Haken „Deckblatt“)' },
@@ -256,6 +270,7 @@ export function cleanBlock(b: unknown): LayoutBlock | null {
   if (typeof o.lw === 'number') out.lw = num(o.lw, 1, 0.1, 20);
   const file = str(o.file); if (file) out.file = file;
   if (o.prices === true) out.prices = true;
+  const tr = cleanTr(o.tr); if (tr && out.kind === 'text') out.tr = tr;
   return out;
 }
 const blocks = (v: unknown) => (Array.isArray(v) ? v.map(cleanBlock).filter((b): b is LayoutBlock => !!b) : []);
@@ -310,7 +325,8 @@ export function cleanGlobalVars(v: unknown): GlobalVar[] {
     const name = str(x?.name)?.replace(/[{}]/g, '').trim() ?? '';
     if (!name || seen.has(norm(name))) continue;
     seen.add(norm(name));
-    out.push({ name, value: str(x?.value) ?? '' });
+    const tr = cleanTr(x?.tr);
+    out.push({ name, value: str(x?.value) ?? '', ...(tr ? { tr } : {}) });
   }
   return out;
 }

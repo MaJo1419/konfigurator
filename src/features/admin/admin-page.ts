@@ -18,7 +18,7 @@ import { renderColorsTab, stopColorsTab } from './colors-tab';
 import { renderTypeGapsTab } from './type-gaps-tab';
 import { renderOfferLayoutTab, stopOfferLayoutTab } from './offer-layout-tab';
 
-/** 0.410: Admin in Bereiche und Seiten gegliedert (Kacheln) – siehe admin-sections.ts */
+/** 0.413: Admin in Bereiche und Seiten gegliedert (Kacheln) – siehe admin-sections.ts */
 const ADMIN_CRUMB: Crumb = { label: 'Admin', href: '#/admin' };
 
 function tileHtml(href: string, tone: string, icon: string, label: string, text: string, extra = ''): string {
@@ -66,7 +66,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   let catalog: Catalog | null = null;
   let migrating = false;
 
-  // 0.410: oben die Nachbarseiten des Bereichs als Reiter – schnell wechseln ohne zurück zu den Kacheln
+  // 0.413: oben die Nachbarseiten des Bereichs als Reiter – schnell wechseln ohne zurück zu den Kacheln
   const siblings = area!.groups.flatMap((g) => g.pages);
   main.innerHTML = `
     <h1>${esc(page.label)}</h1>

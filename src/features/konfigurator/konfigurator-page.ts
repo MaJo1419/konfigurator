@@ -49,7 +49,7 @@ function cellText(c: Col, p: Project): string {
 
 /** Übersicht der Anlagen als Tabelle wie in Excel (0.084) + neue Anlage anlegen. */
 export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean } = {}): () => void {
-  // 0.410: für Nutzer ist die Anlagenliste die Startseite (ohne Zurück); Admins kommen über die Kachel
+  // 0.413: für Nutzer ist die Anlagenliste die Startseite (ohne Zurück); Admins kommen über die Kachel
   const main = renderLayout(root, opts.home ? { crumbs: [{ label: 'Anlagen' }] } : { back: '#/', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Anlagen' }] });
   main.classList.add('sheet-page');
   main.innerHTML = `
@@ -279,7 +279,7 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
     });
   }
 
-  /** 0.410: von der Startseite aus – ?neu=1 öffnet gleich „Neue Anlage“, ?oeffnen=<id> die Frage zur Anlage (einmal) */
+  /** 0.413: von der Startseite aus – ?neu=1 öffnet gleich „Neue Anlage“, ?oeffnen=<id> die Frage zur Anlage (einmal) */
   let wantNew = routeParam('neu') === '1';
   let wantOpen = routeParam('oeffnen');
   let gotFields = false;

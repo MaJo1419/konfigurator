@@ -1,4 +1,5 @@
 import { doc } from 'firebase/firestore';
+import { cleanLangDict, emptyDict, type ForeignLang, type LangDict } from '@/domain/offer-i18n';
 import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -61,3 +62,24 @@ export async function uploadOfferFile(blob: Blob, mime: string, fileName: string
 }
 export const offerFile = (path: string): Promise<Blob> => getFile(path);
 export const dropOfferFile = (path: string | undefined) => (path?.startsWith(OFFER_FILE_PREFIX) ? deleteFile(path).catch(() => {}) : Promise.resolve());
+
+/**
+ * 0.413 Wörterbuch je Sprache: settings/offerLang_<code>. Gespeichert als Liste {d: deutsch, t: Übersetzung},
+ * weil lange Infotexte als Firestore-Feldnamen zu lang wären.
+ */
+const langRef = (code: string) => doc(getFirebase().db, COLLECTIONS.settings, `offerLang_${code}`);
+type Pair = { d: string; t: string };
+const toPairs = (m: Record<string, string>): Pair[] => Object.entries(m).filter(([d, t]) => d.trim() && t.trim()).map(([d, t]) => ({ d, t }));
+const fromPairs = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (Array.isArray(v)) for (const p of v as Pair[]) if (p && typeof p.d === 'string' && typeof p.t === 'string' && p.t.trim()) out[p.d] = p.t;
+  return out;
+};
+export async function getLangDict(code: ForeignLang): Promise<LangDict> {
+  const s = await getDoc(langRef(code));
+  if (!s.exists()) return emptyDict();
+  const o = s.data() as Record<string, unknown>;
+  return cleanLangDict({ sys: fromPairs(o.sys), cat: fromPairs(o.cat) });
+}
+export const saveLangDict = (code: ForeignLang, d: LangDict) =>
+  setDoc(langRef(code), { sys: toPairs(d.sys), cat: toPairs(d.cat), updatedAt: Date.now() });

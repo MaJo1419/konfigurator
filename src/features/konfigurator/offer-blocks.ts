@@ -3,7 +3,7 @@
  * Auf Blättern absolut zur Seite (absolutePosition), in der Positions-Kachel relativ zur Kachel (relativePosition).
  */
 import type { Content } from 'pdfmake/interfaces';
-import { formatEuro } from '@/domain/catalog';
+import { L, T, euro as formatEuro, offerLang } from '@/domain/offer-i18n';
 import type { OfferAccessory } from '@/domain/offer';
 import { MM, fillVars, fitBox, textHeight, type LayoutBlock, type VarMap } from '@/domain/offer-layout';
 
@@ -33,8 +33,17 @@ export function optionLines(a: OfferAccessory): { head: string; rest: string[] }
 export function optionsHeight(b: LayoutBlock, opts: OfferAccessory[]): number {
   const size = b.size ?? 9;
   const w = Math.max(10, b.w - (b.prices ? 24 : 0));
-  if (!opts.length) return textHeight('keine Optionen gewählt', w, size);
+  if (!opts.length) return textHeight(T('keine Optionen gewählt'), w, size);
   return opts.reduce((s, a) => { const o = optionLines(a); return s + textHeight([o.head, ...o.rest].join('\n'), w, size) + 0.7; }, 0);
+}
+
+/** 0.413: Text eines Bausteins in der Angebotssprache – eigene Übersetzung am Baustein, sonst Wörterbuch, sonst deutsch */
+export function blockText(b: LayoutBlock): string {
+  const de = b.text ?? '';
+  const lang = offerLang();
+  if (lang === 'de') return de;
+  const own = b.tr?.[lang];
+  return own?.trim() ? own : L(de);
 }
 
 export function blocksContent(blocks: LayoutBlock[], vars: VarMap, a: BlockAssets, mode: 'absolute' | 'relative' = 'absolute', accent = '#2563eb'): Content[] {
@@ -50,7 +59,7 @@ export function blocksContent(blocks: LayoutBlock[], vars: VarMap, a: BlockAsset
       out.push({ ...at(0, 0), canvas: [{ type: 'line', ...line, lineWidth: b.lw ?? 0.75, lineColor: b.color ?? INK }] } as Content);
     }
     if (b.kind === 'text') {
-      const text = fillVars(b.text ?? '', vars);
+      const text = fillVars(blockText(b), vars);
       if (!text.trim()) continue;
       out.push({ ...at(x, y), columns: [{ width: w, text, fontSize: b.size ?? 9.5, bold: !!b.bold, italics: !!b.italic, color: b.color ?? INK, alignment: b.align ?? 'left', lineHeight: 1.15 }] } as Content);
     }
@@ -64,7 +73,7 @@ export function blocksContent(blocks: LayoutBlock[], vars: VarMap, a: BlockAsset
         const l = optionLines(o);
         const cell = { stack: [{ text: o.tag ? [{ text: `${o.tag}  `, bold: true, color: accent }, l.head.slice(o.tag.length + 2)] : l.head }, ...l.rest.map((r) => ({ text: r, color: MUTED, margin: [8, 0, 0, 0] }))], fontSize: size, color };
         return b.prices ? [cell, { text: formatEuro(o.price ?? 0), alignment: 'right', noWrap: true, fontSize: size, color }] : [cell];
-      }) : [b.prices ? [{ text: 'keine Optionen gewählt', color: MUTED, fontSize: size, colSpan: 2 }, ''] : [{ text: 'keine Optionen gewählt', color: MUTED, fontSize: size }]];
+      }) : [b.prices ? [{ text: T('keine Optionen gewählt'), color: MUTED, fontSize: size, colSpan: 2 }, ''] : [{ text: T('keine Optionen gewählt'), color: MUTED, fontSize: size }]];
       out.push({
         ...at(x, y),
         columns: [{ width: w, table: { widths: b.prices ? ['*', 'auto'] : ['*'], body: rows },

@@ -10,7 +10,7 @@ const ic = (inner: string) =>
 
 /**
  * Startseite nach der Anmeldung.
- * 0.410 (Basti): je nach Recht unterschiedlich –
+ * 0.413 (Basti): je nach Recht unterschiedlich –
  * Nutzer landen gleich in der großen Anlagentabelle,
  * Admins wählen: neue Anlage bauen, weiterarbeiten oder Admin-Bereich.
  */
