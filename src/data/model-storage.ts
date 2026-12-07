@@ -121,6 +121,8 @@ export async function uploadModel(asset: Asset, files: {
   glb: Blob; preview: Blob; step?: File; fileName: string; measured: Dims; frames?: ModelFrame[]; triangles?: number; ratio?: number;
   /** 0.390: Nullpunkt gleich mitspeichern (z. B. auf „ksy-fliencky“ gesetzt) */
   origin?: Asset['origin'];
+  /** 0.422: Einstellungen des Hüllmodell-Werkzeugs gleich mitspeichern */
+  hull?: Asset['hull'];
 }): Promise<Asset> {
   if (!files.measured.laenge && !files.measured.breite && !files.measured.hoehe) {
     throw new Error('Das Modell ist leer (Maße 0 × 0 × 0) und wurde nicht gespeichert.');
@@ -144,7 +146,7 @@ export async function uploadModel(asset: Asset, files: {
     triangles: files.triangles, simplified: files.ratio !== undefined && files.ratio < 1 ? files.ratio : undefined,
   };
   const history = asset.model ? [asset.model, ...(asset.modelHistory ?? [])] : asset.modelHistory ?? [];
-  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured, ...(files.origin ? { origin: files.origin } : {}) };
+  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured, ...(files.origin ? { origin: files.origin } : {}), ...(files.hull ? { hull: files.hull } : {}) };
   await saveAsset(updated);
   return updated;
 }

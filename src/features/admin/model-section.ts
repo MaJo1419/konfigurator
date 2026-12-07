@@ -52,11 +52,13 @@ export function modelFileHtml(): string {
       <label class="btn accent file-btn">3D-Modell hochladen
         <input type="file" accept=".glb,.step,.stp,.zip" multiple data-file hidden />
       </label>
+      <button type="button" class="btn" data-hull title="STEP-Datei im Hüllmodell-Werkzeug vereinfachen (Teile filtern, geschlossene Hülle, Boden) und das Ergebnis direkt hier speichern">Hüllmodell erzeugen …</button>
       <button type="button" class="btn" data-take-dims hidden>Maße aus Modell übernehmen</button>
       <button type="button" class="btn ghost" data-remove-model hidden>Modell entfernen</button>
       <label class="check"><input type="checkbox" data-keep-step /> STEP-Original mitspeichern</label>
     </div>
     <p class="muted small">Erlaubt: <strong>GLB</strong> oder <strong>STEP</strong> (.step/.stp, z. B. direkt aus Solid Edge). STEP wird automatisch in GLB umgewandelt, Koordinatensysteme werden ausgelesen (aus GLB und STEP). Ist das Koordinatensystem <strong>„ksy-flincky“</strong> (auch „ksy-flienky“/„ksy-fliencky“) dabei, sitzt der Nullpunkt automatisch dort. Große Modelle werden automatisch verkleinert. Das STEP-Original wird nur gespeichert, wenn das Häkchen gesetzt ist (und es komprimiert unter 15 MB bleibt). Ist eine STEP-Datei zu umfangreich, wähle GLB und STEP zusammen aus (Strg gedrückt halten): Die Form kommt aus dem GLB, die Koordinatensysteme aus der STEP-Datei. Oder einfach eine <strong>ZIP</strong>-Datei mit GLB und STEP hochladen: Das GLB wird für die 3D-Ansicht genommen, das STEP wird automatisch mitgespeichert (für den STEP/IFC-Export).</p>
+    <p class="muted small"><strong>Hüllmodell erzeugen:</strong> STEP-Datei im Werkzeug laden, Teile prüfen, Hülle erzeugen, dann <strong>„Fertig – ins Asset übernehmen“</strong>. Das GLB wird direkt hier gespeichert, der Nullpunkt aus „ksy-flincky“ kommt mit. Das STEP der Hülle nur, wenn du im Werkzeug unter Export den Haken „STEP“ setzt (es ist rund 20-mal größer). Die Einstellungen merkt sich das Asset fürs nächste Mal.</p>
     <div data-model-info></div>
   </fieldset>`;
 }
@@ -278,9 +280,22 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
     if ((e.target as HTMLElement).getAttribute('name')?.startsWith('dim-') && !current.model && !genOn) viewer?.showBox(formDims());
   });
 
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const picked = Array.from(input.files ?? []);
     input.value = '';
+    void uploadPicked(picked);
+  });
+
+  // 0.422: Hüllmodell-Werkzeug – Ergebnis (GLB + STEP) läuft durch denselben Upload
+  box.querySelector<HTMLButtonElement>('[data-hull]')?.addEventListener('click', () => {
+    void import('./hull-tool').then(({ openHullTool }) => openHullTool({
+      assetName: `${current.id} ${current.name}`.trim(),
+      settings: current.hull?.settings,
+      onDone: (r) => uploadPicked(r.files, { settings: r.settings, updatedAt: Date.now() }),
+    }));
+  });
+
+  async function uploadPicked(picked: File[], hull?: Asset['hull']) {
     const fromZip = picked.some(isZip);
     let files: File[];
     try {
@@ -309,8 +324,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       const zero = imported.frames?.find((f) => isZeroFrame(f.name));
       setStatus('Wird hochgeladen …');
       current = await uploadModel(current, {
-        glb: imported.glb, preview, step: keepStep.checked || fromZip ? step : undefined, fileName: (fromZip ? `${picked.filter(isZip).map((f) => f.name).join(', ')}: ` : '') + (glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name), measured, frames: imported.frames,
-        triangles: imported.triangles, ratio: imported.ratio,
+        glb: imported.glb, preview, step: keepStep.checked || fromZip || hull ? step : undefined, fileName: (fromZip ? `${picked.filter(isZip).map((f) => f.name).join(', ')}: ` : '') + (glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name), measured, frames: imported.frames,
+        triangles: imported.triangles, ratio: imported.ratio, hull,
         // 0.390 (Basti): „ksy-fliencky“ in der Datei → Nullpunkt sitzt automatisch dort (auch wenn vorher ein anderer eingestellt war)
         origin: zero ? { preset: 'ins', offset: [0, 0, 0], rotZ: 0 } : undefined,
       });
@@ -328,7 +343,7 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
     } finally {
       input.disabled = false;
     }
-  });
+  }
 
   void show();
   let disposed = false;
