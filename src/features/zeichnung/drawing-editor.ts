@@ -210,12 +210,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const off = offModel(v), gl = glassOf(v), on = twinOv(v).on.sort();
     // Stand der Spiegel-Varianten im 3D gehört dazu (umschalten → Ansicht neu berechnen)
     const tw = (o.twins?.sets ?? []).map((t) => `${t.id}=${t.show}`).join(',');
-    return `${kindKey(v)}${off.length ? `~o:${off.join(',')}` : ''}${gl.length ? `~g:${gl.join(',')}` : ''}${on.length ? `~t:${on.join(',')}` : ''}${tw ? `~s:${tw}` : ''}`;
+    return `${kindKey(v)}${v.edges === 'outline' ? '~k' : ''}${off.length ? `~o:${off.join(',')}` : ''}${gl.length ? `~g:${gl.join(',')}` : ''}${on.length ? `~t:${on.join(',')}` : ''}${tw ? `~s:${tw}` : ''}`;
   };
   const specOf = (v: SheetView): ViewSpec => {
     const b = viewBase(v.kind, v.section);
     const off = offModel(v), gl = glassOf(v), on = twinOv(v).on;
-    const extra = { ...(off.length ? { off } : {}), ...(gl.length ? { glass: gl } : {}), ...(on.length ? { on } : {}) };
+    const extra = { ...(off.length ? { off } : {}), ...(gl.length ? { glass: gl } : {}), ...(on.length ? { on } : {}), ...(v.edges === 'outline' ? { outline: true } : {}) };
     return v.kind === 'section' && 'clip' in b ? { d: b.d, u: b.u, clip: (b as { clip: number }).clip, ...extra } : { d: b.d, u: b.u, ...extra };
   };
   /** 0.320 zuletzt berechnete Ansicht je Art – wird gezeigt, bis die neue (nach Ausblenden/Gläsern) fertig ist */
@@ -1097,6 +1097,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
           return `<label class="drw-switch"><input type="checkbox" data-drw-leader="${esc(uid)}"${v.noLeader?.includes(uid) ? '' : ' checked'}${dis()} /><span>Linie bei <b>${esc(t)}</b></span></label>`; }).join('')}</div>` : ''}
         ${symMoved.length && !doc.noLeaders ? `<div class="drw-leaders">${symMoved.map((uid) => { const t = markText(uid, 'tag') || uid;
           return `<label class="drw-switch"><input type="checkbox" data-drw-leader="sym:${esc(uid)}"${v.noLeader?.includes(`sym:${uid}`) ? '' : ' checked'}${dis()} /><span>Linie bei Symbol <b>${esc(t)}</b></span></label>`; }).join('')}</div>` : ''}` : ''}</div>
+      <div class="drw-row"><span>Kanten</span>
+        ${seg('data-drw-edges', [{ v: 'all', label: 'alle Kanten', title: 'Alle Körperkanten der Elemente' }, { v: 'outline', label: 'nur Außenkontur', title: 'Je Element nur die äußere Kontur (Störkante) – Kanten im Inneren fallen weg' }], v.edges ?? 'all')}
+        ${v.edges === 'outline' ? `<p class="muted small">Je Element nur die äußere Kontur. Mit „Einfärben → je Position“ bekommt jede Maschine ihre eigene Farbe.</p>` : ''}</div>
       <div class="drw-row"><span>Sichtbare Kanten</span>
         ${seg('data-drw-dash', LINE_DASHES.map((x) => ({ v: x.dash, label: x.label })), v.line.dash)}
         <label class="drw-inline">Stärke <select data-drw-linew${dis()}>${LINE_WIDTHS.map((w) => `<option value="${w}"${w === v.line.w ? ' selected' : ''}>${w.toLocaleString('de-DE')} mm</option>`).join('')}</select></label></div>
@@ -1942,6 +1945,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       return;
     }
     if (d.drwColor && v) { v.color = d.drwColor as SheetView['color']; changed(); return; }
+    // 0.418 (Basti): nur Außenkontur je Element – beim ersten Einschalten gleich je Position einfärben
+    if (d.drwEdges && v) {
+      if (d.drwEdges === 'outline') { v.edges = 'outline'; if (!v.color || v.color === 'none') v.color = 'pos'; } else delete v.edges;
+      visChanged(v);
+      return;
+    }
     if (d.drwDash && v) { v.line = { ...v.line, dash: d.drwDash as SheetView['line']['dash'] }; changed(); return; }
     if (d.drwBomSize && pg().bom) { pg().bom!.size = Number(d.drwBomSize); keepScroll(() => changed()); return; }
     // 0.245 Einheit, Vor-/Nachzeichen
@@ -2118,6 +2127,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const v = newView('section', newId('v', allViews()), fmt());
     v.section = section;
     v.line = { ...parent.line }; v.hiddenW = parent.hiddenW; v.color = parent.color; v.labels = parent.labels;
+    if (parent.edges) v.edges = parent.edges;
     pg().views.push(v);
     sel = { type: 'view', id: v.id };
     await computeViews([v]);

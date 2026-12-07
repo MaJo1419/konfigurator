@@ -24,6 +24,8 @@ export interface ViewSpec {
   glass?: string[];
   /** 0.356 (Basti): Spiegel-Variante – Elemente, die im 3D gerade nicht gezeigt werden, in dieser Ansicht zeigen */
   on?: string[];
+  /** 0.418 (Basti): nur die Außenkontur je Element (Störkante) – Kanten im Inneren der eigenen Fläche fallen weg */
+  outline?: boolean;
 }
 
 export interface ViewAnchor { uid: string; u: number; v: number }
@@ -197,6 +199,101 @@ function cutEdges(meshes: THREE.Mesh[], owner: number[], R: THREE.Vector3, U: TH
   return { cut: new Float32Array(out), cutOwner: new Uint16Array(own) };
 }
 
+/**
+ * 0.418 (Basti) Außenkontur (Störkante) je Element: jedes Element wird allein als Fläche gerendert (Maske).
+ * Eine Kante bleibt nur dort, wo auf mindestens einer Seite (1,5 Pixel daneben) nichts vom selben Element liegt –
+ * Kanten im Inneren der eigenen Fläche fallen weg. Verdeckung durch andere Elemente kommt danach wie gewohnt.
+ */
+function outlineOnly(renderer: THREE.WebGLRenderer, scene: THREE.Scene, meshes: THREE.Mesh[], owner: number[], isOff: boolean[],
+  e: Float32Array, own: Uint16Array, D: THREE.Vector3, U: THREE.Vector3, clip: number | undefined, px: number, c0: number, c1: number): { e: Float32Array; own: Uint16Array } {
+  const nSeg = own.length;
+  const byOwner = new Map<number, number[]>();
+  for (let i = 0; i < nSeg; i++) { let l = byOwner.get(own[i]); if (!l) byOwner.set(own[i], (l = [])); l.push(i); }
+  const outE: number[] = [], outO: number[] = [];
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  const K = c1 + 1000;
+  const cam = new THREE.OrthographicCamera(0, 1, 1, 0, 1, (c1 - c0) + 2000);
+  cam.position.copy(D).multiplyScalar(-K);
+  cam.up.copy(U);
+  cam.lookAt(0, 0, 0);
+  cam.layers.set(LAYER);
+  cam.updateMatrixWorld(true);
+  const rt = new THREE.WebGLRenderTarget(TILE, TILE, { depthBuffer: true, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+  const buf = new Uint8Array(TILE * TILE * 4);
+  const before = { target: renderer.getRenderTarget(), override: scene.overrideMaterial, bg: scene.background,
+    clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), planes: renderer.clippingPlanes };
+  const off = 1.5 * px;
+  try {
+    scene.overrideMaterial = mat;
+    scene.background = null;
+    renderer.setClearColor(0x000000, 0);
+    if (clip !== undefined) renderer.clippingPlanes = [new THREE.Plane(D.clone(), -clip)];
+    renderer.setRenderTarget(rt);
+    for (const [k, segs] of byOwner) {
+      const list = meshes.filter((_, mi) => owner[mi] === k && !isOff[owner[mi]]);
+      if (!list.length) { for (const i of segs) { for (let j = 0; j < 6; j++) outE.push(e[i * 6 + j]); outO.push(k); } continue; }
+      let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
+      for (const i of segs) {
+        const q = i * 6;
+        minU = Math.min(minU, e[q], e[q + 3]); maxU = Math.max(maxU, e[q], e[q + 3]);
+        minV = Math.min(minV, e[q + 1], e[q + 4]); maxV = Math.max(maxV, e[q + 1], e[q + 4]);
+      }
+      const ox = minU - 4 * px, oy = minV - 4 * px;
+      const nx = Math.ceil((maxU - minU) / px) + 8, ny = Math.ceil((maxV - minV) / px) + 8;
+      const mask = new Uint8Array(nx * ny);
+      list.forEach((m) => m.layers.enable(LAYER));
+      try {
+        for (let ty = 0; ty < ny; ty += TILE) for (let tx = 0; tx < nx; tx += TILE) {
+          const w = Math.min(TILE, nx - tx), h = Math.min(TILE, ny - ty);
+          cam.left = ox + tx * px; cam.right = cam.left + TILE * px;
+          cam.bottom = oy + ty * px; cam.top = cam.bottom + TILE * px;
+          cam.updateProjectionMatrix();
+          renderer.clear();
+          renderer.render(scene, cam);
+          renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (buf[(y * w + x) * 4 + 3]) mask[(ty + y) * nx + tx + x] = 1;
+        }
+      } finally { list.forEach((m) => m.layers.disable(LAYER)); }
+      const inside = (u: number, v: number) => {
+        const ix = Math.floor((u - ox) / px), iy = Math.floor((v - oy) / px);
+        return ix >= 0 && iy >= 0 && ix < nx && iy < ny && mask[iy * nx + ix] === 1;
+      };
+      for (const i of segs) {
+        const q = i * 6;
+        const x1 = e[q], y1 = e[q + 1], z1 = e[q + 2], x2 = e[q + 3], y2 = e[q + 4], z2 = e[q + 5];
+        const len = Math.hypot(x2 - x1, y2 - y1);
+        if (len < 1e-6) continue;
+        const nu = -(y2 - y1) / len * off, nv = (x2 - x1) / len * off;
+        const cnt = Math.max(2, Math.ceil(len / (px * 0.7)) + 1);
+        // je Abtastpunkt: liegt die Kante am Rand der eigenen Fläche?
+        let runStart = -1;
+        const flush = (a: number, b: number) => {
+          const ta = a === 0 ? 0 : (a - 0.5) / (cnt - 1), tb = b === cnt ? 1 : (b - 0.5) / (cnt - 1);
+          if (tb - ta < 1e-6) return;
+          outE.push(x1 + (x2 - x1) * ta, y1 + (y2 - y1) * ta, z1 + (z2 - z1) * ta, x1 + (x2 - x1) * tb, y1 + (y2 - y1) * tb, z1 + (z2 - z1) * tb);
+          outO.push(k);
+        };
+        for (let j = 0; j < cnt; j++) {
+          const t = j / (cnt - 1);
+          const u = x1 + (x2 - x1) * t, v = y1 + (y2 - y1) * t;
+          const edge = !(inside(u + nu, v + nv) && inside(u - nu, v - nv));
+          if (edge && runStart < 0) runStart = j;
+          else if (!edge && runStart >= 0) { flush(runStart, j); runStart = -1; }
+        }
+        if (runStart >= 0) flush(runStart, cnt);
+      }
+    }
+  } finally {
+    scene.overrideMaterial = before.override;
+    scene.background = before.bg;
+    renderer.setRenderTarget(before.target);
+    renderer.setClearColor(before.clear, before.alpha);
+    renderer.clippingPlanes = before.planes;
+    rt.dispose(); mat.dispose();
+  }
+  return { e: new Float32Array(outE), own: new Uint16Array(outO) };
+}
+
 export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, items: { uid: string; obj: THREE.Object3D }[], spec: ViewSpec): ProjectedView | null {
   const meshes: THREE.Mesh[] = [];
   const owner: number[] = [];
@@ -206,7 +303,7 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const R = U.clone().cross(D.clone().negate());
   const clip = spec.clip;
   let { e, own } = viewEdges(meshes, owner, R, U, D, clip);
-  const { cut, cutOwner } = clip !== undefined ? cutEdges(meshes, owner, R, U, D, clip) : { cut: new Float32Array(0), cutOwner: new Uint16Array(0) };
+  let { cut, cutOwner } = clip !== undefined ? cutEdges(meshes, owner, R, U, D, clip) : { cut: new Float32Array(0), cutOwner: new Uint16Array(0) };
 
   // Ausdehnung in Ansichtskoordinaten (Ecken der Netz-Kästen)
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, c0 = Infinity, c1 = -Infinity;
@@ -264,6 +361,17 @@ export function projectView(renderer: THREE.WebGLRenderer, scene: THREE.Scene, i
   const nx = Math.ceil(W / px) + 2, ny = Math.ceil(H / px) + 2;
   const ox = minX - px, oy = minY - px;
   const tol = Math.max(1.5, (c1 - c0) * 1e-4);
+  // 0.418 (Basti): nur Außenkontur je Element
+  if (spec.outline && e.length) ({ e, own } = outlineOnly(renderer, scene, meshes, owner, isOff, e, own, D, U, clip, px, c0, c1));
+  // Schnitt: auch von den Schnittkanten nur die äußere Kontur je Element
+  if (spec.outline && cut.length) {
+    const c6 = new Float32Array((cut.length / 4) * 6);
+    for (let i = 0, j = 0; i < cut.length; i += 4, j += 6) { c6[j] = cut[i]; c6[j + 1] = cut[i + 1]; c6[j + 3] = cut[i + 2]; c6[j + 4] = cut[i + 3]; }
+    const r = outlineOnly(renderer, scene, meshes, owner, isOff, c6, cutOwner, D, U, clip, px, c0, c1);
+    cut = new Float32Array((r.e.length / 6) * 4);
+    for (let i = 0, j = 0; j < r.e.length; i += 4, j += 6) { cut[i] = r.e[j]; cut[i + 1] = r.e[j + 1]; cut[i + 2] = r.e[j + 3]; cut[i + 3] = r.e[j + 4]; }
+    cutOwner = new Uint16Array(r.own);
+  }
 
   const nSeg = e.length / 6;
   const start = new Uint32Array(nSeg + 1);
