@@ -38,6 +38,8 @@ export interface OfferParts {
 }
 
 export interface OfferPdfInput {
+  /** 0.408: alle technischen Listen (auch nicht angehakte) für {<Liste> gesamt} */
+  sumLists?: InfoList[];
   plantName: string;
   head: OfferHead;
   offer: Offer;
@@ -107,12 +109,13 @@ export function offerSectionsContent(input: OfferPdfInput): Partial<Record<PageK
     const c: Content[] = [];
     if (grouped) {
       grouped.forEach((sec, i) => {
-        const part: Content[] = [...(i === 0 ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
+        const part: Content[] = [...(i === 0 && !tile?.noTitle ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
         if (i > 0) part[0] = brk(part[0]);
         c.push(...part);
       });
-    } else c.push(title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
-    c.push(sumLine(offer));
+    } else c.push(...(tile?.noTitle ? [] : [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))]), ...offer.positions.map(box));
+    if (!tile?.noSum) c.push(sumLine(offer));
+    if (!c.length) c.push({ text: ' ' });
     out.details = c;
   }
   if (parts.capa && input.capa) out.capa = capaContent(input.capa);
@@ -778,4 +781,21 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
       },
     ],
   } as Content;
+}
+
+/**
+ * 0.408: Summen als Variablen für alle Seiten: {Summe Maschinen}, {Summe Optionen}, {Bereiche},
+ * je Bereich {Summe <Bereich>} und je technischer Liste mit Zahlen {<Liste> gesamt}.
+ */
+export function sumVars(offer: Offer, sections: OfferSection[] | undefined, lists: InfoList[]): Record<string, string> {
+  const out: Record<string, string> = {
+    'Summe netto': formatEuro(offer.total),
+    'Summe Maschinen': formatEuro(offer.positions.reduce((s, p) => s + p.machinePrice, 0)),
+    'Summe Optionen': formatEuro(offer.positions.reduce((s, p) => s + p.accessoryPrice, 0)),
+    Positionen: String(offer.positions.length),
+    Bereiche: String(sections?.length ?? 0),
+  };
+  for (const sec of sections ?? []) out[`Summe ${sec.title}`] = formatEuro(sec.total);
+  for (const l of lists) if (l.numeric) out[`${l.label} gesamt`] = withUnit(l.total, l.unit);
+  return out;
 }

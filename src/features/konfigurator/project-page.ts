@@ -4013,7 +4013,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const walkPos = offer.positions.filter((x) => x.uid.startsWith('walk:'));
       if (sections && walkPos.length) sections.push({ title: 'Übergänge und Laufwege', range: walkPos.map((x) => x.pos).filter(Boolean).join(', '), color: '#e0a400', positions: walkPos, total: walkPos.reduce((s2, x) => s2 + x.total, 0) });
       if (sections && fencePos.length) sections.push({ title: 'Sicherheitszaun', range: fencePos.map((x) => x.pos).filter(Boolean).join(', '), color: '#64748b', positions: fencePos, total: fencePos.reduce((s2, x) => s2 + x.total, 0) });
-      const lists = infoLists(offer, project.items, catalog, areas).filter((l) => o.lists.has(l.key));
+      const allLists = infoLists(offer, project.items, catalog, areas);
+      const lists = allLists.filter((l) => o.lists.has(l.key));
       const head = offerHead(project.name, project.line, catalog.lineFields, catalog.lineLayout);
       const images = new Map<string, string>();
       if (o.parts.details) await Promise.all(offer.positions.filter((p) => o.pics.has(p.uid)).map(async (p) => {
@@ -4036,7 +4037,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const capa = o.parts.capa ? animBar?.capa() ?? null : null;
       if (o.parts.capa && !capa) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
       const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length }) : undefined;
-      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, capa, design }, `${name}.pdf`);
+      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');

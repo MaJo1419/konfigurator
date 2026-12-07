@@ -11,7 +11,7 @@ import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
 import {
   A4, MM, activePages, type LayoutPage, type OfferLayout, type PageKind, type PaperKind, type VarMap,
 } from '@/domain/offer-layout';
-import { offerSectionsContent, offerStyles, withLayoutFrame, type OfferPdfInput } from './offer-pdf';
+import { offerSectionsContent, offerStyles, sumVars, withLayoutFrame, type OfferPdfInput } from './offer-pdf';
 import { blocksContent, type Img } from './offer-blocks';
 
 export type { Img };
@@ -56,16 +56,21 @@ export async function designedOfferPdf(input: OfferPdfInput, d: DesignAssets, re
   const m = layout.margins;
   const width = (A4.w - m.left - m.right) * MM;
   const pages = activePages(layout, input.parts as Partial<Record<PageKind, boolean>>).filter((p) => p.kind !== 'cover' || input.parts.cover);
+  // 0.408: Summen als Variablen auf allen Seiten
+  const base = new Map(d.vars);
+  if (input.offer.positions.length) for (const [k, v] of Object.entries(sumVars(input.offer, input.sections, input.sumLists ?? input.lists))) base.set(k.trim().toLowerCase().replace(/\s+/g, ' '), v);
+  d = { ...d, vars: base };
   const contents = withLayoutFrame(layout.accent, width, () => offerSectionsContent({ ...input, design: d }));
-  // Inhaltsseiten ohne Inhalt (z. B. keine Kapazität) fallen weg
-  const used = pages.filter((p) => p.kind === 'cover' || p.kind === 'text' || contents[p.kind]?.length);
+  // Inhaltsseiten ohne Inhalt (z. B. keine Kapazität) fallen weg; „nur eigene Bausteine“ (0.408) wie eine Textseite
+  const plain = (p: LayoutPage) => p.kind === 'cover' || p.kind === 'text' || !!p.own;
+  const used = pages.filter((p) => plain(p) || contents[p.kind]?.length);
 
   // 1. Inhalt je Inhaltsseite als eigenes PDF
   const docs: Uint8Array[] = [];
   const counts = new Map<string, number>();
   for (const p of used) {
     const c = contents[p.kind];
-    if (p.kind === 'cover' || p.kind === 'text' || !c) continue;
+    if (plain(p) || !c) continue;
     const top = p.top !== undefined && p.top > m.top ? (p.top - m.top) * MM : 0;
     const body = withLayoutFrame(layout.accent, width, () => ({
       pageSize: 'A4', pageMargins: [m.left * MM, m.top * MM, m.right * MM, m.bottom * MM],

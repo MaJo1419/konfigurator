@@ -112,3 +112,20 @@ describe('0.406 Positions-Kachel', async () => {
     expect(clean(JSON.parse(JSON.stringify(l)))).toEqual(l);
   });
 });
+
+describe('0.408 selbst gestaltete Seiten', () => {
+  it('own nur bei Inhaltsseiten, Kachel-Schalter bleiben', () => {
+    const l = cleanOfferLayout({ ...defaultOfferLayout(), pages: [
+      { id: 'a', kind: 'summary', title: 'Z', paper: 'follow', blocks: [], own: true },
+      { id: 'b', kind: 'cover', title: 'D', paper: 'first', blocks: [], own: true },
+    ], tile: { h: 50, gap: 4, blocks: [], noTitle: true, noSum: true } })!;
+    expect(l.pages[0].own).toBe(true);
+    expect(l.pages[1].own).toBeUndefined();
+    expect(l.tile?.noTitle).toBe(true);
+    expect(l.tile?.noSum).toBe(true);
+  });
+  it('Bereichs- und Listensummen gelten nicht als unbekannt', () => {
+    const v = buildVars({ system: {}, line: [], globals: [] });
+    expect(unknownLayoutVars('{Summe Halle 1} {Leistung gesamt} {Quatsch}', v)).toEqual(['Quatsch']);
+  });
+});
