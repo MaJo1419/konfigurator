@@ -25,10 +25,10 @@ export function assetLangHtml(): string {
 
 interface Row { label: string; de: string }
 
-export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void {
+export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): { reload(): void } {
   const box = form.querySelector<HTMLElement>('[data-alang-box]');
   const host = box?.querySelector<HTMLElement>('[data-alang-body]');
-  if (!box || !host) return;
+  if (!box || !host) return { reload() {} };
   const dicts: Partial<Record<ForeignLang, LangDict>> = {};
   const timers: Partial<Record<ForeignLang, number>> = {};
   const val = (name: string, fb: string) => (form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)?.value ?? fb).replace(/\r\n?/g, '\n').trim();
@@ -62,14 +62,17 @@ export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void
     }
     const list = rows();
     const miss = list.filter((r) => !get(d!, r.de).trim()).length;
+    const chk = list.filter((r) => d!.check?.[r.de] !== undefined).length;
     host!.innerHTML = `
       <div class="ol-seg alang-langs" role="group" aria-label="Sprache">${LANGS.map((l) => `<button type="button" class="btn small${l.code === lang ? ' accent' : ''}" data-alang="${l.code}" title="${esc(l.name)}">${l.code.toUpperCase()}</button>`).join('')}
-        <span data-alang-count class="small ${miss ? 'muted' : 'ok'}">${miss ? `${miss} von ${list.length} fehlen` : '✓ vollständig'}</span></div>
+        <span data-alang-count class="small ${miss ? 'muted' : 'ok'}">${miss ? `${miss} von ${list.length} fehlen` : '✓ vollständig'}</span>${chk ? `<span class="small alang-chk">⚠ ${chk} zu prüfen</span>` : ''}</div>
       <div class="alang-list">
         ${list.map((r, i) => {
           const v = get(d!, r.de);
-          return `<div class="alang-row${v.trim() ? '' : ' miss'}" data-i="${i}">
-            <span class="alang-de"><span class="muted small">${esc(r.label)}</span><br />${esc(r.de).replace(/\n/g, '<br />')}</span>
+          const old = d!.check?.[r.de];
+          return `<div class="alang-row${v.trim() ? '' : ' miss'}${old !== undefined ? ' chk' : ''}" data-i="${i}">
+            <span class="alang-de"><span class="muted small">${esc(r.label)}</span><br />${esc(r.de).replace(/\n/g, '<br />')}
+              ${old !== undefined ? `<span class="alang-old small">⚠ Deutsch geändert – vorher: „${esc(old)}“ <button type="button" class="btn small" data-alang-ok title="Übersetzung passt zum neuen Text">✓ passt</button></span>` : ''}</span>
             <textarea data-alang-val rows="${Math.min(6, Math.max(1, r.de.split('\n').length))}" placeholder="leer = deutsch" aria-label="${esc(r.label)} ${esc(LANGS.find((l) => l.code === lang)!.name)}">${esc(v)}</textarea>
             <button type="button" class="btn small ghost" data-alang-same title="Text bleibt wie auf Deutsch">= DE</button>
           </div>`;
@@ -79,16 +82,28 @@ export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void
   }
   let shown: Row[] = [];
 
+  function clearCheck(d: LangDict, de: string) {
+    if (d.check?.[de] === undefined) return;
+    delete d.check[de];
+    const row = host!.querySelector(`.alang-row[data-i="${shown.findIndex((r) => r.de === de)}"]`);
+    row?.classList.remove('chk'); row?.querySelector('.alang-old')?.remove();
+    count();
+  }
+  function save(l: ForeignLang) {
+    const d = dicts[l];
+    if (!d) return;
+    clearTimeout(timers[l]);
+    timers[l] = window.setTimeout(() => {
+      saveLangDict(l, d).then(() => resetLangTab()).catch((e) => toast(`Übersetzung nicht gespeichert: ${errorText(e)}`, 'err'));
+    }, 600);
+  }
   function set(de: string, v0: string) {
     const d = dicts[lang];
     if (!d) return;
     const v = v0.replace(/\r\n?/g, '\n');
     if (v.trim()) d.cat[de] = v; else delete d.cat[de];
-    const l = lang;
-    clearTimeout(timers[l]);
-    timers[l] = window.setTimeout(() => {
-      saveLangDict(l, d).then(() => resetLangTab()).catch((e) => toast(`Übersetzung nicht gespeichert: ${errorText(e)}`, 'err'));
-    }, 600);
+    clearCheck(d, de);
+    save(lang);
   }
 
   host.addEventListener('click', (e) => {
@@ -97,6 +112,7 @@ export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void
     if (lb) { lang = lb.dataset.alang as ForeignLang; void draw(); return; }
     const row = t.closest<HTMLElement>('[data-i]');
     const r = row ? shown[Number(row.dataset.i)] : undefined;
+    if (r && t.closest('[data-alang-ok]')) { const d = dicts[lang]; if (d) { clearCheck(d, r.de); save(lang); } return; }
     if (r && t.closest('[data-alang-same]')) {
       row!.querySelector<HTMLTextAreaElement>('[data-alang-val]')!.value = r.de;
       set(r.de, r.de); row!.classList.remove('miss'); count();
@@ -118,6 +134,9 @@ export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void
     const miss = host!.querySelectorAll('.alang-row.miss').length;
     el.textContent = miss ? `${miss} von ${shown.length} fehlen` : '✓ vollständig';
     el.className = `small ${miss ? 'muted' : 'ok'}`;
+    const chk = host!.querySelectorAll('.alang-row.chk').length;
+    const ce = host!.querySelector<HTMLElement>('.alang-chk');
+    if (ce) { if (chk) ce.textContent = `⚠ ${chk} zu prüfen`; else ce.remove(); }
   }
   // Name/Info geändert → Liste neu (Schlüssel = deutscher Text)
   form.addEventListener('change', (e) => {
@@ -125,4 +144,5 @@ export function bindAssetLang(form: HTMLElement, asset: Asset, c: Catalog): void
     if (n === 'name' || n === 'description') void draw();
   });
   void draw();
+  return { reload() { for (const l of LANGS) delete dicts[l.code]; void draw(); } };
 }

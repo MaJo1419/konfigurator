@@ -1,5 +1,5 @@
 import { doc } from 'firebase/firestore';
-import { cleanLangDict, emptyDict, type ForeignLang, type LangDict } from '@/domain/offer-i18n';
+import { LANGS, applyMoves, cleanLangDict, emptyDict, type ForeignLang, type LangDict, type TextMove } from '@/domain/offer-i18n';
 import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -79,7 +79,18 @@ export async function getLangDict(code: ForeignLang): Promise<LangDict> {
   const s = await getDoc(langRef(code));
   if (!s.exists()) return emptyDict();
   const o = s.data() as Record<string, unknown>;
-  return cleanLangDict({ sys: fromPairs(o.sys), cat: fromPairs(o.cat) });
+  return cleanLangDict({ sys: fromPairs(o.sys), cat: fromPairs(o.cat), check: fromPairs(o.check) });
 }
 export const saveLangDict = (code: ForeignLang, d: LangDict) =>
-  setDoc(langRef(code), { sys: toPairs(d.sys), cat: toPairs(d.cat), updatedAt: Date.now() });
+  setDoc(langRef(code), { sys: toPairs(d.sys), cat: toPairs(d.cat), check: toPairs(d.check ?? {}), updatedAt: Date.now() });
+
+/** 0.415: deutscher Text geändert → Übersetzungen aller Sprachen mitnehmen (zu prüfen). Liefert die Zahl der Sprachen mit Änderung. */
+export async function moveTranslations(moves: TextMove[]): Promise<number> {
+  if (!moves.length) return 0;
+  let n = 0;
+  for (const l of LANGS) {
+    const d = await getLangDict(l.code);
+    if (applyMoves(d, moves)) { await saveLangDict(l.code, d); n++; }
+  }
+  return n;
+}

@@ -23,7 +23,12 @@ export const langName = (l: Lang) => (l === 'de' ? 'Deutsch' : LANGS.find((x) =>
 export const localeOf = (l: Lang) => (l === 'de' ? 'de-DE' : LANGS.find((x) => x.code === l)?.locale ?? 'de-DE');
 
 /** Wörterbuch einer Sprache (Firestore settings/offerLang_<code>) */
-export interface LangDict { sys: Record<string, string>; cat: Record<string, string> }
+export interface LangDict {
+  sys: Record<string, string>;
+  cat: Record<string, string>;
+  /** 0.415: Übersetzung von geändertem deutschen Text übernommen – neuer deutscher Text → bisheriger deutscher Text (zu prüfen) */
+  check?: Record<string, string>;
+}
 export const emptyDict = (): LangDict => ({ sys: {}, cat: {} });
 
 const strMap = (v: unknown): Record<string, string> => {
@@ -33,7 +38,50 @@ const strMap = (v: unknown): Record<string, string> => {
 };
 export function cleanLangDict(v: unknown): LangDict {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  return { sys: strMap(o.sys), cat: strMap(o.cat) };
+  const check = strMap(o.check);
+  return { sys: strMap(o.sys), cat: strMap(o.cat), ...(Object.keys(check).length ? { check } : {}) };
+}
+
+/** 0.415: deutscher Text wurde geändert (von → nach) */
+export interface TextMove { from: string; to: string }
+const nk = (s: string | undefined) => (s ?? '').replace(/\r\n?/g, '\n').trim();
+/** Änderung als Umzug, wenn sich wirklich etwas geändert hat */
+export function textMove(from: string | undefined, to: string | undefined): TextMove[] {
+  const f = nk(from), t = nk(to);
+  return f && t && f !== t ? [{ from: f, to: t }] : [];
+}
+/**
+ * Übersetzungen zum neuen deutschen Text mitnehmen und als „zu prüfen“ markieren.
+ * Die alte Übersetzung bleibt stehen (derselbe Text kann noch woanders vorkommen). true = geändert.
+ */
+export function applyMoves(d: LangDict, moves: TextMove[]): boolean {
+  let changed = false;
+  for (const m of moves) {
+    const old = d.cat[m.from];
+    if (old === undefined || d.cat[m.to] !== undefined) continue;
+    d.cat[m.to] = old;
+    d.check = { ...d.check, [m.to]: d.check?.[m.from] ?? m.from };
+    changed = true;
+  }
+  return changed;
+}
+/** geänderte Namen und Auswahl-Einträge von NGOs (gleiche Id bzw. gleiche Stelle in der Liste) */
+export function ngoMoves(
+  before: { id: string; name: string; choices?: { id?: string; label: string }[] }[],
+  after: { id: string; name: string; choices?: { id?: string; label: string }[] }[],
+): TextMove[] {
+  const out: TextMove[] = [];
+  for (const n of after) {
+    const o = before.find((x) => x.id === n.id);
+    if (!o) continue;
+    out.push(...textMove(o.name, n.name));
+    const oc = o.choices ?? [], nc = n.choices ?? [];
+    nc.forEach((c, i) => {
+      const prev = (c.id ? oc.find((x) => x.id === c.id) : undefined) ?? (oc.length === nc.length ? oc[i] : undefined);
+      if (prev) out.push(...textMove(prev.label, c.label));
+    });
+  }
+  return out;
 }
 
 type Tr = Partial<Record<ForeignLang, string>>;
