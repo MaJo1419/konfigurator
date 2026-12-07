@@ -368,10 +368,14 @@ export async function modelStorageUsage(assets: Asset[], parts: Part[] = []): Pr
   const unused: string[] = [];
   for (const [id, stored] of heads) {
     used += stored;
-    if (!referenced.has(id)) { unused.push(id); unusedBytes += stored; }
+    // 0.404: Dateien des Angebots-Layouts (Briefpapier, Logo, Bilder) gehören keinem Asset, sind aber in Gebrauch
+    if (!referenced.has(id) && !id.startsWith(OFFER_FILE_PREFIX)) { unused.push(id); unusedBytes += stored; }
   }
   return { used, unused, unusedBytes };
 }
+
+/** 0.404: Datei-Ids des Angebots-Layouts beginnen so (werden beim Aufräumen nie als „nicht verwendet“ gelöscht) */
+export const OFFER_FILE_PREFIX = 'offer_';
 
 /** Kostenloser Firestore-Speicher (Spark-Tarif) */
 export const FREE_BYTES = 1024 ** 3;

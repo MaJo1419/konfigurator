@@ -14,8 +14,9 @@ import { renderPartsTab } from './parts-tab';
 import { renderDrawSymbolsTab } from './draw-symbols-tab';
 import { renderColorsTab, stopColorsTab } from './colors-tab';
 import { renderTypeGapsTab } from './type-gaps-tab';
+import { renderOfferLayoutTab, stopOfferLayoutTab } from './offer-layout-tab';
 
-type TabId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors';
+type TabId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'typeGaps', label: 'Regeln: Typ-Abstände' },
@@ -25,6 +26,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'ngo', label: 'NGO-Vorlagen' },
   { id: 'fields', label: 'Infofelder' },
   { id: 'lineFields', label: 'Verkaufs-Infos (Layout)' },
+  { id: 'offerLayout', label: 'Angebots-Layout' },
   { id: 'categories', label: 'Kategorien & Maschinenarten' },
   { id: 'colors', label: 'Farben' },
 ];
@@ -70,6 +72,8 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (tab === 'categories') renderCategoriesTab(host, c);
     if (tab === 'colors') renderColorsTab(host); // 0.335 Standardfarben mit Namen
     else stopColorsTab();
+    if (tab === 'offerLayout') renderOfferLayoutTab(host, c); // 0.404 Angebots-Layout-Designer
+    else stopOfferLayoutTab();
   };
   main.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -99,7 +103,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     },
     (e) => { panel.innerHTML = `<p class="err">Katalog konnte nicht geladen werden: ${esc(e.message)}</p>`; },
   );
-  return () => { closeSheetFilter(); stopColorsTab(); stop(); };
+  return () => { closeSheetFilter(); stopColorsTab(); stopOfferLayoutTab(); stop(); };
 }
 
 export function renderAdminLogin(main: HTMLElement): void {

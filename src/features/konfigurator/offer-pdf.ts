@@ -14,8 +14,11 @@ import { formatEuro, kennung } from '@/domain/catalog';
 import type { Offer, OfferAccessory, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
 import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
+import type { PageKind } from '@/domain/offer-layout';
+import type { DesignAssets } from './offer-layout-pdf';
 
-const ACCENT = '#2563eb';
+/** 0.404: Akzentfarbe kommt im Layout-Modus aus dem Angebots-Layout */
+let ACCENT = '#2563eb';
 const INK = '#1f2328';
 const MUTED = '#57606a';
 const LINE = '#d0d7de';
@@ -54,13 +57,89 @@ export interface OfferPdfInput {
   capa?: CapaReport | null;
   /** 0.190: nur die Kapazität als eigenes PDF (Kopf/Fuß „Kapazität“ statt „Angebot“) */
   only?: 'capa';
+  /** 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot) */
+  design?: DesignAssets;
 }
 
-export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
+async function loadPdfMake() {
   const pdfMake = (await import('pdfmake/build/pdfmake')).default;
   const vfs = (await import('pdfmake/build/vfs_fonts')).default;
   pdfMake.addVirtualFileSystem(vfs);
+  return pdfMake;
+}
+
+export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
+  const pdfMake = await loadPdfMake();
+  if (input.design) {
+    // 0.404: Seiten nach dem Angebots-Layout (Admin) – einzeln erzeugt und mit Briefpapier zusammengesetzt
+    const { designedOfferPdf } = await import('./offer-layout-pdf');
+    const bytes = await designedOfferPdf(input, input.design, async (doc) => new Uint8Array(await pdfMake.createPdf(doc).getBuffer()));
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
   await pdfMake.createPdf(offerDocument(input)).download(fileName);
+}
+
+/**
+ * 0.404: Inhalt je Seitenart für das Angebots-Layout (gleiche Bausteine wie das bisherige Angebot).
+ * Fehlt etwas (z. B. keine Kapazität), kommt die Seitenart nicht vor.
+ */
+export function offerSectionsContent(input: OfferPdfInput): Partial<Record<PageKind, Content[]>> {
+  const { head, offer, parts, overview, images, pictures, sections, lists } = input;
+  const grouped = sections?.length ? sections : null;
+  const out: Partial<Record<PageKind, Content[]>> = {};
+  const brk = (c: Content): Content => ({ stack: [c], pageBreak: 'before' } as Content);
+  if (parts.summary) out.summary = [summary(head, offer, grouped, lists)];
+  if (parts.table) out.table = [overviewTable(offer, grouped, false)];
+  if (parts.picture && overview) out.picture = [title('Gesamtansicht', 'Anlage mit Positionsnummern'), { image: overview, fit: [WIDTH, 640], alignment: 'center', margin: [0, 6, 0, 0] }];
+  if (parts.details) {
+    const box = (p: OfferPosition) => positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid));
+    const c: Content[] = [];
+    if (grouped) {
+      grouped.forEach((sec, i) => {
+        const part: Content[] = [...(i === 0 ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
+        if (i > 0) part[0] = brk(part[0]);
+        c.push(...part);
+      });
+    } else c.push(title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
+    c.push(sumLine(offer));
+    out.details = c;
+  }
+  if (parts.capa && input.capa) out.capa = capaContent(input.capa);
+  if (lists.length) {
+    const c: Content[] = [];
+    lists.forEach((l, i) => { const part = infoListContent(l); if (i > 0) part[0] = brk(part[0]); c.push(...part); });
+    out.lists = c;
+  }
+  return out;
+}
+
+/** 0.404: Grundeinstellungen (Schrift, Stile) – gleich für bisheriges Angebot und Layout */
+export function offerStyles(): Pick<TDocumentDefinitions, 'defaultStyle' | 'styles'> {
+  return {
+    defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
+    styles: {
+      kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
+      h1: { fontSize: 18, bold: true, color: INK },
+      sub: { fontSize: 9.5, color: MUTED },
+      th: { bold: true, color: MUTED, fontSize: 8 },
+      caption: { fontSize: 7.5, color: MUTED },
+      muted: { color: MUTED },
+      label: { fontSize: 8, color: MUTED },
+    },
+  };
+}
+
+/** 0.404: Akzentfarbe und Breite für die Dauer einer Erzeugung setzen */
+export function withLayoutFrame<T>(accent: string, width: number, fn: () => T): T {
+  const a = ACCENT, w = WIDTH;
+  ACCENT = accent; WIDTH = width;
+  try { return fn(); } finally { ACCENT = a; WIDTH = w; }
 }
 
 /** 0.190 (Basti): Kapazität als eigenes PDF – gleicher Kopf/Fuß wie das Angebot */
@@ -76,7 +155,8 @@ const withUnit = (n: number, unit?: string) => `${fmt(n)}${unit ? ` ${unit}` : '
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Seitenbreite A4 minus Ränder */
-const WIDTH = 595.28 - 2 * 48;
+/** 0.404: im Layout-Modus aus den Rändern des Layouts */
+let WIDTH = 595.28 - 2 * 48;
 
 export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
   const { plantName, head, offer, parts, drawing, overview, images, pictures, sections, lists } = input;
@@ -111,16 +191,7 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
     pageSize: 'A4',
     pageMargins: [48, 58, 48, 56],
     info: { title: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} ${head.title}`, subject: plantName },
-    defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
-    styles: {
-      kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
-      h1: { fontSize: 18, bold: true, color: INK },
-      sub: { fontSize: 9.5, color: MUTED },
-      th: { bold: true, color: MUTED, fontSize: 8 },
-      caption: { fontSize: 7.5, color: MUTED },
-      muted: { color: MUTED },
-      label: { fontSize: 8, color: MUTED },
-    },
+    ...offerStyles(),
     pageBreakBefore: (node, q) =>
       // Positionsübersicht passt nicht mehr unter die Zusammenfassung → auf eine neue Seite
       node.id === 'pos-overview' && node.pageNumbers.length > 1 && q.getPreviousNodesOnPage().length > 0,
