@@ -10,7 +10,7 @@ import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
-import type { OfferLayout } from '@/domain/offer-layout';
+import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import type { DesignAssets, Img } from './offer-layout-pdf';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
@@ -97,6 +97,8 @@ const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
 /** 0.404: Haken „Mit Briefpapier“ im Angebotsfenster */
 const OFFER_LETTER_KEY = 'konfigurator.angebot-briefpapier';
+/** 0.405: zuletzt gewählte Angebots-Vorlage */
+const OFFER_TPL_KEY = 'konfigurator.angebot-vorlage';
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
 const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
   { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
@@ -3385,6 +3387,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const letter = letterBox ? letterBox.checked : true;
       try {
         if (letterBox) localStorage.setItem(OFFER_LETTER_KEY, letter ? '1' : '0');
+        if (offerLayout) localStorage.setItem(OFFER_TPL_KEY, offerLayout.id);
         if (parts.details) localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0');
         const prev = loadOfferChoice();
         localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
@@ -3859,8 +3862,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const empty = catalog.fields.filter((f) => !lists.some((l) => l.key === f.key));
     const saved = loadOfferChoice();
     // 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot)
-    offerLayout = await import('@/data/offer-layout-repo').then((r) => r.getOfferLayout()).catch(() => null);
-    const hasLetter = !!(offerLayout?.letterFirst || offerLayout?.letterFollow);
+    // 0.405: mehrere Vorlagen – zuletzt gewählte (Browser) oder der Standard
+    offerTemplates = await import('@/data/offer-layout-repo').then((r) => r.getOfferTemplates()).catch(() => null);
+    let lastTpl: string | null = null;
+    try { lastTpl = localStorage.getItem(OFFER_TPL_KEY); } catch { /* egal */ }
+    const { findTemplate } = await import('@/domain/offer-layout');
+    offerLayout = findTemplate(offerTemplates, lastTpl);
+    const hasLetter = !!offerTemplates?.items.some((t) => t.letterFirst || t.letterFollow);
     let letterOn = true;
     try { letterOn = localStorage.getItem(OFFER_LETTER_KEY) !== '0'; } catch { /* egal */ }
     let picsOn = false;
@@ -3879,6 +3887,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="link small" data-action="offer-all" data-on="1">alle</button>
           <button type="button" class="link small" data-action="offer-all" data-on="0">keine</button></div>
         <div class="offer-pop-body">
+        ${offerLayout && offerTemplates ? `<div class="offer-sec">Gestaltung</div>
+        <label class="offer-tpl"><span><b>Vorlage</b></span><select data-offer-tpl>${offerTemplates.items.map((t) => `<option value="${esc(t.id)}"${t.id === offerLayout!.id ? ' selected' : ''}>${esc(t.name)}${t.id === offerTemplates!.def ? ' ★' : ''}</option>`).join('')}</select></label>
+        <p class="muted small offer-note">Seiten, Texte und Reihenfolge kommen aus der Vorlage (Admin → Angebots-Layout). Beim Wechsel stellen sich die Haken nach der Vorlage ein.</p>
+        ${hasLetter ? `<label><input type="checkbox" data-offer-letter${letterOn ? ' checked' : ''} /> <span><b>Mit Briefpapier</b><br /><span class="muted small">aus = ohne Briefpapier, z. B. zum Drucken auf vorgedrucktes Papier</span></span></label>` : ''}` : ''}
         <div class="offer-sec">Abschnitte</div>
         ${OFFER_PARTS.filter((x) => x.key !== 'details' && x.key !== 'capa').map(partRow).join('')}
         ${partRow(OFFER_PARTS.find((x) => x.key === 'details')!)}
@@ -3898,9 +3910,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <span><b>${esc(l.label)}</b><br /><span class="muted small">${l.rows.length} ${l.rows.length === 1 ? 'Eintrag' : 'Einträge'}${l.numeric ? ` · gesamt ${esc(fmtN(l.total))}${l.unit ? ` ${esc(l.unit)}` : ''}` : ''}</span></span></label>`).join('')
           || '<p class="muted small offer-note">Keine Infowerte in dieser Anlage. Infofelder legt der Admin an (Reiter „Infofelder“), die Werte stehen bei den Maschinen und Optionen.</p>'}
         ${empty.length ? `<p class="muted small offer-note">Ohne Werte in dieser Anlage: ${empty.map((f) => esc(f.label)).join(', ')}</p>` : ''}
-        ${offerLayout ? `<div class="offer-sec">Gestaltung</div>
-        <p class="muted small offer-note">Seiten, Texte und Reihenfolge kommen aus dem Angebots-Layout (Admin → Angebots-Layout).</p>
-        ${hasLetter ? `<label><input type="checkbox" data-offer-letter${letterOn ? ' checked' : ''} /> <span><b>Mit Briefpapier</b><br /><span class="muted small">aus = ohne Briefpapier, z. B. zum Drucken auf vorgedrucktes Papier</span></span></label>` : ''}` : ''}
         </div>
         <button type="button" class="btn accent" data-action="offer-go">PDF erzeugen</button>
       </div>`, el.getBoundingClientRect());
@@ -3920,6 +3929,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
   popEl.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-offer-pics], [data-offer-part]')) syncOfferPop();
+    // 0.405: Vorlage gewechselt → Haken nach der Vorlage
+    if (t.matches('[data-offer-tpl]')) {
+      const tpl = offerTemplates?.items.find((x) => x.id === t.value);
+      if (!tpl) return;
+      offerLayout = tpl;
+      void import('@/domain/offer-layout').then(({ templateParts }) => {
+        for (const [k, on] of Object.entries(templateParts(tpl))) {
+          const box = popEl.querySelector<HTMLInputElement>(`[data-offer-part="${k}"]`);
+          if (box) box.checked = on;
+        }
+        syncOfferPop();
+      });
+    }
   });
   // Rundlauf: Förderart/Tempo im Kreis-Fenster
   popEl.addEventListener('change', (e) => {
@@ -3928,7 +3950,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   });
 
   /** 0.404: Angebots-Layout geladen beim Öffnen des Angebotsfensters */
-  let offerLayout: OfferLayout | null = null;
+  let offerLayout: OfferTemplate | null = null;
+  let offerTemplates: OfferTemplates | null = null;
 
   /** 0.404: alles fürs Angebot nach Layout: Variablen, Logo, Bilder, Briefpapier */
   async function offerDesign(layout: OfferLayout, o: { drawing: string | null; overview: string | null; letter: boolean; total: number; count: number }): Promise<DesignAssets> {

@@ -1,12 +1,12 @@
 import { errorText } from '@/core/errors';
 import type { Catalog } from '@/data/catalog-repo';
 import {
-  dropOfferFile, getGlobalVars, getOfferLayout, offerFile, saveGlobalVars, saveOfferLayout, uploadOfferFile,
+  dropUnusedOfferFile, getGlobalVars, getOfferTemplates, offerFile, saveGlobalVars, saveOfferTemplates, uploadOfferFile,
 } from '@/data/offer-layout-repo';
 import { layoutFields } from '@/domain/line-layout';
 import {
   A4, BLOCK_KINDS, PAGE_KINDS, SYSTEM_VARS, buildVars, cleanGlobalVars, defaultOfferLayout, isContent, kindLabel, newBlockId, snap,
-  unknownLayoutVars, type BlockKind, type FileRef, type GlobalVar, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind,
+  unknownLayoutVars, findTemplate, templateFiles, type OfferTemplate, type OfferTemplates, type BlockKind, type FileRef, type GlobalVar, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind,
 } from '@/domain/offer-layout';
 import { esc, toast } from '@/ui/dom';
 import { pdfPageCount, pdfPageImage } from '@/ui/pdf-thumb';
@@ -25,7 +25,10 @@ type Sub = 'pages' | 'paper' | 'vars';
 type Target = { t: 'page'; id: string } | { t: 'frame'; which: 'first' | 'follow' };
 
 // Zustand bleibt beim Neuzeichnen des Admin-Bereichs (Katalog-Änderungen) erhalten
-let layout: OfferLayout | null = null;
+/** 0.405: alle Vorlagen; `layout` = die gerade bearbeitete */
+let templates: OfferTemplates | null = null;
+let curId = '';
+let layout: OfferTemplate | null = null;
 let globals: GlobalVar[] = [];
 let loaded = false;
 let sub: Sub = 'pages';
@@ -46,8 +49,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   detach = null;
   if (!loaded) {
     panel.innerHTML = '<p class="muted">Angebots-Layout wird geladen …</p>';
-    void Promise.all([getOfferLayout(), getGlobalVars()]).then(([l, g]) => {
-      layout = l; globals = g; loaded = true;
+    void Promise.all([getOfferTemplates(), getGlobalVars()]).then(([t, g]) => {
+      templates = t; globals = g; loaded = true;
       if (panel.isConnected) renderOfferLayoutTab(panel, c);
     }).catch((e) => { panel.innerHTML = `<p class="err">Angebots-Layout konnte nicht geladen werden: ${esc(errorText(e))}</p>`; });
     return;
@@ -55,6 +58,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   const lineViews = layoutFields(c.lineLayout, c.lineFields);
   const varMap = () => buildVars({ system: Object.fromEntries(SYSTEM_VARS.map((v) => [v.name, ''])), line: lineViews.map((f) => ({ key: f.key, label: f.label, short: f.short, value: '' })), globals });
 
+  layout = findTemplate(templates, curId);
+  if (layout) curId = layout.id;
   if (!layout) {
     panel.innerHTML = `<div class="card ol-intro">
       <h2>Angebots-Layout</h2>
@@ -64,17 +69,28 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       <button type="button" class="btn accent" data-ol="start">Mit Standard-Layout beginnen</button>
     </div>`;
     panel.querySelector('[data-ol="start"]')!.addEventListener('click', () => {
-      layout = defaultOfferLayout();
-      target = { t: 'page', id: layout.pages[0].id };
-      void saveOfferLayout(layout).catch((e) => toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'));
+      templates = { items: [{ ...defaultOfferLayout(), id: 'standard', name: 'Standard' }], def: 'standard' };
+      curId = 'standard';
+      target = { t: 'page', id: templates.items[0].pages[0].id };
+      void saveOfferTemplates(templates).catch((e) => toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'));
       renderOfferLayoutTab(panel, c);
     });
     return;
   }
   const L = layout;
+  const T = templates!;
   if (target.t === 'page' && !L.pages.some((p) => p.id === (target as { id: string }).id)) target = L.pages[0] ? { t: 'page', id: L.pages[0].id } : { t: 'frame', which: 'first' };
 
   panel.innerHTML = `
+    <div class="toolbar ol-tpl">
+      <label class="ol-tpl-pick">Vorlage
+        <select data-ol-tpl>${T.items.map((x) => `<option value="${esc(x.id)}"${x.id === L.id ? ' selected' : ''}>${esc(x.name)}${x.id === T.def ? ' ★' : ''}</option>`).join('')}</select></label>
+      <button type="button" class="btn" data-ol="tpl-new" title="Neue Vorlage mit Standard-Aufbau">+ Neu</button>
+      <button type="button" class="btn" data-ol="tpl-copy" title="Diese Vorlage kopieren">⧉ Kopieren</button>
+      <button type="button" class="btn" data-ol="tpl-rename">✎ Umbenennen</button>
+      <button type="button" class="btn" data-ol="tpl-def"${L.id === T.def ? ' disabled' : ''} title="Diese Vorlage ist im Angebotsfenster vorausgewählt">★ Als Standard</button>
+      <button type="button" class="btn ghost danger" data-ol="tpl-del"${T.items.length < 2 ? ' disabled title="Die letzte Vorlage kann nicht gelöscht werden"' : ''}>Löschen</button>
+    </div>
     <div class="toolbar ol-top">
       <nav class="ol-sub" role="tablist">
         <button type="button" class="tab" data-ol-sub="pages" aria-selected="${sub === 'pages'}">Seiten</button>
@@ -110,9 +126,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     status = 'dirty'; showStatus();
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(async () => {
-      if (!layout) return;
+      if (!templates) return;
       status = 'saving'; showStatus();
-      try { await saveOfferLayout(layout); status = 'saved'; } catch (e) { status = 'error'; toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'); }
+      try { await saveOfferTemplates(templates); status = 'saved'; } catch (e) { status = 'error'; toast(`Layout nicht gespeichert: ${errorText(e)}`, 'err'); }
       if (statusEl.isConnected) showStatus();
     }, delay);
   }
@@ -421,8 +437,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const cp = t.closest<HTMLElement>('[data-ol-copy]');
     if (cp) { void navigator.clipboard?.writeText(`{${cp.dataset.olCopy}}`).then(() => toast(`{${cp.dataset.olCopy}} kopiert`)).catch(() => {}); return; }
     const ld = t.closest<HTMLElement>('[data-ol-letterdel]');
-    if (ld) { const k = ld.dataset.olLetterdel as 'letterFirst' | 'letterFollow'; const old = L[k]; change(() => { delete L[k]; }); void dropOfferFile(old?.path); return; }
-    if (t.closest('[data-ol-logodel]')) { const old = L.logo; change(() => { delete L.logo; }); void dropOfferFile(old?.path); return; }
+    if (ld) { const k = ld.dataset.olLetterdel as 'letterFirst' | 'letterFollow'; const old = L[k]; change(() => { delete L[k]; }); void dropUnusedOfferFile(old?.path, T); return; }
+    if (t.closest('[data-ol-logodel]')) { const old = L.logo; change(() => { delete L.logo; }); void dropUnusedOfferFile(old?.path, T); return; }
     if (t.closest('[data-ol-vdel]')) { const i = Number(t.closest<HTMLElement>('[data-i]')?.dataset.i); globals = globals.filter((_, k) => k !== i); varsDirty = true; drawVars(); return; }
     // Klick auf leere Blattfläche = Auswahl aufheben
     if (t.closest('[data-ol-sheet]') && !t.closest('[data-ol-block]')) { if (selected) { selected = null; drawSheet(); drawProps(); } return; }
@@ -430,11 +446,12 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (!act) return;
     const b = findBlock(selected);
     const list = curBlocks();
+    if (act.startsWith('tpl-')) { tplAction(act); return; }
     if (act === 'undo') { const s = undoStack.pop(); if (s) { redoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'redo') { const s = redoStack.pop(); if (s) { undoStack.push(JSON.stringify(L)); restore(s); } }
     else if (act === 'reset') {
-      if (!confirm('Das ganze Angebots-Layout auf den Standard zurücksetzen? Eigene Seiten und Bausteine gehen verloren (Rückgängig ↶ geht danach noch).')) return;
-      change(() => { const d = defaultOfferLayout(); Object.assign(L, { ...d, letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo }); selected = null; target = { t: 'page', id: d.pages[0].id }; });
+      if (!confirm('Diese Vorlage auf den Standard-Aufbau zurücksetzen? Eigene Seiten und Bausteine gehen verloren (Rückgängig ↶ geht danach noch).')) return;
+      change(() => { const d = defaultOfferLayout(); Object.assign(L, { ...d, id: L.id, name: L.name, letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo }); selected = null; target = { t: 'page', id: d.pages[0].id }; });
     } else if (act === 'probe') void probePdf(t.closest('button'));
     else if (act === 'del' && b) change(() => { list.splice(list.indexOf(b), 1); selected = null; });
     else if (act === 'dup' && b) dupBlock(b);
@@ -497,6 +514,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   const onChange = async (e: Event) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     if (t.matches('[data-ol-b]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; if (t.dataset.olB === 'text') drawProps(); return; }
+    if (t.matches('[data-ol-tpl]')) { switchTo(t.value); return; }
     if (t.matches('[data-ol-grid]')) { grid = Number(t.value); return; }
     if (t.matches('[data-ol-none]')) {
       const b = findBlock(selected); const k = (t as HTMLInputElement).dataset.olNone as 'color' | 'fill';
@@ -546,7 +564,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const ref = await uploadOfferFile(file, 'application/pdf', file.name, k === 'letterFirst' ? 'brief1' : 'brief2');
       const old = L[k];
       change(() => { L[k] = ref; });
-      void dropOfferFile(old?.path);
+      void dropUnusedOfferFile(old?.path, T);
       toast(pages > 1 && k === 'letterFirst' && !L.letterFollow ? 'Briefpapier gespeichert – Seite 2 gilt als Folgeseite' : 'Briefpapier gespeichert');
       return;
     }
@@ -555,7 +573,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       const ref = await uploadOfferFile(png, 'image/png', file.name, 'logo');
       const old = L.logo;
       change(() => { L.logo = ref; });
-      void dropOfferFile(old?.path);
+      void dropUnusedOfferFile(old?.path, T);
       toast('Logo gespeichert');
       return;
     }
@@ -564,7 +582,44 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     const ref: FileRef = await uploadOfferFile(png, 'image/png', file.name, 'bild');
     const old = b.file;
     change(() => { b.file = ref.path; });
-    if (old && !L.pages.some((p) => p.blocks.some((x) => x.file === old)) && ![...L.first, ...L.follow].some((x) => x.file === old)) void dropOfferFile(old);
+    void dropUnusedOfferFile(old, T);
+  }
+
+  /** 0.405 Vorlagen verwalten */
+  function switchTo(id: string) {
+    curId = id; selected = null; undoStack.length = 0; redoStack.length = 0;
+    const t = findTemplate(T, id)!;
+    target = t.pages[0] ? { t: 'page', id: t.pages[0].id } : { t: 'frame', which: 'first' };
+    renderOfferLayoutTab(panel, c);
+  }
+  function tplAction(act: string) {
+    const uniq = (n: string) => { let k = n, i = 2; while (T.items.some((x) => x.name === k)) k = `${n} ${i++}`; return k; };
+    if (act === 'tpl-new' || act === 'tpl-copy') {
+      const name = prompt('Name der neuen Vorlage (z. B. Kurzangebot):', uniq(act === 'tpl-copy' ? `${L.name} (Kopie)` : 'Neue Vorlage'));
+      if (!name?.trim()) return;
+      const base: OfferLayout = act === 'tpl-copy' ? JSON.parse(JSON.stringify(L)) as OfferLayout
+        : { ...defaultOfferLayout(), letterFirst: L.letterFirst, letterFollow: L.letterFollow, logo: L.logo };
+      const t: OfferTemplate = { ...base, id: newBlockId('v'), name: name.trim() };
+      T.items.push(t);
+      queueSave(0);
+      switchTo(t.id);
+      toast(`Vorlage „${t.name}“ angelegt`);
+    } else if (act === 'tpl-rename') {
+      const name = prompt('Neuer Name der Vorlage:', L.name);
+      if (!name?.trim() || name.trim() === L.name) return;
+      L.name = name.trim(); queueSave(0); renderOfferLayoutTab(panel, c);
+    } else if (act === 'tpl-def') {
+      T.def = L.id; queueSave(0); renderOfferLayoutTab(panel, c);
+      toast(`„${L.name}“ ist jetzt im Angebotsfenster vorausgewählt`);
+    } else if (act === 'tpl-del') {
+      if (T.items.length < 2 || !confirm(`Vorlage „${L.name}“ endgültig löschen?`)) return;
+      const files = [...templateFiles(L)];
+      T.items = T.items.filter((x) => x !== L);
+      if (T.def === L.id) T.def = T.items[0].id;
+      queueSave(0);
+      for (const f of files) void dropUnusedOfferFile(f, T);
+      switchTo(T.def);
+    }
   }
 
   function addBlock(kind: BlockKind) {
@@ -677,7 +732,12 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
   panel.addEventListener('pointerdown', onDown);
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', onResize);
-  detach = () => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
+  // 0.405: beim Neuzeichnen derselben Fläche (Vorlagenwechsel) die alten Handler wieder abmelden
+  detach = () => {
+    window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
+    panel.removeEventListener('click', onClick); panel.removeEventListener('input', onInput);
+    panel.removeEventListener('change', onChange); panel.removeEventListener('pointerdown', onDown);
+  };
   draw();
 }
 

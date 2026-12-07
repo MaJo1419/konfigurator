@@ -326,3 +326,46 @@ export function layoutNeeds(layout: OfferLayout, pages: LayoutPage[] = layout.pa
 
 /** Rasterfang in mm */
 export const snap = (v: number, step: number) => (step > 0 ? Math.round(v / step) * step : Math.round(v * 10) / 10);
+
+/**
+ * 0.405 (Basti): mehrere Angebots-Vorlagen (z. B. „Kurzangebot“, „Ausführlich“), im Angebotsfenster wählbar.
+ * Jede Vorlage ist ein vollständiges Layout mit eigenem Namen; eine ist der Standard.
+ */
+export interface OfferTemplate extends OfferLayout { id: string; name: string }
+export interface OfferTemplates { items: OfferTemplate[]; def: string }
+
+export function cleanOfferTemplates(v: unknown): OfferTemplates | null {
+  const o = v as { items?: unknown; def?: unknown } | null;
+  if (!o || !Array.isArray(o.items)) return null;
+  const items: OfferTemplate[] = [];
+  for (const x of o.items as Record<string, unknown>[]) {
+    const l = cleanOfferLayout(x);
+    if (!l || typeof x.id !== 'string' || items.some((t) => t.id === x.id)) continue;
+    items.push({ ...l, id: x.id, name: (typeof x.name === 'string' && x.name.trim()) || 'Vorlage' });
+  }
+  if (!items.length) return null;
+  const def = typeof o.def === 'string' && items.some((t) => t.id === o.def) ? o.def : items[0].id;
+  return { items, def };
+}
+
+/** bis 0.404 gab es ein einziges Layout (settings/offerLayout) – wird zur Vorlage „Standard“ */
+export function templatesFromLayout(l: OfferLayout): OfferTemplates {
+  return { items: [{ ...l, id: 'standard', name: 'Standard' }], def: 'standard' };
+}
+
+export const findTemplate = (t: OfferTemplates | null, id: string | null | undefined): OfferTemplate | null =>
+  t ? t.items.find((x) => x.id === id) ?? t.items.find((x) => x.id === t.def) ?? t.items[0] ?? null : null;
+
+/** Haken im Angebotsfenster nach der Vorlage: Seitenart vorhanden und nicht ausgeschaltet */
+export function templateParts(l: OfferLayout): Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean> {
+  const on = (k: PageKind) => l.pages.some((p) => p.kind === k && !p.off);
+  return { cover: on('cover'), summary: on('summary'), table: on('table'), picture: on('picture'), details: on('details'), capa: on('capa') };
+}
+
+/** alle Datei-Ids, die eine Vorlage nutzt (Briefpapier, Logo, Bilder) – vor dem Löschen einer Datei prüfen */
+export function templateFiles(l: OfferLayout): Set<string> {
+  const s = new Set<string>();
+  for (const f of [l.letterFirst, l.letterFollow, l.logo]) if (f) s.add(f.path);
+  for (const b of [...l.pages.flatMap((p) => p.blocks), ...l.first, ...l.follow]) if (b.file) s.add(b.file);
+  return s;
+}

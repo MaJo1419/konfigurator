@@ -4231,3 +4231,9 @@ input, select, textarea { min-height: var(--touch); }
   .ol-var-row { grid-template-columns: 1fr auto; }
   .ol-var-row textarea { grid-column: 1 / -1; grid-row: 2; }
 }
+/* 0.405 mehrere Angebots-Vorlagen */
+.ol-tpl { flex-wrap: wrap; gap: 8px; align-items: end; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 8px; }
+.ol-tpl-pick { display: grid; gap: 2px; font-size: .8rem; color: var(--muted); min-width: 240px; }
+.ol-tpl-pick select { font-size: 1rem; font-weight: 600; color: var(--fg); }
+.offer-pop .offer-tpl { display: grid; gap: 4px; }
+.offer-pop .offer-tpl select { width: 100%; }
