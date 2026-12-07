@@ -14,8 +14,12 @@ import { formatEuro, kennung } from '@/domain/catalog';
 import type { Offer, OfferAccessory, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
 import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
+import { MM, TILE_VARS, growTile, textHeight, fillVars, type PageKind, type TableDesign, type TileDesign, type VarMap } from '@/domain/offer-layout';
+import { blocksContent, optionLines, optionsHeight } from './offer-blocks';
+import type { DesignAssets } from './offer-layout-pdf';
 
-const ACCENT = '#2563eb';
+/** 0.404: Akzentfarbe kommt im Layout-Modus aus dem Angebots-Layout */
+let ACCENT = '#2563eb';
 const INK = '#1f2328';
 const MUTED = '#57606a';
 const LINE = '#d0d7de';
@@ -54,13 +58,93 @@ export interface OfferPdfInput {
   capa?: CapaReport | null;
   /** 0.190: nur die Kapazität als eigenes PDF (Kopf/Fuß „Kapazität“ statt „Angebot“) */
   only?: 'capa';
+  /** 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot) */
+  design?: DesignAssets;
 }
 
-export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
+async function loadPdfMake() {
   const pdfMake = (await import('pdfmake/build/pdfmake')).default;
   const vfs = (await import('pdfmake/build/vfs_fonts')).default;
   pdfMake.addVirtualFileSystem(vfs);
+  return pdfMake;
+}
+
+export async function downloadOfferPdf(input: OfferPdfInput, fileName: string): Promise<void> {
+  const pdfMake = await loadPdfMake();
+  if (input.design) {
+    // 0.404: Seiten nach dem Angebots-Layout (Admin) – einzeln erzeugt und mit Briefpapier zusammengesetzt
+    const { designedOfferPdf } = await import('./offer-layout-pdf');
+    const bytes = await designedOfferPdf(input, input.design, async (doc) => new Uint8Array(await pdfMake.createPdf(doc).getBuffer()));
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
   await pdfMake.createPdf(offerDocument(input)).download(fileName);
+}
+
+/**
+ * 0.404: Inhalt je Seitenart für das Angebots-Layout (gleiche Bausteine wie das bisherige Angebot).
+ * Fehlt etwas (z. B. keine Kapazität), kommt die Seitenart nicht vor.
+ */
+export function offerSectionsContent(input: OfferPdfInput): Partial<Record<PageKind, Content[]>> {
+  const { head, offer, parts, overview, images, pictures, sections, lists } = input;
+  const grouped = sections?.length ? sections : null;
+  const out: Partial<Record<PageKind, Content[]>> = {};
+  const brk = (c: Content): Content => ({ stack: [c], pageBreak: 'before' } as Content);
+  if (parts.summary) out.summary = [summary(head, offer, grouped, lists)];
+  const d = input.design;
+  if (parts.table) out.table = [d?.layout.table ? designedTable(offer, grouped, d.layout.table, images, d.fields ?? []) : overviewTable(offer, grouped, false)];
+  if (parts.picture && overview) out.picture = [title('Gesamtansicht', 'Anlage mit Positionsnummern'), { image: overview, fit: [WIDTH, 640], alignment: 'center', margin: [0, 6, 0, 0] }];
+  if (parts.details) {
+    // 0.406: selbst gestaltete Kachel statt des bisherigen Kastens
+    const tile = d?.layout.tile;
+    const box = (p: OfferPosition) => (tile && d ? tileContent(p, tile, d.vars, d, images.get(p.uid) ?? null, d.fields ?? [])
+      : positionBox(p, images.get(p.uid), !!pictures?.has(p.uid) || images.has(p.uid)));
+    const c: Content[] = [];
+    if (grouped) {
+      grouped.forEach((sec, i) => {
+        const part: Content[] = [...(i === 0 ? [title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen'))] : []), areaHead(sec), ...sec.positions.map(box), subLine(sec)];
+        if (i > 0) part[0] = brk(part[0]);
+        c.push(...part);
+      });
+    } else c.push(title('Positionen im Detail', plural(offer.positions.length, 'Position', 'Positionen')), ...offer.positions.map(box));
+    c.push(sumLine(offer));
+    out.details = c;
+  }
+  if (parts.capa && input.capa) out.capa = capaContent(input.capa);
+  if (lists.length) {
+    const c: Content[] = [];
+    lists.forEach((l, i) => { const part = infoListContent(l); if (i > 0) part[0] = brk(part[0]); c.push(...part); });
+    out.lists = c;
+  }
+  return out;
+}
+
+/** 0.404: Grundeinstellungen (Schrift, Stile) – gleich für bisheriges Angebot und Layout */
+export function offerStyles(): Pick<TDocumentDefinitions, 'defaultStyle' | 'styles'> {
+  return {
+    defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
+    styles: {
+      kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
+      h1: { fontSize: 18, bold: true, color: INK },
+      sub: { fontSize: 9.5, color: MUTED },
+      th: { bold: true, color: MUTED, fontSize: 8 },
+      caption: { fontSize: 7.5, color: MUTED },
+      muted: { color: MUTED },
+      label: { fontSize: 8, color: MUTED },
+    },
+  };
+}
+
+/** 0.404: Akzentfarbe und Breite für die Dauer einer Erzeugung setzen */
+export function withLayoutFrame<T>(accent: string, width: number, fn: () => T): T {
+  const a = ACCENT, w = WIDTH;
+  ACCENT = accent; WIDTH = width;
+  try { return fn(); } finally { ACCENT = a; WIDTH = w; }
 }
 
 /** 0.190 (Basti): Kapazität als eigenes PDF – gleicher Kopf/Fuß wie das Angebot */
@@ -76,7 +160,8 @@ const withUnit = (n: number, unit?: string) => `${fmt(n)}${unit ? ` ${unit}` : '
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Seitenbreite A4 minus Ränder */
-const WIDTH = 595.28 - 2 * 48;
+/** 0.404: im Layout-Modus aus den Rändern des Layouts */
+let WIDTH = 595.28 - 2 * 48;
 
 export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
   const { plantName, head, offer, parts, drawing, overview, images, pictures, sections, lists } = input;
@@ -111,16 +196,7 @@ export function offerDocument(input: OfferPdfInput): TDocumentDefinitions {
     pageSize: 'A4',
     pageMargins: [48, 58, 48, 56],
     info: { title: `${input.only === 'capa' ? 'Kapazität' : 'Angebot'} ${head.title}`, subject: plantName },
-    defaultStyle: { font: 'Roboto', fontSize: 9.5, color: INK, lineHeight: 1.18 },
-    styles: {
-      kicker: { fontSize: 8.5, bold: true, color: ACCENT, characterSpacing: 2 },
-      h1: { fontSize: 18, bold: true, color: INK },
-      sub: { fontSize: 9.5, color: MUTED },
-      th: { bold: true, color: MUTED, fontSize: 8 },
-      caption: { fontSize: 7.5, color: MUTED },
-      muted: { color: MUTED },
-      label: { fontSize: 8, color: MUTED },
-    },
+    ...offerStyles(),
     pageBreakBefore: (node, q) =>
       // Positionsübersicht passt nicht mehr unter die Zusammenfassung → auf eine neue Seite
       node.id === 'pos-overview' && node.pageNumbers.length > 1 && q.getPreviousNodesOnPage().length > 0,
@@ -597,4 +673,109 @@ export function cutSvg(x: CapaCut, scale = cutRadius(x)): string {
 <circle cx="0" cy="0" r="${(x.diaTop / 2).toFixed(1)}" fill="none" stroke="#8c959f" stroke-width="${sw.toFixed(2)}" stroke-dasharray="${(sw * 5).toFixed(1)} ${(sw * 4).toFixed(1)}"/>
 ${x.pieces.map((p) => `<polygon points="${poly(p.pts)}" fill="${p.kind === 'side' ? '#f6e2b8' : '#e9c27d'}" stroke="${p.kind === 'side' ? '#b45309' : '#92400e'}" stroke-width="${sw.toFixed(2)}"/>`).join('\n')}
 </svg>`;
+}
+
+// ---------- 0.406 selbst gestaltete Inhalte (Angebots-Layout) ----------
+
+type FieldInfo = { key: string; label: string; unit?: string };
+const fieldText = (p: OfferPosition, f: FieldInfo) => {
+  const v = p.asset.fields?.[f.key];
+  if (v === undefined || v === null || v === '') return '';
+  return typeof v === 'number' ? `${fmt(v)}${f.unit ? ` ${f.unit}` : ''}` : String(v);
+};
+
+/** Variablen einer Position (Kachel): {Pos}, {Name}, {Gesamtpreis} … und je Infofeld {Bezeichnung} */
+export function positionVars(base: VarMap, p: OfferPosition, fields: FieldInfo[]): VarMap {
+  const m: VarMap = new Map(base);
+  const set = (k: string, v: string) => m.set(k.trim().toLowerCase().replace(/\s+/g, ' '), v);
+  for (const f of fields) set(f.label, fieldText(p, f));
+  const name = p.uid === 'fence:all' ? p.asset.name : kennung(p.asset);
+  const vals: Record<string, string> = {
+    Pos: p.pos, Kurzzeichen: p.label.replace(/\n/g, ' '), Name: p.asset.name, Kennung: name, Info: p.info ?? '', 'Maße': p.specs ?? '',
+    Maschinenpreis: formatEuro(p.machinePrice), Optionenpreis: formatEuro(p.accessoryPrice), Gesamtpreis: formatEuro(p.total),
+    'Anzahl Optionen': String(p.accessories.length),
+  };
+  for (const v of TILE_VARS) set(v.name, vals[v.name] ?? '');
+  return m;
+}
+
+/** eine Position als Kachel (wird nicht über Seiten getrennt) */
+function tileContent(p: OfferPosition, tile: TileDesign, base: VarMap, d: DesignAssets, pic: string | null, fields: FieldInfo[]): Content {
+  const vars = positionVars(base, p, fields);
+  const g = growTile(tile, (b) => {
+    if (b.kind === 'options') return optionsHeight(b, p.accessories);
+    if (b.kind === 'text' && b.text?.includes('{')) return textHeight(fillVars(b.text, vars), b.w, b.size ?? 9.5, 1.15);
+    return null;
+  });
+  return {
+    unbreakable: true,
+    stack: [
+      ...blocksContent(g.blocks, vars, { ...d, pic, options: p.accessories }, 'relative', ACCENT),
+      // Platz der Kachel im Fluss (unsichtbare Linie) + Abstand
+      { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 0, y2: g.h * MM, lineWidth: 0.01, lineColor: '#ffffff' }], margin: [0, 0, 0, tile.gap * MM] },
+    ],
+  } as Content;
+}
+
+/** Positionsübersicht nach eigenem Aufbau (Spalten, Breiten, Farben) */
+function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDesign, images: Map<string, string>, fields: FieldInfo[]): Content {
+  const n = t.cols.length;
+  const priceCol = (k: string) => k === 'machine' || k === 'optprice' || k === 'total';
+  const cell = (p: OfferPosition, key: string, align: string | undefined, w: number): Content => {
+    const a = { alignment: (align ?? (priceCol(key) ? 'right' : 'left')) as 'left' | 'center' | 'right' };
+    switch (key) {
+      case 'pic': { const img = images.get(p.uid); return img ? { image: img, fit: [Math.max(10, w - 4), t.picH * MM], alignment: 'center' } as Content : ''; }
+      case 'pos': return { text: p.pos, bold: true, ...a };
+      case 'label': return { text: p.label, ...a };
+      case 'name': return { text: p.asset.name, ...a };
+      case 'kennung': return { text: p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), ...a };
+      case 'info': return { text: p.info ?? '', ...a };
+      case 'options': return { text: p.accessories.map((o) => optionLines(o).head).join('\n'), ...a };
+      case 'machine': return { text: formatEuro(p.machinePrice), noWrap: true, ...a };
+      case 'optprice': return { text: formatEuro(p.accessoryPrice), noWrap: true, ...a };
+      case 'total': return { text: formatEuro(p.total), noWrap: true, bold: true, ...a };
+      default: { const f = fields.find((x) => `field:${x.key}` === key); return { text: f ? fieldText(p, f) : '', ...a }; }
+    }
+  };
+  const widths = t.cols.map((c) => (c.w > 0 ? c.w * MM : '*'));
+  const colW = (i: number) => (t.cols[i].w > 0 ? t.cols[i].w * MM : 60);
+  const body: unknown[][] = [t.cols.map((c) => ({ text: c.label, bold: true, color: t.headColor, fillColor: t.headFill, alignment: c.align ?? (priceCol(c.key) ? 'right' : 'left') }))];
+  const kinds: ('head' | 'row' | 'sec' | 'sub' | 'sum')[] = ['head'];
+  const row = (p: OfferPosition) => { body.push(t.cols.map((c, i) => cell(p, c.key, c.align, colW(i)))); kinds.push('row'); };
+  const pad = (k: number) => Array.from({ length: k }, () => '');
+  if (grouped) {
+    for (const sec of grouped) {
+      body.push([{ text: [{ text: '■ ', color: sec.color }, { text: sec.title }, { text: `   Pos. ${sec.range}`, color: MUTED, bold: false, fontSize: t.size - 1 }], colSpan: n, bold: true, margin: [0, 3, 0, 0] }, ...pad(n - 1)]);
+      kinds.push('sec');
+      sec.positions.forEach(row);
+      if (n > 1) body.push([{ text: `Zwischensumme ${sec.title}`, colSpan: n - 1, bold: true, alignment: 'right' }, ...pad(n - 2), { text: formatEuro(sec.total), bold: true, alignment: 'right', noWrap: true }]);
+      else body.push([{ text: `Zwischensumme ${sec.title}: ${formatEuro(sec.total)}`, bold: true, alignment: 'right' }]);
+      kinds.push('sub');
+    }
+  } else offer.positions.forEach(row);
+  if (t.sum) {
+    const label = `Summe netto (${plural(offer.positions.length, 'Position', 'Positionen')})`;
+    body.push(n > 1 ? [{ text: label, colSpan: n - 1, bold: true }, ...pad(n - 2), { text: formatEuro(offer.total), bold: true, alignment: 'right', noWrap: true }]
+      : [{ text: `${label}: ${formatEuro(offer.total)}`, bold: true }]);
+    kinds.push('sum');
+  }
+  const last = body.length - 1;
+  let zebra = 0;
+  const zebraOf = kinds.map((k) => (k === 'row' ? zebra++ % 2 === 1 : (zebra = k === 'sec' ? 0 : zebra, false)));
+  return {
+    stack: [
+      title('Positionsübersicht', plural(offer.positions.length, 'Position', 'Positionen')),
+      {
+        table: { headerRows: 1, widths, body, dontBreakRows: true },
+        layout: {
+          hLineWidth: (i: number) => (t.sum && i === last ? 1.2 : i === 0 ? 0 : 0.5),
+          vLineWidth: () => 0,
+          hLineColor: (i: number) => (t.sum && i === last ? INK : LINE),
+          paddingTop: () => 4, paddingBottom: () => 4,
+          fillColor: (r: number) => (kinds[r] === 'head' ? t.headFill : kinds[r] === 'sub' ? SOFT : t.zebra && zebraOf[r] ? SOFT : null),
+        },
+        fontSize: t.size,
+      },
+    ],
+  } as Content;
 }

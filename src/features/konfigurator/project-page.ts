@@ -10,6 +10,8 @@ import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
+import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
+import type { DesignAssets, Img } from './offer-layout-pdf';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
@@ -93,6 +95,10 @@ const AREAS_CLOSED_KEY = 'konfigurator.bereiche-zu';
 const OFFER_PICS_KEY = 'konfigurator.angebot-bilder';
 /** 0.129: zuletzt gewählte Abschnitte und Listen fürs Angebot (je Browser) */
 const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
+/** 0.404: Haken „Mit Briefpapier“ im Angebotsfenster */
+const OFFER_LETTER_KEY = 'konfigurator.angebot-briefpapier';
+/** 0.405: zuletzt gewählte Angebots-Vorlage */
+const OFFER_TPL_KEY = 'konfigurator.angebot-vorlage';
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
 const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
   { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
@@ -3377,13 +3383,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (withPics) popEl.querySelectorAll<HTMLInputElement>('[data-offer-pic]').forEach((c) => { if (c.checked) pics.add(c.dataset.offerPic!); });
       const lists: Record<string, boolean> = {};
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-list]').forEach((c) => { lists[c.dataset.offerList!] = c.checked; });
+      const letterBox = popEl.querySelector<HTMLInputElement>('[data-offer-letter]');
+      const letter = letterBox ? letterBox.checked : true;
       try {
+        if (letterBox) localStorage.setItem(OFFER_LETTER_KEY, letter ? '1' : '0');
+        if (offerLayout) localStorage.setItem(OFFER_TPL_KEY, offerLayout.id);
         if (parts.details) localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0');
         const prev = loadOfferChoice();
         localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
       } catch { /* egal */ }
       closePop();
-      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
+      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, letter, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
     },
     'offer-all': (el) => {
       const on = el.dataset.on === '1';
@@ -3851,6 +3861,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const lists = infoLists(offer, project.items, catalog);
     const empty = catalog.fields.filter((f) => !lists.some((l) => l.key === f.key));
     const saved = loadOfferChoice();
+    // 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot)
+    // 0.405: mehrere Vorlagen – zuletzt gewählte (Browser) oder der Standard
+    offerTemplates = await import('@/data/offer-layout-repo').then((r) => r.getOfferTemplates()).catch(() => null);
+    let lastTpl: string | null = null;
+    try { lastTpl = localStorage.getItem(OFFER_TPL_KEY); } catch { /* egal */ }
+    const { findTemplate } = await import('@/domain/offer-layout');
+    offerLayout = findTemplate(offerTemplates, lastTpl);
+    const hasLetter = !!offerTemplates?.items.some((t) => t.letterFirst || t.letterFollow);
+    let letterOn = true;
+    try { letterOn = localStorage.getItem(OFFER_LETTER_KEY) !== '0'; } catch { /* egal */ }
     let picsOn = false;
     try { picsOn = localStorage.getItem(OFFER_PICS_KEY) === '1'; } catch { /* egal */ }
     const rows = offer.positions.map((p) => {
@@ -3867,6 +3887,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
           <button type="button" class="link small" data-action="offer-all" data-on="1">alle</button>
           <button type="button" class="link small" data-action="offer-all" data-on="0">keine</button></div>
         <div class="offer-pop-body">
+        ${offerLayout && offerTemplates ? `<div class="offer-sec">Gestaltung</div>
+        <label class="offer-tpl"><span><b>Vorlage</b></span><select data-offer-tpl>${offerTemplates.items.map((t) => `<option value="${esc(t.id)}"${t.id === offerLayout!.id ? ' selected' : ''}>${esc(t.name)}${t.id === offerTemplates!.def ? ' ★' : ''}</option>`).join('')}</select></label>
+        <p class="muted small offer-note">Seiten, Texte und Reihenfolge kommen aus der Vorlage (Admin → Angebots-Layout). Beim Wechsel stellen sich die Haken nach der Vorlage ein.</p>
+        ${hasLetter ? `<label><input type="checkbox" data-offer-letter${letterOn ? ' checked' : ''} /> <span><b>Mit Briefpapier</b><br /><span class="muted small">aus = ohne Briefpapier, z. B. zum Drucken auf vorgedrucktes Papier</span></span></label>` : ''}` : ''}
         <div class="offer-sec">Abschnitte</div>
         ${OFFER_PARTS.filter((x) => x.key !== 'details' && x.key !== 'capa').map(partRow).join('')}
         ${partRow(OFFER_PARTS.find((x) => x.key === 'details')!)}
@@ -3905,6 +3929,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
   popEl.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.matches('[data-offer-pics], [data-offer-part]')) syncOfferPop();
+    // 0.405: Vorlage gewechselt → Haken nach der Vorlage
+    if (t.matches('[data-offer-tpl]')) {
+      const tpl = offerTemplates?.items.find((x) => x.id === t.value);
+      if (!tpl) return;
+      offerLayout = tpl;
+      void import('@/domain/offer-layout').then(({ templateParts }) => {
+        for (const [k, on] of Object.entries(templateParts(tpl))) {
+          const box = popEl.querySelector<HTMLInputElement>(`[data-offer-part="${k}"]`);
+          if (box) box.checked = on;
+        }
+        syncOfferPop();
+      });
+    }
   });
   // Rundlauf: Förderart/Tempo im Kreis-Fenster
   popEl.addEventListener('change', (e) => {
@@ -3912,11 +3949,49 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (t.dataset.convUid) setConveyor(t.dataset.convUid, t.dataset.convK === 'speed' ? 'speed' : 'mode', t.value);
   });
 
+  /** 0.404: Angebots-Layout geladen beim Öffnen des Angebotsfensters */
+  let offerLayout: OfferTemplate | null = null;
+  let offerTemplates: OfferTemplates | null = null;
+
+  /** 0.404: alles fürs Angebot nach Layout: Variablen, Logo, Bilder, Briefpapier */
+  async function offerDesign(layout: OfferLayout, o: { drawing: string | null; overview: string | null; letter: boolean; total: number; count: number }): Promise<DesignAssets> {
+    const { buildVars, layoutNeeds } = await import('@/domain/offer-layout');
+    const { lineTexts } = await import('@/domain/offer');
+    const repo = await import('@/data/offer-layout-repo');
+    const { imgOf } = await import('./offer-layout-assets');
+    const p = project!, c = catalog!;
+    const needs = layoutNeeds(layout);
+    const globals = await repo.getGlobalVars().catch(() => []);
+    const line = lineTexts(p.name, p.line, c.lineFields, c.lineLayout);
+    const vars = buildVars({
+      system: {
+        Standort: line.find((f) => /standort/i.test(f.label))?.value ?? '',
+        Datum: new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+        Anlage: p.name, 'Summe netto': formatEuro(o.total), Positionen: String(o.count), Version: __APP_VERSION__,
+      },
+      line,
+      globals,
+    });
+    const blob = (path: string | undefined) => (path ? repo.offerFile(path).catch(() => null) : Promise.resolve(null));
+    const bytes = async (path: string | undefined) => { const b = await blob(path); return b ? new Uint8Array(await b.arrayBuffer()) : null; };
+    const files = new Map<string, Img>();
+    await Promise.all(needs.files.map(async (f) => { const b = await blob(f); const i = b ? await imgOf(b) : null; if (i) files.set(f, i); }));
+    const logoBlob = needs.logo ? await blob(layout.logo?.path) : null;
+    return {
+      layout, vars, files,
+      logo: logoBlob ? await imgOf(logoBlob) : null,
+      drawing: o.drawing ? await imgOf(o.drawing) : null,
+      overview: o.overview ? await imgOf(o.overview) : null,
+      letter: o.letter ? { first: await bytes(layout.letterFirst?.path), follow: await bytes(layout.letterFollow?.path) } : null,
+      fields: c.fields,
+    };
+  }
+
   /**
    * Angebot als PDF (0.040, neu 0.129): Deckblatt mit Zeichnung, Zusammenfassung, Positionsübersicht,
    * Gesamtansicht, Positionen im Detail und technische Listen – je nach Auswahl.
    */
-  async function makeOffer(btn: HTMLButtonElement, o: { withAreas: boolean; pics: Set<string>; parts: Record<(typeof OFFER_PARTS)[number]['key'], boolean>; lists: Set<string> }) {
+  async function makeOffer(btn: HTMLButtonElement, o: { withAreas: boolean; pics: Set<string>; parts: Record<(typeof OFFER_PARTS)[number]['key'], boolean>; lists: Set<string>; letter: boolean }) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
@@ -3927,8 +4002,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const offer = addFences(buildOffer(project.items, catalog), project);
       const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
       const areas = o.withAreas ? project.areas ?? [] : undefined;
-      const overview = o.parts.picture ? scene?.overview(1600, 900, tags, o.withAreas) ?? null : null;
-      const drawing = o.parts.cover ? scene?.drawing(2000, 1500) ?? null : null;
+      const layout = offerLayout;
+      const needs = layout ? (await import('@/domain/offer-layout')).layoutNeeds(layout) : null;
+      const overview = o.parts.picture || needs?.overview ? scene?.overview(1600, 900, tags, o.withAreas) ?? null : null;
+      const drawing = (layout ? needs?.drawing : o.parts.cover) ? scene?.drawing(2000, 1500) ?? null : null;
       const sections = areas ? offerSections(offer, project.items, areas) : undefined;
       // 0.280: Zäune gehören zu keinem Bereich – eigener Abschnitt am Ende
       const fencePos = offer.positions.filter((x) => x.uid.startsWith('fence:'));
@@ -3958,7 +4035,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
       const capa = o.parts.capa ? animBar?.capa() ?? null : null;
       if (o.parts.capa && !capa) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
-      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, capa }, `${name}.pdf`);
+      const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length }) : undefined;
+      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, capa, design }, `${name}.pdf`);
       toast('Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');
