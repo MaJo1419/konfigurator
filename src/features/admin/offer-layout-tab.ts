@@ -43,7 +43,7 @@ const undoStack: string[] = [];
 const redoStack: string[] = [];
 let detach: (() => void) | null = null;
 let varsDirty = false;
-/** 0.410: Sprache, in der Text-Bausteine bearbeitet/gezeigt werden */
+/** 0.413: Sprache, in der Text-Bausteine bearbeitet/gezeigt werden */
 let blockLang: Lang = 'de';
 
 export function stopOfferLayoutTab(): void { detach?.(); detach = null; }

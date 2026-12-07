@@ -7,7 +7,7 @@ import type { GlobalVar, LayoutBlock, OfferTemplates } from '@/domain/offer-layo
 import { esc, toast } from '@/ui/dom';
 
 /**
- * 0.410–0.412 Admin › Angebots-Layout › Sprachen (Basti 2026-12-07).
+ * 0.413–0.412 Admin › Angebots-Layout › Sprachen (Basti 2026-12-07).
  * Eine Liste aller Texte, die im Angebot vorkommen können, mit der Übersetzung in der gewählten Sprache:
  * feste Wörter (mitgeliefert, änderbar), Katalogtexte, Text-Bausteine der Vorlagen, globale Variablen.
  * Oben je Sprache „Was fehlt noch?“, dazu Excel-Export/-Import für alle Sprachen auf einmal.

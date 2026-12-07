@@ -101,8 +101,8 @@ const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
 const OFFER_LETTER_KEY = 'konfigurator.angebot-briefpapier';
 /** 0.405: zuletzt gewählte Angebots-Vorlage */
 const OFFER_TPL_KEY = 'konfigurator.angebot-vorlage';
-type OfferOpts = { withAreas: boolean; pics: Set<string>; parts: Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean>; lists: Set<string>; letter: boolean; /** 0.410: zweite Sprache (fehlt = nur Deutsch) */ lang?: ForeignLang };
-/** 0.410: zuletzt gewählte zweite Sprache im Angebotsfenster */
+type OfferOpts = { withAreas: boolean; pics: Set<string>; parts: Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean>; lists: Set<string>; letter: boolean; /** 0.413: zweite Sprache (fehlt = nur Deutsch) */ lang?: ForeignLang };
+/** 0.413: zuletzt gewählte zweite Sprache im Angebotsfenster */
 const OFFER_LANG_KEY = 'konfigurator.angebot-sprache';
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
 const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
@@ -2508,7 +2508,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $('[data-action="offer"]').hidden = draft;
     $('[data-action="drawing"]').hidden = draft;
     const back = $<HTMLAnchorElement>('[data-back]');
-    back.href = draft ? '#/admin' : '#/konfigurator';
+    back.href = draft ? '#/admin?seite=groups' : '#/konfigurator';
     back.title = draft ? 'Zurück zum Admin (Maschinengruppen)' : 'Alle Anlagen';
     emptyEl.querySelector('p')!.innerHTML = draft
       ? '<strong>Neue Maschinengruppe</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine – sie wird der Einfügepunkt der Gruppe. Danach an den ⊕ weiterbauen, NGO/GO einstellen und oben „Als Maschinengruppe abspeichern“.'
@@ -3999,7 +3999,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const p = project!, c = catalog!;
     const needs = layoutNeeds(layout);
     const lang = o.lang ?? 'de';
-    // 0.410: globale Variablen mit Wert der Angebotssprache (leer = deutscher Wert)
+    // 0.413: globale Variablen mit Wert der Angebotssprache (leer = deutscher Wert)
     const globals = (await repo.getGlobalVars().catch(() => [])).map((g) => (lang !== 'de' && g.tr?.[lang]?.trim() ? { ...g, value: g.tr[lang]! } : g));
     const line = lineTexts(p.name, p.line, c.lineFields, c.lineLayout);
     const vars = buildVars({
@@ -4040,7 +4040,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const r = await offerBytes(o, offerLayout);
       if (!r) return;
       saveBytes(r.bytes, r.name);
-      // 0.410: zweites Dokument in der gewählten Sprache
+      // 0.413: zweites Dokument in der gewählten Sprache
       if (o.lang) {
         toast(`Angebot auf ${langName(o.lang)} wird erstellt …`);
         const r2 = await offerBytes(o, offerLayout, true, o.lang);

@@ -5,6 +5,7 @@
  * Die Inhalte stehen zentral in ./registry.ts.
  */
 import { currentPath, navigate } from '@/core/router';
+import { isAdmin } from '@/data/auth';
 import { esc, toast } from '@/ui/dom';
 import { FEATURES, PLACE_LABEL, PLACE_ORDER, featureById, type HelpFaq, type HelpFeature, type HelpPlace, type HelpShortcut } from './registry';
 import { searchFaq, searchFeatures, searchShortcuts } from './search';
@@ -61,7 +62,7 @@ function onGlobalKey(e: KeyboardEvent) {
 export function currentPlace(): HelpPlace {
   const p = currentPath();
   if (p === '/anlage') return document.querySelector('.drw') ? 'zeichnung' : 'anlage';
-  if (p === '/konfigurator') return 'anlagen';
+  if (p === '/konfigurator' || (p === '/' && !isAdmin())) return 'anlagen'; // 0.413: Nutzer landen gleich in der Anlagenliste
   if (p === '/admin') return 'admin';
   if (p === '/admin/asset') return 'asset';
   return 'start';
@@ -307,7 +308,12 @@ export async function goTo(f: HelpFeature): Promise<void> {
   // Seite wechseln
   if (f.place === 'start' && here !== 'start') navigate('/');
   else if (f.place === 'anlagen' && here !== 'anlagen') navigate('/konfigurator');
-  else if (f.place === 'admin' && here !== 'admin') navigate('/admin');
+  else if (f.place === 'admin') {
+    // 0.413: Admin hat Bereiche/Seiten – direkt auf die Seite springen, deren Reiter das Ziel ist
+    const m = /data-tab="(\w+)"/.exec([f.target, ...(f.open ?? [])].join(' '));
+    const want = m ? `/admin?seite=${m[1]}` : '/admin';
+    if (location.hash.replace(/^#/, '') !== want) { navigate(want); await new Promise((r) => setTimeout(r, 300)); }
+  }
   else if (f.place === 'zeichnung' && here === 'anlage') document.querySelector<HTMLElement>('[data-action="drawing"]')?.click();
   else if (f.place === 'anlage' && here === 'zeichnung') document.querySelector<HTMLElement>('.drw [data-drw="close"]')?.click();
 
