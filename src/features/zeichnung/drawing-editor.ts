@@ -11,6 +11,7 @@ import { procSymbolBox, procSymbolSvg, type ProcSymbol } from '@/domain/simulati
 import { autoKind, DIM_DECS, DIM_KINDS, DIM_PREFIXES, DIM_SIZES, DIM_SUFFIXES, DIM_UNITS, dimLabel, dimOffAt, dimShape, dimSheetLen, dimValueText, mergeDimFmt, type DimDraw, type DimFmt, type DimKind, type DimUnit, type P2, type SheetDim } from '@/domain/drawing-dims';
 import { bomColumns, bomLines, bomTable, BOM_MIN_W, BOM_SIZES, newBomCfg, type BomField, type BomRow } from '@/domain/drawing-bom';
 import type { ProjectedView, ViewSpec } from '@/render3d/view-projection';
+import { findArcs2d, type Arc2 } from '@/domain/drawing-arcs';
 import { TWIN_SHOWS, twinSetName, twinViewOverride, type TwinSet, type TwinShow } from '@/domain/twin';
 type TwinItem = Parameters<typeof twinViewOverride>[0][number];
 import { esc, toast } from '@/ui/dom';
@@ -69,7 +70,7 @@ export interface ProcSymData {
 /** 0.266 'psym' / 'mark': Prozesssymbol bzw. Kurzzeichen einer Maschine in einer Ansicht, id = „Ansicht|uid“ */
 type Sel = { type: 'view' | 'text' | 'bom' | 'dim' | 'shape' | 'stamp' | 'psym' | 'mark'; id: string } | null;
 /** 0.227 Punkt beim Bemaßen: Lage auf dem Blatt, Ansicht darunter, Art des Fangs */
-interface DimPt { sheet: P2; view?: string; kind: 'Ende' | 'Mitte' | 'Linie' | 'frei' | 'Zentrum' | 'Schnitt' }
+interface DimPt { sheet: P2; view?: string; kind: 'Ende' | 'Mitte' | 'Linie' | 'frei' | 'Zentrum' | 'Schnitt' | 'Kreismitte' }
 interface ViewGeo {
   box: ModelBox; size: { w: number; h: number }; anchors: { uid: string; x: number; y: number }[];
   /** gedrehte Linien (Welt-mm) mit Besitzer je Linie */
@@ -2369,6 +2370,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (!shapeTool.active()) hintEl.hidden = true;
   }
   /** Punkt unter dem Zeiger: Linienende > Linienmitte > auf der Linie > frei (in einer Ansicht bzw. auf dem Blatt) */
+  /** 0.420 (Basti): Kreise/Bögen je Ansicht (für den Fang Kreismitte), einmal je Geometrie */
+  const arcCache = new WeakMap<ViewGeo, { arcs: Arc2[]; segArc: Int32Array }>();
+  const arcsOf = (g: ViewGeo) => { let a = arcCache.get(g); if (!a) { a = findArcs2d(g.segs); arcCache.set(g, a); } return a; };
   function dimSnap(clientX: number, clientY: number): DimPt {
     const p = toSheet(clientX, clientY);
     const px = cam.w / Math.max(1, canvas.getBoundingClientRect().width);
@@ -2389,17 +2393,25 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       if (p.x < r.x - tol || p.x > r.x + r.w + tol || p.y < r.y - tol || p.y > r.y + r.h + tol) continue;
       if (!inside && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) inside = v.id;
       const sg = t.g.segs, k = t.k, ox = t.c.x - t.cx / k, oy = t.c.y + t.cy / k;
+      const arc = arcsOf(t.g);
+      // 0.420 Zeiger direkt auf einer Kreismitte
+      for (const c of arc.arcs) take(ox + c.x / k, oy - c.y / k, 'Kreismitte', 0, v.id, tol);
       for (let i = 0; i < sg.length; i += 4) {
         const ax = ox + sg[i] / k, ay = oy - sg[i + 1] / k, bx = ox + sg[i + 2] / k, by = oy - sg[i + 3] / k;
         if (Math.min(ax, bx) - tol > p.x || Math.max(ax, bx) + tol < p.x || Math.min(ay, by) - tol > p.y || Math.max(ay, by) + tol < p.y) continue;
+        const ci = arc.segArc[i / 4];
+        const lx = bx - ax, ly = by - ay, l2 = lx * lx + ly * ly;
+        const u = l2 > 1e-9 ? Math.max(0, Math.min(1, ((p.x - ax) * lx + (p.y - ay) * ly) / l2)) : 0;
+        if (ci >= 0) {
+          // 0.420 (Basti): Zeiger auf einem Kreis/Bogen → rastet in dessen Mitte ein (wie Messen im 3D)
+          const c = arc.arcs[ci];
+          if (Math.hypot(ax + lx * u - p.x, ay + ly * u - p.y) <= tol) take(ox + c.x / k, oy - c.y / k, 'Kreismitte', 0.5, v.id, Infinity);
+          continue;
+        }
         take(ax, ay, 'Ende', 0, v.id, tol);
         take(bx, by, 'Ende', 0, v.id, tol);
         take((ax + bx) / 2, (ay + by) / 2, 'Mitte', 1, v.id, tol * 0.8);
-        const lx = bx - ax, ly = by - ay, l2 = lx * lx + ly * ly;
-        if (l2 > 1e-9) {
-          const u = Math.max(0, Math.min(1, ((p.x - ax) * lx + (p.y - ay) * ly) / l2));
-          take(ax + lx * u, ay + ly * u, 'Linie', 2, v.id, tolLine);
-        }
+        if (l2 > 1e-9) take(ax + lx * u, ay + ly * u, 'Linie', 2, v.id, tolLine);
       }
     }
     // 0.263 eigene Formen: Enden, Mitten, Kreismitten, auf der Linie und Schnittpunkte
@@ -2442,7 +2454,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     hintEl.hidden = false;
     const what = t.mode === 'a' ? 'Schräges Maß' : 'Maß';
     hintEl.innerHTML = `<span><b>${what}:</b> ${!t.a ? '1. Punkt anklicken' : !t.b ? '2. Punkt anklicken' : 'Maßlinie hinziehen und klicken'}</span>
-      <span class="muted">■ Ende ▲ Mitte · Esc = ${t.a ? 'zurück' : 'beenden'}</span>
+      <span class="muted">■ Ende ▲ Mitte ⊕ Kreismitte (Kreis antippen) · Esc = ${t.a ? 'zurück' : 'beenden'}</span>
       <button type="button" class="drw-hint-x" data-drw="dim-stop" title="Bemaßen beenden">Fertig</button>`;
   }
   function setDimTool(mode: 'auto' | 'a' | null) {
@@ -2465,6 +2477,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       const { x, y } = q.sheet;
       parts.push(q.kind === 'Ende' ? `<rect x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}"${on ? ' class="on"' : ''}/>`
         : q.kind === 'Mitte' ? `<path d="M${x} ${y - r * 1.2}L${x + r * 1.1} ${y + r * 0.8}L${x - r * 1.1} ${y + r * 0.8}Z"${on ? ' class="on"' : ''}/>`
+        : q.kind === 'Kreismitte' ? `<path d="M${x - r * 1.6} ${y}H${x + r * 1.6}M${x} ${y - r * 1.6}V${y + r * 1.6}"${on ? ' class="on"' : ''}/><circle cx="${x}" cy="${y}" r="${r}"${on ? ' class="on"' : ''}/>`
         : `<circle cx="${x}" cy="${y}" r="${r * (q.kind === 'frei' ? 0.6 : 0.9)}"${on ? ' class="on"' : ''}/>`);
     };
     const t = dimTool;
