@@ -293,6 +293,8 @@ export interface Asset {
   model?: ModelRef;
   /** Frühere Modelle (neueste zuerst) */
   modelHistory?: ModelRef[];
+  /** 0.422: zuletzt benutzte Einstellungen des Hüllmodell-Werkzeugs (JSON, Firestore kennt keine verschachtelten Listen) */
+  hull?: { settings: string; updatedAt: number };
   /** Nur bei Maschinengruppen: enthaltene Assets oder Gruppen */
   components?: Component[];
   /** Im Admin gesetzte Anschlusspunkte (dazu kommen automatische und die aus Solid Edge) */
