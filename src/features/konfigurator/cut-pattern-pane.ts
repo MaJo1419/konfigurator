@@ -18,6 +18,8 @@ export interface CutPaneOpts {
   /** 0.352 (Basti): alle Maschinen der Anlage nach Positionsnummer – für die Auswahl „erzeugt an“ / „Profiliert an“ */
   allMachines?(): { uid: string; pos: string }[];
   readOnly(): boolean;
+  /** 0.416 (Basti): Stammlänge fest aus „Max Holz“ der Verkaufs-Infos; undefined = frei einstellbar */
+  woodFixed?(): number | undefined;
   /** 0.175: Schnittbild bzw. Stamm des gezeigten Eintrags ändern (speichern macht der Aufrufer, verzögert) */
   updateShown(patch: Partial<PatternEntry>): void;
   /** 0.175: Liste ändern (dazu, weg, Haken, Anteil, Name) und ggf. anderes Schnittbild zeigen – der Aufrufer stellt dann die Maschinen um */
@@ -230,7 +232,9 @@ export function mountCutPane(o: CutPaneOpts): CutPane {
       <div class="cut-reload"><span class="muted small">${o.get().stations.length} Maschinen in der Linie</span>
         <button type="button" class="btn small ghost" data-reload-line title="Maschinen der Linie neu einlesen (Auswahl „erzeugt an“ / „Profiliert an“)">↻ Maschinen neu laden</button></div>
       ${sh ? `<section class="anim-grp"><h4>Stamm für „${esc(sh.name)}“</h4><div class="anim-fields">
-        ${numIn(`min="0.5" max="30" step="0.1" data-log="length" data-scale="1000"`, 'Länge', 'm', Math.round(sh.length / 100) / 10)}
+        ${o.woodFixed?.() !== undefined
+          ? `<label class="anim-num" title="Kommt aus den Verkaufs-Infos (Max Holz) und gilt für alle Schnittbilder. Ändern in den Verkaufs-Infos."><span>Länge (Max Holz)</span><span class="anim-in"><input type="number" value="${Math.round(sh.length / 100) / 10}" disabled /><em>m</em></span></label>`
+          : numIn(`min="0.5" max="30" step="0.1" data-log="length" data-scale="1000"`, 'Länge', 'm', Math.round(sh.length / 100) / 10)}
         ${numIn('min="50" max="2000" step="1" data-log="diaButt"', 'Ø Stockende', 'mm', sh.diaButt)}
         ${numIn('min="50" max="2000" step="1" data-log="diaTop"', 'Ø Zopf', 'mm', sh.diaTop)}
       </div></section>` : ''}

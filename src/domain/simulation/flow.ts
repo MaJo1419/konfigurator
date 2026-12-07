@@ -256,11 +256,21 @@ export interface SimSettings {
   transportMaster?: TransportSet;
 }
 
-/** Werte, solange nichts eingestellt ist – Vorschub und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
+/**
+ * 0.416 (Basti): „Max Holz“ aus den Verkaufs-Infos ist die Stammlänge überall (Animation, Kapa, Schnittbilder, Angebot).
+ * Steht dort nichts, bleibt die Länge frei einstellbar (undefined).
+ */
+export function lineWood(line?: LineInfo): number | undefined {
+  const n = pos(line?.woodMax);
+  return n === undefined ? undefined : Math.min(30000, Math.max(500, Math.round(n)));
+}
+
+/** Werte, solange nichts eingestellt ist – Vorschub, Holzlänge (Max Holz) und Durchmesser aus den Verkaufs-Infos, wenn dort etwas steht */
 export function simDefaults(line?: LineInfo): SimSettings {
-  const butt = pos(line?.diaMax) ?? pos(line?.woodMax) ?? 400;
-  const top = Math.min(butt, pos(line?.woodMin) ?? Math.round(butt * 0.8));
-  return { feed: pos(line?.speed) ?? 60, length: 4000, diaButt: butt, diaTop: top, gap: 1000 };
+  // 0.416: Max/Min Holz sind Längen, keine Durchmesser – Ø nur aus „Max Durchmesser“
+  const butt = pos(line?.diaMax) ?? 400;
+  const top = Math.round(butt * 0.8);
+  return { feed: pos(line?.speed) ?? 60, length: lineWood(line) ?? 4000, diaButt: butt, diaTop: top, gap: 1000 };
 }
 
 /** Gespeicherte Werte bereinigen (fehlende/kaputte Werte → Standard) */
@@ -290,7 +300,10 @@ export function cleanSim(v: Partial<SimSettings> | undefined, line?: LineInfo): 
   }
   if (v?.capa && typeof v.capa === 'object') s.capa = cleanCapa(v.capa);
   if (v?.pattern && typeof v.pattern === 'object') s.pattern = cleanPattern(v.pattern);
-  const pats = cleanEntries(v?.patterns, s);
+  // 0.416: Max Holz der Linie gilt für den Stamm und jedes Schnittbild
+  const wood = lineWood(line);
+  if (wood !== undefined) s.length = wood;
+  const pats = cleanEntries(v?.patterns, s).map((e) => (wood !== undefined ? { ...e, length: wood } : e));
   // 0.176: ein einzelnes Schnittbild (0.173/0.174) wird zum ersten Eintrag
   if (!pats.length && s.pattern) pats.push({ ...newEntry([], s), pattern: s.pattern });
   if (pats.length) {
