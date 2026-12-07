@@ -8,7 +8,9 @@ import {
   A4, BLOCK_KINDS, PAGE_KINDS, SYSTEM_VARS, buildVars, cleanGlobalVars, defaultOfferLayout, isContent, kindLabel, newBlockId, snap,
   unknownLayoutVars, findTemplate, templateFiles, TILE_BLOCK_KINDS, TILE_VARS, TABLE_COLS, blockLabel, defaultTile, defaultTable, type OfferTemplate, type OfferTemplates, type BlockKind, type FileRef, type GlobalVar, type LayoutBlock, type LayoutPage, type OfferLayout, type PageKind, type PaperKind,
 } from '@/domain/offer-layout';
+import { LANGS, type Lang } from '@/domain/offer-i18n';
 import { esc, toast } from '@/ui/dom';
+import { drawLangTab } from './offer-lang-tab';
 import { pdfPageCount, pdfPageImage } from '@/ui/pdf-thumb';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
@@ -20,7 +22,7 @@ import { dragHandleHtml, makeSortable } from '@/ui/sortable';
  * Alles wird sofort gespeichert. Ohne Layout bleibt das Angebot wie bisher.
  */
 
-type Sub = 'pages' | 'paper' | 'vars';
+type Sub = 'pages' | 'paper' | 'vars' | 'lang';
 /** was gerade bearbeitet wird: eine Seite oder ein Rahmen */
 type Target = { t: 'page'; id: string } | { t: 'frame'; which: 'first' | 'follow' } | { t: 'tile' } | { t: 'table' };
 
@@ -41,6 +43,8 @@ const undoStack: string[] = [];
 const redoStack: string[] = [];
 let detach: (() => void) | null = null;
 let varsDirty = false;
+/** 0.410: Sprache, in der Text-Bausteine bearbeitet/gezeigt werden */
+let blockLang: Lang = 'de';
 
 export function stopOfferLayoutTab(): void { detach?.(); detach = null; }
 
@@ -99,6 +103,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
         <button type="button" class="tab" data-ol-sub="pages" aria-selected="${sub === 'pages'}">Seiten</button>
         <button type="button" class="tab" data-ol-sub="paper" aria-selected="${sub === 'paper'}">Briefpapier, Logo &amp; Ränder</button>
         <button type="button" class="tab" data-ol-sub="vars" aria-selected="${sub === 'vars'}">Globale Variablen</button>
+        <button type="button" class="tab" data-ol-sub="lang" aria-selected="${sub === 'lang'}">🌐 Sprachen</button>
       </nav>
       <span class="spacer"></span>
       <span class="small ol-status" data-ol-status></span>
@@ -153,6 +158,11 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     panel.querySelectorAll<HTMLElement>('[data-ol-sub]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.olSub === sub)));
     if (sub === 'pages') drawPages();
     else if (sub === 'paper') drawPaper();
+    else if (sub === 'lang') drawLangTab(body, {
+      c, templates: () => T, saveTemplates: () => queueSave(),
+      globals: () => globals,
+      saveGlobals: async () => { const clean = cleanGlobalVars(globals); await saveGlobalVars(clean); globals = clean; varsDirty = false; },
+    });
     else drawVars();
   }
 
@@ -289,7 +299,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       if (b.bold) st.push('font-weight:700');
       if (b.italic) st.push('font-style:italic');
       if (b.fill) st.push(`background:${b.fill}`);
-      inner = esc(b.text ?? '').replace(/\{([^{}]+)\}/g, '<span class="ol-var">{$1}</span>').replace(/\n/g, '<br />') || '<span class="muted">Text</span>';
+      inner = esc((blockLang !== 'de' && b.tr?.[blockLang]?.trim()) || (b.text ?? '')).replace(/\{([^{}]+)\}/g, '<span class="ol-var">{$1}</span>').replace(/\n/g, '<br />') || '<span class="muted">Text</span>';
     } else if (b.kind === 'rect') {
       st.push(`background:${b.fill ?? 'transparent'}`, b.color ? `outline:${(b.lw ?? 0.75) * ptpx()}px solid ${b.color};outline-offset:-${(b.lw ?? 0.75) * ptpx()}px` : '');
     } else if (b.kind === 'line') {
@@ -389,7 +399,11 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       <div class="ol-xywh">${n('x', 'X')}${n('y', 'Y')}${n('w', 'Breite', 1, 0.2)}${n('h', 'Höhe', 1, 0.2)}</div>
       <p class="muted small">mm von links oben</p>
       ${b.kind === 'text' ? `
-        <label>Text <textarea data-ol-b="text" rows="5">${esc(b.text ?? '')}</textarea></label>
+        <div class="ol-seg ol-langseg" role="group" aria-label="Sprache">${(['de', ...LANGS.map((l) => l.code)] as Lang[]).map((l) =>
+          `<button type="button" class="btn small${blockLang === l ? ' accent' : ''}${l !== 'de' && b.tr?.[l]?.trim() ? ' has' : ''}" data-ol-blang="${l}" title="${l === 'de' ? 'Deutsch' : esc(LANGS.find((x) => x.code === l)!.name)}">${l.toUpperCase()}</button>`).join('')}</div>
+        ${blockLang === 'de' ? `<label>Text <textarea data-ol-b="text" rows="5">${esc(b.text ?? '')}</textarea></label>`
+          : `<label>Text ${esc(LANGS.find((x) => x.code === blockLang)!.name)} <textarea data-ol-btr rows="5" placeholder="leer = deutscher Text bzw. Übersetzung aus dem Reiter „Sprachen“">${esc(b.tr?.[blockLang as 'en'] ?? '')}</textarea></label>
+          <p class="muted small">Deutsch: ${esc(b.text ?? '').replace(/\n/g, '<br />')}</p>`}
         ${unknown.length ? `<p class="small err">Unbekannt: ${unknown.map((u) => `{${esc(u)}}`).join(', ')} – bleibt so im Angebot stehen.</p>` : ''}
         <label>Variable einfügen <select data-ol-var><option value="">{ … }</option>
           ${target.t === 'tile' ? `<optgroup label="Je Maschine">${TILE_VARS.map((v) => `<option value="${esc(v.name)}">${esc(v.name)} – ${esc(v.hint)}</option>`).join('')}</optgroup>
@@ -481,6 +495,9 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
             <input type="text" data-ol-vname value="${esc(g.name)}" placeholder="Name, z. B. Firma" maxlength="60" aria-label="Name" />
             <textarea data-ol-vval rows="${Math.min(6, Math.max(1, g.value.split('\n').length))}" placeholder="Wert" aria-label="Wert">${esc(g.value)}</textarea>
             <button type="button" class="icon-btn" data-ol-vdel title="Variable entfernen" aria-label="Variable entfernen">🗑</button>
+            <details class="ol-var-tr"><summary class="small muted">🌐 Übersetzungen (${LANGS.filter((l) => g.tr?.[l.code]?.trim()).length}/${LANGS.length}) – leer = deutscher Wert</summary>
+              ${LANGS.map((l) => `<label class="small">${esc(l.name)}<textarea data-ol-vtr="${l.code}" rows="${Math.min(6, Math.max(1, (g.tr?.[l.code] ?? g.value).split('\n').length))}" placeholder="${esc(g.value)}">${esc(g.tr?.[l.code] ?? '')}</textarea></label>`).join('')}
+            </details>
           </div>`).join('') || '<p class="muted">Noch keine globalen Variablen.</p>'}
         </div>
       </div>
@@ -513,6 +530,8 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
     if (ab) { addBlock(ab.dataset.olAddblock as BlockKind); return; }
     const al = t.closest<HTMLElement>('[data-ol-align]');
     if (al) { const b = findBlock(selected); if (b) change(() => { b.align = al.dataset.olAlign as LayoutBlock['align']; }); return; }
+    const bl = t.closest<HTMLElement>('[data-ol-blang]');
+    if (bl) { blockLang = bl.dataset.olBlang as Lang; drawSheet(); drawProps(); return; }
     const tg = t.closest<HTMLElement>('[data-ol-toggle]');
     if (tg) { const b = findBlock(selected); const k = tg.dataset.olToggle as 'bold' | 'italic'; if (b) change(() => { if (b[k]) delete b[k]; else b[k] = true; }); return; }
     const cp = t.closest<HTMLElement>('[data-ol-copy]');
@@ -578,6 +597,15 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       drawSheet();
       return;
     }
+    if (t.matches('[data-ol-btr]') && b && blockLang !== 'de') {
+      const l = blockLang as 'en';
+      const first = !(t as HTMLElement & { _olEdit?: boolean })._olEdit;
+      if (first) { undoStack.push(JSON.stringify(L)); redoStack.length = 0; (t as HTMLElement & { _olEdit?: boolean })._olEdit = true; }
+      if (t.value.trim()) b.tr = { ...b.tr, [l]: t.value };
+      else if (b.tr) { delete b.tr[l]; if (!Object.keys(b.tr).length) delete b.tr; }
+      queueSave(); drawSheet();
+      return;
+    }
     if (t.dataset.olP) {
       const p = curPage();
       if (!p) return;
@@ -609,6 +637,18 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
       return;
     }
     if (t.matches('[data-ol-accent]')) { L.accent = t.value; queueSave(); return; }
+    if (t.matches('[data-ol-vtr]')) {
+      const i = Number(t.closest<HTMLElement>('[data-i]')?.dataset.i);
+      const g = globals[i];
+      if (!g) return;
+      const l = t.dataset.olVtr as 'en';
+      const tr = { ...g.tr };
+      if (t.value.trim()) tr[l] = t.value; else delete tr[l];
+      globals[i] = { ...g, tr };
+      varsDirty = true;
+      const btn = body.querySelector<HTMLButtonElement>('[data-ol="var-save"]'); if (btn) btn.disabled = false;
+      return;
+    }
     if (t.matches('[data-ol-vname], [data-ol-vval]')) {
       const i = Number(t.closest<HTMLElement>('[data-i]')?.dataset.i);
       if (!globals[i]) return;
@@ -620,6 +660,7 @@ export function renderOfferLayoutTab(panel: HTMLElement, c: Catalog): void {
 
   const onChange = async (e: Event) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
+    if (t.matches('[data-ol-btr]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; drawProps(); return; }
     if (t.matches('[data-ol-b]')) { delete (t as HTMLElement & { _olEdit?: boolean })._olEdit; if (t.dataset.olB === 'text') drawProps(); return; }
     if (t.matches('[data-ol-tpl]')) { switchTo(t.value); return; }
     if (t.matches('[data-ol-prices]')) { const b = findBlock(selected); if (b) change(() => { if ((t as HTMLInputElement).checked) b.prices = true; else delete b.prices; }); return; }

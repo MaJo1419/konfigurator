@@ -11,6 +11,7 @@ import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
+import { LANGS, isForeign, langName, localeOf, type ForeignLang, type Lang } from '@/domain/offer-i18n';
 import type { DesignAssets, Img } from './offer-layout-pdf';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
@@ -100,7 +101,9 @@ const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
 const OFFER_LETTER_KEY = 'konfigurator.angebot-briefpapier';
 /** 0.405: zuletzt gewählte Angebots-Vorlage */
 const OFFER_TPL_KEY = 'konfigurator.angebot-vorlage';
-type OfferOpts = { withAreas: boolean; pics: Set<string>; parts: Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean>; lists: Set<string>; letter: boolean };
+type OfferOpts = { withAreas: boolean; pics: Set<string>; parts: Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean>; lists: Set<string>; letter: boolean; /** 0.410: zweite Sprache (fehlt = nur Deutsch) */ lang?: ForeignLang };
+/** 0.410: zuletzt gewählte zweite Sprache im Angebotsfenster */
+const OFFER_LANG_KEY = 'konfigurator.angebot-sprache';
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
 const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
   { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
@@ -587,7 +590,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const { buildOffer } = await import('@/domain/offer');
       return addFences(buildOffer(project.items, catalog), project).positions.map((p) => p.uid);
     },
-    build: (o, tpl) => offerBytes(o, tpl, true),
+    build: (o, tpl, lang) => offerBytes(o, tpl, true, lang),
     save: (bytes, name) => { void import('./offer-pdf').then((m) => m.saveBytes(bytes, name)); },
   });
   const offPopDocks = POP_DOCKS.map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
@@ -3411,15 +3414,18 @@ export function renderProjectPage(root: HTMLElement): () => void {
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-list]').forEach((c) => { lists[c.dataset.offerList!] = c.checked; });
       const letterBox = popEl.querySelector<HTMLInputElement>('[data-offer-letter]');
       const letter = letterBox ? letterBox.checked : true;
+      const langSel = popEl.querySelector<HTMLSelectElement>('[data-offer-lang]')?.value ?? '';
+      const lang = isForeign(langSel) ? langSel : undefined;
       try {
         if (letterBox) localStorage.setItem(OFFER_LETTER_KEY, letter ? '1' : '0');
+        localStorage.setItem(OFFER_LANG_KEY, lang ?? '');
         if (offerLayout) localStorage.setItem(OFFER_TPL_KEY, offerLayout.id);
         if (parts.details) localStorage.setItem(OFFER_PICS_KEY, withPics ? '1' : '0');
         const prev = loadOfferChoice();
         localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
       } catch { /* egal */ }
       closePop();
-      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, letter, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
+      void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, letter, lang, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
     },
     'offer-all': (el) => {
       const on = el.dataset.on === '1';
@@ -3899,6 +3905,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     try { letterOn = localStorage.getItem(OFFER_LETTER_KEY) !== '0'; } catch { /* egal */ }
     let picsOn = false;
     try { picsOn = localStorage.getItem(OFFER_PICS_KEY) === '1'; } catch { /* egal */ }
+    let lastLang = '';
+    try { lastLang = localStorage.getItem(OFFER_LANG_KEY) ?? ''; } catch { /* egal */ }
     const rows = offer.positions.map((p) => {
       const has = !!p.asset.model?.previewPath || !!p.asset.photo || p.uid.startsWith('fence:');
       return `<label class="offer-pic"><input type="checkbox" data-offer-pic="${esc(p.uid)}" checked />
@@ -3917,6 +3925,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <label class="offer-tpl"><span><b>Vorlage</b></span><select data-offer-tpl>${offerTemplates.items.map((t) => `<option value="${esc(t.id)}"${t.id === offerLayout!.id ? ' selected' : ''}>${esc(t.name)}${t.id === offerTemplates!.def ? ' ★' : ''}</option>`).join('')}</select></label>
         <p class="muted small offer-note">Seiten, Texte und Reihenfolge kommen aus der Vorlage (Admin → Angebots-Layout). Beim Wechsel stellen sich die Haken nach der Vorlage ein.</p>
         ${hasLetter ? `<label><input type="checkbox" data-offer-letter${letterOn ? ' checked' : ''} /> <span><b>Mit Briefpapier</b><br /><span class="muted small">aus = ohne Briefpapier, z. B. zum Drucken auf vorgedrucktes Papier</span></span></label>` : ''}` : ''}
+        <div class="offer-sec">Sprache</div>
+        <label class="offer-tpl"><span><b>Zweite Sprache</b> <span class="muted small">Deutsch kommt immer</span></span><select data-offer-lang>
+          <option value="">keine – nur Deutsch</option>${LANGS.map((l) => `<option value="${l.code}"${lastLang === l.code ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
         <div class="offer-sec">Abschnitte</div>
         ${OFFER_PARTS.filter((x) => x.key !== 'details' && x.key !== 'capa').map(partRow).join('')}
         ${partRow(OFFER_PARTS.find((x) => x.key === 'details')!)}
@@ -3980,19 +3991,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let offerTemplates: OfferTemplates | null = null;
 
   /** 0.404: alles fürs Angebot nach Layout: Variablen, Logo, Bilder, Briefpapier */
-  async function offerDesign(layout: OfferLayout, o: { drawing: string | null; overview: string | null; letter: boolean; total: number; count: number }): Promise<DesignAssets> {
+  async function offerDesign(layout: OfferLayout, o: { drawing: string | null; overview: string | null; letter: boolean; total: number; count: number; lang?: Lang }): Promise<DesignAssets> {
     const { buildVars, layoutNeeds } = await import('@/domain/offer-layout');
     const { lineTexts } = await import('@/domain/offer');
     const repo = await import('@/data/offer-layout-repo');
     const { imgOf } = await import('./offer-layout-assets');
     const p = project!, c = catalog!;
     const needs = layoutNeeds(layout);
-    const globals = await repo.getGlobalVars().catch(() => []);
+    const lang = o.lang ?? 'de';
+    // 0.410: globale Variablen mit Wert der Angebotssprache (leer = deutscher Wert)
+    const globals = (await repo.getGlobalVars().catch(() => [])).map((g) => (lang !== 'de' && g.tr?.[lang]?.trim() ? { ...g, value: g.tr[lang]! } : g));
     const line = lineTexts(p.name, p.line, c.lineFields, c.lineLayout);
     const vars = buildVars({
       system: {
         Standort: line.find((f) => /standort/i.test(f.label))?.value ?? '',
-        Datum: new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+        Datum: new Date().toLocaleDateString(localeOf(lang), { day: '2-digit', month: '2-digit', year: 'numeric' }),
         Anlage: p.name, 'Summe netto': formatEuro(o.total), Positionen: String(o.count), Version: __APP_VERSION__,
       },
       line,
@@ -4023,10 +4036,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
     btn.disabled = true;
     toast('Angebot wird erstellt …');
     try {
+      const { saveBytes } = await import('./offer-pdf');
       const r = await offerBytes(o, offerLayout);
       if (!r) return;
-      (await import('./offer-pdf')).saveBytes(r.bytes, r.name);
-      toast('Angebot heruntergeladen.', 'ok');
+      saveBytes(r.bytes, r.name);
+      // 0.410: zweites Dokument in der gewählten Sprache
+      if (o.lang) {
+        toast(`Angebot auf ${langName(o.lang)} wird erstellt …`);
+        const r2 = await offerBytes(o, offerLayout, true, o.lang);
+        if (r2) {
+          await new Promise((res) => setTimeout(res, 400));
+          saveBytes(r2.bytes, r2.name);
+          if (r2.missing.length) toast(`${langName(o.lang)}: ${r2.missing.length} ${r2.missing.length === 1 ? 'Text fehlt' : 'Texte fehlen'} – dort steht Deutsch. Übersetzen unter Admin → Angebots-Layout → Sprachen.`);
+        }
+      }
+      toast(o.lang ? 'Angebote heruntergeladen (Deutsch + ' + langName(o.lang) + ').' : 'Angebot heruntergeladen.', 'ok');
     } catch (e) {
       toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');
     } finally {
@@ -4035,7 +4059,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.409: Angebot erzeugen (Bytes + Dateiname) – fürs Herunterladen und die Live-Vorschau in der Funktionszentrale */
-  async function offerBytes(o: OfferOpts, layout: OfferTemplate | null, quiet = false): Promise<{ bytes: Uint8Array; name: string } | null> {
+  async function offerBytes(o: OfferOpts, layout: OfferTemplate | null, quiet = false, lang: Lang = 'de'): Promise<{ bytes: Uint8Array; name: string; missing: string[] } | null> {
     if (!project || !catalog || !project.items.length) return null;
     {
       const { buildOffer, offerSections, offerHead } = await import('@/domain/offer');
@@ -4076,9 +4100,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
       const capa = o.parts.capa ? animBar?.capa() ?? null : null;
       if (o.parts.capa && !capa && !quiet) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
-      const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length }) : undefined;
-      const bytes = await offerPdfBytes({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design });
-      return { bytes, name: `${name}.pdf` };
+      const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length, lang }) : undefined;
+      const dict = lang !== 'de' ? await import('@/data/offer-layout-repo').then((m) => m.getLangDict(lang)).catch(() => null) : null;
+      const missing: string[] = [];
+      const bytes = await offerPdfBytes({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design, lang, dict, missing });
+      return { bytes, name: `${name}${lang !== 'de' ? ` (${lang.toUpperCase()})` : ''}.pdf`, missing: [...new Set(missing)] };
     }
   }
 
