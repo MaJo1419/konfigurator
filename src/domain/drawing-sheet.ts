@@ -240,6 +240,8 @@ export interface SheetView {
   noTitle?: boolean;
   /** 0.262 (Basti): Prozesssymbole von Hand verschoben – Versatz je Maschine (uid) in Blatt-mm */
   symAt?: Record<string, { x: number; y: number }>;
+  /** 0.418 (Basti): nur die Außenkontur (Störkante) je Element zeigen statt aller Körperkanten; fehlt = alle Kanten */
+  edges?: 'outline';
 }
 /** 0.235 zeigt diese Ansicht Prozesssymbole? In Vorder-/Rückansicht lägen alle Symbole der Linie übereinander → Standard aus */
 export function symShown(v: Pick<SheetView, 'kind' | 'sym' | 'noSym' | 'section'>): boolean {
