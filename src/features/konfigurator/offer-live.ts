@@ -8,6 +8,7 @@ import { UI_ICONS } from '@/ui/icons';
 import { esc, toast } from '@/ui/dom';
 import { errorText } from '@/core/errors';
 import type { OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
+import { LANGS, isForeign, langName, type ForeignLang, type Lang } from '@/domain/offer-i18n';
 import { dockHeadButtons, type SideDock } from './side-dock';
 
 export type OfferPartKey = 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa';
@@ -24,7 +25,7 @@ export interface OfferLiveCtx {
   hasAreas(): boolean;
   /** alle Positionen (für „Vorschaubilder“) */
   uids(): Promise<string[]>;
-  build(o: OfferLiveOpts, tpl: OfferTemplate | null): Promise<{ bytes: Uint8Array; name: string } | null>;
+  build(o: OfferLiveOpts, tpl: OfferTemplate | null, lang: Lang): Promise<{ bytes: Uint8Array; name: string; missing: string[] } | null>;
   save(bytes: Uint8Array, name: string): void;
 }
 
@@ -36,12 +37,12 @@ export interface OfferLive {
   dispose(): void;
 }
 
-interface Choice { tpl?: string; letter: boolean; areas: boolean; pics: boolean; auto: boolean; parts: Partial<Record<OfferPartKey, boolean>>; lists: Record<string, boolean> }
+interface Choice { tpl?: string; lang?: ForeignLang; letter: boolean; areas: boolean; pics: boolean; auto: boolean; parts: Partial<Record<OfferPartKey, boolean>>; lists: Record<string, boolean> }
 const KEY = 'konfigurator.angebot-live';
 const load = (): Choice => {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Choice> | null;
-    if (v && typeof v === 'object') return { letter: v.letter !== false, areas: !!v.areas, pics: !!v.pics, auto: v.auto !== false, parts: v.parts ?? {}, lists: v.lists ?? {}, ...(v.tpl ? { tpl: v.tpl } : {}) };
+    if (v && typeof v === 'object') return { letter: v.letter !== false, areas: !!v.areas, pics: !!v.pics, auto: v.auto !== false, parts: v.parts ?? {}, lists: v.lists ?? {}, ...(v.tpl ? { tpl: v.tpl } : {}), ...(isForeign(v.lang) ? { lang: v.lang } : {}) };
   } catch { /* egal */ }
   return { letter: true, areas: false, pics: false, auto: true, parts: {}, lists: {} };
 };
@@ -82,19 +83,24 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       </div>
       <div class="olv-body">
         <aside class="olv-set" data-olv-set></aside>
-        <div class="olv-view" data-olv-view><p class="muted olv-empty">Vorschau wird erstellt …</p></div>
+        <div class="olv-main">
+          <div class="olv-langs" data-olv-langs hidden></div>
+          <div class="olv-view" data-olv-view><p class="muted olv-empty">Vorschau wird erstellt …</p></div>
+        </div>
       </div>
     </div>`;
   host.append(el);
   ctx.dock.add({ id: 'offer', label: 'Angebot', icon: UI_ICONS.offer, el, popWidth: 1100 });
   const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
-  const setEl = q('[data-olv-set]'), viewEl = q('[data-olv-view]'), stateEl = q('[data-ol-state]');
+  const setEl = q('[data-olv-set]'), viewEl = q('[data-olv-view]'), stateEl = q('[data-ol-state]'), langsEl = q('[data-olv-langs]');
 
   let ch = load();
   let templates: OfferTemplates | null = null;
   let tpl: OfferTemplate | null = null;
   let lists: { key: string; label: string; info: string }[] = [];
   let last: { bytes: Uint8Array; name: string } | null = null;
+  /** 0.410: angezeigte Sprache der Vorschau */
+  let view: Lang = 'de';
   let dirty = true, busy = false, again = false, loaded = false;
   let timer = 0;
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(ch)); } catch { /* egal */ } };
@@ -121,6 +127,9 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
         <select data-olv-tpl>${templates.items.map((t) => `<option value="${esc(t.id)}"${t.id === tpl!.id ? ' selected' : ''}>${esc(t.name)}${t.id === templates!.def ? ' ★' : ''}</option>`).join('')}</select></label>
         ${hasLetter ? box('data-olv-flag="letter"', ch.letter, 'Mit Briefpapier') : ''}`
         : '<p class="muted small">Ohne Vorlage: bisheriges Angebot. Vorlagen legt der Admin unter Angebots-Layout an.</p>'}
+      <div class="olv-sec">Sprache</div>
+      <label class="olv-tpl"><span class="muted small">Zweite Sprache (Deutsch kommt immer)</span>
+        <select data-olv-lang><option value="">keine – nur Deutsch</option>${LANGS.map((l) => `<option value="${l.code}"${ch.lang === l.code ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <div class="olv-sec">Abschnitte</div>
       ${ctx.parts.map((p) => box(`data-olv-part="${p.key}"`, partOn(p.key), p.label)).join('')}
       ${partOn('details') ? box('data-olv-flag="pics"', ch.pics, 'Vorschaubilder', 'Bild bei jeder Position') : ''}
@@ -147,15 +156,18 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     el.classList.add('busy');
     try {
       if (!loaded) await loadSettings();
-      const r = await ctx.build(await opts(), tpl);
+      if (view !== 'de' && view !== ch.lang) view = 'de';
+      drawLangs();
+      const r = await ctx.build(await opts(), tpl, view);
       if (!r) return;
       last = r;
+      missingNote = view !== 'de' && r.missing.length ? ` · ${r.missing.length} ${r.missing.length === 1 ? 'Text' : 'Texte'} noch deutsch` : '';
       const w = Math.min(1400, Math.max(500, Math.round(viewEl.clientWidth * (window.devicePixelRatio || 1))));
       const imgs = await pageImages(r.bytes, w);
       const top = viewEl.scrollTop;
       viewEl.innerHTML = imgs.map((src, i) => `<figure class="olv-page"><img src="${src}" alt="Seite ${i + 1}" /><figcaption class="muted small">Seite ${i + 1} von ${imgs.length}</figcaption></figure>`).join('');
       viewEl.scrollTop = top;
-      state(`aktuell · ${imgs.length} ${imgs.length === 1 ? 'Seite' : 'Seiten'} · ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
+      state(`${view !== 'de' ? `${langName(view)} · ` : ''}aktuell · ${imgs.length} ${imgs.length === 1 ? 'Seite' : 'Seiten'} · ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${missingNote}`);
     } catch (e) {
       state('Fehler');
       viewEl.innerHTML = `<p class="err olv-empty">Vorschau fehlgeschlagen: ${esc(errorText(e))}</p>`;
@@ -164,6 +176,13 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       el.classList.remove('busy');
       if (again || (dirty && ch.auto && ctx.dock.isOpen('offer'))) schedule(300);
     }
+  }
+  let missingNote = '';
+  /** 0.410: Umschalter Deutsch / zweite Sprache über der Vorschau */
+  function drawLangs() {
+    langsEl.hidden = !ch.lang;
+    if (!ch.lang) return;
+    langsEl.innerHTML = (['de', ch.lang] as Lang[]).map((l) => `<button type="button" class="olv-lang${l === view ? ' on' : ''}" data-olv-view-lang="${l}" aria-pressed="${l === view}">${esc(langName(l))}</button>`).join('');
   }
   function schedule(ms = 1500) {
     clearTimeout(timer);
@@ -181,6 +200,13 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       void import('@/domain/offer-layout').then(({ templateParts }) => { ch.parts = { ...templateParts(next) }; settingChanged(); });
       return;
     }
+    if (t.matches('[data-olv-lang]')) {
+      const v = t.value;
+      if (isForeign(v)) ch.lang = v; else delete ch.lang;
+      view = ch.lang ?? 'de';
+      settingChanged();
+      return;
+    }
     if (t.dataset.olvPart) { ch.parts = { ...ch.parts, [t.dataset.olvPart]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvList) { ch.lists = { ...ch.lists, [t.dataset.olvList]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvFlag) {
@@ -191,6 +217,8 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     }
   });
   el.addEventListener('click', (e) => {
+    const vl = (e.target as HTMLElement).closest<HTMLElement>('[data-olv-view-lang]');
+    if (vl) { const l = vl.dataset.olvViewLang as Lang; if (l !== view) { view = l; dirty = true; drawLangs(); clearTimeout(timer); void refresh(); } return; }
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-olv]');
     if (!b) return;
     if (b.dataset.olv === 'refresh') { loaded = false; dirty = true; void refresh(); }
@@ -201,9 +229,21 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     if (!ctx.ready()) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
     try {
-      // veraltet → erst neu erzeugen, damit genau das Angezeigte heruntergeladen wird
-      if (dirty || !last) { clearTimeout(timer); await refresh(); }
-      if (last) { ctx.save(last.bytes, last.name); toast('Angebot heruntergeladen.', 'ok'); }
+      // 0.410: Deutsch immer, dazu die zweite Sprache – jeweils frisch erzeugt
+      clearTimeout(timer);
+      const o = await opts();
+      const de = await ctx.build(o, tpl, 'de');
+      if (!de) return;
+      ctx.save(de.bytes, de.name);
+      if (ch.lang) {
+        const two = await ctx.build(o, tpl, ch.lang);
+        if (two) {
+          await new Promise((res) => setTimeout(res, 400));
+          ctx.save(two.bytes, two.name);
+          if (two.missing.length) toast(`${langName(ch.lang)}: ${two.missing.length} ${two.missing.length === 1 ? 'Text fehlt' : 'Texte fehlen'} – dort steht Deutsch.`);
+        }
+      }
+      toast(ch.lang ? `Angebote heruntergeladen (Deutsch + ${langName(ch.lang)}).` : 'Angebot heruntergeladen.', 'ok');
     } catch (e) { toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err'); } finally { btn.disabled = false; }
   }
 
