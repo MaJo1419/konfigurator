@@ -1,0 +1,219 @@
+/**
+ * 0.409 (Basti): Angebot als Karte – in der Seitenleiste und in der Funktionszentrale (zweiter Bildschirm).
+ * Links Vorlage und Haken, rechts die Seiten des Angebots als Vorschau. Die Vorschau zieht sich von selbst
+ * nach, sobald sich die Anlage ändert (kurz nach der letzten Änderung), und lässt sich jederzeit herunterladen.
+ * Gestaltet wird weiter nur im Admin (Angebots-Layout); hier wird nur gewählt und angesehen.
+ */
+import { UI_ICONS } from '@/ui/icons';
+import { esc, toast } from '@/ui/dom';
+import { errorText } from '@/core/errors';
+import type { OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
+import { dockHeadButtons, type SideDock } from './side-dock';
+
+export type OfferPartKey = 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa';
+export interface OfferLiveOpts { withAreas: boolean; pics: Set<string>; parts: Record<OfferPartKey, boolean>; lists: Set<string>; letter: boolean }
+
+export interface OfferLiveCtx {
+  dock: SideDock;
+  parts: { key: OfferPartKey; label: string; def: boolean }[];
+  /** Anlage hat Positionen */
+  ready(): boolean;
+  templates(): Promise<OfferTemplates | null>;
+  /** technische Listen, die es in dieser Anlage gibt */
+  lists(): Promise<{ key: string; label: string; info: string }[]>;
+  hasAreas(): boolean;
+  /** alle Positionen (für „Vorschaubilder“) */
+  uids(): Promise<string[]>;
+  build(o: OfferLiveOpts, tpl: OfferTemplate | null): Promise<{ bytes: Uint8Array; name: string } | null>;
+  save(bytes: Uint8Array, name: string): void;
+}
+
+export interface OfferLive {
+  /** Anlage geändert – Vorschau gleich nachziehen (nur wenn die Karte offen ist) */
+  changed(): void;
+  /** Karte wurde geöffnet */
+  opened(): void;
+  dispose(): void;
+}
+
+interface Choice { tpl?: string; letter: boolean; areas: boolean; pics: boolean; auto: boolean; parts: Partial<Record<OfferPartKey, boolean>>; lists: Record<string, boolean> }
+const KEY = 'konfigurator.angebot-live';
+const load = (): Choice => {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Choice> | null;
+    if (v && typeof v === 'object') return { letter: v.letter !== false, areas: !!v.areas, pics: !!v.pics, auto: v.auto !== false, parts: v.parts ?? {}, lists: v.lists ?? {}, ...(v.tpl ? { tpl: v.tpl } : {}) };
+  } catch { /* egal */ }
+  return { letter: true, areas: false, pics: false, auto: true, parts: {}, lists: {} };
+};
+
+/** alle Seiten eines PDFs als Bilder */
+async function pageImages(bytes: Uint8Array, width: number): Promise<string[]> {
+  const pdfjs = await import('pdfjs-dist');
+  const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
+  pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const out: string[] = [];
+  try {
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i);
+      const vp0 = pg.getViewport({ scale: 1 });
+      const vp = pg.getViewport({ scale: width / vp0.width });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      await pg.render({ canvas: c, canvasContext: c.getContext('2d')!, viewport: vp }).promise;
+      out.push(c.toDataURL('image/jpeg', 0.86));
+    }
+  } finally { void doc.destroy(); }
+  return out;
+}
+
+export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive {
+  const el = document.createElement('section');
+  el.className = 'plant-pos offer-live-side';
+  el.style.setProperty('--pw', '820px');
+  el.innerHTML = `
+    <div class="pos-panel offer-live">
+      <div class="pos-head">
+        <strong>Angebot</strong><span class="muted small ol-live-state" data-ol-state></span><span class="spacer"></span>
+        <button type="button" class="icon-btn" data-olv="refresh" title="Vorschau jetzt aktualisieren" aria-label="Aktualisieren">↻</button>
+        <button type="button" class="btn accent small" data-olv="download" title="Angebot als PDF herunterladen">PDF herunterladen</button>
+        ${dockHeadButtons()}
+      </div>
+      <div class="olv-body">
+        <aside class="olv-set" data-olv-set></aside>
+        <div class="olv-view" data-olv-view><p class="muted olv-empty">Vorschau wird erstellt …</p></div>
+      </div>
+    </div>`;
+  host.append(el);
+  ctx.dock.add({ id: 'offer', label: 'Angebot', icon: UI_ICONS.offer, el, popWidth: 1100 });
+  const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
+  const setEl = q('[data-olv-set]'), viewEl = q('[data-olv-view]'), stateEl = q('[data-ol-state]');
+
+  let ch = load();
+  let templates: OfferTemplates | null = null;
+  let tpl: OfferTemplate | null = null;
+  let lists: { key: string; label: string; info: string }[] = [];
+  let last: { bytes: Uint8Array; name: string } | null = null;
+  let dirty = true, busy = false, again = false, loaded = false;
+  let timer = 0;
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(ch)); } catch { /* egal */ } };
+  const state = (t: string) => { stateEl.textContent = t ? ` · ${t}` : ''; };
+  const partOn = (k: OfferPartKey) => ch.parts[k] ?? ctx.parts.find((p) => p.key === k)?.def ?? false;
+
+  async function loadSettings() {
+    const { findTemplate, templateParts } = await import('@/domain/offer-layout');
+    templates = await ctx.templates().catch(() => null);
+    tpl = findTemplate(templates, ch.tpl ?? null);
+    // ohne eigene Wahl: Haken nach der Vorlage
+    if (tpl && !Object.keys(ch.parts).length) ch.parts = { ...templateParts(tpl) };
+    lists = await ctx.lists().catch(() => []);
+    loaded = true;
+    drawSettings();
+  }
+
+  function drawSettings() {
+    const hasLetter = !!templates?.items.some((t) => t.letterFirst || t.letterFollow);
+    const box = (attr: string, on: boolean, label: string, hint = '') =>
+      `<label class="olv-row"><input type="checkbox" ${attr}${on ? ' checked' : ''} /><span>${esc(label)}${hint ? `<br /><span class="muted small">${esc(hint)}</span>` : ''}</span></label>`;
+    setEl.innerHTML = `
+      ${templates && tpl ? `<label class="olv-tpl"><span class="muted small">Vorlage</span>
+        <select data-olv-tpl>${templates.items.map((t) => `<option value="${esc(t.id)}"${t.id === tpl!.id ? ' selected' : ''}>${esc(t.name)}${t.id === templates!.def ? ' ★' : ''}</option>`).join('')}</select></label>
+        ${hasLetter ? box('data-olv-flag="letter"', ch.letter, 'Mit Briefpapier') : ''}`
+        : '<p class="muted small">Ohne Vorlage: bisheriges Angebot. Vorlagen legt der Admin unter Angebots-Layout an.</p>'}
+      <div class="olv-sec">Abschnitte</div>
+      ${ctx.parts.map((p) => box(`data-olv-part="${p.key}"`, partOn(p.key), p.label)).join('')}
+      ${partOn('details') ? box('data-olv-flag="pics"', ch.pics, 'Vorschaubilder', 'Bild bei jeder Position') : ''}
+      ${ctx.hasAreas() ? box('data-olv-flag="areas"', ch.areas, 'Nach Bereichen gliedern') : ''}
+      ${lists.length ? `<div class="olv-sec">Technische Listen</div>${lists.map((l) => box(`data-olv-list="${esc(l.key)}"`, ch.lists[l.key] !== false, l.label, l.info)).join('')}` : ''}
+      <div class="olv-sec">Vorschau</div>
+      ${box('data-olv-flag="auto"', ch.auto, 'Automatisch aktualisieren', 'nach jeder Änderung an der Anlage')}`;
+  }
+
+  const opts = async (): Promise<OfferLiveOpts> => {
+    const parts = Object.fromEntries(ctx.parts.map((p) => [p.key, partOn(p.key)])) as Record<OfferPartKey, boolean>;
+    return {
+      parts, letter: ch.letter, withAreas: ch.areas && ctx.hasAreas(),
+      pics: new Set(parts.details && ch.pics ? await ctx.uids() : []),
+      lists: new Set(lists.filter((l) => ch.lists[l.key] !== false).map((l) => l.key)),
+    };
+  };
+
+  async function refresh() {
+    if (busy) { again = true; return; }
+    if (!ctx.ready()) { viewEl.innerHTML = '<p class="muted olv-empty">Die Anlage ist noch leer – sobald Maschinen drin sind, erscheint hier das Angebot.</p>'; state(''); last = null; return; }
+    busy = true; again = false; dirty = false;
+    state('wird aktualisiert …');
+    el.classList.add('busy');
+    try {
+      if (!loaded) await loadSettings();
+      const r = await ctx.build(await opts(), tpl);
+      if (!r) return;
+      last = r;
+      const w = Math.min(1400, Math.max(500, Math.round(viewEl.clientWidth * (window.devicePixelRatio || 1))));
+      const imgs = await pageImages(r.bytes, w);
+      const top = viewEl.scrollTop;
+      viewEl.innerHTML = imgs.map((src, i) => `<figure class="olv-page"><img src="${src}" alt="Seite ${i + 1}" /><figcaption class="muted small">Seite ${i + 1} von ${imgs.length}</figcaption></figure>`).join('');
+      viewEl.scrollTop = top;
+      state(`aktuell · ${imgs.length} ${imgs.length === 1 ? 'Seite' : 'Seiten'} · ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
+    } catch (e) {
+      state('Fehler');
+      viewEl.innerHTML = `<p class="err olv-empty">Vorschau fehlgeschlagen: ${esc(errorText(e))}</p>`;
+    } finally {
+      busy = false;
+      el.classList.remove('busy');
+      if (again || (dirty && ch.auto && ctx.dock.isOpen('offer'))) schedule(300);
+    }
+  }
+  function schedule(ms = 1500) {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => { void refresh(); }, ms);
+  }
+  /** Einstellung geändert → gleich neu */
+  const settingChanged = () => { persist(); drawSettings(); dirty = true; schedule(250); };
+
+  el.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.matches('[data-olv-tpl]')) {
+      const next = templates?.items.find((x) => x.id === t.value);
+      if (!next) return;
+      tpl = next; ch.tpl = next.id;
+      void import('@/domain/offer-layout').then(({ templateParts }) => { ch.parts = { ...templateParts(next) }; settingChanged(); });
+      return;
+    }
+    if (t.dataset.olvPart) { ch.parts = { ...ch.parts, [t.dataset.olvPart]: t.checked }; settingChanged(); return; }
+    if (t.dataset.olvList) { ch.lists = { ...ch.lists, [t.dataset.olvList]: t.checked }; settingChanged(); return; }
+    if (t.dataset.olvFlag) {
+      const k = t.dataset.olvFlag as 'letter' | 'areas' | 'pics' | 'auto';
+      ch = { ...ch, [k]: t.checked };
+      if (k === 'auto') { persist(); if (t.checked && dirty) schedule(200); return; }
+      settingChanged();
+    }
+  });
+  el.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-olv]');
+    if (!b) return;
+    if (b.dataset.olv === 'refresh') { loaded = false; dirty = true; void refresh(); }
+    if (b.dataset.olv === 'download') void download(b as HTMLButtonElement);
+  });
+
+  async function download(btn: HTMLButtonElement) {
+    if (!ctx.ready()) { toast('Die Anlage ist noch leer.'); return; }
+    btn.disabled = true;
+    try {
+      // veraltet → erst neu erzeugen, damit genau das Angezeigte heruntergeladen wird
+      if (dirty || !last) { clearTimeout(timer); await refresh(); }
+      if (last) { ctx.save(last.bytes, last.name); toast('Angebot heruntergeladen.', 'ok'); }
+    } catch (e) { toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err'); } finally { btn.disabled = false; }
+  }
+
+  return {
+    changed() {
+      dirty = true;
+      if (!ctx.dock.isOpen('offer')) return;
+      if (ch.auto) { state('Änderung – aktualisiert gleich …'); schedule(); } else state('veraltet – ↻ drücken');
+    },
+    opened() { if (dirty || !last) schedule(50); },
+    dispose() { clearTimeout(timer); ctx.dock.remove('offer'); el.remove(); },
+  };
+}

@@ -65,6 +65,7 @@ import { passColor, routePath, routeStations, splitKey, type RouteGeo, type Rout
 import { asConveyMode, cleanConveyor, CONVEY_MODES, itemConveyor, loopAncestors, loopPath, loops, loopTargets, loopUids, readSpeed } from '@/domain/loop';
 import { createSideDock, dockHeadButtons } from './side-dock';
 import { dockPopPanel } from './dock-pop';
+import { createOfferLive } from './offer-live';
 import { createRadialMenu, type RadialItem } from './radial-menu';
 import { loadRadial, saveRadial, GROUP_ORDER, type PlantFn } from './plant-functions';
 import { openRadialConfig } from './radial-config';
@@ -99,6 +100,7 @@ const OFFER_PARTS_KEY = 'konfigurator.angebot-auswahl';
 const OFFER_LETTER_KEY = 'konfigurator.angebot-briefpapier';
 /** 0.405: zuletzt gewählte Angebots-Vorlage */
 const OFFER_TPL_KEY = 'konfigurator.angebot-vorlage';
+type OfferOpts = { withAreas: boolean; pics: Set<string>; parts: Record<'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa', boolean>; lists: Set<string>; letter: boolean };
 type OfferChoice = { parts: Record<string, boolean>; lists: Record<string, boolean> };
 const OFFER_PARTS: { key: 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa'; label: string; hint: string; def: boolean }[] = [
   { key: 'cover', label: 'Deckblatt', hint: 'Anlage als Zeichnung, Kunde + Standort, Layoutnummer', def: true },
@@ -527,7 +529,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
   const posEl = $('[data-pos]');
-  const dock = createSideDock(plant);
+  const dock = createSideDock(plant, (id) => { if (id === 'offer') offerLive.opened(); });
   plant.classList.toggle('rail-off', !railShown);
   dock.add({
     id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
@@ -565,6 +567,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ['backdrops', 'Hintergründe', UI_ICONS.backdrop, '.bd-pop:not(.fence-pop):not(.hall-pop):not(.walk-pop):not(.sub-pop):not(.mir-pop):not(.cloud-pop):not(.imp-pop)', '[data-backdrops]', 360],
     ['clouds', 'Punktwolken', UI_ICONS.cloud, '.cloud-pop', '[data-clouds]', 400],
   ] as const;
+  // 0.409 (Basti): Angebot als Karte mit Live-Vorschau – in der Seitenleiste und in der Funktionszentrale
+  const offerLive = createOfferLive(plant, {
+    dock, parts: OFFER_PARTS,
+    ready: () => !!project?.items.length && !!catalog,
+    templates: () => import('@/data/offer-layout-repo').then((r) => r.getOfferTemplates()),
+    lists: async () => {
+      if (!project || !catalog) return [];
+      const { buildOffer } = await import('@/domain/offer');
+      const { infoLists } = await import('@/domain/offer-lists');
+      const fmtN = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+      return infoLists(addFences(buildOffer(project.items, catalog), project), project.items, catalog).map((l) => ({
+        key: l.key, label: l.label, info: `${l.rows.length} ${l.rows.length === 1 ? 'Eintrag' : 'Einträge'}${l.numeric ? ` · gesamt ${fmtN(l.total)}${l.unit ? ` ${l.unit}` : ''}` : ''}`,
+      }));
+    },
+    hasAreas: () => groups().length > 0,
+    uids: async () => {
+      if (!project || !catalog) return [];
+      const { buildOffer } = await import('@/domain/offer');
+      return addFences(buildOffer(project.items, catalog), project).positions.map((p) => p.uid);
+    },
+    build: (o, tpl) => offerBytes(o, tpl, true),
+    save: (bytes, name) => { void import('./offer-pdf').then((m) => m.saveBytes(bytes, name)); },
+  });
   const offPopDocks = POP_DOCKS.map(([pid, label, icon, cls, btn, width]) => dockPopPanel(dock, { id: pid, label, icon, pop: popOf(cls), button: $<HTMLButtonElement>(btn), width }));
   const posShow = (open: boolean) => { if (open) dock.open('pos', 'stay'); else dock.close('pos'); };
   const pressBtn = (q: string) => root.querySelector<HTMLButtonElement>(q)?.click();
@@ -598,7 +623,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     topFn('hub', 'Funktionszentrale (zweiter Bildschirm)', UI_ICONS.hub, 'werkzeug', '[data-action="hub"]', () => isOn('[data-action="hub"]', 'aria-pressed')),
     topFn('help', 'Hilfe', UI_ICONS.help, 'werkzeug', '.plant-top [data-help-btn]'),
     topFn('line-info', 'Verkaufs-Infos', UI_ICONS.info, 'ausgabe', '[data-action="line-info"]'),
-    topFn('offer', 'Angebot (PDF)', UI_ICONS.offer, 'ausgabe', '[data-action="offer"]'),
+    { id: 'offer', label: 'Angebot (Vorschau)', icon: UI_ICONS.offer, group: 'ausgabe', card: true, on: () => dock.isOpen('offer'), run: () => dock.toggle('offer') },
     topFn('drawing', 'Zeichnung', UI_ICONS.drawing, 'ausgabe', '[data-action="drawing"]'),
     topFn('cad-export', '3D-Export', UI_ICONS.cadExport, 'ausgabe', '[data-action="cad-export"]'),
   ];
@@ -2632,6 +2657,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!viewPop.hidden) drawGlassBox();
     syncScene();
     refreshDrawing();
+    offerLive.changed();
     syncTypePick(); // 0.392/0.393: Typ-Fenster für die aktive Maschine
   }
 
@@ -3991,18 +4017,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Angebot als PDF (0.040, neu 0.129): Deckblatt mit Zeichnung, Zusammenfassung, Positionsübersicht,
    * Gesamtansicht, Positionen im Detail und technische Listen – je nach Auswahl.
    */
-  async function makeOffer(btn: HTMLButtonElement, o: { withAreas: boolean; pics: Set<string>; parts: Record<(typeof OFFER_PARTS)[number]['key'], boolean>; lists: Set<string>; letter: boolean }) {
+  async function makeOffer(btn: HTMLButtonElement, o: OfferOpts) {
     if (!project || !catalog) return;
     if (!project.items.length) { toast('Die Anlage ist noch leer.'); return; }
     btn.disabled = true;
     toast('Angebot wird erstellt …');
     try {
+      const r = await offerBytes(o, offerLayout);
+      if (!r) return;
+      (await import('./offer-pdf')).saveBytes(r.bytes, r.name);
+      toast('Angebot heruntergeladen.', 'ok');
+    } catch (e) {
+      toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /** 0.409: Angebot erzeugen (Bytes + Dateiname) – fürs Herunterladen und die Live-Vorschau in der Funktionszentrale */
+  async function offerBytes(o: OfferOpts, layout: OfferTemplate | null, quiet = false): Promise<{ bytes: Uint8Array; name: string } | null> {
+    if (!project || !catalog || !project.items.length) return null;
+    {
       const { buildOffer, offerSections, offerHead } = await import('@/domain/offer');
       const { infoLists } = await import('@/domain/offer-lists');
       const offer = addFences(buildOffer(project.items, catalog), project);
       const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
       const areas = o.withAreas ? project.areas ?? [] : undefined;
-      const layout = offerLayout;
       const needs = layout ? (await import('@/domain/offer-layout')).layoutNeeds(layout) : null;
       const overview = o.parts.picture || needs?.overview ? scene?.overview(1600, 900, tags, o.withAreas) ?? null : null;
       const drawing = (layout ? needs?.drawing : o.parts.cover) ? scene?.drawing(2000, 1500) ?? null : null;
@@ -4032,17 +4072,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
         const data = url ? await imageData(url) : null;
         if (data) images.set(p.uid, data);
       }));
-      const { downloadOfferPdf } = await import('./offer-pdf');
+      const { offerPdfBytes } = await import('./offer-pdf');
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
       const capa = o.parts.capa ? animBar?.capa() ?? null : null;
-      if (o.parts.capa && !capa) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
+      if (o.parts.capa && !capa && !quiet) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
       const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length }) : undefined;
-      await downloadOfferPdf({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design }, `${name}.pdf`);
-      toast('Angebot heruntergeladen.', 'ok');
-    } catch (e) {
-      toast(`Angebot fehlgeschlagen: ${errorText(e)}`, 'err');
-    } finally {
-      btn.disabled = false;
+      const bytes = await offerPdfBytes({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design });
+      return { bytes, name: `${name}.pdf` };
     }
   }
 
@@ -4278,6 +4314,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     document.removeEventListener('pointerdown', onDocDown, true);
     offSm();
     offPopDocks.forEach((f) => f());
+    offerLive.dispose();
     dock.dispose();
     radial.dispose();
     offHelp();
