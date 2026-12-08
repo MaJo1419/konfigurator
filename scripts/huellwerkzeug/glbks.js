@@ -57,3 +57,15 @@ function mergeGlbKs() {
   const zero = add.find(f => isZeroKs(f.name));
   toast(add.length + (add.length === 1 ? ' Koordinatensystem' : ' Koordinatensysteme') + ' aus dem GLB übernommen' + (zero ? ', darunter „' + zero.name + '“.' : '. Kein „ksy-flincky“ dabei.'), 7000);
 }
+
+// ksy-flincky aus Teilen: steht es auf der obersten Ebene, gilt nur das. Sonst das am höchsten liegende
+// (kürzester Pfad, z. B. ein Hilfsteil direkt in der Baugruppe); stecken mehrere gleich hoch, das erste mit Hinweis.
+function pickZeroKs(list) {
+  const top = list.filter(c => !c.path.length), deep = list.filter(c => c.path.length);
+  if (top.some(c => isZeroKs(c.name)) || !deep.length) return top;
+  const min = Math.min(...deep.map(c => c.path.length));
+  const best = deep.filter(c => c.path.length === min);
+  const z = best[0];
+  setTimeout(() => toast('„' + z.name + '“ aus dem Teil „' + z.path.join(' / ') + '“ übernommen' + (best.length > 1 ? ' (' + best.length + ' gefunden, das erste gilt)' : '') + '.', 8000), 0);
+  return top.concat([z]);
+}

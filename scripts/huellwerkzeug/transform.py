@@ -37,8 +37,12 @@ rep("""async function loadFileList(files) {
   if (files.length) await readGlbKs(glbs);""", 1)
 rep("""  state.manual = new Map(); state.colors = new Map(); state.result = null; state.selType = null; state.filled = new Map();""", """  mergeGlbKs();
   state.manual = new Map(); state.colors = new Map(); state.result = null; state.selType = null; state.filled = new Map();""", 1)
-rep("<strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br>", "<strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br><span class='note'>Koordinatensysteme wie <b>ksy-flincky</b> schreibt Solid Edge nur ins GLB: dann STEP <b>und</b> GLB zusammen auswählen (Strg gedrückt halten).</span><br>", 1)
+rep("<strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br>", "<strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br><span class='note'>Nullpunkt <b>ksy-flincky</b>: Solid Edge schreibt KS einer Baugruppe nicht ins STEP, die eines Teils schon. Also ein kleines Teil mit ksy-flincky an den Nullpunkt der Baugruppe setzen. Oder STEP <b>und</b> ein GLB aus Solid Edge zusammen auswählen (Strg).</span><br>", 1)
 rep("\nwindow.__hm = ", "\n" + open(os.path.join(here, 'glbks.js'), encoding='utf-8').read() + "\nwindow.__hm = ", 1)
+# 0.427: ksy-flincky darf auch in einem Teil/einer Unterbaugruppe stecken (Solid Edge schreibt Baugruppen-KS nicht ins STEP,
+# Teil-KS schon) – dann wird es mit seiner Lage in der Baugruppe übernommen; übrige KS weiter nur von der obersten Ebene
+rep("    if (!opts.all && up.has(find(owner))) continue;", "    if (!opts.all && up.has(find(owner)) && !(opts.zero && opts.zero(name))) continue;", 1)
+rep("for (const c of stepCoordSystems(txt)) state.frames.push(", "for (const c of pickZeroKs(stepCoordSystems(txt, { zero: isZeroKs }))) state.frames.push(", 1)
 assert 'cdn.jsdelivr.net/npm/three' not in s and 'meshoptimizer@' not in s and 'fflate@' not in s
 open(dst, 'w', encoding='utf-8').write(s)
 print('ok', s.count('cdn.jsdelivr'))

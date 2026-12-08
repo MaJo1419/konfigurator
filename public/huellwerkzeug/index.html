@@ -165,7 +165,7 @@ main { position: relative; min-width: 0; background: var(--view); }
     <details class="step" id="s1" open>
       <summary><b>1</b><span class="st">Baugruppe laden</span><span class="sum" id="sum1">noch keine Datei</span></summary>
       <div class="body">
-        <label class="drop" id="drop" for="file"><strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br><span class='note'>Koordinatensysteme wie <b>ksy-flincky</b> schreibt Solid Edge nur ins GLB: dann STEP <b>und</b> GLB zusammen auswählen (Strg gedrückt halten).</span><br><span class="note">In Solid Edge: Speichern unter → STEP. Mehrere Dateien (z. B. je Unterbaugruppe) gehen auch und werden parallel gelesen. Die Daten bleiben auf deinem Rechner.</span></label>
+        <label class="drop" id="drop" for="file"><strong>STEP-Datei hier ablegen</strong> oder klicken zum Auswählen<br><span class='note'>Nullpunkt <b>ksy-flincky</b>: Solid Edge schreibt KS einer Baugruppe nicht ins STEP, die eines Teils schon. Also ein kleines Teil mit ksy-flincky an den Nullpunkt der Baugruppe setzen. Oder STEP <b>und</b> ein GLB aus Solid Edge zusammen auswählen (Strg).</span><br><span class="note">In Solid Edge: Speichern unter → STEP. Mehrere Dateien (z. B. je Unterbaugruppe) gehen auch und werden parallel gelesen. Die Daten bleiben auf deinem Rechner.</span></label>
         <input type="file" id="file" accept=".stp,.step,.igs,.iges,.brep,.brp,.glb" multiple hidden>
         <div class="grid2">
           <label class="f">Genauigkeit beim Einlesen <span class="help" tabindex="0" data-help="Wie fein Rundungen beim Einlesen in Dreiecke zerlegt werden. „Automatisch“ wählt bei großen Dateien gröber, das spart viel Zeit. Für das Hüllmodell reicht grob fast immer.">?</span>
@@ -1222,7 +1222,7 @@ function stepCoordSystems(text, opts = {}) {
     if (owner == null && csIn.has(id)) owner = itemOwner.get(csIn.get(id));
     if (owner == null) continue;
     // nur die oberste Baugruppe, außer opts.all
-    if (!opts.all && up.has(find(owner))) continue;
+    if (!opts.all && up.has(find(owner)) && !(opts.zero && opts.zero(name))) continue;
     const L = placeM(id);
     for (const w of worlds(find(owner))) out.push({ name, path: w.path, m: mul(w.M, L), id });
   }
@@ -2826,7 +2826,7 @@ async function loadFiles(list) {
     try {
       let txt = new TextDecoder('utf-8').decode(f.buf);
       if (txt.includes('\uFFFD')) txt = new TextDecoder('windows-1252').decode(f.buf);
-      for (const c of stepCoordSystems(txt)) state.frames.push({ ...c, ...matToTQ(c.m), path: list.length > 1 ? [f.name.replace(/\.[^.]+$/, '')] : [] });
+      for (const c of pickZeroKs(stepCoordSystems(txt, { zero: isZeroKs }))) state.frames.push({ ...c, ...matToTQ(c.m), path: list.length > 1 ? [f.name.replace(/\.[^.]+$/, '')] : [] });
     } catch (e) { console.warn('Koordinatensysteme nicht lesbar', f.name, e); }
   }
   mergeGlbKs();
@@ -3355,6 +3355,18 @@ function mergeGlbKs() {
   state.frames.push(...add);
   const zero = add.find(f => isZeroKs(f.name));
   toast(add.length + (add.length === 1 ? ' Koordinatensystem' : ' Koordinatensysteme') + ' aus dem GLB übernommen' + (zero ? ', darunter „' + zero.name + '“.' : '. Kein „ksy-flincky“ dabei.'), 7000);
+}
+
+// ksy-flincky aus Teilen: steht es auf der obersten Ebene, gilt nur das. Sonst das am höchsten liegende
+// (kürzester Pfad, z. B. ein Hilfsteil direkt in der Baugruppe); stecken mehrere gleich hoch, das erste mit Hinweis.
+function pickZeroKs(list) {
+  const top = list.filter(c => !c.path.length), deep = list.filter(c => c.path.length);
+  if (top.some(c => isZeroKs(c.name)) || !deep.length) return top;
+  const min = Math.min(...deep.map(c => c.path.length));
+  const best = deep.filter(c => c.path.length === min);
+  const z = best[0];
+  setTimeout(() => toast('„' + z.name + '“ aus dem Teil „' + z.path.join(' / ') + '“ übernommen' + (best.length > 1 ? ' (' + best.length + ' gefunden, das erste gilt)' : '') + '.', 8000), 0);
+  return top.concat([z]);
 }
 
 window.__hm = { state, run, pick, get meshes() { return partMeshes; }, get resMeshes() { return resMeshes; }, camera, meas, faceFeatures, alignView, get controls() { return controls; }, fl, flClosed, floorNode, setClickMode };
