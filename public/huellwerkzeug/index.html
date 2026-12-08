@@ -2751,7 +2751,7 @@ function tessParams(bytes) {
 }
 // Mehrere Dateien (z. B. Unterbaugruppen) werden parallel in eigenen Hintergrund-Threads gelesen.
 const cancels = new Set();
-const SPLIT_MIN = 12e6, SPLIT_BUDGET = 8e6;
+const SPLIT_MIN = 4e6;
 async function loadFiles(list) {
   const t0 = performance.now();
   const total = list.reduce((a, f) => a + f.buf.byteLength, 0);
@@ -2759,7 +2759,9 @@ async function loadFiles(list) {
   const tick = setInterval(() => busy(label + ' … ' + fmt((performance.now() - t0) / 1000, 0) + ' s', true), 500);
   busy('Starte…', true);
   const cores = navigator.hardwareConcurrency || 2;
-  const maxPar = Math.max(1, Math.min(cores >= 8 ? 4 : 3, cores - 1));
+  const maxPar = hmParallel(cores);
+  const budget = hmBudget(total, maxPar);
+  const fromCache = new Set();
   // 1) Große STEP-Dateien in Pakete teilen (jedes Paket enthält die ganze Baugruppenstruktur)
   const jobs = [];
   let workerOk = true;
@@ -2767,12 +2769,14 @@ async function loadFiles(list) {
     for (let fi = 0; fi < list.length; fi++) {
       const { buf, name } = list[fi];
       const params = tessParams(buf.byteLength);
+      const hit = await hmCacheGet(hmCacheKey(list[fi], params));
+      if (hit) { fromCache.add(fi); hit.forEach((res) => jobs.push({ fi, name, params, res })); continue; }
       const isStep = /\.(stp|step)$/i.test(name);
       if (isStep && buf.byteLength > SPLIT_MIN && workerOk) {
         label = 'Teile ' + name + ' (' + fmtBytes(buf.byteLength) + ') in Pakete';
         try {
           const copy = buf.slice().buffer;
-          const m = await runWorker({ cmd: 'split', buf: copy, budget: SPLIT_BUDGET }, [copy], () => {});
+          const m = await runWorker({ cmd: 'split', buf: copy, budget }, [copy], () => {});
           m.chunks.forEach((c) => jobs.push({ fi, buf: new Uint8Array(c), name, params }));
           continue;
         } catch (err) { if (!err?.noWorker) throw err; workerOk = false; }
@@ -2783,11 +2787,12 @@ async function loadFiles(list) {
     const results = new Array(jobs.length);
     let nextJob = 0, done = 0;
     const totalJobs = jobs.length;
-    const firstSize = jobs[0].buf.byteLength;
+    const firstSize = jobs[0].buf ? jobs[0].buf.byteLength : 0;
     const upd = () => { label = totalJobs === 1 ? 'Lese ' + jobs[0].name + ' (' + fmtBytes(firstSize) + ') im Hintergrund' : 'Lese ' + totalJobs + ' Pakete parallel: ' + done + ' fertig'; };
     upd();
     const runOne = async (i) => {
       const j = jobs[i];
+      if (j.res) { results[i] = j.res; done++; upd(); return; }
       if (workerOk) {
         try {
           const copy = j.buf.slice().buffer;
@@ -2806,6 +2811,11 @@ async function loadFiles(list) {
       while (nextJob < jobs.length) await runOne(nextJob++);
     }));
     var readResults = results;
+    // frisch gelesene Dateien für das nächste Öffnen merken (vor buildParts, das die Daten weiterverwendet)
+    list.forEach((f, fi) => {
+      if (fromCache.has(fi)) return;
+      hmCachePut(hmCacheKey(f, jobs.find((j) => j.fi === fi).params), results.filter((_, i) => jobs[i].fi === fi));
+    });
   } catch (err) { for (const c of [...cancels]) c(); throw err; }
   finally { clearInterval(tick); }
   busy('Analysiere Teile…'); await frame();
@@ -2863,7 +2873,7 @@ async function loadFileList(files) {
   files = [...files].filter(f => /\.(stp|step|igs|iges|brep|brp)$/i.test(f.name));
   if (files.length) await readGlbKs(glbs);
   if (!files.length) { showErr(new Error('Keine STEP-, IGES- oder BREP-Datei gefunden.')); return; }
-  try { await loadFiles(await Promise.all(files.map(async f => ({ buf: new Uint8Array(await f.arrayBuffer()), name: f.name })))); }
+  try { await loadFiles(await Promise.all(files.map(async f => ({ buf: new Uint8Array(await f.arrayBuffer()), name: f.name, mtime: f.lastModified })))); }
   catch (err) { busy(); showErr(err); }
 }
 $('file').onchange = async (e) => { await loadFileList(e.target.files); e.target.value = ''; };
@@ -3368,6 +3378,61 @@ function pickZeroKs(list) {
   setTimeout(() => toast('„' + z.name + '“ aus dem Teil „' + z.path.join(' / ') + '“ übernommen' + (best.length > 1 ? ' (' + best.length + ' gefunden, das erste gilt)' : '') + '.', 8000), 0);
   return top.concat([z]);
 }
+
+// 0.429: schneller laden
+// 1) Zwischenspeicher: gelesene STEP-Dateien bleiben im Browser (IndexedDB). Dieselbe Datei
+//    (Name + Größe + Änderungsdatum + Feinheit) ist beim nächsten Öffnen sofort da.
+const HM_CACHE_MAX = 3;            // so viele Dateien merken
+const HM_CACHE_MAX_BYTES = 600e6;  // größere Ergebnisse nicht speichern
+function hmDb() {
+  if (!('indexedDB' in window)) return Promise.resolve(null);
+  return hmDb.p || (hmDb.p = new Promise((res) => {
+    const r = indexedDB.open('huellwerkzeug-cache', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('reads');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+    r.onblocked = () => res(null);
+  }));
+}
+function hmCacheKey(f, params) {
+  return [f.name, f.buf.byteLength, f.mtime || 0, JSON.stringify(params)].join('|');
+}
+async function hmCacheGet(key) {
+  try {
+    const db = await hmDb(); if (!db) return null;
+    return await new Promise((res) => {
+      const r = db.transaction('reads').objectStore('reads').get(key);
+      r.onsuccess = () => res(r.result && r.result.list || null);
+      r.onerror = () => res(null);
+    });
+  } catch (e) { return null; }
+}
+function hmResBytes(list) {
+  let b = 0;
+  for (const res of list) for (const m of res.meshes || []) {
+    for (const k of ['position', 'normal']) b += m.attributes?.[k]?.array?.byteLength || 0;
+    b += m.index?.array?.byteLength || 0;
+  }
+  return b;
+}
+async function hmCachePut(key, list) {
+  try {
+    if (hmResBytes(list) > HM_CACHE_MAX_BYTES) return;
+    const db = await hmDb(); if (!db) return;
+    const st = db.transaction('reads', 'readwrite').objectStore('reads');
+    st.put({ list, at: Date.now() }, key);
+    // älteste Einträge entfernen
+    const all = [];
+    st.openCursor().onsuccess = (e) => {
+      const c = e.target.result;
+      if (c) { all.push([c.key, c.value.at]); c.continue(); return; }
+      all.sort((a, b) => b[1] - a[1]).slice(HM_CACHE_MAX).forEach(([k]) => st.delete(k));
+    };
+  } catch (e) { console.warn('Zwischenspeicher', e); }
+}
+// 2) Aufteilen: so viele Pakete, dass alle Kerne gleichmäßig zu tun haben
+function hmParallel(cores) { return Math.max(1, Math.min(6, cores)); }
+function hmBudget(total, par) { return Math.max(2e6, Math.min(8e6, total / (2 * par))); }
 
 window.__hm = { state, run, pick, get meshes() { return partMeshes; }, get resMeshes() { return resMeshes; }, camera, meas, faceFeatures, alignView, get controls() { return controls; }, fl, flClosed, floorNode, setClickMode };
 </script>
