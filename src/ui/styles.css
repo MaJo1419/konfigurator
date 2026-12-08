@@ -4440,3 +4440,5 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .pos-code { flex: 0 1 auto; max-width: 45%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
 .set-code { margin: 0 auto 0 0; align-self: center; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
 .set-code code { font-size: 15px; font-weight: 700; color: var(--fg); padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); user-select: all; }
+.mc-list-wrap { max-height: 60vh; overflow: auto; margin-top: 8px; }
+.mc-members td code { white-space: nowrap; }

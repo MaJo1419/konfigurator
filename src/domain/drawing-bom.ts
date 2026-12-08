@@ -18,6 +18,8 @@ export interface BomRow {
   type: string;
   /** Maße (parametrische Bauteile) */
   specs: string;
+  /** Maschinencode (leer, wenn das Asset keine Code-Vorlage hat) */
+  code?: string;
   /** gewähltes Zubehör, kommagetrennt */
   acc: string;
   /** Bereich (Name) */
@@ -64,6 +66,7 @@ export const BOM_COLS: { key: string; label: string; hint?: string }[] = [
   { key: 'name', label: 'Benennung', hint: 'Maschinenname aus dem Katalog' },
   { key: 'type', label: 'Art', hint: 'Kategorie · Maschinenart' },
   { key: 'specs', label: 'Maße', hint: 'Maße der parametrischen Bauteile' },
+  { key: 'code', label: 'Maschinencode', hint: 'Code je Ausführung für Fertigung/SAP' },
   { key: 'acc', label: 'Zubehör', hint: 'gewähltes Zubehör / Optionen' },
   { key: 'area', label: 'Bereich' },
   { key: 'price', label: 'Preis' },
@@ -143,7 +146,7 @@ export function bomLines(all: BomRow[], cfg: Pick<BomCfg, 'merge' | 'notes'> & {
       pos: g.length > 1 ? posRange(g.map((x) => x.pos)) : r.pos,
       qty: String(g.reduce((s, x) => s + (x.qty ?? 1), 0)),
       tag: g.map((x) => x.tag).filter(Boolean).join(', '),
-      name: r.name, type: r.type, specs: r.specs, acc: r.acc,
+      name: r.name, type: r.type, specs: r.specs, code: g.length > 1 ? uniq(g.map((x) => x.code ?? '')) : r.code ?? '', acc: r.acc,
       area: uniq(g.map((x) => x.area)),
       price: euro(g.reduce((s, x) => s + x.price, 0)),
       note: cfg.notes[r.uid] ?? '',

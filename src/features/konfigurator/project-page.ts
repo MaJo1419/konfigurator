@@ -3828,8 +3828,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       rows: offer.positions.filter((x) => !x.uid.startsWith('fence:')).map((x) => {
         const acc = x.accessories.map((a) => (a.tag ? `${a.tag} ${firstLine(a.text)}` : firstLine(a.text))).join(', '); // 0.250: mit Kurzzeichen der Option
         const fields = fieldText.get(x.uid) ?? {};
-        return { uid: x.uid, pos: x.pos, tag: tagLine(x.label), name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', acc,
-          area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields]) };
+        return { uid: x.uid, pos: x.pos, tag: tagLine(x.label), name: displayName(x.asset), type: x.subtitle, specs: x.specs ?? '', code: x.code ?? '', acc,
+          area: areaBy.get(x.uid)?.title ?? '', price: x.total, fields, same: JSON.stringify([x.asset.id, x.specs ?? '', acc, fields, x.code ?? '']) };
       }),
     };
     // 0.286 (Basti): Zaun in der Stückliste nur als Zählzeilen (Türen, Zaunelemente, Schiebetüren, Hydraulikschaltwände)

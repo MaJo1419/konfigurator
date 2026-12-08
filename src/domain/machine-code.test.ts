@@ -89,3 +89,19 @@ describe('Maschinencode', () => {
     expect(l.map((t) => t.assets)).toEqual([['1', '2'], ['3']]);
   });
 });
+
+describe('Maschinencode – Liste aller Codes und Angebot', () => {
+  it('gleiche Ausführung in zwei Anlagen = eine Zeile, Anzahl 2; CSV mit Semikolon', async () => {
+    const { codeList, codeListCsv } = await import('./machine-code-list');
+    const { buildOffer } = await import('./offer');
+    const c = { ...src, assets: [asset('1')], categories: [], codeTemplates: [tpl] };
+    const p = (id: string) => ({ id, name: `Anlage ${id}`, items: [{ uid: `u${id}`, assetId: '1', selections: {} }], createdAt: 0, updatedAt: 0 }) as unknown as import('./catalog').Project;
+    const rows = codeList([p('A'), p('B')], c);
+    expect(rows.map((r) => [r.code, r.count, r.projects])).toEqual([['VZO-R8-M4', 2, ['Anlage A', 'Anlage B']]]);
+    expect(codeListCsv(rows)).toContain('"VZO-R8-M4";"1"');
+    // im Angebot nur mit Vorlage
+    const [withTpl] = withCodeParts([asset('1')], [tpl]);
+    expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [withTpl] }).positions[0].code).toBe('VZO-R8-M4');
+    expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [asset('1')] }).positions[0].code).toBeUndefined();
+  });
+});

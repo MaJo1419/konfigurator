@@ -6,6 +6,8 @@ import {
   type CodePart, type CodeSlot, type CodeTemplate,
 } from '@/domain/machine-code';
 import { kurzPrefix } from '@/domain/placement';
+import { codeList, codeListCsv } from '@/domain/machine-code-list';
+import { getProjects } from '@/data/projects-repo';
 import { openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -122,6 +124,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
         <p class="muted grow"><strong>Maschinencode</strong> – fester Code je Ausführung für Angebot, Fertigung und SAP (höchstens ${CODE_MAX} Zeichen).
           Er beginnt immer mit dem <strong>Kurzzeichen</strong>, danach folgen die Bausteine der Vorlage in dieser Reihenfolge.
           Eine Vorlage gilt für alle zugeordneten Assets (z. B. alle VZO) – einmal ändern, alle folgen. Trenner stehen nur zwischen Teilen, die etwas schreiben.</p>
+        <button type="button" class="btn" data-mc-act="list" title="Alle Maschinencodes aus allen Anlagen – mit Export für SAP">☰ Alle Codes</button>
         <button type="button" class="btn" data-mc-act="new">＋ Vorlage</button>
         <button type="button" class="btn accent" data-mc-act="save"${dirty() ? '' : ' disabled'}>Speichern</button>
       </div>
@@ -242,6 +245,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
       t.assets = t.assets.filter((id) => id !== b.dataset.id);
       draw();
     } else if (act === 'assign' && t) assignDialog(c, t, d.list, () => draw());
+    else if (act === 'list') void codeListDialog(c);
     else if (act === 'save') {
       const clean = cleanCodeTemplates(d.list);
       const unnamed = clean.find((x) => !x.name.trim());
@@ -295,4 +299,28 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
   dlg.querySelector('[data-mc-all]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = true; }));
   dlg.querySelector('[data-mc-none]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = false; }));
   q.focus();
+}
+
+/** Liste aller Codes aus allen Anlagen (wie im Konfigurator, eingefrorener Stand) mit CSV-Export für SAP */
+async function codeListDialog(c: Catalog): Promise<void> {
+  const dlg = openDialog({ title: 'Alle Maschinencodes', wide: true, body: '<p class="muted" data-mc-list>Anlagen werden gelesen …</p>' });
+  const host = dlg.querySelector<HTMLElement>('[data-mc-list]')!;
+  try {
+    const rows = codeList(await getProjects(), c);
+    host.outerHTML = `<div data-mc-list>
+      <div class="mc-row"><p class="muted small grow">${rows.length} Code${rows.length === 1 ? '' : 's'} aus allen Anlagen. Je Code die Ausführung im Klartext, wie oft er verbaut ist und in welchen Anlagen.
+        Anlagen von vor dem Maschinencode zeigen ihre Codes erst nach „Katalog-Update übernehmen“.</p>
+        <button type="button" class="btn accent" data-mc-csv${rows.length ? '' : ' disabled'}>⬇ CSV für Excel/SAP</button></div>
+      ${rows.length ? `<div class="table-wrap mc-list-wrap"><table class="mc-members">
+        <thead><tr><th>Maschinencode</th><th>Nr.</th><th>Maschine</th><th>Ausführung</th><th>Anzahl</th><th>Anlagen</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td><code>${esc(r.code)}</code></td><td>${esc(r.assetId)}</td><td>${esc(r.machine)}</td><td class="small">${esc(r.spec)}</td><td>${r.count}</td><td class="small">${esc(r.projects.join(', '))}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="muted">Noch keine Codes – erst eine Code-Vorlage anlegen und Assets zuordnen.</p>'}
+    </div>`;
+    dlg.querySelector('[data-mc-csv]')?.addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([codeListCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `Maschinencodes-${new Date().toISOString().slice(0, 10)}.csv` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  } catch (e) { host.textContent = `Anlagen konnten nicht gelesen werden: ${errorText(e)}`; host.className = 'err'; }
 }
