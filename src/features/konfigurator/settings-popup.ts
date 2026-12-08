@@ -1,5 +1,5 @@
 import {
-  allowedChoices, basePrice, choiceKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
+  allowedChoices, basePrice, choiceKey, ngoOrigKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
   type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
   assetPdfs,
 } from '@/domain/catalog';
@@ -42,6 +42,8 @@ export function openSettingsPopup(opts: {
   onRefreshGen: () => void;
   /** ↻ NGO neu aus dem Katalog */
   onRefreshNgo: () => void;
+  /** Maschinencode (Basti 2026-12-08): Code dieser Position mit den gerade eingestellten Werten */
+  codeOf?: (draft: ProjectItem) => string;
   /** 0.108: Vorgänger in der Kette (wenn parametrisch) – sein Winkel kann übernommen werden */
   prev?: { cfg: AssetGen; values: GenValues; name: string };
 }): void {
@@ -193,7 +195,7 @@ export function openSettingsPopup(opts: {
            ${list.length ? '<button type="button" class="btn small" data-ngo-editmode aria-pressed="false" title="Preise und Texte nur für diese Position ändern">✎ Anpassen</button>' : ''}
            <button type="button" class="btn small" data-refresh-ngo title="NGO neu aus dem Katalog übernehmen (eigene Anpassungen dieser Position gehen verloren)">↻ Aus Katalog</button>`)}
         ${hasGen ? '<p class="muted small">Die nachfolgenden Maschinen rücken beim Übernehmen automatisch nach.</p>' : ''}
-        <div class="set-price-wrap"><div class="price-box set-price" data-price></div></div>
+        <div class="set-price-wrap">${opts.codeOf ? '<p class="set-code" title="Maschinencode – entsteht aus Kurzzeichen, Maßen, GO und NGO (Code-Vorlage im Admin)">Maschinencode <code data-code></code></p>' : ''}<div class="price-box set-price" data-price></div></div>
       </div>
     </div>`;
 
@@ -311,8 +313,21 @@ export function openSettingsPopup(opts: {
     });
   }
   function copyOf(f: HTMLFormElement): ItemNgo {
+    const ngosNow = JSON.parse(JSON.stringify(editing ? editedList(f) : list.map((n) => (n.kind === 'choice' ? { ...n, choices: allowedChoices(n, owner).map((c) => ({ ...c, id: choiceKey(c) })) } : n)))) as Ngo[];
+    // Maschinencode „-S“: ursprüngliche Bezeichnung umbenannter Bausteine merken (zurückbenannt = wieder Standard)
+    const orig: Record<string, string> = { ...(item.ngo?.orig ?? {}) };
+    for (const n of ngosNow) {
+      if (n.kind !== 'choice') continue;
+      const before = list.find((x) => x.id === n.id);
+      for (const c of n.choices) {
+        const k = ngoOrigKey(n.id, choiceKey(c));
+        const was = orig[k] ?? (before?.kind === 'choice' ? before.choices.find((x) => choiceKey(x) === choiceKey(c))?.label : undefined);
+        if (was !== undefined && was.trim() !== c.label.trim()) orig[k] = was; else delete orig[k];
+      }
+    }
     return {
-      ngos: JSON.parse(JSON.stringify(editing ? editedList(f) : list.map((n) => (n.kind === 'choice' ? { ...n, choices: allowedChoices(n, owner).map((c) => ({ ...c, id: choiceKey(c) })) } : n)))) as Ngo[],
+      ngos: ngosNow,
+      ...(Object.keys(orig).length ? { orig } : {}),
       defaults: Object.fromEntries(list.flatMap((n) => {
         if (n.kind !== 'choice') return [];
         const d = defaultChoice(n, owner);
@@ -397,6 +412,15 @@ export function openSettingsPopup(opts: {
     }
     const total = itemPrice(asset, sel, byId, curSet, values ? { gen: { cfg: g!.cfg, values, at: 0 } } : item);
     priceEl.innerHTML = `${rows.join('')}<strong>Summe</strong><strong class="right">${formatEuro(total)}</strong>`;
+    const codeEl = dlg.querySelector<HTMLElement>('[data-code]');
+    if (codeEl && opts.codeOf) {
+      const draft: ProjectItem = {
+        ...item, selections: { ...item.selections, ...sel },
+        ...(values && g ? { gen: { ...(item.gen ?? { at: 0 }), cfg: g.cfg, values } } : {}),
+        ...(editing ? { ngo: copyOf(form) } : {}),
+      };
+      codeEl.textContent = opts.codeOf(draft);
+    }
     if (values) preview?.(values);
   };
 

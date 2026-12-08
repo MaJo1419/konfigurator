@@ -249,7 +249,8 @@ export async function setAssetsActive(ids: string[], active: boolean): Promise<v
   const now = Date.now();
   await commitOps(ids.map((id) => (b) => b.update(ref(COLLECTIONS.assets, id), { inactive: !active, updatedAt: now })));
 }
-export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
+// codeParts hängt nur im Speicher am Asset (Maschinencode, siehe domain/machine-code.ts) – nie mitspeichern
+export const saveAsset = ({ codeParts: _c, ...a }: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
 /** 0.239: ein Asset frisch aus der Datenbank lesen (null = gibt es nicht mehr) */

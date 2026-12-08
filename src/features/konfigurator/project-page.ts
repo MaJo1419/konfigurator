@@ -9,6 +9,7 @@ import type { ProcessDef } from '@/domain/simulation/process';
 import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
+import { itemCode, withCodeParts } from '@/domain/machine-code';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import { LANGS, isForeign, langName, localeOf, type ForeignLang, type Lang } from '@/domain/offer-i18n';
@@ -2565,6 +2566,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
             ${twBadge}
             ${it.groupRun ? `<span class="pos-grp" role="button" tabindex="0" data-action="group-menu" data-uid="${esc(it.uid)}" title="${esc(`Eingefügt mit Maschinengruppe „${it.groupRun.name}“ – antippen: ganze Gruppe tauschen oder löschen`)}" aria-label="Maschinengruppe">▣</span>` : ''}
             <span class="grow one-line">${esc(displayName(a))}</span>
+            ${a.codeParts ? `<span class="pos-code one-line" title="Maschinencode">${esc(itemCode(it, a, catalog!))}</span>` : ''}
           </button>
           ${glassBtn}
           ${lock}
@@ -4233,6 +4235,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const prevGen = prev && prevAsset ? genOf(prevAsset, prev) : undefined;
     openSettingsPopup({
       asset, item: it, byId, set,
+      // Maschinencode (Basti 2026-12-08): live im Fenster, aus der Vorlage des (eingefrorenen) Assets
+      codeOf: (draft) => itemCode(draft, asset, cat),
       ...(prevGen ? { prev: { cfg: prevGen.cfg, values: prevGen.values, name: kennung(prevAsset!) } } : {}),
       onSave: (r) => {
         const cur = project?.items.find((x) => x.uid === uid);
@@ -4312,7 +4316,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   // 0.335: Standardfarben (Admin) für alle Farbauswahlen
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
-  const stopCatalog = watchCatalog((c) => { rawCatalog = c; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
+  const stopCatalog = watchCatalog((c) => { rawCatalog = { ...c, assets: withCodeParts(c.assets, c.codeTemplates) }; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
