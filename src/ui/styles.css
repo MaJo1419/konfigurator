@@ -4447,3 +4447,4 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .set-code code { font-size: 15px; font-weight: 700; color: var(--fg); padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); user-select: all; }
 .mc-list-wrap { max-height: 60vh; overflow: auto; margin-top: 8px; }
 .mc-members td code { white-space: nowrap; }
+.ap-code code { font-weight: 700; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }

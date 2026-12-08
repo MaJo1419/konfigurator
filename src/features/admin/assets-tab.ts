@@ -20,6 +20,7 @@ import { navigate } from '@/core/router';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 import { stepLabel } from '@/domain/simulation/process';
+import { templateOfAsset } from '@/domain/machine-code';
 import { closeSheetFilter, compareCells, EMPTY, filterValues, openSheetFilter } from '@/ui/sheet-filter';
 import { isDockFrame, portInfoText, type PortDir } from '@/domain/ports';
 
@@ -208,6 +209,9 @@ function assetColumns(c: Catalog, groups: boolean): ACol[] {
     !groups && { id: 'ports', label: 'Anschlusspunkte', get: (a) => ownPorts(a).length, cls: 'ports-col',
       text: (a) => ownPorts(a).map((r) => r.name).join(', ') || 'keine eigenen' },
     { id: 'ngo', label: 'NGO', num: true, get: (a) => a.ngoIds.length || undefined },
+    // Maschinencode (Basti 2026-12-08): welche Code-Vorlage gilt – leer = keine (Code ist nur das Kurzzeichen)
+    !groups && { id: 'codeTpl', label: 'Code-Vorlage', get: (a) => templateOfAsset(a.id, c.codeTemplates)?.name || undefined,
+      html: (a) => { const t = templateOfAsset(a.id, c.codeTemplates); return t ? esc(t.name) : '<span class="muted">–</span>'; } },
     ...c.fields.map((f): ACol => ({ id: `f_${f.key}`, label: f.label, unit: f.unit, num: f.type === 'number',
       get: (a) => { const v = a.fields?.[f.key]; return v === '' ? undefined : v; } })),
     { id: 'info', label: 'Info', get: (a) => a.description ?? '', edit: () => 'description', cls: 'info' },
