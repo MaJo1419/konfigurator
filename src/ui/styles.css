@@ -775,6 +775,10 @@ button.measure-val:hover { border-color: currentColor; }
 .port-list { display: grid; gap: 6px; }
 .port-list[hidden] { display: none; }
 .port-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
+.port-eye { width: 26px; height: 26px; min-width: 26px; padding: 0; font-size: .9rem; position: relative; }
+.port-eye.off { opacity: .4; }
+.port-eye.off::after { content: ''; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px solid currentColor; transform: rotate(-45deg); }
+.ports-eye-all { align-items: center; gap: 6px 8px; margin: 6px 0 2px; }
 .port-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
 .port-dot.auto, .port-key.auto { background: #94a3b8; }
 .port-dot.auto.ax-x, .port-key.auto.ax-x { background: #dc2626; } .port-dot.auto.ax-y, .port-key.auto.ax-y { background: #eab308; } .port-dot.auto.ax-z, .port-key.auto.ax-z { background: #94a3b8; }
@@ -808,6 +812,7 @@ button.measure-val:hover { border-color: currentColor; }
 .port-row .icon-btn { grid-row: 1; grid-column: 5; }
 /* 0.238 grünen Punkt übertragen: unter dem ✕ */
 .port-row .icon-btn[data-port-copy] { grid-row: 2; }
+.port-row .icon-btn.port-eye { grid-row: 3; justify-self: center; align-self: center; }
 @media (max-width: 520px) { .port-row { grid-template-columns: repeat(3, minmax(0, 1fr)) var(--touch); } .port-row .port-name, .port-row .port-dir { grid-column: 1 / -2; } .port-row .port-info { grid-column: 1 / -1; } .port-row .icon-btn { grid-column: 4; } }
 .measure-actions .btn.ins { border-color: #f97316; color: #c2410c; }
 .family-copy { margin-top: 10px; }
@@ -1452,7 +1457,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .port-menu-item .turn { font-size: .78rem; font-weight: 700; color: #d97706; }
 
 /* 0.124: Info-Richtungen je Anschlusspunkt (Admin) */
-.port-row .port-where { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.port-row .port-where { grid-column: 1 / -2; grid-row: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .where-chip { display: inline-flex; cursor: pointer; }
 .where-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .where-chip span { display: inline-grid; place-items: center; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--border);

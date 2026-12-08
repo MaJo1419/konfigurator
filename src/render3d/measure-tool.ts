@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { Snapper, SnapKind } from './snap';
+import type { Snapper, SnapKind as EdgeKind, SnapResult as EdgeResult } from './snap';
+
+/** 0.424: zusätzlich die Mitte der Anschlusspunkt-Kreuze */
+type SnapKind = EdgeKind | 'Anschlusspunkt';
+type SnapResult = Omit<EdgeResult, 'kind'> & { kind: SnapKind };
 
 /**
  * Messen in der 3D-Ansicht: Punkt anklicken (rastet auf Ecken, Kantenmitten und Kanten ein,
@@ -35,6 +39,8 @@ export function createMeasureTool(ctx: {
   opts: MeasureOptions;
   /** wird beim Einschalten aufgerufen (anderes Werkzeug aus) */
   onActivate?: () => void;
+  /** 0.424: zusätzliche Fangpunkte (sichtbare Anschlusspunkte, Mitte des Kreuzes) – haben Vorrang */
+  extraSnaps?: () => { p: THREE.Vector3; label: string }[];
 }) {
   const { container, dom, scene, opts } = ctx;
   let active = false;
@@ -151,9 +157,23 @@ export function createMeasureTool(ctx: {
   dom.addEventListener('pointermove', onMove);
   dom.addEventListener('pointerleave', onLeave);
 
+  /** Anschlusspunkt-Kreuz unter dem Zeiger (höchstens 14 px daneben) */
+  function extraAt(x: number, y: number): SnapResult | null {
+    const list = ctx.extraSnaps?.() ?? [];
+    if (!list.length) return null;
+    const rect = dom.getBoundingClientRect();
+    let best: SnapResult | null = null, bd = 14;
+    for (const e of list) {
+      const s = e.p.clone().project(ctx.camera());
+      const d = Math.hypot(rect.left + ((s.x + 1) / 2) * rect.width - x, rect.top + ((1 - s.y) / 2) * rect.height - y);
+      if (d < bd) { bd = d; best = { point: e.p.clone(), kind: 'Anschlusspunkt', label: `Anschlusspunkt ${e.label}` }; }
+    }
+    return best;
+  }
+
   function preview(x: number, y: number) {
-    if (!snapper || snapFor !== ctx.target()) return;
-    const r = snapper.query(x, y);
+    const ok = snapper && snapFor === ctx.target();
+    const r = extraAt(x, y) ?? (ok ? snapper!.query(x, y) : null);
     if (!r) return hidePreview();
     ring.position.copy(r.point);
     ring.quaternion.copy(ctx.camera().quaternion); // Ring zeigt immer zum Betrachter
@@ -168,7 +188,7 @@ export function createMeasureTool(ctx: {
 
   async function pick(cx: number, cy: number) {
     const s = await getSnapper();
-    const r = s?.query(cx, cy);
+    const r = extraAt(cx, cy) ?? s?.query(cx, cy);
     if (!r) return;
     if (points.length >= 2) clear();
     sel = [null, null, null];

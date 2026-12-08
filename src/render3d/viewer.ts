@@ -8,7 +8,7 @@ import type { Dims } from '@/domain/catalog';
 import { createViewCube } from './view-cube';
 import { homeDir, plumbDir, stepRoll } from './view-roll';
 import { overlaps, portLabel, type Port } from '@/domain/ports';
-import { portColor } from './ports';
+import { portColor, portKey } from './ports';
 import { createMeasureTool, type MeasureOptions } from './measure-tool';
 import { createAlignTool } from './align-tool';
 import type { Drawing } from './drawing';
@@ -35,6 +35,8 @@ export interface Viewer {
   toAsset(): THREE.Matrix4;
   /** Anschlusspunkte als Pfeile mit Namen zeigen (Asset-Koordinaten); null = keine */
   showPorts(ports: Port[] | null, highlight?: number): void;
+  /** 0.424: diese Punkte ausblenden (Schlüssel aus portKey); ausgeblendete rasten auch beim Messen/Ziehen nicht ein */
+  setHiddenPorts(keys: ReadonlySet<string>): void;
   /** Bild der aktuellen Ansicht (Standard PNG) */
   snapshot(width?: number, height?: number, type?: string): Promise<Blob>;
   dispose(): void;
@@ -70,7 +72,7 @@ export interface ViewerOptions {
   /** 0.106: Teil mit userData.paGizmo bekommt Zieh-Pfeile; nach dem Loslassen die Verschiebung (mm, Koordinaten des Teils) */
   onGizmo?: (delta: [number, number, number]) => void;
   /**
-   * 0.254 (Basti): Anschlusspunkte (Kugel am Pfeil) lassen sich ziehen und rasten auf Ecken, Kantenmitten, Kreismitten,
+   * 0.254 (Basti): Anschlusspunkte (Kreuz am Pfeil) lassen sich ziehen und rasten auf Ecken, Kantenmitten, Kreismitten,
    * Kanten ein. Nach dem Loslassen: Nr. des Punkts (wie in showPorts), neue und alte Lage (Asset-Koordinaten).
    * Punkte aus Solid Edge (lila) bleiben fest.
    */
@@ -165,7 +167,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   let aligner: ReturnType<typeof createAlignTool> | null = null;
   if (options.measure) {
     tool = createMeasureTool({ container, dom: renderer.domElement, scene, camera: () => camera, target: () => content, holder, opts: options.measure,
-      onActivate: () => aligner?.setActive(false) });
+      onActivate: () => aligner?.setActive(false),
+      extraSnaps: () => (ports ?? []).filter((p) => !hiddenPorts.has(portKey(p))).map((p) => ({ p: new THREE.Vector3(...p.pos), label: portLabel(p) })) });
     bar.append(tool.button);
   }
   if (options.align) {
@@ -275,13 +278,13 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     let drag: { i: number; from: THREE.Vector3; to: THREE.Vector3 | null; pointer: number } | null = null;
     const busy = () => !!tool?.button.classList.contains('on') || !!aligner?.button.classList.contains('on');
     const canDrag = (p: Port) => p.source !== 'cad';
-    /** Punkt unter dem Zeiger (Kugel, höchstens 16 px daneben) */
+    /** Punkt unter dem Zeiger (Kreuz-Mitte, höchstens 16 px daneben) */
     const hitPort = (x: number, y: number): number => {
       if (!ports?.length) return -1;
       const r = dom.getBoundingClientRect();
       let best = -1, bd = 16;
       ports.forEach((p, i) => {
-        if (!canDrag(p)) return;
+        if (!canDrag(p) || hiddenPorts.has(portKey(p))) return;
         const s = new THREE.Vector3(...p.pos).project(camera);
         const d = Math.hypot(r.left + ((s.x + 1) / 2) * r.width - x, r.top + ((1 - s.y) / 2) * r.height - y);
         if (d < bd) { bd = d; best = i; }
@@ -452,25 +455,38 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   let portHi = -1;
   let portSize = 200;
   let portGroup: THREE.Group | null = null;
+  let hiddenPorts: ReadonlySet<string> = new Set();
   function drawPorts() {
     if (portGroup) { scene.remove(portGroup); disposeTree(portGroup); portGroup = null; }
     if (!ports?.length) return;
     portGroup = new THREE.Group();
     const len = portSize;
     ports.forEach((p, i) => {
+      if (hiddenPorts.has(portKey(p))) return;
       const hi = i === portHi;
       const color = hi ? 0xf59e0b : portColor(p);
       const origin = new THREE.Vector3(...p.pos);
       const dir = new THREE.Vector3(...p.dir).normalize();
       const l = hi ? len * 1.3 : len;
-      const arrow = new THREE.ArrowHelper(dir, origin, l, color, l * 0.35, l * 0.22);
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(l * 0.09, 16, 12), new THREE.MeshBasicMaterial({ color }));
-      dot.position.copy(origin);
+      // Pfeil beginnt etwas neben der Mitte, damit das Kreuz frei bleibt
+      const gap = l * 0.12;
+      const arrow = new THREE.ArrowHelper(dir, origin.clone().addScaledVector(dir, gap), l - gap, color, l * 0.35, l * 0.22);
+      // 0.424 (Basti): Kreuz statt Kugel – drei dünne Linien entlang X, Y, Z durch den Punkt, Mitte genau auf dem Punkt
+      const c = l * 0.3;
+      const cross = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(-c, 0, 0), new THREE.Vector3(c, 0, 0),
+          new THREE.Vector3(0, -c, 0), new THREE.Vector3(0, c, 0),
+          new THREE.Vector3(0, 0, -c), new THREE.Vector3(0, 0, c),
+        ]),
+        new THREE.LineBasicMaterial({ color }),
+      );
+      cross.position.copy(origin);
       const same = overlaps(p, ports!);
       const label = textSprite(same.length ? `${portLabel(p)} = ${same.join(' = ')}` : portLabel(p), color, len * 0.32);
       label.position.copy(origin).addScaledVector(dir, l * 1.3);
-      for (const o of [arrow, dot]) o.traverse((c) => { c.renderOrder = 11; const m = (c as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; });
-      portGroup!.add(arrow, dot, label);
+      for (const o of [arrow, cross]) o.traverse((c) => { c.renderOrder = 11; const m = (c as THREE.Mesh).material as THREE.Material | undefined; if (m) m.depthTest = false; });
+      portGroup!.add(arrow, cross, label);
     });
     scene.add(portGroup);
   }
@@ -547,6 +563,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     assetBox() { return content ? new THREE.Box3().setFromObject(holder, true) : null; },
     toAsset() { return holder.matrix.clone(); },
     showPorts(list, highlight = -1) { ports = list; portHi = highlight; drawPorts(); },
+    setHiddenPorts(keys) { hiddenPorts = new Set(keys); drawPorts(); },
     async loadGlb(url) {
       const gltf = await gltfLoader().loadAsync(url);
       setContent(gltfToApp(gltf.scene));

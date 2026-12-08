@@ -88,3 +88,6 @@ export function turnPorts(ports: Port[], m: THREE.Matrix4 | null): Port[] {
     return { ...p, pos: [r(pos.x), r(pos.y), r(pos.z)] as V3, dir: [rd(dir.x), rd(dir.y), rd(dir.z)] as V3 };
   });
 }
+
+/** 0.424: Schlüssel eines Punkts fürs Ein-/Ausblenden (Art + Name, bleibt beim Verschieben gleich) */
+export const portKey = (p: Pick<Port, 'source' | 'name'>) => `${p.source}:${p.name}`;
