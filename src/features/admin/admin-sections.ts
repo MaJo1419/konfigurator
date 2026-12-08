@@ -3,7 +3,7 @@
  * darin die Seiten als Kacheln, schön gegliedert. Hier steht nur die Gliederung;
  * welche Seite was zeichnet, regelt admin-page.ts.
  */
-export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout';
+export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout' | 'codes';
 export type AdminAreaId = 'katalog' | 'einstellungen';
 
 export interface AdminPage { id: AdminPageId; label: string; text: string; tone: string; icon: string }
@@ -26,6 +26,7 @@ const I = {
   offer: ic('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 16h6M9 10h3"/>'),
   symbol: ic('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6"/><circle cx="8" cy="10" r="2.5"/>'),
   colors: ic('<circle cx="12" cy="12" r="9"/><circle cx="8" cy="9.5" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="16" cy="9.5" r="1.3"/><path d="M12 21a3 3 0 0 1 0-6h2"/>'),
+  barcode: ic('<path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M20 5v14"/><path d="M9 5v14M16 5v14" opacity=".45"/>'),
   gear: ic('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'),
 };
 
@@ -43,6 +44,7 @@ export const ADMIN_AREAS: AdminArea[] = [
         { id: 'ngo', label: 'NGO-Vorlagen', text: 'Optionen ohne Grafik, mit Preis oder Preisformel', tone: 'violet', icon: I.option },
         { id: 'fields', label: 'Infofelder', text: 'Eigene Felder je Asset (Gewicht, Leistung …)', tone: 'teal', icon: I.field },
         { id: 'categories', label: 'Kategorien & Maschinenarten', text: 'Ordnung im Katalog', tone: 'sky', icon: I.tag },
+        { id: 'codes', label: 'Maschinencode', text: 'Code je Ausführung für Angebot, Fertigung und SAP', tone: 'teal', icon: I.barcode },
       ] },
       { label: 'Regeln', pages: [
         { id: 'typeGaps', label: 'Typ-Abstände', text: 'Welche Maschine mit welchem Maß hinter welcher stehen darf', tone: 'orange', icon: I.gap },
