@@ -1,6 +1,6 @@
 import { errorText } from '@/core/errors';
 import { newId, saveCodeTemplates, type Catalog } from '@/data/catalog-repo';
-import { displayName, isGroup, type Asset } from '@/domain/catalog';
+import { displayName, isGroup, nameMatches, type Asset } from '@/domain/catalog';
 import {
   assetInput, assetSlots, buildCode, checkTemplate, choiceCodeKey, cleanCodeTemplates, CODE_MAX, duplicateCodes, nameKey, templateOfAsset,
   type CodePart, type CodeSlot, type CodeTemplate,
@@ -38,9 +38,18 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
   const cur = () => d.list.find((t) => t.id === d.open);
 
   /** Namen, die die zugeordneten Maschinen anbieten (ohne Zuordnung: alle Maschinen) */
-  const slotsOf = (t: CodeTemplate): CodeSlot[] => {
+  /**
+   * Basti 2026-12-08: zur Auswahl nur GO/NGO/Variablen der passenden Maschinen – die zugeordneten Assets,
+   * solange noch keine zugeordnet sind die, deren Name den Vorlagennamen enthält (z. B. alle „VZO …“)
+   */
+  const sourceOf = (t: CodeTemplate): { list: Asset[]; how: 'members' | 'name' | 'none' } => {
     const members = t.assets.map((id) => byId.get(id)).filter((a): a is Asset => !!a);
-    const all = (members.length ? members : machines(c)).flatMap((a) => assetSlots(a, src(c)));
+    if (members.length) return { list: members, how: 'members' };
+    const named = machines(c).filter((a) => nameMatches(t.name, a.name));
+    return named.length ? { list: named, how: 'name' } : { list: [], how: 'none' };
+  };
+  const slotsOf = (t: CodeTemplate): CodeSlot[] => {
+    const all = sourceOf(t).list.flatMap((a) => assetSlots(a, src(c)));
     const seen = new Map<string, CodeSlot>();
     for (const s of all) {
       const k = `${s.kind}|${nameKey(s.name)}`;
@@ -142,6 +151,13 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
             <button type="button" class="btn danger" data-mc-act="del-tpl">Vorlage löschen</button>
           </div>
           <h3>Bausteine</h3>
+          ${(() => {
+            const sc = sourceOf(t);
+            const n = sc.list.length;
+            return `<p class="muted small mc-source">${sc.how === 'members' ? `Zur Auswahl stehen nur Variablen, GO und NGO der ${n} zugeordneten Asset${n === 1 ? '' : 's'}.`
+              : sc.how === 'name' ? `Noch keine Assets zugeordnet – zur Auswahl stehen Variablen, GO und NGO der ${n} Asset${n === 1 ? '' : 's'}, deren Name „${esc(t.name.trim())}“ enthält.`
+                : `<span class="warn-text">Kein Asset passt zu „${esc(t.name.trim())}“ – bitte unten mit „Regel übertragen…“ Assets zuordnen, dann erscheinen ihre Variablen, GO und NGO.</span>`}</p>`;
+          })()}
           <ol class="mc-parts">
             <li class="mc-part mc-fixed card"><span class="drag-handle" aria-hidden="true">🔒</span><span class="mc-kind">Kurzzeichen</span><div class="mc-body muted small">steht immer vorn (z. B. ${esc(first ? kurzPrefix(first) : 'VZO')})</div></li>
             ${t.parts.map((p, i) => partHtml(p, i, slots)).join('')}
@@ -280,7 +296,7 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
     submitLabel: 'Übernehmen',
     body: `<p class="muted small">Assets anhaken, die diese Code-Vorlage nutzen sollen. Ein Asset aus einer anderen Vorlage wird dorthin übernommen.
         Fehlt bei einem Asset ein Baustein (z. B. eine Variable), wird er dort ausgelassen und in der Liste rot markiert.</p>
-      <div class="mc-row"><input type="search" class="grow" data-mc-q placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
+      <div class="mc-row"><input type="search" class="grow" data-mc-q value="${t.assets.length ? '' : esc(t.name.trim())}" placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
         <button type="button" class="btn" data-mc-all>Alle sichtbaren anhaken</button><button type="button" class="btn" data-mc-none>Alle sichtbaren abhaken</button></div>
       <div class="mc-picks">${rows}</div>`,
     onSubmit: (form) => {
@@ -298,6 +314,7 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
   });
   dlg.querySelector('[data-mc-all]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = true; }));
   dlg.querySelector('[data-mc-none]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = false; }));
+  q.dispatchEvent(new Event('input'));
   q.focus();
 }
 
