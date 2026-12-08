@@ -1,6 +1,7 @@
 import { errorText } from '@/core/errors';
 import { isAdmin } from '@/data/auth';
 import { saveAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { assetInput, buildCode, checkTemplate, CODE_MAX, templateOfAsset } from '@/domain/machine-code';
 import { navigate, routeParam } from '@/core/router';
 import { asWwSeite, isGroup, kennung, type Asset } from '@/domain/catalog';
 import { esc, toast } from '@/ui/dom';
@@ -58,7 +59,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const group = isGroup(asset);
   const parts = assetFormParts(c, asset, group);
   const tabs: { id: TabId; label: string; html: string }[] = [
-    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${photoHtml()}${planPdfHtml()}${group ? '' : infoHtml()}${group ? '' : assetLangHtml()}${parts.used}` },
+    { id: 'allgemein', label: 'Allgemein', html: `${parts.ident}${group ? '' : codeBoxHtml(asset, c)}${parts.general}${group ? '' : priceFormulasHtml(asset)}${parts.comps}${parts.infos}${photoHtml()}${planPdfHtml()}${group ? '' : infoHtml()}${group ? '' : assetLangHtml()}${parts.used}` },
     { id: 'masse', label: group ? 'Maße' : 'Maße & Nullpunkt', html: `${parts.dims}${group ? '' : originFieldsetHtml(asset) + familyCopyHtml('origin', asset, c)}` },
     ...(group ? [] : [
       { id: 'bauart' as TabId, label: 'Bauart', html: genTabHtml(asset) },
@@ -293,4 +294,23 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     window.removeEventListener('beforeunload', onUnload);
     model?.dispose();
   };
+}
+
+/** Maschinencode (Basti 2026-12-08): welche Code-Vorlage gilt, Beispielcode und längster Code */
+function codeBoxHtml(a: Asset, c: Catalog): string {
+  const t = templateOfAsset(a.id, c.codeTemplates);
+  const src = { types: c.types, ngos: c.ngos, ngoTemplates: c.ngoTemplates };
+  const link = '<a href="#/admin?seite=codes">Admin → Maschinencode</a>';
+  if (!t) {
+    return `<fieldset class="ap-code"><legend>Maschinencode</legend>
+      <p class="small"><span class="warn-text">Keine Code-Vorlage zugeordnet</span> – der Code ist nur das Kurzzeichen <code>${esc(buildCode(undefined, assetInput(a, src)))}</code>.</p>
+      <p class="muted small">Zuordnen: ${link} → Vorlage öffnen → „Regel übertragen…“.</p></fieldset>`;
+  }
+  const chk = checkTemplate(t, a, src);
+  const notes = [chk.missing.length ? `fehlt: ${chk.missing.join(', ')}` : '', chk.noCode.length ? `ohne Kürzel: ${chk.noCode.join(', ')}` : ''].filter(Boolean);
+  return `<fieldset class="ap-code"><legend>Maschinencode</legend>
+    <p class="small">Code-Vorlage <strong>${esc(t.name)}</strong> · Beispiel (Grundausführung) <code class="ap-code-ex">${esc(buildCode(t, assetInput(a, src)))}</code>
+      · längster Code <span class="${chk.maxLen > CODE_MAX ? 'err' : ''}">${chk.maxLen} Zeichen</span></p>
+    ${notes.length ? `<p class="small warn-text">${esc(notes.join(' · '))}</p>` : ''}
+    <p class="muted small">Ändern: ${link}.</p></fieldset>`;
 }
