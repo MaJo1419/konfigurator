@@ -26,7 +26,7 @@ export function openHullTool(o: { assetName: string; settings?: string; onDone: 
       <span class="grow"></span>
       <button type="button" class="btn ghost" data-close title="Werkzeug schließen, nichts wird gespeichert">✕ Schließen</button>
     </div>
-    <iframe title="Hüllmodell-Werkzeug" src="/huellwerkzeug/index.html?embed=1"></iframe>`;
+    <iframe title="Hüllmodell-Werkzeug" src="/huellwerkzeug/index.html?embed=1&v=${encodeURIComponent(__APP_VERSION__)}"></iframe>`;
   document.body.append(root);
   open = root;
   const frame = root.querySelector('iframe')!;
