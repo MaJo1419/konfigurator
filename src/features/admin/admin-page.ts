@@ -16,6 +16,7 @@ import { renderPartsTab } from './parts-tab';
 import { renderDrawSymbolsTab } from './draw-symbols-tab';
 import { renderColorsTab, stopColorsTab } from './colors-tab';
 import { renderTypeGapsTab } from './type-gaps-tab';
+import { renderCodeTab } from './code-tab';
 import { renderOfferLayoutTab, stopOfferLayoutTab } from './offer-layout-tab';
 
 /** 0.413: Admin in Bereiche und Seiten gegliedert (Kacheln) – siehe admin-sections.ts */
@@ -92,6 +93,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (tab === 'fields') renderFieldsTab(host, c);
     if (tab === 'lineFields') renderLineFieldsTab(host, c);
     if (tab === 'categories') renderCategoriesTab(host, c);
+    if (tab === 'codes') renderCodeTab(host, c); // Maschinencode-Vorlagen (Basti 2026-12-08)
     if (tab === 'colors') renderColorsTab(host); // 0.335 Standardfarben mit Namen
     else stopColorsTab();
     if (tab === 'offerLayout') renderOfferLayoutTab(host, c); // 0.404 Angebots-Layout-Designer
