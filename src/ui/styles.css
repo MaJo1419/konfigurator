@@ -1710,7 +1710,7 @@ textarea.pos-kurz { height: auto; min-height: 32px; resize: none; overflow: hidd
 .set-pdf-view > p, .set-pdf-view > a { margin: 0 12px; }
 .set-pdf-view iframe { width: 100%; height: 100%; min-height: 340px; border: 0; background: #fff; place-self: stretch; }
 /* 0.271 (Basti): Preis rechts unten, Texte direkt neben den Beträgen; bleibt beim Blättern unten sichtbar */
-.set-price-wrap { position: sticky; bottom: -16px; z-index: 2; display: flex; justify-content: flex-end; padding: 10px 0 16px; margin-bottom: -16px; background: var(--surface); }
+.set-price-wrap { position: sticky; bottom: -16px; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: flex-end; padding: 10px 0 16px; margin-bottom: -16px; background: var(--surface); }
 .set-price-wrap .set-price { grid-template-columns: auto auto; column-gap: 28px; min-width: min(100%, 320px); max-width: 100%; }
 /* großes Fenster: links (3D + PDF) füllt die ganze Höhe, rechts blättert für sich */
 .set-dlg.large .dlg-body { overflow: hidden; display: flex; flex-direction: column; padding-bottom: 0; }
@@ -4436,3 +4436,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .mc-pick-nr { font-variant-numeric: tabular-nums; color: var(--muted); width: 48px; }
 .mc-pick-k { font-weight: 700; width: 48px; }
 @media (max-width: 760px) { .mc-wrap { grid-template-columns: 1fr; } .mc-part { grid-template-columns: auto 1fr auto; } .mc-part .mc-body { grid-column: 1 / -1; } }
+/* Maschinencode im Konfigurator (Positionsliste, ⚙-Fenster) */
+.pos-code { flex: 0 1 auto; max-width: 45%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
+.set-code { margin: 0 auto 0 0; align-self: center; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+.set-code code { font-size: 15px; font-weight: 700; color: var(--fg); padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); user-select: all; }

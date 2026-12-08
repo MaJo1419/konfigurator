@@ -7,7 +7,7 @@
  * eine Vorlage zu allen Maschinen mit gleich benannten Variablen passt.
  * Gespeichert in settings/codeTemplates. Reine Rechenregeln, keine Grafik und kein Firebase.
  */
-import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, selectedChoice, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
+import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, ngoOrigKey, selectedChoice, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
 import { familyOf, genOf, paramLimits, PA_FAMILY_ID, type AssetGen, type GenValues } from './generators';
 import { kurzPrefix } from './placement';
 
@@ -158,21 +158,19 @@ export function itemInput(it: ProjectItem, a: Asset, src: NgoSource): CodeInput 
     const n = set.ngos.get(id);
     if (n) ngoInput(n, it.selections[id] ?? defaultNgoValue(n, set.owner), set.owner, values);
   }
-  return { kurz: kurzPrefix(a), values, ww: a.wwSeite, special: isSpecial(it, a, src) };
+  return { kurz: kurzPrefix(a), values, ww: a.wwSeite, special: isSpecial(it) };
 }
 
-/** Sonderausführung: Text eines gewählten NGO-Bausteins an der Position weicht vom Katalog ab */
-function isSpecial(it: ProjectItem, a: Asset, src: NgoSource): boolean {
-  if (!it.ngo) return false;
-  const live = new Map(assetNgos(a, src).map((n) => [n.id, n]));
+/** Sonderausführung: Text eines gewählten NGO-Bausteins wurde an der Position von Hand geändert (ItemNgo.orig) */
+function isSpecial(it: ProjectItem): boolean {
+  const orig = it.ngo?.orig;
+  if (!it.ngo || !orig || !Object.keys(orig).length) return false;
+  const owner = { ngoDefaults: it.ngo.defaults };
   for (const n of it.ngo.ngos) {
-    const ln = live.get(n.id);
-    if (!ln || n.kind !== 'choice' || ln.kind !== 'choice') continue;
-    const owner = { ngoDefaults: it.ngo.defaults };
+    if (n.kind !== 'choice') continue;
     const c = selectedChoice(n, it.selections[n.id] ?? defaultNgoValue(n, owner), owner);
-    if (!c) continue;
-    const orig = ln.choices.find((x) => (x.id ?? x.label) === (c.id ?? c.label));
-    if (orig && orig.label.trim() !== c.label.trim()) return true;
+    const was = c ? orig[ngoOrigKey(n.id, c.id ?? c.label)] : undefined;
+    if (c && was !== undefined && was.trim() !== c.label.trim()) return true;
   }
   return false;
 }
@@ -320,3 +318,18 @@ export function cleanCodeTemplates(raw: unknown): CodeTemplate[] {
   }
   return out;
 }
+
+/**
+ * Bausteine der Vorlage an die Assets hängen (nur im Speicher, Asset.codeParts). So friert die Anlage sie mit dem
+ * Asset ein (0.400): Ändert der Admin die Vorlage, bleiben fertige Codes, bis man das Katalog-Update übernimmt.
+ */
+export function withCodeParts(assets: Asset[], list: CodeTemplate[] | undefined): Asset[] {
+  if (!list?.length) return assets;
+  const by = new Map<string, CodePart[]>();
+  for (const t of list) for (const id of t.assets) by.set(id, t.parts);
+  return assets.map((a) => (by.has(a.id) ? { ...a, codeParts: by.get(a.id) } : a));
+}
+
+/** Maschinencode einer platzierten Position (Vorlage aus dem – ggf. eingefrorenen – Asset) */
+export const itemCode = (it: ProjectItem, a: Asset, src: NgoSource): string =>
+  buildCode(a.codeParts ? { parts: a.codeParts } : undefined, itemInput(it, a, src));

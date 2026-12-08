@@ -95,6 +95,7 @@ const GROUPS: [string, (keyof Asset)[]][] = [
   ['Regeln', ['rules']],
   ['Bearbeitung (Animation)', ['process', 'conveyor']],
   ['Bestandteile', ['components']],
+  ['Maschinencode', ['codeParts']],
 ];
 export function changedParts(frozen: Asset, current: Asset): string[] {
   const f = frozen as unknown as Record<string, unknown>, c = current as unknown as Record<string, unknown>;

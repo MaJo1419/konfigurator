@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset, Ngo, ProjectItem } from './catalog';
 import { PA_FAMILY_ID } from './generators';
+import { changedParts } from './frozen';
 import { paPrices } from './generators/pa';
-import { assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
+import { withCodeParts, itemCode, assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
 
 // Basti 2026-12-08: Code beginnt mit dem Kurzzeichen, Reihenfolge je Vorlage (Variablen, GO, NGO, Trenner)
 const motor: Ngo = {
@@ -47,9 +48,11 @@ describe('Maschinencode', () => {
     expect(buildCode(undefined, assetInput(asset('1'), src))).toBe('VZO');
     const changed: ProjectItem = {
       uid: 'u', assetId: '1', selections: { mot: 'm4' },
-      ngo: { ngos: [{ ...motor, choices: [{ ...motor.choices[0], label: 'Motor 4 kW blau lackiert' }, motor.choices[1]] }, lampe], defaults: { mot: 'm4' }, at: 0 },
+      ngo: { ngos: [{ ...motor, choices: [{ ...motor.choices[0], label: 'Motor 4 kW blau lackiert' }, motor.choices[1]] }, lampe], defaults: { mot: 'm4' }, at: 0, orig: { 'mot|m4': 'Motor 4 kW' } },
     };
     expect(buildCode(tpl, itemInput(changed, asset('1'), src))).toBe('VZO-R8-M4-S');
+    // anderer Baustein gewählt (nicht umbenannt) → kein -S
+    expect(buildCode(tpl, itemInput({ ...changed, selections: { mot: 'm55' } }, asset('1'), src))).toBe('VZO-R8-M55');
   });
   it('Zahlen: Komma wird K, SAP-fremde Zeichen fallen weg', () => {
     expect(codeNumber(5.5)).toBe('5K5');
@@ -71,6 +74,15 @@ describe('Maschinencode', () => {
     expect(buildCode(t2, assetInput(asset('1', { wwSeite: 'WWL' }), src))).toBe('VZO-WWL-R8-M4');
     expect(buildCode(t2, assetInput(asset('1'), src))).toBe('VZO-R8-M4');
     expect(duplicateCodes([asset('1', { wwSeite: 'WWR' }), asset('2', { wwSeite: 'WWL' })], [{ ...tpl, ...t2, assets: ['1', '2'] }], src).size).toBe(0);
+  });
+  it('Vorlage hängt am Asset (codeParts) und friert mit der Anlage ein', () => {
+    const [a1, a2] = withCodeParts([asset('1'), asset('2')], [tpl]);
+    expect(a1.codeParts).toBe(tpl.parts);
+    expect(a2.codeParts).toBeUndefined();
+    const it0: ProjectItem = { uid: 'u', assetId: '1', selections: {} };
+    expect(itemCode(it0, a1, src)).toBe('VZO-R8-M4');
+    expect(itemCode(it0, a2, src)).toBe('VZO');
+    expect(changedParts(asset('1'), a1)).toContain('Maschinencode');
   });
   it('gespeicherte Liste: ein Asset nur in einer Vorlage', () => {
     const l = cleanCodeTemplates([{ id: 'a', name: 'A', parts: [], assets: ['1', '2'] }, { id: 'b', name: 'B', parts: [], assets: ['2', '3'] }, { bad: 1 }]);

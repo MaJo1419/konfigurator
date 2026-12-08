@@ -336,6 +336,11 @@ export interface Asset {
   conveyor?: import('./loop').Conveyor;
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
+  /**
+   * Maschinencode: Bausteine der Code-Vorlage dieses Assets – NUR im Speicher (aus settings/codeTemplates angehängt,
+   * siehe withCodeParts), wird mit der Anlage eingefroren (0.400), damit fertige Codes bleiben. Nie im Asset-Dokument speichern.
+   */
+  codeParts?: import('./machine-code').CodePart[];
   createdAt: number;
   updatedAt: number;
 }
@@ -535,7 +540,15 @@ export interface ItemNgo {
   defaults: Record<string, string>;
   /** Zeitpunkt der Kopie */
   at: number;
+  /**
+   * Maschinencode „-S“ (Sonderausführung): ursprüngliche Bezeichnung je von Hand umbenanntem Baustein
+   * (Schlüssel „<NGO>|<Baustein>“, siehe ngoOrigKey) – fehlt = nichts umbenannt
+   */
+  orig?: Record<string, string>;
 }
+
+/** Schlüssel eines Bausteins in ItemNgo.orig */
+export const ngoOrigKey = (ngoId: string, choice: string) => `${ngoId}|${choice}`;
 
 export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
   const set = catalogNgoSet(a, c);
