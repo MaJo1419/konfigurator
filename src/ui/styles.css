@@ -4396,3 +4396,43 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .hull-tool-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border, #e4e4e7); }
 .hull-tool-bar .grow { flex: 1; }
 .hull-tool iframe { flex: 1; width: 100%; border: 0; display: block; }
+
+/* Maschinencode (Admin, Basti 2026-12-08) */
+.mc-wrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.mc-list { display: grid; gap: 6px; }
+.mc-tpl { display: grid; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); cursor: pointer; }
+.mc-tpl.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.mc-edit h3 { margin: 14px 0 6px; font-size: 15px; }
+.mc-row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.mc-row .grow, .mc-f.grow { flex: 1 1 200px; }
+.mc-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.mc-part { display: grid; grid-template-columns: auto 82px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; }
+.mc-part.dragging { opacity: .7; }
+.mc-fixed { opacity: .85; }
+.mc-kind { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-align: center; background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mc-var { background: color-mix(in srgb, var(--t-blue) 18%, transparent); }
+.mc-go { background: color-mix(in srgb, var(--t-orange) 20%, transparent); }
+.mc-ngo { background: color-mix(in srgb, var(--t-violet) 18%, transparent); }
+.mc-body { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; min-width: 0; }
+.mc-f { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.mc-f input, .mc-f select { min-width: 0; }
+.mc-choices { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; }
+.mc-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.mc-choice span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.mc-choice input { flex: 0 0 96px; width: 96px; }
+.mc-ww { background: color-mix(in srgb, var(--t-teal) 18%, transparent); }
+.mc-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.mc-sample { margin: 12px 0 4px; font-size: 15px; }
+.mc-sample code, .mc-members code, .mc-dups code { font-weight: 700; font-size: 14px; }
+.mc-members { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mc-members th, .mc-members td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.mc-members tr.mc-bad td { background: color-mix(in srgb, var(--err) 8%, transparent); }
+.mc-dups { padding: 10px 12px; margin-bottom: 12px; border-color: var(--err); }
+.mc-dups ul { margin: 4px 0 0; padding-left: 18px; }
+.mc-picks { display: grid; gap: 2px; max-height: 55vh; overflow: auto; margin-top: 8px; }
+.mc-pick { display: flex; gap: 10px; align-items: center; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.mc-pick:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.mc-pick[hidden] { display: none; }
+.mc-pick-nr { font-variant-numeric: tabular-nums; color: var(--muted); width: 48px; }
+.mc-pick-k { font-weight: 700; width: 48px; }
+@media (max-width: 760px) { .mc-wrap { grid-template-columns: 1fr; } .mc-part { grid-template-columns: auto 1fr auto; } .mc-part .mc-body { grid-column: 1 / -1; } }

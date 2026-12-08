@@ -12,6 +12,7 @@ import type { MachineGroup } from '@/domain/machine-groups';
 import type { DrawSymbol } from '@/domain/draw-symbols';
 import { migrateNgosToTypes } from '@/domain/ngo-migration';
 import { cleanTypeGaps, type TypeGap } from '@/domain/type-gaps';
+import { cleanCodeTemplates, type CodeTemplate } from '@/domain/machine-code';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -36,9 +37,11 @@ export interface Catalog {
   drawSymbols: DrawSymbol[];
   /** 0.392: Typ-Abstände (settings/typeGaps), z. B. VZO → DV 800 mm */
   typeGaps?: TypeGap[];
+  /** Maschinencode: Code-Vorlagen (settings/codeTemplates) */
+  codeTemplates?: CodeTemplate[];
 }
 
-type Key = Exclude<keyof Catalog, 'lineLayout' | 'typeGaps'>;
+type Key = Exclude<keyof Catalog, 'lineLayout' | 'typeGaps' | 'codeTemplates'>;
 const SOURCES: [Key, string, string][] = [
   ['categories', COLLECTIONS.categories, 'code'],
   ['types', COLLECTIONS.assetTypes, 'id'],
@@ -56,8 +59,8 @@ const SOURCES: [Key, string, string][] = [
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
   const { db } = getFirebase();
   const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [], parts: [], machineGroups: [], drawSymbols: [] };
-  const loaded = new Set<Key | 'lineLayout' | 'typeGaps'>();
-  const ready = () => { if (loaded.size === SOURCES.length + 2) cb(sorted(state)); };
+  const loaded = new Set<Key | 'lineLayout' | 'typeGaps' | 'codeTemplates'>();
+  const ready = () => { if (loaded.size === SOURCES.length + 3) cb(sorted(state)); };
   const unsubs = SOURCES.map(([key, name]) =>
     onSnapshot(collection(db, name), (snap) => {
       (state[key] as unknown[]) = snap.docs.map((d) => d.data());
@@ -70,6 +73,10 @@ export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => v
   unsubs.push(onSnapshot(doc(db, COLLECTIONS.settings, 'typeGaps'),
     (snap) => { state.typeGaps = snap.exists() ? cleanTypeGaps((snap.data() as { list?: unknown }).list) : []; loaded.add('typeGaps'); ready(); },
     () => { state.typeGaps = []; loaded.add('typeGaps'); ready(); }));
+  // Maschinencode: Code-Vorlagen; fehlt das Dokument, gibt es noch keine
+  unsubs.push(onSnapshot(doc(db, COLLECTIONS.settings, 'codeTemplates'),
+    (snap) => { state.codeTemplates = snap.exists() ? cleanCodeTemplates((snap.data() as { list?: unknown }).list) : []; loaded.add('codeTemplates'); ready(); },
+    () => { state.codeTemplates = []; loaded.add('codeTemplates'); ready(); }));
   return () => unsubs.forEach((u) => u());
 }
 
@@ -81,6 +88,7 @@ function sorted(c: Catalog): Catalog {
     lineFields: sortLineFields(c.lineFields),
     lineLayout: c.lineLayout,
     typeGaps: c.typeGaps ?? [],
+    codeTemplates: [...(c.codeTemplates ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     ngoTemplates: [...c.ngoTemplates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
@@ -170,6 +178,8 @@ export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e
 }
 /** 0.392: Typ-Abstände speichern (Admin) */
 export const saveTypeGaps = (list: TypeGap[]) => setDoc(ref(COLLECTIONS.settings, 'typeGaps'), { list: cleanTypeGaps(list), updatedAt: Date.now() });
+/** Maschinencode: alle Code-Vorlagen in einem Dokument (eine Schreibaktion, wenig Lesezugriffe) */
+export const saveCodeTemplates = (list: CodeTemplate[]) => setDoc(ref(COLLECTIONS.settings, 'codeTemplates'), { list: stripUndefined(cleanCodeTemplates(list)), updatedAt: Date.now() });
 export const saveLineLayout = (l: LineLayout) => setDoc(ref(COLLECTIONS.settings, 'lineLayout'), l);
 /** 0.335 Standardfarben (Admin, mit Namen) – settings/colors { list }; null = noch nicht festgelegt */
 export function watchColors(cb: (list: NamedColor[] | null) => void, onError?: (e: Error) => void): () => void {
