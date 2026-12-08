@@ -50,7 +50,9 @@ export function withFrozen(p: Project, catalogAssets: Asset[]): Project {
   const next: FrozenAssets = {};
   let changed = false;
   for (const id of used) {
-    if (frozen[id]) next[id] = frozen[id];
+    // Maschinencode: Stand von vor der Code-Vorlage bekommt die Vorlage beim ersten Mal dazu (vorher gab es keinen Code, der bleiben müsste)
+    if (frozen[id] && !frozen[id].codeParts && raw.get(id)?.codeParts) { next[id] = { ...frozen[id], codeParts: raw.get(id)!.codeParts }; changed = true; }
+    else if (frozen[id]) next[id] = frozen[id];
     else if (raw.has(id)) { next[id] = freezeAsset(raw.get(id)!); changed = true; }
   }
   for (const id of Object.keys(frozen)) if (!used.has(id)) changed = true;
@@ -69,7 +71,8 @@ export function frozenAssets(assets: Asset[], frozen: FrozenAssets | undefined):
     const f = frozen[a.id];
     if (!f) return a;
     seen.add(a.id);
-    return { ...f, inactive: a.inactive, modelHistory: a.modelHistory };
+    // Maschinencode: eingefroren ohne Vorlage → aktuelle Vorlage (wird beim nächsten Speichern eingefroren, siehe withFrozen)
+    return { ...f, inactive: a.inactive, modelHistory: a.modelHistory, ...(f.codeParts || !a.codeParts ? {} : { codeParts: a.codeParts }) };
   });
   for (const [id, f] of Object.entries(frozen)) if (!seen.has(id)) out.push({ ...f, inactive: true });
   return out;
@@ -82,7 +85,9 @@ const comparable = (a: Asset) => {
 };
 
 /** Ist der Katalog-Stand anders als der eingefrorene? */
-export const isOutdated = (frozen: Asset, current: Asset): boolean => comparable(frozen) !== comparable(current);
+export const isOutdated = (frozen: Asset, current: Asset): boolean => comparable(withParts(frozen, current)) !== comparable(current);
+/** Stand ohne Code-Vorlage zählt mit der aktuellen Vorlage (siehe withFrozen) – kein Katalog-Update nur dafür */
+const withParts = (f: Asset, c: Asset): Asset => (f.codeParts || !c.codeParts ? f : { ...f, codeParts: c.codeParts });
 
 /** Was hat sich geändert – in Worten, für den Hinweis */
 const GROUPS: [string, (keyof Asset)[]][] = [
@@ -98,6 +103,7 @@ const GROUPS: [string, (keyof Asset)[]][] = [
   ['Maschinencode', ['codeParts']],
 ];
 export function changedParts(frozen: Asset, current: Asset): string[] {
+  frozen = withParts(frozen, current);
   const f = frozen as unknown as Record<string, unknown>, c = current as unknown as Record<string, unknown>;
   const diff = (k: string) => stableJson(f[k]) !== stableJson(c[k]);
   const known = new Set<string>(GROUPS.flatMap(([, ks]) => ks as string[]));

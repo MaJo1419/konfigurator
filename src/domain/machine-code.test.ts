@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset, Ngo, ProjectItem } from './catalog';
 import { PA_FAMILY_ID } from './generators';
-import { changedParts } from './frozen';
+import { changedParts, frozenAssets, isOutdated, withFrozen } from './frozen';
 import { paPrices } from './generators/pa';
 import { withCodeParts, itemCode, assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
 
@@ -82,7 +82,12 @@ describe('Maschinencode', () => {
     const it0: ProjectItem = { uid: 'u', assetId: '1', selections: {} };
     expect(itemCode(it0, a1, src)).toBe('VZO-R8-M4');
     expect(itemCode(it0, a2, src)).toBe('VZO');
-    expect(changedParts(asset('1'), a1)).toContain('Maschinencode');
+    // geänderte Vorlage = Katalog-Update; Stand von vor der Vorlage bekommt sie ohne Update dazu
+    expect(changedParts({ ...a1, codeParts: [] }, a1)).toContain('Maschinencode');
+    expect(isOutdated(asset('1'), a1)).toBe(false);
+    const p = { id: 'p', name: 'p', items: [it0], frozen: { '1': asset('1') }, createdAt: 0, updatedAt: 0 } as unknown as import('./catalog').Project;
+    expect(withFrozen(p, [a1]).frozen?.['1'].codeParts).toBe(tpl.parts);
+    expect(frozenAssets([a1], p.frozen)[0].codeParts).toBe(tpl.parts);
   });
   it('gespeicherte Liste: ein Asset nur in einer Vorlage', () => {
     const l = cleanCodeTemplates([{ id: 'a', name: 'A', parts: [], assets: ['1', '2'] }, { id: 'b', name: 'B', parts: [], assets: ['2', '3'] }, { bad: 1 }]);
