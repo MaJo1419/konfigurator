@@ -18,6 +18,7 @@ import { paGoKey, paPriceFKey } from './generators/pa';
 import type { LineFieldDef, LineInfo } from './catalog';
 import { layoutFields, type LineFieldView, type LineLayout } from './line-layout';
 import { computeAutoValues, varText } from './line-vars';
+import { itemCode } from './machine-code';
 
 export interface OfferAccessory {
   /** NGO-Art, z. B. „Motoren“ */
@@ -46,6 +47,8 @@ export interface OfferPosition {
   /** 0.249: Infotext der Maschine (Katalog, Spalte „Info“) – steht im Angebot unter der Kopfzeile */
   info: string;
   accessories: OfferAccessory[];
+  /** Maschinencode (Basti 2026-12-08), nur wenn das Asset eine Code-Vorlage hat, z. B. „VZO-WWR-4000-R12-M55“ */
+  code?: string;
   /** 0.102: parametrisches Bauteil – Maße in einer Zeile, z. B. „7 Rollen Ø 265 · Teilung 800 · L 5.100 × B 1.000 mm …“ */
   specs?: string;
   machinePrice: number;
@@ -147,6 +150,7 @@ export function buildOffer(items: ProjectItem[], c: { assets: Asset[]; ngos?: Ng
         return tag ? { ...x, tag } : x;
       }),
       ...(specs ? { specs } : {}),
+      ...(a.codeParts ? { code: itemCode(it, a, c) } : {}),
       machinePrice,
       accessoryPrice: total - machinePrice,
       total,

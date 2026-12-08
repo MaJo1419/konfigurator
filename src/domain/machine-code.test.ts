@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset, Ngo, ProjectItem } from './catalog';
 import { PA_FAMILY_ID } from './generators';
-import { changedParts } from './frozen';
+import { changedParts, frozenAssets, isOutdated, withFrozen } from './frozen';
 import { paPrices } from './generators/pa';
 import { withCodeParts, itemCode, assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
 
@@ -82,10 +82,31 @@ describe('Maschinencode', () => {
     const it0: ProjectItem = { uid: 'u', assetId: '1', selections: {} };
     expect(itemCode(it0, a1, src)).toBe('VZO-R8-M4');
     expect(itemCode(it0, a2, src)).toBe('VZO');
-    expect(changedParts(asset('1'), a1)).toContain('Maschinencode');
+    // geänderte Vorlage = Katalog-Update; Stand von vor der Vorlage bekommt sie ohne Update dazu
+    expect(changedParts({ ...a1, codeParts: [] }, a1)).toContain('Maschinencode');
+    expect(isOutdated(asset('1'), a1)).toBe(false);
+    const p = { id: 'p', name: 'p', items: [it0], frozen: { '1': asset('1') }, createdAt: 0, updatedAt: 0 } as unknown as import('./catalog').Project;
+    expect(withFrozen(p, [a1]).frozen?.['1'].codeParts).toBe(tpl.parts);
+    expect(frozenAssets([a1], p.frozen)[0].codeParts).toBe(tpl.parts);
   });
   it('gespeicherte Liste: ein Asset nur in einer Vorlage', () => {
     const l = cleanCodeTemplates([{ id: 'a', name: 'A', parts: [], assets: ['1', '2'] }, { id: 'b', name: 'B', parts: [], assets: ['2', '3'] }, { bad: 1 }]);
     expect(l.map((t) => t.assets)).toEqual([['1', '2'], ['3']]);
+  });
+});
+
+describe('Maschinencode – Liste aller Codes und Angebot', () => {
+  it('gleiche Ausführung in zwei Anlagen = eine Zeile, Anzahl 2; CSV mit Semikolon', async () => {
+    const { codeList, codeListCsv } = await import('./machine-code-list');
+    const { buildOffer } = await import('./offer');
+    const c = { ...src, assets: [asset('1')], categories: [], codeTemplates: [tpl] };
+    const p = (id: string) => ({ id, name: `Anlage ${id}`, items: [{ uid: `u${id}`, assetId: '1', selections: {} }], createdAt: 0, updatedAt: 0 }) as unknown as import('./catalog').Project;
+    const rows = codeList([p('A'), p('B')], c);
+    expect(rows.map((r) => [r.code, r.count, r.projects])).toEqual([['VZO-R8-M4', 2, ['Anlage A', 'Anlage B']]]);
+    expect(codeListCsv(rows)).toContain('"VZO-R8-M4";"1"');
+    // im Angebot nur mit Vorlage
+    const [withTpl] = withCodeParts([asset('1')], [tpl]);
+    expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [withTpl] }).positions[0].code).toBe('VZO-R8-M4');
+    expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [asset('1')] }).positions[0].code).toBeUndefined();
   });
 });

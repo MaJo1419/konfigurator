@@ -1,7 +1,7 @@
 import {
   collection, doc, orderBy, query,
 } from 'firebase/firestore';
-import { deleteDoc, getDoc, onSnapshot, setDoc } from './fs';
+import { deleteDoc, getDoc, getDocs, onSnapshot, setDoc } from './fs';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
@@ -20,6 +20,12 @@ export function watchProjects(cb: (p: Project[]) => void): () => void {
 
 export function watchProject(id: string, cb: (p: Project | null) => void): () => void {
   return onSnapshot(doc(getFirebase().db, COLLECTIONS.projects, id), (s) => cb(s.exists() ? (s.data() as Project) : null));
+}
+
+/** Maschinencode-Liste (Admin): alle Anlagen einmal lesen */
+export async function getProjects(): Promise<Project[]> {
+  const s = await getDocs(collection(getFirebase().db, COLLECTIONS.projects));
+  return s.docs.map((d) => d.data() as Project);
 }
 
 /** 0.251: eine Anlage einmal lesen (null = gibt es nicht) */

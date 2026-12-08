@@ -1,11 +1,13 @@
 import { errorText } from '@/core/errors';
 import { newId, saveCodeTemplates, type Catalog } from '@/data/catalog-repo';
-import { displayName, isGroup, type Asset } from '@/domain/catalog';
+import { displayName, isGroup, nameMatches, type Asset } from '@/domain/catalog';
 import {
   assetInput, assetSlots, buildCode, checkTemplate, choiceCodeKey, cleanCodeTemplates, CODE_MAX, duplicateCodes, nameKey, templateOfAsset,
   type CodePart, type CodeSlot, type CodeTemplate,
 } from '@/domain/machine-code';
 import { kurzPrefix } from '@/domain/placement';
+import { codeList, codeListCsv } from '@/domain/machine-code-list';
+import { getProjects } from '@/data/projects-repo';
 import { openDialog } from '@/ui/dialog';
 import { esc, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -36,9 +38,18 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
   const cur = () => d.list.find((t) => t.id === d.open);
 
   /** Namen, die die zugeordneten Maschinen anbieten (ohne Zuordnung: alle Maschinen) */
-  const slotsOf = (t: CodeTemplate): CodeSlot[] => {
+  /**
+   * Basti 2026-12-08: zur Auswahl nur GO/NGO/Variablen der passenden Maschinen – die zugeordneten Assets,
+   * solange noch keine zugeordnet sind die, deren Name den Vorlagennamen enthält (z. B. alle „VZO …“)
+   */
+  const sourceOf = (t: CodeTemplate): { list: Asset[]; how: 'members' | 'name' | 'none' } => {
     const members = t.assets.map((id) => byId.get(id)).filter((a): a is Asset => !!a);
-    const all = (members.length ? members : machines(c)).flatMap((a) => assetSlots(a, src(c)));
+    if (members.length) return { list: members, how: 'members' };
+    const named = machines(c).filter((a) => nameMatches(t.name, a.name));
+    return named.length ? { list: named, how: 'name' } : { list: [], how: 'none' };
+  };
+  const slotsOf = (t: CodeTemplate): CodeSlot[] => {
+    const all = sourceOf(t).list.flatMap((a) => assetSlots(a, src(c)));
     const seen = new Map<string, CodeSlot>();
     for (const s of all) {
       const k = `${s.kind}|${nameKey(s.name)}`;
@@ -122,6 +133,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
         <p class="muted grow"><strong>Maschinencode</strong> – fester Code je Ausführung für Angebot, Fertigung und SAP (höchstens ${CODE_MAX} Zeichen).
           Er beginnt immer mit dem <strong>Kurzzeichen</strong>, danach folgen die Bausteine der Vorlage in dieser Reihenfolge.
           Eine Vorlage gilt für alle zugeordneten Assets (z. B. alle VZO) – einmal ändern, alle folgen. Trenner stehen nur zwischen Teilen, die etwas schreiben.</p>
+        <button type="button" class="btn" data-mc-act="list" title="Alle Maschinencodes aus allen Anlagen – mit Export für SAP">☰ Alle Codes</button>
         <button type="button" class="btn" data-mc-act="new">＋ Vorlage</button>
         <button type="button" class="btn accent" data-mc-act="save"${dirty() ? '' : ' disabled'}>Speichern</button>
       </div>
@@ -139,6 +151,13 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
             <button type="button" class="btn danger" data-mc-act="del-tpl">Vorlage löschen</button>
           </div>
           <h3>Bausteine</h3>
+          ${(() => {
+            const sc = sourceOf(t);
+            const n = sc.list.length;
+            return `<p class="muted small mc-source">${sc.how === 'members' ? `Zur Auswahl stehen nur Variablen, GO und NGO der ${n} zugeordneten Asset${n === 1 ? '' : 's'}.`
+              : sc.how === 'name' ? `Noch keine Assets zugeordnet – zur Auswahl stehen Variablen, GO und NGO der ${n} Asset${n === 1 ? '' : 's'}, deren Name „${esc(t.name.trim())}“ enthält.`
+                : `<span class="warn-text">Kein Asset passt zu „${esc(t.name.trim())}“ – bitte unten mit „Regel übertragen…“ Assets zuordnen, dann erscheinen ihre Variablen, GO und NGO.</span>`}</p>`;
+          })()}
           <ol class="mc-parts">
             <li class="mc-part mc-fixed card"><span class="drag-handle" aria-hidden="true">🔒</span><span class="mc-kind">Kurzzeichen</span><div class="mc-body muted small">steht immer vorn (z. B. ${esc(first ? kurzPrefix(first) : 'VZO')})</div></li>
             ${t.parts.map((p, i) => partHtml(p, i, slots)).join('')}
@@ -242,6 +261,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
       t.assets = t.assets.filter((id) => id !== b.dataset.id);
       draw();
     } else if (act === 'assign' && t) assignDialog(c, t, d.list, () => draw());
+    else if (act === 'list') void codeListDialog(c);
     else if (act === 'save') {
       const clean = cleanCodeTemplates(d.list);
       const unnamed = clean.find((x) => !x.name.trim());
@@ -276,7 +296,7 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
     submitLabel: 'Übernehmen',
     body: `<p class="muted small">Assets anhaken, die diese Code-Vorlage nutzen sollen. Ein Asset aus einer anderen Vorlage wird dorthin übernommen.
         Fehlt bei einem Asset ein Baustein (z. B. eine Variable), wird er dort ausgelassen und in der Liste rot markiert.</p>
-      <div class="mc-row"><input type="search" class="grow" data-mc-q placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
+      <div class="mc-row"><input type="search" class="grow" data-mc-q value="${t.assets.length ? '' : esc(t.name.trim())}" placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
         <button type="button" class="btn" data-mc-all>Alle sichtbaren anhaken</button><button type="button" class="btn" data-mc-none>Alle sichtbaren abhaken</button></div>
       <div class="mc-picks">${rows}</div>`,
     onSubmit: (form) => {
@@ -294,5 +314,30 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
   });
   dlg.querySelector('[data-mc-all]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = true; }));
   dlg.querySelector('[data-mc-none]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = false; }));
+  q.dispatchEvent(new Event('input'));
   q.focus();
+}
+
+/** Liste aller Codes aus allen Anlagen (wie im Konfigurator, eingefrorener Stand) mit CSV-Export für SAP */
+async function codeListDialog(c: Catalog): Promise<void> {
+  const dlg = openDialog({ title: 'Alle Maschinencodes', wide: true, body: '<p class="muted" data-mc-list>Anlagen werden gelesen …</p>' });
+  const host = dlg.querySelector<HTMLElement>('[data-mc-list]')!;
+  try {
+    const rows = codeList(await getProjects(), c);
+    host.outerHTML = `<div data-mc-list>
+      <div class="mc-row"><p class="muted small grow">${rows.length} Code${rows.length === 1 ? '' : 's'} aus allen Anlagen. Je Code die Ausführung im Klartext, wie oft er verbaut ist und in welchen Anlagen.
+        Anlagen von vor dem Maschinencode zeigen ihre Codes erst nach „Katalog-Update übernehmen“.</p>
+        <button type="button" class="btn accent" data-mc-csv${rows.length ? '' : ' disabled'}>⬇ CSV für Excel/SAP</button></div>
+      ${rows.length ? `<div class="table-wrap mc-list-wrap"><table class="mc-members">
+        <thead><tr><th>Maschinencode</th><th>Nr.</th><th>Maschine</th><th>Ausführung</th><th>Anzahl</th><th>Anlagen</th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td><code>${esc(r.code)}</code></td><td>${esc(r.assetId)}</td><td>${esc(r.machine)}</td><td class="small">${esc(r.spec)}</td><td>${r.count}</td><td class="small">${esc(r.projects.join(', '))}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="muted">Noch keine Codes – erst eine Code-Vorlage anlegen und Assets zuordnen.</p>'}
+    </div>`;
+    dlg.querySelector('[data-mc-csv]')?.addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([codeListCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `Maschinencodes-${new Date().toISOString().slice(0, 10)}.csv` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  } catch (e) { host.textContent = `Anlagen konnten nicht gelesen werden: ${errorText(e)}`; host.className = 'err'; }
 }

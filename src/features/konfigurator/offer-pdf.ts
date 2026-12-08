@@ -522,7 +522,8 @@ function positionBox(p: OfferPosition, image: string | undefined, withPicture: b
               width: '*',
               stack: [
                 ...(p.info ? [{ text: p.info, fontSize: 9, margin: [0, 0, 0, p.specs ? 2 : 5] }] : []),
-                ...(p.specs ? [{ text: p.specs, fontSize: 9, style: 'muted', margin: [0, 0, 0, 5] }] : []),
+                ...(p.specs ? [{ text: p.specs, fontSize: 9, style: 'muted', margin: [0, 0, 0, p.code ? 2 : 5] }] : []),
+                ...(p.code ? [{ text: [{ text: `${L('Maschinencode')}: `, style: 'muted' }, { text: p.code, bold: true }], fontSize: 9, margin: [0, 0, 0, 5] }] : []),
                 table,
               ],
             },
@@ -760,7 +761,7 @@ export function positionVars(base: VarMap, p: OfferPosition, fields: FieldInfo[]
   for (const f of fields) set(f.label, fieldText(p, f));
   const name = p.uid === 'fence:all' ? p.asset.name : kennung(p.asset);
   const vals: Record<string, string> = {
-    Pos: p.pos, Kurzzeichen: p.label.replace(/\n/g, ' '), Name: p.asset.name, Kennung: name, Info: p.info ?? '', 'Maße': p.specs ?? '',
+    Pos: p.pos, Kurzzeichen: p.label.replace(/\n/g, ' '), Name: p.asset.name, Kennung: name, Maschinencode: p.code ?? '', Info: p.info ?? '', 'Maße': p.specs ?? '',
     Maschinenpreis: formatEuro(p.machinePrice), Optionenpreis: formatEuro(p.accessoryPrice), Gesamtpreis: formatEuro(p.total),
     'Anzahl Optionen': String(p.accessories.length),
   };
@@ -798,6 +799,7 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
       case 'label': return { text: p.label, ...a };
       case 'name': return { text: p.asset.name, ...a };
       case 'kennung': return { text: p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), ...a };
+      case 'code': return { text: p.code ?? '', ...a };
       case 'info': return { text: p.info ?? '', ...a };
       case 'options': return { text: p.accessories.map((o) => optionLines(o).head).join('\n'), ...a };
       case 'machine': return { text: formatEuro(p.machinePrice), noWrap: true, ...a };
