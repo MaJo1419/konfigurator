@@ -4465,3 +4465,11 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 /* 0.430 Unterbau: Stahlträger absenken/anheben */
 .sub-dz { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; white-space: nowrap; }
 .sub-dz input { width: 76px; min-height: 0; padding: 3px 6px; }
+
+/* 0.435 Sammel-Import: Hüllmodell-Werkzeug und Vorschau während des Imports */
+.batch-run { margin-top: 12px; }
+.batch-run-views { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.batch-hull:empty { display: none; }
+.hull-batch-frame { width: 100%; height: 460px; border: 1px solid var(--border, #e4e4e7); border-radius: 8px; background: var(--bg); }
+.batch-viewer { height: 300px; }
+@media (max-width: 800px) { .batch-run-views { grid-template-columns: 1fr; } }

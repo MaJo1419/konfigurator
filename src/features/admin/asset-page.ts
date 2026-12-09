@@ -166,6 +166,7 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
     // 0.108: bei gedrehter PA zeigt die Ansicht die gedrehten Punkte – gespeichert wird im ungedrehten Bezug
     onAddPort: (p) => { showTab('ports'); ports?.add(unturn(p)); },
     onSetInsert: (p) => { showTab('ports'); ports?.setInsert(unturn(p)); },
+    onYeZero: () => ports?.setInsert([0, 0, 0]),
     // 0.254 (Basti): Punkt im 3D gezogen (YE, automatische, grüne) – Lage übernehmen
     onPortDrag: (i, to, from) => { showTab('ports'); ports?.move(i, unturn(to), unturn(from)); },
   });

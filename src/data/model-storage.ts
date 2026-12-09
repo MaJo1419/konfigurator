@@ -123,6 +123,8 @@ export async function uploadModel(asset: Asset, files: {
   origin?: Asset['origin'];
   /** 0.422: Einstellungen des Hüllmodell-Werkzeugs gleich mitspeichern */
   hull?: Asset['hull'];
+  /** 0.435 (Basti): Einfügepunkt YE gleich mitspeichern (neues Modell → YE im Nullpunkt) */
+  insert?: Asset['insert'];
 }): Promise<Asset> {
   if (!files.measured.laenge && !files.measured.breite && !files.measured.hoehe) {
     throw new Error('Das Modell ist leer (Maße 0 × 0 × 0) und wurde nicht gespeichert.');
@@ -146,7 +148,7 @@ export async function uploadModel(asset: Asset, files: {
     triangles: files.triangles, simplified: files.ratio !== undefined && files.ratio < 1 ? files.ratio : undefined,
   };
   const history = asset.model ? [asset.model, ...(asset.modelHistory ?? [])] : asset.modelHistory ?? [];
-  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured, ...(files.origin ? { origin: files.origin } : {}), ...(files.hull ? { hull: files.hull } : {}) };
+  const updated: Asset = { ...asset, model, modelHistory: history, dims: asset.dims ?? files.measured, ...(files.origin ? { origin: files.origin } : {}), ...(files.hull ? { hull: files.hull } : {}), ...(files.insert ? { insert: files.insert } : {}) };
   await saveAsset(updated);
   return updated;
 }

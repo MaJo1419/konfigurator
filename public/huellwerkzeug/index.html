@@ -3294,6 +3294,40 @@ if (EMBED) {
       if (!embedSettings?.form || !('exStep' in embedSettings.form)) $('exStep').checked = false;
     }
   });
+  // 0.435 (Basti): Sammel-Import – der Konfigurator schickt je Asset eine STEP-Datei mit den Einstellungen des Imports,
+  // das Werkzeug liest sie, erzeugt die Hülle und schickt GLB (+ STEP) zurück. Boden und einzelne Teile gehören zu einer
+  // Datei und werden hier nicht übernommen; „Ziel“ (Ausgewogen …) rechnet das Raster je Modell neu.
+  let lastErr = null;
+  const showErr0 = showErr;
+  showErr = (err) => { lastErr = err; showErr0(err); };
+  window.addEventListener('message', async (ev) => {
+    if (ev.origin !== location.origin || ev.source !== window.parent) return;
+    const m = ev.data || {};
+    if (m.type === 'hm-get-settings') { window.parent.postMessage({ type: 'hm-settings', settings: collectSettings() }, location.origin); return; }
+    if (m.type !== 'hm-batch') return;
+    const reply = (msg, tr) => window.parent.postMessage({ ...msg, id: m.id }, location.origin, tr || []);
+    try {
+      lastErr = null;
+      if (m.theme) document.documentElement.setAttribute('data-theme', m.theme);
+      const form = m.settings?.form || null;
+      embedSettings = form ? { form } : null;
+      if (form) setForm(form, ['tess']);
+      if (!form || !('exStep' in form)) $('exStep').checked = false;
+      await loadFileList(m.files || []);
+      if (lastErr) throw lastErr;
+      if (!state.parts.length) throw new Error('In der Datei wurden keine Teile gefunden.');
+      if (PRESETS[$('preset').value]) applyPreset();
+      if (!state.parts.some((p) => state.status[p.id]?.keep)) throw new Error('Alle Teile wurden ausgeblendet (z. B. kleiner als die Kleinteil-Grenze) – Einstellungen des Hüllwerkzeugs prüfen.');
+      await run();
+      if (lastErr) throw lastErr;
+      const R = state.result;
+      if (!R || state.stale) throw new Error('Das Hüllmodell wurde nicht erzeugt.');
+      const glb = R.glb.slice(), step = $('exStep').checked && R.step ? R.step.slice() : null;
+      reply({ type: 'hm-batch-done', glb, step, settings: collectSettings() }, [glb.buffer, ...(step ? [step.buffer] : [])]);
+    } catch (err) {
+      reply({ type: 'hm-batch-error', message: String((err && err.message) || err) });
+    }
+  });
   window.parent.postMessage({ type: 'hm-ready' }, location.origin);
 } else loadSample();
 

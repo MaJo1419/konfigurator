@@ -26,10 +26,13 @@ export function portsTabHtml(a: Asset, insertExtra = '', handExtra = ''): string
       <span class="muted small" data-eye-count></span>
     </div>
     <h3>Einfügepunkt (YE)</h3>
-    <p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
-      Automatisch sitzt er in der Mitte der Einlaufkante unten; eine Verschiebung ab dort passt bei jeder Baulänge.
-      Ganz frei setzen: Häkchen „Automatisch“ entfernen und X/Y/Z (mm vom Nullpunkt) eingeben – oder in der 3D-Ansicht „Messen“, Punkt anklicken und „als Einfügepunkt YE“.</p>
-    <label class="check"><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> ${pa ? 'Automatisch: am Nullpunkt der PA (die seitlichen Punkte liegen auf derselben Höhe)' : 'Automatisch: Mitte der Einlaufkante, unten'}</label>
+    ${pa ? `<p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
+      Ganz frei setzen: Häkchen „Automatisch“ entfernen und X/Y/Z (mm vom Nullpunkt) eingeben – oder in der 3D-Ansicht „Messen“, Punkt anklicken und „als Einfügepunkt YE“.</p>`
+    : `<p class="muted small">Genau einer je Maschine, auf der Einlaufseite (YE, hinten). Mit diesem Punkt setzt die Maschine an eine andere an.
+      <b>YE sitzt im Nullpunkt</b> (X/Y/Z = 0, z. B. ksy-flincky aus Solid Edge). Bei Bedarf X/Y/Z (mm vom Nullpunkt) ändern – oder in der 3D-Ansicht „Messen“, Punkt anklicken und „als Einfügepunkt YE“.</p>`}
+    <label class="check" ${pa ? '' : 'hidden'}><input type="checkbox" name="ins-auto" ${a.insert ? '' : 'checked'} /> ${pa ? 'Automatisch: am Nullpunkt der PA (die seitlichen Punkte liegen auf derselben Höhe)' : 'Automatisch: Mitte der Einlaufkante, unten'}</label>
+    ${pa ? '' : `<p class="small" data-ye-old ${a.insert ? 'hidden' : ''}>Ältere Einstellung: YE sitzt noch in der Mitte der Einlaufkante unten.
+      <button type="button" class="btn small" data-ye-zero title="YE auf X/Y/Z = 0 setzen (danach Speichern)">YE in den Nullpunkt setzen</button></p>`}
     <div data-ins-offset ${a.insert ? 'hidden' : ''}>
       <p class="muted small">Verschiebung ab dieser Stelle (mm):</p>
       <div class="port-row ins-row">
@@ -188,6 +191,8 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
     current = all;
     insManual.hidden = !r.insert;
     insOffset.hidden = !!r.insert;
+    const yeOld = box!.querySelector<HTMLElement>('[data-ye-old]');
+    if (yeOld) yeOld.hidden = !!r.insert;
     insEl.innerHTML = all.filter((p) => p.source === 'ins').map(line).join('');
     const auto = all.filter((p) => p.source === 'auto');
     const cad = all.filter((p) => p.source === 'cad');
@@ -330,9 +335,13 @@ export function bindPorts(form: HTMLFormElement, viewer: () => Viewer | null, co
   box.addEventListener('input', refresh);
   box.addEventListener('change', refresh);
   box.addEventListener('focusin', refresh);
+  // 0.435 (Basti): ältere Assets – YE per Knopf in den Nullpunkt
+  box.querySelector<HTMLButtonElement>('[data-ye-zero]')?.addEventListener('click', () => setInsert([0, 0, 0]));
   /** Einfügepunkt auf eine Lage setzen (z. B. aus dem Messen) */
   function setInsert(p: [number, number, number]) {
     box!.querySelector<HTMLInputElement>('[name=ins-auto]')!.checked = false;
+    const old = box!.querySelector<HTMLElement>('[data-ye-old]');
+    if (old) old.hidden = true;
     (['x', 'y', 'z'] as const).forEach((ax, k) => { insManual.querySelector<HTMLInputElement>(`[name=ins-${ax}]`)!.value = String(p[k]); });
     form.dispatchEvent(new Event('input', { bubbles: true }));
     refresh();
