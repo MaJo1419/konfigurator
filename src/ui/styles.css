@@ -2708,8 +2708,6 @@ legend::before, .set-sec > summary strong::before {
 .fence-pop .fence-draw { width: 100%; min-height: 46px; font-weight: 600; }
 .fence-sub { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .fence-box .fence-sub { text-transform: none; letter-spacing: 0; font-size: .9rem; color: var(--fg); margin: 0 0 4px; }
-.fence-photo { display: grid; gap: 6px; justify-items: start; }
-.fence-photo .photo-thumb { width: 120px; height: 120px; }
 .fence-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
 .fence-chip { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border);
   background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; cursor: grab; touch-action: none; user-select: none; }
