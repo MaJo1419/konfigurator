@@ -23,6 +23,10 @@ export interface OfferLiveCtx {
   /** technische Listen, die es in dieser Anlage gibt */
   lists(): Promise<{ key: string; label: string; info: string }[]>;
   hasAreas(): boolean;
+  /** 0.430 (Basti): Zaun-Schalter „eine Position am Schluss“ auch hier (gleicher Wert wie im Zaun-Fenster) */
+  hasFences(): boolean;
+  fenceAsOne(): boolean;
+  setFenceAsOne(v: boolean): void;
   /** alle Positionen (für „Vorschaubilder“) */
   uids(): Promise<string[]>;
   build(o: OfferLiveOpts, tpl: OfferTemplate | null, lang: Lang): Promise<{ bytes: Uint8Array; name: string; missing: string[] } | null>;
@@ -135,6 +139,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       ${ctx.parts.map((p) => box(`data-olv-part="${p.key}"`, partOn(p.key), p.label)).join('')}
       ${partOn('details') ? box('data-olv-flag="pics"', ch.pics, 'Vorschaubilder', 'Bild bei jeder Position') : ''}
       ${ctx.hasAreas() ? box('data-olv-flag="areas"', ch.areas, 'Nach Bereichen gliedern') : ''}
+      ${ctx.hasFences() ? box('data-olv-fence', ctx.fenceAsOne(), 'Zaun als eine Position am Schluss', 'alle Zäune zusammen, ohne Pos.-Nr.') : ''}
       ${lists.length ? `<div class="olv-sec">Technische Listen</div>${lists.map((l) => box(`data-olv-list="${esc(l.key)}"`, ch.lists[l.key] !== false, l.label, l.info)).join('')}` : ''}
       <div class="olv-sec">Vorschau</div>
       ${box('data-olv-flag="auto"', ch.auto, 'Automatisch aktualisieren', 'nach jeder Änderung an der Anlage')}`;
@@ -208,6 +213,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       settingChanged();
       return;
     }
+    if (t.matches('[data-olv-fence]')) { ctx.setFenceAsOne(t.checked); settingChanged(); return; }
     if (t.dataset.olvPart) { ch.parts = { ...ch.parts, [t.dataset.olvPart]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvList) { ch.lists = { ...ch.lists, [t.dataset.olvList]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvFlag) {
@@ -251,6 +257,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
   return {
     changed() {
       dirty = true;
+      if (loaded) drawSettings(); // z. B. Zaun dazu/weg oder im Zaun-Fenster umgeschaltet
       if (!ctx.dock.isOpen('offer')) return;
       if (ch.auto) { state('Änderung – aktualisiert gleich …'); schedule(); } else state('veraltet – ↻ drücken');
     },

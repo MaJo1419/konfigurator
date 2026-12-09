@@ -23,7 +23,7 @@ import { homeDir, plumbDir, stepRoll } from './view-roll';
 export type { ProjectedView, ViewSpec } from './view-projection';
 import type { FlowItem } from '@/domain/simulation/flow';
 import { addPointAnchors, appendFlatLines, appendSegs2d, projectView, type ProjectedView, type ViewSpec } from './view-projection';
-import type { FenceTagPt } from './fence-object';
+import { buildFence, fenceLook, type FenceTagPt } from './fence-object';
 
 /**
  * Anlage in 3D (0.030 „Neue Platzierung“).
@@ -990,17 +990,22 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     return overview(width, height, new Map(), false, true);
   }
 
+  /** 0.430: Sinnbild Zaun fürs Angebot – ein Standardfeld (2000) und eine Tür 1000, ohne Schwenkbereich */
+  let symFence: THREE.Object3D | null = null;
+  function symbolFence(): THREE.Object3D {
+    if (symFence) return symFence;
+    const look = fenceLook();
+    const f = { id: 'sym', pts: [{ x: 0, y: 0 }, { x: 3000, y: 0 }], inserts: [{ id: 'door', seg: 0, slot: 1, kind: 'door' as const, width: 1000, hinge: 'L' as const, swing: 'out' as const }] };
+    const g = buildFence(f, f.pts, [1500, 3000], look).group;
+    g.traverse((o) => { const m = (o as THREE.Mesh).material; if (m === look.swing || m === look.swingLine) o.visible = false; });
+    return (symFence = g);
+  }
+
   function itemPicture(uid: string, width: number, height: number): string | null {
     const n = nodes.get(uid);
-    fenceRoot?.userData.normal?.(true);
-    // 0.293 (Basti): 'fence:all' = Sammelposition Zaun – Bild aller sichtbaren Zäune zusammen
-    let fenceObj: THREE.Object3D | null = null;
-    if (uid === 'fence:all' && fenceRoot) {
-      const all = new THREE.Group();
-      for (const c of fenceRoot.children) if (c.visible && c.userData.uid) all.add(c.clone(true));
-      fenceObj = all.children.length ? all : null;
-    } else if (uid.startsWith('fence:')) fenceObj = fenceRoot?.children.find((c) => c.userData.uid === uid) ?? null;
-    if (!n?.obj && !fenceObj) { fenceRoot?.userData.normal?.(false); return null; }
+    // 0.430 (Basti): Zaun im Angebot immer symbolisch – ein Zaunelement mit einer Tür, egal welcher Zaun
+    const fenceObj: THREE.Object3D | null = uid.startsWith('fence:') ? symbolFence() : null;
+    if (!n?.obj && !fenceObj) return null;
     // Kopie des Modells (teilt Geometrie und Material) in einer eigenen, leeren Szene – nur Licht, sonst nichts
     const solo = new THREE.Scene();
     solo.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
@@ -1008,7 +1013,6 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     light.position.set(1, -2, 3);
     solo.add(light);
     const copy = (n?.obj ?? fenceObj)!.clone(true);
-    fenceRoot?.userData.normal?.(false);
     copy.traverse((o) => { if ((o as THREE.LineSegments).isLineSegments && o.userData.toDrawing) o.visible = false; });
     setGlassObj(copy, false); // 0.273: Bild im Angebot immer normal (nicht gläsern)
     solo.add(copy);

@@ -4,8 +4,7 @@ import {
   doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth, insertTags,
   FENCE, extendFence, joinTarget, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
 } from '@/domain/fence';
-import { formatEuro, type Asset, type PhotoRef, type Placement } from '@/domain/catalog';
-import { PHOTO_HINT } from '@/ui/shrink-image';
+import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
 import type { FenceLayer, FenceSel, InsertSpec } from '@/render3d/fence-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
 import { esc, toast } from '@/ui/dom';
@@ -50,9 +49,6 @@ export function createFencePanel(o: {
   asOne(): boolean;
   setAsOne(v: boolean): void;
   /** 0.293 (Basti): Bild fürs Angebot für die Zaun-Position (Prospekt); fehlt = 3D-Bild aller Zäune */
-  photo(): PhotoRef | undefined;
-  photoUrl(p: PhotoRef): Promise<string>;
-  setPhoto(file: File | null): Promise<void>;
   save(list: Fence[], opt?: { history?: boolean }): void;
   /** Zaun gewählt → Maschinen-Auswahl weg */
   onSelectFence(id: string | null): void;
@@ -246,21 +242,6 @@ export function createFencePanel(o: {
     return out.join('');
   }
 
-  // 0.293 (Basti): eigenes Bild fürs Angebot (gilt für die Zaun-Position bzw. alle Zaun-Positionen)
-  function photoBox(): string {
-    const ph = o.photo();
-    const ro = o.readOnly() ? ' disabled' : '';
-    return `<div class="fence-sub">Bild fürs Angebot</div>
-      <div class="fence-photo">
-        ${ph ? `<img class="photo-thumb" data-fence-photo-img alt="Bild fürs Angebot" /><span class="muted small">${esc(ph.fileName)}</span>` : '<span class="muted small">Kein eigenes Bild – im Angebot kommt automatisch ein 3D-Bild aller Zäune.</span>'}
-        <div class="row wrap">
-          <label class="btn small file-btn${o.readOnly() ? ' disabled' : ''}">${ph ? 'Anderes Bild' : 'Bild hochladen'}<input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-fence-photo hidden${ro} /></label>
-          ${ph ? `<button type="button" class="btn ghost small" data-fence-photo-remove${ro}>Entfernen</button>` : ''}
-        </div>
-        <p class="muted small">${esc(PHOTO_HINT)}</p>
-      </div>`;
-  }
-
   function draw() {
     const anchorNote = anchorNow() ? '' : '<p class="note">Tipp: Erst die Anlage bauen – der Zaun wandert dann mit, wenn die ganze Anlage verschoben wird.</p>';
     const t = tags();
@@ -279,13 +260,9 @@ export function createFencePanel(o: {
         <div class="fence-sub">Ins Zaunfeld ziehen</div>
         ${palette()}
         ${list.length ? `<div class="fence-sub">Zäune</div>${list.map((f) => fenceRow(f, t.get(f.id) ?? '')).join('')}
-          <div class="fence-seg"><label title="Alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Ende des Angebots, ohne Positionsnummer"><input type="checkbox" data-fence-asone ${o.asOne() ? 'checked' : ''}${o.readOnly() ? ' disabled' : ''} /> Im Angebot als eine Position am Schluss (ohne Pos.-Nr.)</label></div>
-          ${photoBox()}` : ''}
+          <div class="fence-seg"><label title="Alle Zäune zusammen als eine Position „Schutzzaun komplett“ ganz am Ende des Angebots, ohne Positionsnummer"><input type="checkbox" data-fence-asone ${o.asOne() ? 'checked' : ''}${o.readOnly() ? ' disabled' : ''} /> Im Angebot als eine Position am Schluss (ohne Pos.-Nr.)</label></div>` : ''}
         ${cur ? details(cur) : ''}
       </div>`;
-    const ph = o.photo();
-    const img = pop.querySelector<HTMLImageElement>('[data-fence-photo-img]');
-    if (ph && img) void o.photoUrl(ph).then((u) => { img.src = u; }).catch(() => img.remove());
     o.button.classList.toggle('on', drawingOn || !pop.hidden);
     o.button.setAttribute('aria-expanded', String(!pop.hidden));
     o.button.setAttribute('aria-pressed', String(drawingOn));
@@ -315,12 +292,6 @@ export function createFencePanel(o: {
     if (!b) return;
     if (b.matches('[data-fence-close]')) { show(false); return; }
     if (b.matches('[data-fence-cont]') && sel) { layer?.continueDraw(sel.id, b.dataset.fenceCont === 'start'); return; }
-    if (b.matches('[data-fence-photo-remove]')) {
-      if (o.readOnly()) { o.onReadOnlyTry(); return; }
-      if (!confirm('Eigenes Bild fürs Angebot entfernen? Dann kommt wieder das 3D-Bild aller Zäune.')) return;
-      void o.setPhoto(null).then(draw);
-      return;
-    }
     if (b.matches('[data-fence-draw]')) {
       if (!layer) return;
       if (layer.isDrawing()) layer.stopDraw(true); else layer.startDraw();
@@ -353,12 +324,6 @@ export function createFencePanel(o: {
       if (!(v >= FENCE.portalMin && v <= 10000)) { toast(`Portal-Länge: ${FENCE.portalMin} bis 10.000 mm`, 'err'); t.value = String(portalLen); return; }
       portalLen = v;
       t.blur();
-      return;
-    }
-    if (t.matches('[data-fence-photo]')) {
-      const f = t.files?.[0];
-      t.value = '';
-      if (f) void o.setPhoto(f).then(draw);
       return;
     }
     if (t.matches('[data-fence-col]') && sel) {

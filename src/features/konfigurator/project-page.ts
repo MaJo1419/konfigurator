@@ -6,7 +6,7 @@ import { getGlobalColors, setGlobalColors, setProjectColors } from '@/ui/color-p
 import type { DrawSymbol } from '@/domain/draw-symbols';
 import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
-import { deleteProjectPhoto, fileUrl, projectPhotoUrl, uploadProjectPhoto } from '@/data/model-storage';
+import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
@@ -390,28 +390,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     floorZ: () => sawFloorZ(project?.line),
     asOne: () => project?.fenceAsOne !== false, // 0.289: Standard = eine Position am Schluss
     setAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); },
-    // 0.293 (Basti): eigenes Bild fürs Angebot (Zaun) – verkleinert, bei den Anlagen-Dateien gespeichert
-    photo: () => project?.fencePhoto,
-    photoUrl: (ph) => projectPhotoUrl(ph),
-    setPhoto: async (file) => {
-      if (!project || readOnly) return;
-      const old = project.fencePhoto;
-      try {
-        if (file) {
-          toast('Bild wird verkleinert und hochgeladen …');
-          const { shrinkImage } = await import('@/ui/shrink-image');
-          const ph = await uploadProjectPhoto(project.id, await shrinkImage(file), file.name);
-          persist({ ...project, fencePhoto: ph });
-          toast('Bild fürs Angebot gespeichert', 'ok');
-        } else {
-          const next = { ...project };
-          delete next.fencePhoto;
-          persist(next);
-          toast('Bild entfernt – im Angebot kommt das 3D-Bild aller Zäune.', 'ok');
-        }
-        if (old) void deleteProjectPhoto(old);
-      } catch (e) { toast(errorText(e), 'err'); }
-    },
     save: (list, o) => { if (project && !readOnly) persist({ ...project, fences: list }, o); },
     onSelectFence: (fid) => { if (fid && selected) { selected = null; scene?.select(null); drawProject(); } },
     onReadOnlyTry: () => readOnlyHint(),
@@ -591,6 +569,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }));
     },
     hasAreas: () => groups().length > 0,
+    hasFences: () => !!project?.fences?.length,
+    fenceAsOne: () => project?.fenceAsOne !== false,
+    setFenceAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); else readOnlyHint(); },
     uids: async () => {
       if (!project || !catalog) return [];
       const { buildOffer } = await import('@/domain/offer');
@@ -3480,6 +3461,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
         const prev = loadOfferChoice();
         localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
       } catch { /* egal */ }
+      // 0.430 (Basti): Zaun-Schalter auch im Angebotsfenster – gilt für die Anlage; Zaun-Bild folgt der neuen Position (fence:all ↔ je Zaun)
+      const asOneEl = popEl.querySelector<HTMLInputElement>('[data-offer-fence-asone]');
+      if (asOneEl && project && !readOnly && asOneEl.checked !== (project.fenceAsOne !== false)) persist({ ...project, fenceAsOne: asOneEl.checked });
+      if ([...pics].some((u) => u.startsWith('fence:'))) { pics.add('fence:all'); for (const f of project?.fences ?? []) pics.add(`fence:${f.id}`); }
       closePop();
       void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, letter, lang, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
     },
@@ -4002,6 +3987,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         ${partRow(OFFER_PARTS.find((x) => x.key === 'capa')!)}
         ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Nach Bereichen gliedern</b><br /><span class="muted small">Zwischensummen je Bereich; im Detail beginnt jeder Bereich auf einer neuen Seite</span></span></label>` : ''}
+        ${project?.fences?.length ? `<label><input type="checkbox" data-offer-fence-asone${project.fenceAsOne !== false ? ' checked' : ''}${readOnly ? ' disabled' : ''} /> <span><b>Zaun als eine Position am Schluss</b><br /><span class="muted small">alle Zäune zusammen, ohne Pos.-Nr. (gleicher Schalter wie im Zaun-Fenster)</span></span></label>` : ''}
         <div class="offer-sec">Technische Listen <span class="muted small">je eine Seite</span></div>
         ${lists.map((l) => `<label><input type="checkbox" data-offer-list="${esc(l.key)}"${saved.lists[l.key] === false ? '' : ' checked'} />
           <span><b>${esc(l.label)}</b><br /><span class="muted small">${l.rows.length} ${l.rows.length === 1 ? 'Eintrag' : 'Einträge'}${l.numeric ? ` · gesamt ${esc(fmtN(l.total))}${l.unit ? ` ${esc(l.unit)}` : ''}` : ''}</span></span></label>`).join('')
@@ -4143,11 +4129,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const images = new Map<string, string>();
       if (o.parts.details) await Promise.all(offer.positions.filter((p) => o.pics.has(p.uid)).map(async (p) => {
         // 0.249 (Basti): nur die Maschine, freigestellt ohne Hintergrund/Punkte/Raster; ohne geladenes Modell das gespeicherte Vorschaubild
-        // 0.293 (Basti): Bild fürs Angebot (Prospekt) vor dem 3D-Bild – Zaun: eigenes Bild im Zaun-Fenster, sonst 3D aller Zäune
-        const isFence = p.uid.startsWith('fence:');
-        const photo = isFence ? project?.fencePhoto : p.asset.photo;
+        // 0.293 (Basti): Bild fürs Angebot (Prospekt) vor dem 3D-Bild. 0.430: Zaun immer Sinnbild (ein Feld + Tür, aus itemPicture)
+        const photo = p.uid.startsWith('fence:') ? undefined : p.asset.photo;
         if (photo) {
-          const ph = await (isFence ? projectPhotoUrl(photo) : fileUrl(photo.path)).then(imageData).catch(() => null);
+          const ph = await fileUrl(photo.path).then(imageData).catch(() => null);
           if (ph) { images.set(p.uid, ph); return; }
         }
         const solo = scene?.itemPicture(p.uid, 900, 900) ?? null;
