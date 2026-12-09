@@ -16,7 +16,7 @@ import type { ExtraRates } from '@/domain/offer-extras';
 import { extrasHtml, readExtras, sameExtras } from './offer-extras-ui';
 import { LANGS, isForeign, langName, localeOf, type ForeignLang, type Lang } from '@/domain/offer-i18n';
 import type { DesignAssets, Img } from './offer-layout-pdf';
-import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
+import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoices, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
 import { showTagHint, tagNewlineKey, tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import { GRID_STEPS, isPrefixOnly, itemLabels, kurzPrefix, normalizeTag, normRot, tagLine, tagParts } from '@/domain/placement';
 import { itemOptions, optTagId, splitTagId, tagOf, withTag } from '@/domain/option-tags';
@@ -4428,7 +4428,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 function fmtValue(n: Ngo, v: unknown, a: NgoOwner): string {
   if (n.kind === 'bool') return v ? 'ja' : 'nein';
   if (n.kind === 'number') return `${v}${n.unit ? ` ${n.unit}` : ''}`;
-  return firstLine(selectedChoice(n, v, a)?.label ?? '');
+  return selectedChoices(n, v, a).map((c) => firstLine(c.label)).join(', ');
 }
 
 /** Bild laden und als JPEG-Daten-URL mit weißem Hintergrund liefern (für das PDF) */

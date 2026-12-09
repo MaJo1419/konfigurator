@@ -8,7 +8,7 @@
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
 import { twinCounts, twinStates } from './twin';
-import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, selectedChoice, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
+import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, ngoPrice, selectedChoice, selectedChoices, choiceKey, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { optTagId } from './option-tags';
 import { positionNumbers } from './positions';
@@ -83,7 +83,13 @@ export function accessories(selections: Record<string, unknown>, set: NgoSet, na
     if (!n) continue;
     const v = selections[id] ?? defaultNgoValue(n, owner);
     const price = ngoSurcharge(n, v as NgoValue, owner, names);
-    if (n.kind === 'choice') {
+    if (n.kind === 'choice' && n.multi) {
+      // 0.435: mehrere wählbar – je gewähltem Baustein eine Zeile mit seinem Preis
+      for (const c of selectedChoices(n, v, owner)) {
+        const text = c.label.replace(/\r\n?/g, '\n').trim();
+        if (text) out.push({ art: n.name, text, price: ngoPrice(c, names), key: `ngo:${id}:${choiceKey(c)}` });
+      }
+    } else if (n.kind === 'choice') {
       const c = selectedChoice(n, v, owner);
       const text = c?.label.replace(/\r\n?/g, '\n').trim();
       if (text) out.push({ art: n.name, text, price, key: `ngo:${id}` });

@@ -5,7 +5,7 @@
  * siehe itemLabels in placement.ts): Nachrücken beim Löschen, von Hand umbenennen, Zusatzbuchstabe, eigene Vorsilbe.
  * Reine Rechenregeln, keine Grafik.
  */
-import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, selectedChoice, choiceKey, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
+import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, selectedChoice, selectedChoices, choiceKey, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
 import { genOf, PA_FAMILY_ID } from './generators';
 
 /** Eine eingeschaltete Option mit Kurzzeichen an einer Position */
@@ -58,7 +58,15 @@ export function itemOptions(it: ProjectItem, a: Asset | undefined, src?: NgoSour
       const ln: Ngo | undefined = live.get(id);
       const v = it.selections[id] ?? defaultNgoValue(n, set.owner);
       let kurz = '', name = n.name;
-      if (n.kind === 'choice') {
+      if (n.kind === 'choice' && n.multi) {
+        // 0.435: mehrere wählbar – jeder gewählte Baustein mit Kurzzeichen zählt einzeln
+        for (const c of selectedChoices(n, v, set.owner)) {
+          const lc = ln?.kind === 'choice' ? ln.choices.find((x) => choiceKey(x) === choiceKey(c)) : undefined;
+          const k = clean(lc ? lc.kurz : c.kurz);
+          if (k) out.push({ key: `ngo:${id}:${choiceKey(c)}`, kurz: k, name: firstLine(c.label) || n.name });
+        }
+        continue;
+      } else if (n.kind === 'choice') {
         const c = selectedChoice(n, v, set.owner);
         if (!c) continue;
         const lc = ln?.kind === 'choice' ? ln.choices.find((x) => choiceKey(x) === choiceKey(c)) : undefined;
