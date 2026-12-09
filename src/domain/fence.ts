@@ -37,6 +37,8 @@ export interface FenceInsert {
   hinge?: 'L' | 'R';
   /** Tür: geht nach innen (zur Anlage) oder nach außen auf. Schiebetür (0.285): Flügel innen oder außen (fehlt = außen) */
   swing?: 'in' | 'out';
+  /** 0.429 (Basti): eigene Farbe dieser Tür/Hydraulik/… (Standard-Farbtabelle); fehlt = Farbe von Feld/Strecke/Zaun */
+  color?: string;
 }
 
 export interface Fence {
@@ -58,6 +60,12 @@ export interface Fence {
   area?: string;
   glass?: boolean;
   off?: boolean;
+  /** 0.429 (Basti): Farbe des ganzen Zauns (Pfosten, Rahmen, Gitter); fehlt = normales Grau */
+  color?: string;
+  /** 0.429: Farbe je Strecke (Schlüssel = Streckennummer) – geht vor der Zaunfarbe */
+  segColors?: Record<string, string>;
+  /** 0.429: Farbe je Feld (Schlüssel = {@link FenceField.key}) – geht vor Strecke und Zaun */
+  fieldColors?: Record<string, string>;
   /** erstes Element der Anlage und seine Lage beim letzten Ändern – verschiebt man es, wandert der Zaun mit */
   anchor?: { uid: string; place: Placement };
 }
@@ -102,6 +110,8 @@ export interface FenceField {
   insert?: FenceInsert;
   /** Standardfeld: laufende Nummer der Standardfelder auf der Strecke (für Einsetzen „an dieser Stelle“) */
   slot: number;
+  /** 0.429: Schlüssel für die Feldfarbe: s<Strecke>n<Nr> (Standard), s<Strecke>p<Nr> (Passfeld), i<id> (Einsatz) */
+  key: string;
 }
 
 export interface FenceSeg { a: FencePt; b: FencePt; len: number; dir: FencePt }
@@ -162,11 +172,13 @@ export function fenceLayout(f: Fence): FenceLayout {
     const passToks: Tok[] = pass.map((w) => ({ kind: 'pass', width: w, slot: -1 }));
     const seq = f.passStart?.includes(si) ? [...passToks, ...toks] : [...toks, ...passToks];
     let at = 0;
+    let pj = 0;
     for (const t of seq) {
       const a: FencePt = [s.a[0] + s.dir[0] * at, s.a[1] + s.dir[1] * at];
       at += t.width;
       const b: FencePt = [s.a[0] + s.dir[0] * at, s.a[1] + s.dir[1] * at];
-      fields.push({ seg: si, kind: t.kind, a, b, width: t.width, slot: t.slot, ...(t.insert ? { insert: t.insert } : {}) });
+      const key = t.insert ? `i${t.insert.id}` : t.kind === 'pass' ? `s${si}p${pj++}` : `s${si}n${t.slot}`;
+      fields.push({ seg: si, kind: t.kind, a, b, width: t.width, slot: t.slot, key, ...(t.insert ? { insert: t.insert } : {}) });
     }
   });
   const posts = fields.map((x) => x.a);
@@ -576,11 +588,11 @@ export function removeCorner(f: Fence, i: number): Fence {
     if (i === n - 1) return s;
     return s < i ? s : s === i ? i - 1 : s - 1;
   };
-  return {
+  return remapColors({
     ...f, pts, closed,
     inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: map(x.seg) })).filter((x) => x.seg >= 0 && x.seg < Math.max(1, closed ? pts.length : pts.length - 1)),
     passStart: [...new Set((f.passStart ?? []).map(map).filter((s) => s >= 0))],
-  };
+  }, f, map);
 }
 
 /** Eckpunkt in eine Strecke einfügen (an Punkt `p`); Einsätze der Strecke bleiben auf dem vorderen Stück */
@@ -588,7 +600,74 @@ export function insertCorner(f: Fence, seg: number, p: FenceXY): Fence {
   const pts = [...f.pts];
   pts.splice(seg + 1, 0, p);
   const mv = (s: number) => (s > seg ? s + 1 : s);
-  return { ...f, pts, inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: mv(x.seg) })), passStart: (f.passStart ?? []).map(mv) };
+  return remapColors({ ...f, pts, inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: mv(x.seg) })), passStart: (f.passStart ?? []).map(mv) }, f, mv);
+}
+
+/** 0.429: Strecken-/Feldfarben auf neue Streckennummern umschreiben (Strecken < 0 fallen weg) */
+function remapColors(out: Fence, f: Fence, map: (s: number) => number): Fence {
+  const segs = Math.max(1, out.closed ? out.pts.length : out.pts.length - 1);
+  const ok = (s: number) => s >= 0 && s < segs;
+  if (f.segColors) {
+    const m: Record<string, string> = {};
+    for (const [k, c] of Object.entries(f.segColors)) { const s = map(Number(k)); if (ok(s) && m[s] === undefined) m[s] = c; }
+    if (Object.keys(m).length) out.segColors = m; else delete out.segColors;
+  }
+  if (f.fieldColors) {
+    const m: Record<string, string> = {};
+    for (const [k, c] of Object.entries(f.fieldColors)) {
+      const r = /^s(\d+)(.*)$/.exec(k);
+      if (!r) { m[k] = c; continue; }
+      const s = map(Number(r[1]));
+      if (ok(s)) m[`s${s}${r[2]}`] = c;
+    }
+    if (Object.keys(m).length) out.fieldColors = m; else delete out.fieldColors;
+  }
+  return out;
+}
+
+/** 0.429 (Basti): Farbe eines Felds – Einsatz, sonst Feld, Strecke, ganzer Zaun (undefined = normales Grau) */
+export function fieldColor(f: Pick<Fence, 'color' | 'segColors' | 'fieldColors'>, x: Pick<FenceField, 'seg' | 'key' | 'insert'>): string | undefined {
+  return x.insert?.color || f.fieldColors?.[x.key] || f.segColors?.[String(x.seg)] || f.color || undefined;
+}
+
+/** 0.429: hat der Zaun irgendwo eine Farbe? */
+export const fenceHasColor = (f: Fence): boolean =>
+  !!(f.color || (f.segColors && Object.keys(f.segColors).length) || (f.fieldColors && Object.keys(f.fieldColors).length) || f.inserts?.some((x) => x.color));
+
+/**
+ * 0.429 (Basti): offenen Zaun weiterzeichnen. `add` = neue Punkte in Zeichenrichtung (ohne den Endpunkt, an dem man ansetzt),
+ * `atStart` = am ersten Punkt angesetzt. Am Anfang wird davor gesetzt: alle Strecken rücken um so viele nach hinten.
+ */
+export function extendFence(f: Fence, add: FenceXY[], atStart: boolean): Fence {
+  if (!add.length || f.closed) return f;
+  if (!atStart) return { ...f, pts: [...f.pts, ...add] };
+  const k = add.length;
+  const pts = [...[...add].reverse(), ...f.pts];
+  return remapColors({
+    ...f, pts,
+    inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: x.seg + k })),
+    passStart: (f.passStart ?? []).map((s) => s + k),
+  }, f, (s) => s + k);
+}
+
+/**
+ * 0.429: neuer Linienzug setzt an einem Ende eines offenen Zauns an (Anfang oder Ende des Zugs liegt dort)?
+ * Liefert, an welchem Zaun und wie man ihn verlängert. `world` = Eckpunkte der Zäune wie heute.
+ */
+export function joinTarget(fences: Fence[], world: (f: Fence) => FenceXY[], pts: FenceXY[], tol = 1): { id: string; atStart: boolean; add: FenceXY[] } | null {
+  if (pts.length < 2) return null;
+  const same = (a: FenceXY, b: FenceXY) => Math.hypot(a.x - b.x, a.y - b.y) <= tol;
+  for (const [line, rev] of [[pts, false], [[...pts].reverse(), true]] as [FenceXY[], boolean][]) {
+    void rev;
+    for (const f of fences) {
+      if (f.closed) continue;
+      const w = world(f);
+      if (w.length < 2) continue;
+      if (same(line[0], w[w.length - 1])) return { id: f.id, atStart: false, add: line.slice(1) };
+      if (same(line[0], w[0])) return { id: f.id, atStart: true, add: line.slice(1) };
+    }
+  }
+  return null;
 }
 
 /** Punkt auf Raster und Winkel einrasten: ab dem letzten Punkt in 0°/45°/90°…, Länge auf `step` mm */

@@ -17,6 +17,8 @@ export interface FenceSel {
   corner?: number;
   /** gewählte Tür/Hydraulik (id des Einsatzes) */
   insert?: string;
+  /** 0.429 (Basti): gewählte Felder (Feldnummern) – Strg/Shift + Klick wählt mehrere, zum Einfärben */
+  fields?: number[];
 }
 
 /** was man gerade in den Zaun zieht */
@@ -41,6 +43,8 @@ export interface FenceLayer {
   input: SceneInput;
   update(st: FenceLayerState): void;
   startDraw(): void;
+  /** 0.429 (Basti): offenen Zaun am Ende (oder am Anfang) weiterzeichnen */
+  continueDraw(id: string, atStart: boolean): void;
   stopDraw(finish?: boolean): void;
   isDrawing(): boolean;
   /** aus der Leiste ziehen (Zeiger ist unten) */
@@ -55,6 +59,8 @@ export interface FenceLayerOptions {
   onSelect(sel: FenceSel | null): void;
   /** neuer Zaun fertig gezeichnet */
   onCreate(pts: FenceXY[], closed: boolean): void;
+  /** 0.429: Zaun weitergezeichnet – neue Punkte in Zeichenrichtung (ohne Ansatzpunkt) */
+  onExtend(id: string, add: FenceXY[], atStart: boolean, close?: boolean): void;
   /** Zaun geändert (Punkte wie heute) */
   onChange(id: string, patch: Partial<Pick<Fence, 'pts' | 'inserts' | 'closed'>>): void;
   /** Einsatz von Zaun `from` nach `to` (oder aus dem Zaun heraus = to null) */
@@ -153,6 +159,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     const take = (q: FencePt, how: string) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d <= tol && (!best || d < best.d)) best = { p: q, d, how }; };
     for (const q of extra) take(q, 'Punkt');
     for (const f of st.fences) for (const q of worldOf(f)) take([q.x, q.y], 'Zaun');
+    // 0.429 (Basti): jeder Pfosten eines Zauns rastet ein (Abzweig an einen bestehenden Zaun)
+    for (const q of postsAll()) take(q, 'Zaunpfosten');
     for (const q of machineCorners()) take(q, 'Maschinen-Ecke');
     const bg = o.scene.backdropSnap(p[0], p[1], tol);
     if (bg) take([bg.x, bg.y], 'Hintergrund');
@@ -161,14 +169,52 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     return { p: snapNext(prev, p, FENCE.snap), how: '' };
   }
 
+  /** 0.429: alle Pfosten aller sichtbaren Zäune (wie heute) */
+  function postsAll(): FencePt[] {
+    const out: FencePt[] = [];
+    for (const f of st.fences) if (!f.off) out.push(...fenceLayout({ ...f, pts: worldOf(f) }).posts);
+    return out;
+  }
+  /**
+   * 0.429 (Basti): an der Anschlussstelle nur EIN Pfosten. Ein Ende eines offenen Zauns lässt seinen Pfosten weg, wenn dort
+   * ein Pfosten eines anderen Zauns steht – mitten im anderen Zaun immer; Ende an Ende behält der zuerst gezeichnete seinen.
+   */
+  function sharedEnds(): Map<string, { start: boolean; end: boolean }> {
+    const out = new Map<string, { start: boolean; end: boolean }>();
+    const lays = st.fences.filter((f) => !f.off).map((f, i) => ({ f, i, lay: fenceLayout({ ...f, pts: worldOf(f) }) }));
+    const near = (a: FencePt, b: FencePt) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1;
+    for (const A of lays) {
+      if (A.f.closed || !A.lay.fields.length) continue;
+      const ends: [FencePt, 'start' | 'end'][] = [[A.lay.posts[0], 'start'], [A.lay.posts[A.lay.posts.length - 1], 'end']];
+      const r = { start: false, end: false };
+      for (const [p, which] of ends) {
+        for (const B of lays) {
+          if (B === A) continue;
+          const k = B.lay.posts.findIndex((q) => near(q, p));
+          if (k < 0) continue;
+          const bEnd = !B.f.closed && (k === 0 || k === B.lay.posts.length - 1);
+          if (!bEnd || B.i < A.i) { r[which] = true; break; }
+        }
+      }
+      if (r.start || r.end) out.set(A.f.id, r);
+    }
+    return out;
+  }
+  let shared = new Map<string, { start: boolean; end: boolean }>();
+
   // ---------- Aufbauen ----------
   function rebuild(f: Fence, pts: FenceXY[], ghost = false): void {
     const sel = st.sel?.id === f.id;
-    const key = JSON.stringify([pts, f.closed, f.width, f.passStart, f.inserts, f.glass, f.off, sel, st.center, ghost, (f.inserts ?? []).map((x) => x.id).map((id) => st.tags?.get(id) ?? '')]);
+    const sh = ghost ? undefined : shared.get(f.id);
+    const key = JSON.stringify([pts, f.closed, f.width, f.passStart, f.inserts, f.glass, f.off, sel, st.center, ghost, (f.inserts ?? []).map((x) => x.id).map((id) => st.tags?.get(id) ?? ''),
+      f.color, f.segColors, f.fieldColors, sh]);
     const old = built.get(f.id);
     if (old && old.key === key) return;
     if (old) { group.remove(old.obj); disposeFence(old.obj); }
-    const b = buildFence(f, pts, st.center, ghost ? ghostLook : f.glass ? glassLook : look, { showPass: sel, ...(ghost || !st.tags ? {} : { tags: st.tags }) });
+    const b = buildFence(f, pts, st.center, ghost ? ghostLook : f.glass ? glassLook : look, {
+      showPass: sel, ...(ghost || !st.tags ? {} : { tags: st.tags }),
+      colors: !ghost && !f.glass, skipStart: sh?.start, skipEnd: sh?.end,
+    });
     b.group.visible = !f.off;
     group.add(b.group);
     built.set(f.id, { key, obj: b.group, fields: b.fields });
@@ -202,6 +248,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     const b = built.get(f.id);
     const fi = st.sel?.insert ? b?.fields.findIndex((x) => x.insert?.id === st.sel!.insert) ?? -1 : -1;
     if (b && fi >= 0) handles.add(fieldGlow(b.fields[fi].a, b.fields[fi].b, 0x2563eb));
+    // 0.429: gewählte Felder (zum Einfärben)
+    if (b) for (const k of st.sel?.fields ?? []) { const x = b.fields[k]; if (x) handles.add(fieldGlow(x.a, x.b, 0x2563eb)); }
   }
 
   function fieldGlow(a: FencePt, b: FencePt, color: number): THREE.Mesh {
@@ -215,6 +263,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   }
 
   function refresh() {
+    shared = sharedEnds();
     const ids = new Set(st.fences.map((f) => f.id));
     for (const [id, b] of built) if (!ids.has(id)) { group.remove(b.obj); disposeFence(b.obj); built.delete(id); }
     for (const f of st.fences) {
@@ -227,7 +276,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   }
 
   // ---------- Zeichnen ----------
-  let drawing: { pts: FencePt[]; hover: FencePt | null; preview: THREE.Group | null; line: THREE.Line | null } | null = null;
+  /** `cont` (0.429): Weiterzeichnen an Zaun `id` – pts[0] ist der Ansatzpunkt (Ende bzw. Anfang des Zauns) */
+  let drawing: { pts: FencePt[]; hover: FencePt | null; preview: THREE.Group | null; line: THREE.Line | null; cont?: { id: string; atStart: boolean; corner: number } } | null = null;
   const drawFence = (): Fence => ({ id: '__draw', pts: (drawing?.pts ?? []).concat(drawing?.hover ? [drawing.hover] : []).map((p) => ({ x: p[0], y: p[1] })) });
 
   function drawPreview(cx?: number, cy?: number, how = '') {
@@ -249,22 +299,51 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     if (cx === undefined || cy === undefined) return;
     const n = drawing.pts.length;
     if (!n) { showTip(`<b>Zaun zeichnen</b><br>Ersten Punkt klicken${how ? ` · rastet ein: ${how}` : ''}`, cx, cy); return; }
-    if (!drawing.hover) { showTip(`<b>Ecke ${n} gesetzt</b><br><span class="muted">nächste Ecke klicken · Doppelklick/Enter = fertig</span>`, cx, cy); return; }
+    if (!drawing.hover) { showTip(`<b>${drawing.cont && n === 1 ? 'Weiterzeichnen' : `Ecke ${n} gesetzt`}</b><br><span class="muted">nächste Ecke klicken · Doppelklick/Enter = fertig</span>`, cx, cy); return; }
     const last = drawing.pts[n - 1];
     const len = Math.hypot(drawing.hover[0] - last[0], drawing.hover[1] - last[1]);
     const lay = fenceLayout({ id: 'x', pts: [{ x: last[0], y: last[1] }, { x: drawing.hover[0], y: drawing.hover[1] }] });
     const std = lay.fields.filter((x) => x.kind === 'std').length;
     const pass = lay.fields.filter((x) => x.kind === 'pass');
-    const closing = n >= 3 && Math.hypot(drawing.hover[0] - drawing.pts[0][0], drawing.hover[1] - drawing.pts[0][1]) < 1;
+    const ct = closeTargets()[0];
+    const closing = !!ct && Math.hypot(drawing.hover[0] - ct[0], drawing.hover[1] - ct[1]) < 1;
     showTip(`<b>${fmt(len)} mm</b> · ${std}× Standard${pass.length ? ` + Passfeld ${pass.map((x) => fmt(x.width)).join(' / ')} mm` : ''}`
       + `${how ? `<br><span class="muted">rastet ein: ${how}</span>` : ''}`
-      + `<br><span class="muted">${closing ? 'Klick = Zaun schließen' : 'Klick = Ecke · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg'}</span>`, cx, cy);
+      + `<br><span class="muted">${closing ? 'Klick = Zaun schließen' : drawing.cont && n === 1 ? 'Weiterzeichnen: nächste Ecke klicken · Esc = nur Eckpunkt wählen' : 'Klick = Ecke · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg'}</span>`, cx, cy);
+  }
+
+  /** 0.429: anderes Ende des Zauns, an dem weitergezeichnet wird */
+  function contOther(): FencePt | null {
+    const c = drawing?.cont;
+    const f = c ? fenceById(c.id) : null;
+    if (!c || !f) return null;
+    const w = worldOf(f);
+    const q = c.atStart ? w[w.length - 1] : w[0];
+    return q ? [q.x, q.y] : null;
+  }
+  /** Punkte, auf die man zum Schließen klicken kann */
+  function closeTargets(): FencePt[] {
+    if (!drawing) return [];
+    if (drawing.cont) { const q = contOther(); return q ? [q] : []; }
+    return drawing.pts.length >= 3 ? [drawing.pts[0]] : [];
   }
 
   function finishDraw(closed: boolean) {
     if (!drawing) return;
     const pts = drawing.pts.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) >= FENCE.minSeg);
+    const cont = drawing.cont;
     endDraw();
+    if (cont) {
+      // bis zum anderen Ende des Zauns gezeichnet = Zaun schließen
+      const f = fenceById(cont.id), w = f ? worldOf(f) : [];
+      const other = w.length ? (cont.atStart ? w[w.length - 1] : w[0]) : null;
+      const last = pts[pts.length - 1];
+      const close = !!other && pts.length >= 2 && w.length + pts.length - 1 >= 3 && Math.hypot(last[0] - other.x, last[1] - other.y) < 1;
+      const add = (close ? pts.slice(1, -1) : pts.slice(1)).map((p) => ({ x: p[0], y: p[1] }));
+      if (add.length || close) o.onExtend(cont.id, add, cont.atStart, close);
+      else o.onSelect({ id: cont.id, corner: cont.corner });
+      return;
+    }
     if (pts.length >= 2) o.onCreate(pts.map((p) => ({ x: p[0], y: p[1] })), closed && pts.length >= 3);
   }
   function endDraw() {
@@ -281,8 +360,8 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     if (!drawing) return;
     if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
     if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); finishDraw(false); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (drawing.pts.length >= 2) finishDraw(false); else endDraw(); }
-    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); drawing.pts.pop(); drawPreview(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (drawing.pts.length >= 2 || drawing.cont) finishDraw(false); else endDraw(); }
+    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); if (!drawing.cont || drawing.pts.length > 1) drawing.pts.pop(); drawPreview(); }
   };
 
   // ---------- Ziehen (Ecke, Tür) ----------
@@ -382,6 +461,10 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     showTip(null);
     if (d.kind === 'corner') {
       if (d.moved) o.onChange(d.id, { pts: d.pts });
+      // 0.429 (Basti): Klick (ohne Ziehen) auf Anfang/Ende eines offenen Zauns = von dort weiterzeichnen
+      const f = fenceById(d.id);
+      const n = f ? worldOf(f).length : 0;
+      if (!d.moved && f && !f.closed && n >= 2 && (d.i === 0 || d.i === n - 1) && !st.readOnly) { refresh(); startCont(d.id, d.i === 0); return; }
       o.onSelect({ id: d.id, corner: d.i });
     } else if (!d.moved) {
       if (d.from) o.onSelect({ id: d.from, insert: d.ins.id });
@@ -439,8 +522,11 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
         const p = floorOf(ray);
         if (!p) return true;
         const n = drawing.pts.length;
-        const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, n >= 3 ? [drawing.pts[0]] : []);
-        if (n >= 3 && Math.hypot(s.p[0] - drawing.pts[0][0], s.p[1] - drawing.pts[0][1]) < 1) { finishDraw(true); return true; }
+        const oe = contOther();
+        const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, closeTargets());
+        if (!drawing.cont && n >= 3 && Math.hypot(s.p[0] - drawing.pts[0][0], s.p[1] - drawing.pts[0][1]) < 1) { finishDraw(true); return true; }
+        // 0.429: beim Weiterzeichnen auf das andere Ende des Zauns = Zaun schließen
+        if (oe && n >= 1 && Math.hypot(s.p[0] - oe[0], s.p[1] - oe[1]) < 1) { drawing.pts.push(s.p); finishDraw(true); return true; }
         if (n && Math.hypot(s.p[0] - drawing.pts[n - 1][0], s.p[1] - drawing.pts[n - 1][1]) < FENCE.minSeg) { if (n >= 2) finishDraw(false); return true; }
         drawing.pts.push(s.p);
         drawing.hover = null;
@@ -469,6 +555,15 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
         listen();
         return true;
       }
+      // 0.429 (Basti): Feld anklicken wählt Zaun + Feld (zum Einfärben), Strg/Shift = mehrere Felder
+      if (h.field !== undefined && field) {
+        const multi = (e.ctrlKey || e.metaKey || e.shiftKey) && st.sel?.id === f.id && !st.sel.insert;
+        const now = multi ? [...(st.sel?.fields ?? [])] : [];
+        const k = now.indexOf(h.field);
+        if (k >= 0) now.splice(k, 1); else now.push(h.field);
+        o.onSelect({ id: f.id, ...(now.length ? { fields: now } : {}) });
+        return true;
+      }
       o.onSelect({ id: f.id });
       return true;
     },
@@ -477,7 +572,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
         const p = floorOf(ray);
         const n = drawing.pts.length;
         if (p) {
-          const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, n >= 3 ? [drawing.pts[0]] : []);
+          const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, closeTargets());
           const same = drawing.hover && drawing.hover[0] === s.p[0] && drawing.hover[1] === s.p[1];
           drawing.hover = s.p;
           if (!same) drawPreview(e.clientX, e.clientY, s.how);
@@ -511,6 +606,21 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
       return true;
     },
   };
+  function startCont(id: string, atStart: boolean) {
+    if (st.readOnly) { o.onReadOnlyTry(); return; }
+    const f = fenceById(id);
+    if (!f || f.closed) return;
+    const w = worldOf(f);
+    if (w.length < 2) return;
+    if (drawing) endDraw();
+    const p = atStart ? w[0] : w[w.length - 1];
+    drawing = { pts: [[p.x, p.y]], hover: null, preview: null, line: null, cont: { id, atStart, corner: atStart ? 0 : w.length - 1 } };
+    window.addEventListener('keydown', onDrawKey, true);
+    o.onDrawState(true);
+    drawHandles();
+    drawPreview();
+  }
+
   const onDocUp = (e: PointerEvent) => {
     if (!downEmpty) return;
     if (Math.hypot(e.clientX - downEmpty.x, e.clientY - downEmpty.y) < 5 && !drag) o.onSelect(null);
@@ -528,6 +638,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
       if (drag?.kind === 'corner' && !fenceById(drag.id)) cancelDrag();
       refresh();
     },
+    continueDraw(id, atStart) { startCont(id, atStart); },
     startDraw() {
       if (st.readOnly) { o.onReadOnlyTry(); return; }
       if (drawing) return;

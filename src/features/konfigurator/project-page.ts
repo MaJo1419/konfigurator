@@ -3762,6 +3762,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     ]));
     // Punktwolken (Stufe 2): Schnitt-Linien in ihrer Farbe
     for (const c of p.clouds ?? []) if (c.toDrawing) fixedColors.set(`cloud:${c.id}`, c.drawColor ?? CLOUD_DRAW_COLOR);
+    // 0.429 (Basti): eingefärbte Zaunteile in ihrer Farbe
+    for (const f of p.fences ?? []) {
+      for (const c of [f.color, ...Object.values(f.segColors ?? {}), ...Object.values(f.fieldColors ?? {}), ...(f.inserts ?? []).map((x) => x.color)]) if (c) fixedColors.set(`fence:${f.id}~${c}`, c);
+    }
     // 0.221: Namen der Hintergründe für „Elemente in dieser Ansicht“
     const wTags = walkTags(p.walkways ?? []);
     const fNames = fenceTags(p.fences ?? []);
