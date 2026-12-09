@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Asset, Ngo, ProjectItem } from './catalog';
+import type { Asset, Ngo, NgoSource, ProjectItem } from './catalog';
 import { PA_FAMILY_ID } from './generators';
 import { changedParts, frozenAssets, isOutdated, withFrozen } from './frozen';
 import { paPrices } from './generators/pa';
-import { withCodeParts, itemCode, assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
+import { normCodeParts, withCodeParts, itemCode, assetInput, buildCode, checkTemplate, cleanCodeTemplates, codeNumber, duplicateCodes, itemInput, maxCodeLength, type CodeTemplate } from './machine-code';
 
 // Basti 2026-12-08: Code beginnt mit dem Kurzzeichen, Reihenfolge je Vorlage (Variablen, GO, NGO, Trenner)
 const motor: Ngo = {
@@ -77,7 +77,7 @@ describe('Maschinencode', () => {
   });
   it('Vorlage hängt am Asset (codeParts) und friert mit der Anlage ein', () => {
     const [a1, a2] = withCodeParts([asset('1'), asset('2')], [tpl]);
-    expect(a1.codeParts).toBe(tpl.parts);
+    expect(a1.codeParts).toEqual(normCodeParts(tpl.parts));
     expect(a2.codeParts).toBeUndefined();
     const it0: ProjectItem = { uid: 'u', assetId: '1', selections: {} };
     expect(itemCode(it0, a1, src)).toBe('VZO-R8-M4');
@@ -85,9 +85,11 @@ describe('Maschinencode', () => {
     // geänderte Vorlage = Katalog-Update; Stand von vor der Vorlage bekommt sie ohne Update dazu
     expect(changedParts({ ...a1, codeParts: [] }, a1)).toContain('Maschinencode');
     expect(isOutdated(asset('1'), a1)).toBe(false);
+    // alter eingefrorener Stand (Kurzzeichen fest vorn) = neue Form mit Kurzzeichen-Baustein → kein Update nötig
+    expect(isOutdated(asset('1', { codeParts: tpl.parts }), a1)).toBe(false);
     const p = { id: 'p', name: 'p', items: [it0], frozen: { '1': asset('1') }, createdAt: 0, updatedAt: 0 } as unknown as import('./catalog').Project;
-    expect(withFrozen(p, [a1]).frozen?.['1'].codeParts).toBe(tpl.parts);
-    expect(frozenAssets([a1], p.frozen)[0].codeParts).toBe(tpl.parts);
+    expect(withFrozen(p, [a1]).frozen?.['1'].codeParts).toEqual(normCodeParts(tpl.parts));
+    expect(frozenAssets([a1], p.frozen)[0].codeParts).toEqual(normCodeParts(tpl.parts));
   });
   it('gespeicherte Liste: ein Asset nur in einer Vorlage', () => {
     const l = cleanCodeTemplates([{ id: 'a', name: 'A', parts: [], assets: ['1', '2'] }, { id: 'b', name: 'B', parts: [], assets: ['2', '3'] }, { bad: 1 }]);
@@ -108,5 +110,38 @@ describe('Maschinencode – Liste aller Codes und Angebot', () => {
     const [withTpl] = withCodeParts([asset('1')], [tpl]);
     expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [withTpl] }).positions[0].code).toBe('VZO-R8-M4');
     expect(buildOffer([{ uid: 'x', assetId: '1', selections: {} }], { ...c, assets: [asset('1')] }).positions[0].code).toBeUndefined();
+  });
+});
+
+describe('Maschinencode 0.438 – alles frei, NGO-Gruppe an mehreren Stellen', () => {
+  const ngo: Ngo = { id: 'aus', name: 'Ausstattung', kind: 'choice', multi: true, choices: [
+    { id: 'me', label: 'Messung', kurz: 'Me', surcharge: 0 },
+    { id: 'ls', label: 'Laser', kurz: 'Ls', surcharge: 0 },
+  ] } as Ngo;
+  const values = (picks: string[]) => new Map([['ausstattung', { kind: 'ngo-multi' as const, picks: picks.map((k) => ({ label: k === 'Me' ? 'Messung' : 'Laser', kurz: k })) }]]);
+  const free = (parts: CodeTemplate['parts']) => ({ parts: [{ id: 'f', kind: 'free' as const }, ...parts] });
+  it('alte Vorlage behält Kurzzeichen vorn, neue fängt an, wo man will', () => {
+    const input = { kurz: 'VZO', name: 'Zerspaner 4', nr: '00012', values: new Map(), ww: 'WWR' };
+    expect(buildCode({ parts: [{ id: 's', kind: 'sep', text: '-' }, { id: 'w', kind: 'ww' }] }, input)).toBe('VZO-WWR');
+    expect(buildCode(free([{ id: 'n', kind: 'name' }, { id: 's', kind: 'sep', text: '-' }, { id: 'k', kind: 'kurz' }, { id: 's2', kind: 'sep', text: '_' }, { id: 'r', kind: 'nr' }]), input)).toBe('Zerspaner4-VZO_00012');
+    expect(buildCode(free([{ id: 's', kind: 'sep', text: '-' }, { id: 'w', kind: 'ww' }]), input)).toBe('WWR');
+  });
+  it('Gruppe zweimal mit verteilten Haken', () => {
+    const tpl = free([
+      { id: 'k', kind: 'kurz' }, { id: 's', kind: 'sep', text: '-' },
+      { id: 'a', kind: 'ngo', name: 'Ausstattung', only: ['messung'] }, { id: 's2', kind: 'sep', text: '-' },
+      { id: 't', kind: 'text', text: '4000' }, { id: 's3', kind: 'sep', text: '-' },
+      { id: 'b', kind: 'ngo', name: 'Ausstattung', only: ['laser'] },
+    ]);
+    expect(buildCode(tpl, { kurz: 'VZO', values: values(['Me', 'Ls']) })).toBe('VZO-Me-4000-Ls');
+    expect(buildCode(tpl, { kurz: 'VZO', values: values(['Ls']) })).toBe('VZO-4000-Ls');
+  });
+  it('Prüfung meldet nicht abgedeckte und doppelte Bausteine', () => {
+    const a = asset('1', { ngoIds: ['aus'], ngoDefaults: {} });
+    const s = { types: [], ngos: [ngo] } as unknown as NgoSource;
+    const one = checkTemplate(free([{ id: 'a', kind: 'ngo', name: 'Ausstattung', only: ['messung'] }]), a, s);
+    expect(one.uncovered).toEqual(['Ausstattung: Laser']);
+    const two = checkTemplate(free([{ id: 'a', kind: 'ngo', name: 'Ausstattung' }, { id: 'b', kind: 'ngo', name: 'Ausstattung', only: ['laser'] }]), a, s);
+    expect(two.twice).toEqual(['Ausstattung: Laser']);
   });
 });
