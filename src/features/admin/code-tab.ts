@@ -26,14 +26,29 @@ const KIND_LABEL: Record<CodePart['kind'], string> = { free: '', kurz: 'Kurzzeic
 const machines = (c: Catalog) => c.assets.filter((a) => !isGroup(a));
 const src = (c: Catalog) => ({ types: c.types, ngos: c.ngos, ngoTemplates: c.ngoTemplates });
 
-export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
+/**
+ * opts.assetId (0.439, Basti 2026-12-09): Editor direkt auf der Asset-Seite – zeigt nur die Regel dieses Assets,
+ * ohne Regel: neu anlegen oder von einer anderen übernehmen; „Nur für dieses Asset“ spaltet eine eigene Regel ab.
+ * Darunter bleibt alles eine gemeinsame Vorlage (settings/codeTemplates), so gibt es auch mehrere Regeln je Art.
+ */
+export function renderCodeTab(panel: HTMLElement, c: Catalog, opts: { assetId?: string } = {}): void {
   const savedNow = JSON.stringify(cleanCodeTemplates(c.codeTemplates ?? []));
-  if (!draft || draft.saved === JSON.stringify(cleanCodeTemplates(draft.list))) {
-    draft = { list: cleanCodeTemplates(c.codeTemplates ?? []), saved: savedNow, open: draft?.open ?? null };
-  } else draft.saved = savedNow;
-  const d = draft;
-  if (!d.list.some((t) => t.id === d.open)) d.open = d.list[0]?.id ?? null;
+  const own = opts.assetId;
+  let d: NonNullable<typeof draft>;
+  if (own) d = { list: cleanCodeTemplates(c.codeTemplates ?? []), saved: savedNow, open: null };
+  else {
+    if (!draft || draft.saved === JSON.stringify(cleanCodeTemplates(draft.list))) {
+      draft = { list: cleanCodeTemplates(c.codeTemplates ?? []), saved: savedNow, open: draft?.open ?? null };
+    } else draft.saved = savedNow;
+    d = draft;
+  }
   const byId = new Map(c.assets.map((a) => [a.id, a]));
+  const me = own ? byId.get(own) : undefined;
+  const syncOpen = () => {
+    if (own) d.open = templateOfAsset(own, d.list)?.id ?? null;
+    else if (!d.list.some((t) => t.id === d.open)) d.open = d.list[0]?.id ?? null;
+  };
+  syncOpen();
   const dirty = () => JSON.stringify(cleanCodeTemplates(d.list)) !== d.saved;
   const cur = () => d.list.find((t) => t.id === d.open);
 
@@ -132,29 +147,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
     }).join('');
   };
 
-  const draw = () => {
-    const t = cur();
-    const dups = duplicateCodes(machines(c), d.list, src(c));
-    const slots = t ? slotsOf(t) : [];
-    const first = t?.assets.map((id) => byId.get(id)).find((a): a is Asset => !!a);
-    panel.innerHTML = `
-      <div class="toolbar">
-        <p class="muted grow"><strong>Maschinencode</strong> – fester Code je Ausführung für Angebot, Fertigung und SAP (höchstens ${CODE_MAX} Zeichen).
-          Er besteht aus den Bausteinen der Vorlage in dieser Reihenfolge – Kurzzeichen, Name, Asset-Nr., WW-Seite, Variablen, GO, NGO, Text und Trenner frei anordnen.
-          Eine Vorlage gilt für alle zugeordneten Assets (z. B. alle VZO) – einmal ändern, alle folgen. Trenner stehen nur zwischen Teilen, die etwas schreiben.</p>
-        <button type="button" class="btn" data-mc-act="list" title="Alle Maschinencodes aus allen Anlagen – mit Export für SAP">☰ Alle Codes</button>
-        <button type="button" class="btn" data-mc-act="new">＋ Vorlage</button>
-        <button type="button" class="btn accent" data-mc-act="save"${dirty() ? '' : ' disabled'}>Speichern</button>
-      </div>
-      ${dups.size ? `<div class="mc-dups card"><strong class="err">Doppelte Codes</strong> – diese Assets ergeben in der Grundausführung denselben Code. In SAP stünde ein Code für zwei Maschinen:
-        <ul class="small">${[...dups.values()].map((ids) => `<li><code>${esc(buildCode(templateOfAsset(ids[0], d.list), assetInput(byId.get(ids[0])!, src(c))))}</code> – ${ids.map((id) => esc(`${id} ${displayName(byId.get(id)!)}`)).join(' · ')}</li>`).join('')}</ul></div>` : ''}
-      <div class="mc-wrap">
-        <nav class="mc-list" aria-label="Code-Vorlagen">
-          ${d.list.map((x) => `<button type="button" class="mc-tpl${x.id === d.open ? ' on' : ''}" data-mc-act="open" data-id="${esc(x.id)}">
-            <strong>${esc(x.name || 'ohne Namen')}</strong><span class="muted small">${x.assets.length} Asset${x.assets.length === 1 ? '' : 's'}</span></button>`).join('')}
-          ${d.list.length ? '' : '<p class="muted small">Noch keine Vorlage. Mit „＋ Vorlage“ anlegen.</p>'}
-        </nav>
-        ${t ? `<section class="mc-edit">
+  const editHtml = (t: CodeTemplate, dups: Map<string, string[]>) => { const slots = slotsOf(t); const first = own && me ? me : t.assets.map((id) => byId.get(id)).find((a): a is Asset => !!a); return `<section class="mc-edit">
           <div class="mc-row">
             <label class="mc-f grow">Name der Vorlage <input data-mc-tpl="name" value="${esc(t.name)}" maxlength="40" /></label>
             <button type="button" class="btn danger" data-mc-act="del-tpl">Vorlage löschen</button>
@@ -191,7 +184,47 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
           ${t.assets.length ? `<div class="table-wrap"><table class="mc-members">
             <thead><tr><th>Nr.</th><th>Kurzz.</th><th>Maschine</th><th>Code (Grundausführung)</th><th title="längster möglicher Code inkl. -S">max. Länge</th><th>Hinweise</th><th></th></tr></thead>
             <tbody>${memberRows(t, dups)}</tbody></table></div>` : '<p class="muted">Noch keine Assets zugeordnet. Mit „Regel übertragen…“ auswählen.</p>'}
-        </section>` : ''}
+        </section>`; };
+  /** Regeln zum Übernehmen: passende zuerst (gleiches Kurzzeichen, Name enthält den Regelnamen) */
+  const suggestedTemplates = () => {
+    const score = (x: CodeTemplate) => (me && (nameMatches(x.name, me.name) || x.assets.some((id) => byId.get(id) && kurzPrefix(byId.get(id)) === kurzPrefix(me))) ? 0 : 1);
+    return [...d.list].sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name, 'de'));
+  };
+  const draw = () => {
+    syncOpen();
+    const t = cur();
+    const dups = duplicateCodes(machines(c), d.list, src(c));
+    const others = d.list.filter((x) => x !== t);
+    const head = own ? `
+      <div class="toolbar">
+        <p class="muted grow"><strong>Maschinencode</strong> dieses Assets – Bausteine in eigener Reihenfolge (höchstens ${CODE_MAX} Zeichen).
+          Mit „Übertragen…“ gilt dieselbe Regel für weitere Assets; geändert wird sie dann für alle zusammen. Übersicht aller Regeln: Admin → Maschinencode.</p>
+        <button type="button" class="btn accent" data-mc-act="save"${dirty() ? '' : ' disabled'}>Code-Regel speichern</button>
+      </div>
+      ${t ? `<div class="mc-own card"><span class="grow">Regel <strong>${esc(t.name)}</strong> · gilt für ${t.assets.length === 1 ? 'nur dieses Asset' : `${t.assets.length} Assets`}</span>
+          ${t.assets.length > 1 ? '<button type="button" class="btn" data-mc-act="split" title="Kopie der Regel nur für dieses Asset – die anderen behalten die bisherige">Nur für dieses Asset</button>' : ''}
+          <button type="button" class="btn accent" data-mc-act="assign">Übertragen…</button></div>`
+        : `<div class="mc-own card"><span class="grow warn-text">Noch keine Code-Regel – der Code ist nur das Kurzzeichen.</span>
+          <button type="button" class="btn accent" data-mc-act="new">＋ Eigene Regel anlegen</button>
+          ${others.length ? `<label class="mc-f">oder übernehmen von <select data-mc-take><option value="">– Regel wählen –</option>${suggestedTemplates().map((x) => `<option value="${esc(x.id)}">${esc(x.name)} (${x.assets.length} Asset${x.assets.length === 1 ? '' : 's'})</option>`).join('')}</select></label>` : ''}</div>`}` : '';
+    panel.innerHTML = own ? `${head}${t ? `<div class="mc-wrap one">${editHtml(t, dups)}</div>` : ''}` : `
+      <div class="toolbar">
+        <p class="muted grow"><strong>Maschinencode</strong> – fester Code je Ausführung für Angebot, Fertigung und SAP (höchstens ${CODE_MAX} Zeichen).
+          Er besteht aus den Bausteinen der Vorlage in dieser Reihenfolge – Kurzzeichen, Name, Asset-Nr., WW-Seite, Variablen, GO, NGO, Text und Trenner frei anordnen.
+          Eine Vorlage gilt für alle zugeordneten Assets (z. B. alle VZO) – einmal ändern, alle folgen. Trenner stehen nur zwischen Teilen, die etwas schreiben.</p>
+        <button type="button" class="btn" data-mc-act="list" title="Alle Maschinencodes aus allen Anlagen – mit Export für SAP">☰ Alle Codes</button>
+        <button type="button" class="btn" data-mc-act="new">＋ Vorlage</button>
+        <button type="button" class="btn accent" data-mc-act="save"${dirty() ? '' : ' disabled'}>Speichern</button>
+      </div>
+      ${dups.size ? `<div class="mc-dups card"><strong class="err">Doppelte Codes</strong> – diese Assets ergeben in der Grundausführung denselben Code. In SAP stünde ein Code für zwei Maschinen:
+        <ul class="small">${[...dups.values()].map((ids) => `<li><code>${esc(buildCode(templateOfAsset(ids[0], d.list), assetInput(byId.get(ids[0])!, src(c))))}</code> – ${ids.map((id) => esc(`${id} ${displayName(byId.get(id)!)}`)).join(' · ')}</li>`).join('')}</ul></div>` : ''}
+      <div class="mc-wrap">
+        <nav class="mc-list" aria-label="Code-Vorlagen">
+          ${d.list.map((x) => `<button type="button" class="mc-tpl${x.id === d.open ? ' on' : ''}" data-mc-act="open" data-id="${esc(x.id)}">
+            <strong>${esc(x.name || 'ohne Namen')}</strong><span class="muted small">${x.assets.length} Asset${x.assets.length === 1 ? '' : 's'}</span></button>`).join('')}
+          ${d.list.length ? '' : '<p class="muted small">Noch keine Vorlage. Mit „＋ Vorlage“ anlegen.</p>'}
+        </nav>
+        ${t ? editHtml(t, dups) : ''}
       </div>`;
     const ol = panel.querySelector<HTMLElement>('.mc-parts');
     if (ol && t) {
@@ -245,6 +278,14 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
       const hit = partOf(el);
       if (hit && 'name' in hit.p) hit.p.name = el.value;
     }
+    if (el instanceof HTMLSelectElement && el.dataset.mcTake !== undefined && own && el.value) {
+      // Regel eines anderen Assets übernehmen: dieses Asset kommt in deren Zuordnung
+      for (const x of d.list) x.assets = x.assets.filter((id) => id !== own);
+      const x = d.list.find((y) => y.id === el.value);
+      if (x) x.assets = [...x.assets, own];
+      draw();
+      return;
+    }
     if (el.matches('[data-mc], [data-mc-tpl]')) draw();
   });
   panel.addEventListener('click', async (e) => {
@@ -254,11 +295,20 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
     const t = cur();
     if (act === 'open') { d.open = b.dataset.id ?? null; draw(); }
     else if (act === 'new') {
-      const nt: CodeTemplate = { id: newId('code'), name: 'Neue Vorlage', assets: [], parts: normCodeParts([]) };
+      const nt: CodeTemplate = { id: newId('code'), name: me ? displayName(me) : 'Neue Vorlage', assets: own ? [own] : [], parts: normCodeParts([]) };
+      if (own) for (const x of d.list) x.assets = x.assets.filter((id) => id !== own);
       d.list = [...d.list, nt];
       d.open = nt.id;
       draw();
       panel.querySelector<HTMLInputElement>('[data-mc-tpl="name"]')?.select();
+    } else if (act === 'split' && t && own) {
+      // eigene Regel nur für dieses Asset: Kopie der Bausteine, die anderen behalten die bisherige
+      t.assets = t.assets.filter((id) => id !== own);
+      const nt: CodeTemplate = { id: newId('code'), name: me ? `${t.name} – ${displayName(me)}` : `${t.name} (Kopie)`, assets: [own],
+        parts: t.parts.map((p) => ({ ...p, id: p.kind === 'free' || p.id === 'kurz' ? p.id : newId('cp') })) };
+      d.list = [...d.list, nt];
+      draw();
+      toast('Eigene Regel angelegt – nach „Code-Regel speichern“ gilt sie nur für dieses Asset');
     } else if (act === 'del-tpl' && t) {
       if (!confirm(`Vorlage „${t.name}“ löschen? Die zugeordneten Assets haben danach nur noch das Kurzzeichen als Code (erst nach „Speichern“).`)) return;
       d.list = d.list.filter((x) => x !== t);
@@ -281,7 +331,7 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
     } else if (act === 'unassign' && t) {
       t.assets = t.assets.filter((id) => id !== b.dataset.id);
       draw();
-    } else if (act === 'assign' && t) assignDialog(c, t, d.list, () => draw());
+    } else if (act === 'assign' && t) assignDialog(c, t, d.list, () => draw(), me);
     else if (act === 'list') void codeListDialog(c);
     else if (act === 'save') {
       const clean = cleanCodeTemplates(d.list);
@@ -301,13 +351,21 @@ export function renderCodeTab(panel: HTMLElement, c: Catalog): void {
 }
 
 /** „Regel übertragen…“: Assets per Suche und Haken der Vorlage zuordnen (ein Asset gehört nur zu einer Vorlage) */
-function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: () => void): void {
+function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: () => void, base?: Asset): void {
   const other = (id: string) => list.find((x) => x !== t && x.assets.includes(id));
-  const rows = machines(c).map((a) => {
+  // 0.439 Vorschläge: gleiches Kurzzeichen wie das Asset (bzw. die zugeordneten) oder Name enthält den Regelnamen
+  const byId = new Map(c.assets.map((a) => [a.id, a]));
+  const kurzSet = new Set([base, ...t.assets.map((id) => byId.get(id))].filter((a): a is Asset => !!a).map((a) => kurzPrefix(a)));
+  const suggest = (a: Asset) => !t.assets.includes(a.id) && (kurzSet.has(kurzPrefix(a)) || nameMatches(t.name, a.name));
+  const all = machines(c);
+  const sorted = [...all.filter(suggest), ...all.filter((a) => !suggest(a))];
+  const nSug = sorted.filter(suggest).length;
+  const rows = sorted.map((a) => {
     const o = other(a.id);
-    return `<label class="mc-pick" data-q="${esc(`${a.id} ${kurzPrefix(a)} ${displayName(a)}`.toLowerCase())}">
+    return `<label class="mc-pick${suggest(a) ? ' sug' : ''}" data-q="${esc(`${a.id} ${kurzPrefix(a)} ${displayName(a)}`.toLowerCase())}">
       <input type="checkbox" name="a" value="${esc(a.id)}"${t.assets.includes(a.id) ? ' checked' : ''} />
       <span class="mc-pick-nr">${esc(a.id)}</span><span class="mc-pick-k">${esc(kurzPrefix(a))}</span><span class="grow">${esc(displayName(a))}</span>
+      ${suggest(a) ? '<span class="badge mc-sug">Vorschlag</span>' : ''}
       ${o ? `<span class="muted small">jetzt in „${esc(o.name)}“</span>` : ''}
     </label>`;
   }).join('');
@@ -317,7 +375,8 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
     submitLabel: 'Übernehmen',
     body: `<p class="muted small">Assets anhaken, die diese Code-Vorlage nutzen sollen. Ein Asset aus einer anderen Vorlage wird dorthin übernommen.
         Fehlt bei einem Asset ein Baustein (z. B. eine Variable), wird er dort ausgelassen und in der Liste rot markiert.</p>
-      <div class="mc-row"><input type="search" class="grow" data-mc-q value="${t.assets.length ? '' : esc(t.name.trim())}" placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
+      ${nSug ? `<p class="small">Oben stehen <strong>${nSug} Vorschläge</strong> (gleiches Kurzzeichen oder Name passt). <button type="button" class="btn small" data-mc-sug>Alle Vorschläge anhaken</button></p>` : ''}
+      <div class="mc-row"><input type="search" class="grow" data-mc-q value="${t.assets.length || nSug ? '' : esc(t.name.trim())}" placeholder="Suchen, z. B. VZO" aria-label="Assets suchen" />
         <button type="button" class="btn" data-mc-all>Alle sichtbaren anhaken</button><button type="button" class="btn" data-mc-none>Alle sichtbaren abhaken</button></div>
       <div class="mc-picks">${rows}</div>`,
     onSubmit: (form) => {
@@ -333,6 +392,7 @@ function assignDialog(c: Catalog, t: CodeTemplate, list: CodeTemplate[], done: (
     const s = q.value.trim().toLowerCase();
     dlg.querySelectorAll<HTMLElement>('.mc-pick').forEach((el) => { el.hidden = !!s && !el.dataset.q!.includes(s); });
   });
+  dlg.querySelector('[data-mc-sug]')?.addEventListener('click', () => dlg.querySelectorAll<HTMLInputElement>('.mc-pick.sug input').forEach((x) => { x.checked = true; }));
   dlg.querySelector('[data-mc-all]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = true; }));
   dlg.querySelector('[data-mc-none]')!.addEventListener('click', () => visible().forEach((el) => { el.querySelector<HTMLInputElement>('input')!.checked = false; }));
   q.dispatchEvent(new Event('input'));
