@@ -244,6 +244,7 @@ function headRow(members: Asset[], n?: Ngo): string {
     ${dragHandleHtml('Überschrift verschieben')}
     <input data-f="name" value="${esc(n?.name ?? '')}" placeholder="Überschrift, z. B. Motoren" aria-label="Überschrift" />
     <label class="check small tpl-multi" title="Im Konfigurator mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahlpunkt); Std. darf dann bei mehreren stehen"><input type="checkbox" data-f="multi" ${n?.kind === 'choice' && n.multi ? 'checked' : ''} /> mehrere wählbar</label>
+    <label class="check small tpl-multi" title="Nur bei „mehrere wählbar“: im Konfigurator muss mindestens ein Baustein angehakt sein"><input type="checkbox" data-f="required" ${n?.kind === 'choice' && n.required ? 'checked' : ''} /> mindestens eins</label>
     <span class="muted small"><span data-fold-count></span>${n ? `bei ${used} von ${members.length} Masch.` : 'neu'}</span>
     <span class="entry-btns">
       <button type="button" class="btn small" data-add-here title="Baustein unter dieser Überschrift anfügen">+ Baustein</button>
@@ -402,9 +403,10 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
         if (!name) { err = 'Bitte jeder Überschrift einen Namen geben.'; break; }
         const id = row.dataset.id || newId('ngo');
         row.dataset.id = id;
-        const { multi: _m, ...was } = (old.get(id) as Extract<Ngo, { kind: 'choice' }> | undefined) ?? ({} as Partial<Extract<Ngo, { kind: 'choice' }>>);
+        const { multi: _m, required: _r, ...was } = (old.get(id) as Extract<Ngo, { kind: 'choice' }> | undefined) ?? ({} as Partial<Extract<Ngo, { kind: 'choice' }>>);
         const multi = (f('multi') as HTMLInputElement | null)?.checked;
-        groups.push({ ...was, id, name, kind: 'choice', choices: [], ...(multi ? { multi: true } : {}) });
+        const required = multi && (f('required') as HTMLInputElement | null)?.checked;
+        groups.push({ ...was, id, name, kind: 'choice', choices: [], ...(multi ? { multi: true } : {}), ...(required ? { required: true } : {}) });
         continue;
       }
       const label = f('label')!.value.replace(/\s+$/, '').replace(/^\s*\n/, '');

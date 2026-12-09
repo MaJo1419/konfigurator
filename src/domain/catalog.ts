@@ -81,7 +81,7 @@ export interface FieldDef {
  * Einträge dort angeboten werden und welcher Standard ist; im Konfigurator wird daraus gewählt.
  */
 export type Ngo =
-  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[]; /** 0.435 (Basti): mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahl) */ multi?: boolean }
+  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[]; /** 0.435 (Basti): mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahl) */ multi?: boolean; /** 0.437 (Basti): bei „mehrere wählbar“ muss mindestens einer gewählt sein */ required?: boolean }
   | { id: string; name: string; kind: 'bool'; /** 0.250: Kurzzeichen der Option, z. B. „Me“ → Me1, Me2 … in der Anlage */ kurz?: string; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
   | { id: string; name: string; kind: 'number'; /** 0.250: Kurzzeichen (zählt, sobald die Zahl > 0 ist) */ kurz?: string; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
