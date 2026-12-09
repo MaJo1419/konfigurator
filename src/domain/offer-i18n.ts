@@ -117,6 +117,13 @@ export const SYS: Record<string, Tr> = {
   'Preise': tr('Prices', 'Prix', 'Precios', 'Priser'),
   'Summe netto': tr('Total net', 'Total net', 'Total neto', 'Summa netto'),
   'Summe netto ({0})': tr('Total net ({0})', 'Total net ({0})', 'Total neto ({0})', 'Summa netto ({0})'),
+  // 0.431 Montage/Elektrik
+  'Summe Mechanik': tr('Total mechanical', 'Total mécanique', 'Total mecánica', 'Summa mekanik'),
+  'Summe Mechanik ({0})': tr('Total mechanical ({0})', 'Total mécanique ({0})', 'Total mecánica ({0})', 'Summa mekanik ({0})'),
+  'Montage': tr('Installation', 'Montage', 'Montaje', 'Montage'),
+  'Elektrik': tr('Electrical', 'Électricité', 'Electricidad', 'El'),
+  '{0} ({1} % vom Mechanik-Angebot)': tr('{0} ({1} % of mechanical quotation)', '{0} ({1} % de l’offre mécanique)', '{0} ({1} % de la oferta mecánica)', '{0} ({1} % av mekanikofferten)'),
+  'Gesamtsumme netto': tr('Grand total net', 'Total général net', 'Total general neto', 'Totalsumma netto'),
   'Zwischensumme {0}': tr('Subtotal {0}', 'Sous-total {0}', 'Subtotal {0}', 'Delsumma {0}'),
   'Summe {0}': tr('Total {0}', 'Total {0}', 'Total {0}', 'Summa {0}'),
   'Gesamt {0}': tr('Total {0}', 'Total {0}', 'Total {0}', 'Totalt {0}'),

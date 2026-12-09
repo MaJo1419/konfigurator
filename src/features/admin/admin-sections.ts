@@ -3,7 +3,7 @@
  * darin die Seiten als Kacheln, schön gegliedert. Hier steht nur die Gliederung;
  * welche Seite was zeichnet, regelt admin-page.ts.
  */
-export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout' | 'codes';
+export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout' | 'offerCalc' | 'codes';
 export type AdminAreaId = 'katalog' | 'einstellungen';
 
 export interface AdminPage { id: AdminPageId; label: string; text: string; tone: string; icon: string }
@@ -27,6 +27,7 @@ const I = {
   symbol: ic('<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M13 14h8M13 14v6"/><circle cx="8" cy="10" r="2.5"/>'),
   colors: ic('<circle cx="12" cy="12" r="9"/><circle cx="8" cy="9.5" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="16" cy="9.5" r="1.3"/><path d="M12 21a3 3 0 0 1 0-6h2"/>'),
   barcode: ic('<path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M20 5v14"/><path d="M9 5v14M16 5v14" opacity=".45"/>'),
+  wrench: ic('<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L3 18l3 3 6.2-6.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z"/>'),
   gear: ic('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'),
 };
 
@@ -58,6 +59,7 @@ export const ADMIN_AREAS: AdminArea[] = [
       { label: 'Verkauf & Angebot', pages: [
         { id: 'lineFields', label: 'Verkaufs-Infos', text: 'Welche Felder eine Anlage hat und in der Anlagenliste stehen', tone: 'teal', icon: I.sales },
         { id: 'offerLayout', label: 'Angebots-Layout', text: 'Vorlagen, Briefpapier, Logo und Seiten des Angebots', tone: 'violet', icon: I.offer },
+        { id: 'offerCalc', label: 'Montage, Elektrik & Fracht', text: 'Prozentsätze für Montage und Elektrik im Angebot', tone: 'orange', icon: I.wrench },
       ] },
       { label: 'Zeichnung & Darstellung', pages: [
         { id: 'symbols', label: 'Zeichnungssymbole', text: 'Symbol-Bibliothek der Zeichnung', tone: 'indigo', icon: I.symbol },

@@ -7,7 +7,7 @@ import { itemOptions, optTagId } from './option-tags';
 import { TWIN_MARK, twinStates } from './twin';
 
 /** Raster beim Ziehen (mm) */
-/** 0.432 (Basti): auch 1, 5 und 240 mm */
+/** 0.434 (Basti): auch 1, 5 und 240 mm */
 export const GRID_STEPS = [1, 5, 10, 25, 50, 100, 240, 250, 500, 1000] as const;
 
 /** Kurzzeichen-Vorsilbe eines Assets: eigenes Kurzzeichen, sonst das Typ-Kürzel */
