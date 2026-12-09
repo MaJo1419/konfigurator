@@ -114,3 +114,20 @@ describe('0.334 Punkte und Strecken löschen', () => {
     expect(deleteSeg(base, 0, 'x')[0].pts.length).toBe(4);
   });
 });
+
+describe('0.430 Stahlträger absenken/anheben', () => {
+  it('verschiebt nur den Stahlträger-Abschnitt, Nachbarn bleiben', () => {
+    const s = cleanSub({ id: 'z', pts: [{ x: 0, y: 0 }, { x: 0, y: 3000 }, { x: 0, y: 9000 }, { x: 0, y: 12000 }], segs: [{ kind: 'fund' }, { kind: 'steel', dz: -150 }, { kind: 'fund' }] });
+    expect(s.segs[1].dz).toBe(-150);
+    const l = subLayout(s, { x: 0, y: 0 }, 3710);
+    const beams = l.bars.filter((b) => b.part === 'beam');
+    expect(beams.every((b) => Math.abs(b.a[2] + b.prof.h / 2 - 3560) < 1e-6)).toBe(true);
+    expect(l.solids.filter((x) => x.seg !== 1).every((x) => x.z1 <= 3710)).toBe(true);
+    expect(Math.max(...l.solids.map((x) => x.z1))).toBe(3710);
+    expect(l.cross.every((c) => c.top < 3710 + 240)).toBe(true);
+  });
+  it('Höhe fällt weg, wenn der Abschnitt kein Stahlträger ist', () => {
+    const s = cleanSub({ id: 'z', pts: [{ x: 0, y: 0 }, { x: 0, y: 3000 }], segs: [{ kind: 'fund', dz: 150 }] });
+    expect(s.segs[0].dz).toBeUndefined();
+  });
+});

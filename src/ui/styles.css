@@ -4449,3 +4449,6 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .mc-list-wrap { max-height: 60vh; overflow: auto; margin-top: 8px; }
 .mc-members td code { white-space: nowrap; }
 .ap-code code { font-weight: 700; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+/* 0.430 Unterbau: Stahlträger absenken/anheben */
+.sub-dz { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; white-space: nowrap; }
+.sub-dz input { width: 76px; min-height: 0; padding: 3px 6px; }
