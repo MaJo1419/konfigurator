@@ -4462,3 +4462,6 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .oc-card h4 { margin: 10px 0 4px; font-size: .92rem; }
 .oc-pct .row { align-items: center; gap: 6px; }
 .oc-pct input { width: 110px; font-size: 1.1rem; font-weight: 600; }
+/* 0.430 Unterbau: Stahlträger absenken/anheben */
+.sub-dz { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; white-space: nowrap; }
+.sub-dz input { width: 76px; min-height: 0; padding: 3px 6px; }

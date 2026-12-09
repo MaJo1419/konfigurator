@@ -22,6 +22,8 @@ export type SubKind = 'fund' | 'steel' | 'none';
 
 export interface SubSeg {
   kind: SubKind;
+  /** 0.430 (Basti): nur Stahlträger – diesen Abschnitt um dz mm absenken (−) oder anheben (+); Nachbarn bleiben */
+  dz?: number;
 }
 
 /**
@@ -122,7 +124,8 @@ export function cleanSub(s: Partial<Substructure> & { id: string; pts: SXY[] }):
   const segs: SubSeg[] = Array.from({ length: n }, (_, i) => {
     const g = s.segs?.[i];
     const kind: SubKind = g?.kind === 'steel' || g?.kind === 'none' ? g.kind : 'fund';
-    return { kind };
+    const dz = kind === 'steel' && typeof g?.dz === 'number' && Number.isFinite(g.dz) ? Math.round(g.dz) : 0;
+    return dz ? { kind, dz } : { kind };
   });
   const wall = Math.max(50, num(s.wall, d.wall, 1));
   const out: Substructure = {
@@ -205,7 +208,7 @@ export interface SubSolid { pts: V2[]; z0: number; z1: number; seg: number }
 export interface SubBar { a: [number, number, number]; b: [number, number, number]; prof: Profile; up: [number, number, number]; part: 'beam' | 'post' | 'cross'; seg: number; /** Träger: Seite ±1; Stütze/Querlage: Index in posts/cross */ idx: number }
 
 export type FundShape = 'closed' | 'one' | 'two';
-export interface SegInfo { kind: SubKind; length: number; shape?: FundShape }
+export interface SegInfo { kind: SubKind; length: number; shape?: FundShape; dz?: number }
 
 export interface SubLayout {
   top: number;
@@ -320,6 +323,8 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
   for (const l of lengths) stations.push(stations[stations.length - 1] + l);
   const kind = (i: number): SubKind | null => (i >= 0 && i < n ? s.segs[i]?.kind ?? 'fund' : null);
   const axis = (s.clear + s.wall) / 2;
+  /** 0.430 Oberkante je Abschnitt: Stahlträger mit eigener Höhenverschiebung */
+  const segTop = (i: number) => top + (kind(i) === 'steel' ? s.segs[i]?.dz ?? 0 : 0);
 
   /** Punkt an Fuge j (0…n) mit seitlichem Versatz `off` (links +) für Abschnitt i – Gehrung, wenn beide Nachbarn gebaut sind */
   const jointPt = (j: number, i: number, off: number): V2 => {
@@ -372,16 +377,16 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
         }
       }
     } else if (k === 'steel') {
-      segInfos.push({ kind: k, length: L });
+      segInfos.push({ kind: k, length: L, ...(s.segs[i]?.dz ? { dz: s.segs[i].dz } : {}) });
       const st = autoPosts(L, kind(i - 1), kind(i + 1), s);
       for (const side of [1, -1]) {
         const off = side * axis;
         const a = jointPt(i, i, off), b = jointPt(i + 1, i, off);
         beamAxes.push([a, b]);
-        const zc = top - beamP.h / 2;
+        const zc = segTop(i) - beamP.h / 2;
         bars.push({ a: [a[0], a[1], zc], b: [b[0], b[1], zc], prof: beamP, up: [0, 0, 1], part: 'beam', seg: i, idx: side });
         kg.beam += len2(sub2(b, a)) / 1000 * beamP.kg;
-        for (const t of st) { const c = add2(add2(world[i], mul2(d, t)), mul2(nn, off)); autoP.push({ x: c[0], y: c[1], top: top - beamP.h, dir: nn }); }
+        for (const t of st) { const c = add2(add2(world[i], mul2(d, t)), mul2(nn, off)); autoP.push({ x: c[0], y: c[1], top: segTop(i) - beamP.h, dir: nn }); }
       }
     } else segInfos.push({ kind: k, length: L });
   }
@@ -389,7 +394,7 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
   // Stützen: automatisch unter den Stahlträgern oder eigene (frei gesetzt, auch unter Asset-Kanten)
   const postsAuto = !s.posts;
   const posts = s.posts
-    ? s.posts.map((q) => ({ x: origin.x + q.x, y: origin.y + q.y, top: q.top ?? top - beamP.h }))
+    ? s.posts.map((q) => { const x = origin.x + q.x, y = origin.y + q.y; return { x, y, top: q.top ?? segTop(Math.max(0, nearestSeg(world, [x, y]))) - beamP.h }; })
     : autoP.map(({ x, y, top: t }) => ({ x, y, top: t }));
   posts.forEach((q, idx) => {
     if (q.top <= 0) return;
@@ -402,7 +407,7 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
 
   // Querlage: liegt auf (Oberkante + Profilhöhe) oder hängt unter einer gewählten Oberkante (Asset-Kante)
   const crossAuto = !s.crosses;
-  const cross = n ? (s.crosses ?? autoCross(s, lengths).map((st): SubCross => ({ st }))).map((c) => ({ st: c.st, top: c.top ?? top + crossP.h })) : [];
+  const cross = n ? (s.crosses ?? autoCross(s, lengths).map((st): SubCross => ({ st }))).map((c) => ({ st: c.st, top: c.top ?? segTop(segAt(stations, Math.min(Math.max(c.st, 0), stations[n])).seg) + crossP.h })) : [];
   cross.forEach((c, idx) => {
     const { seg, t } = segAt(stations, Math.min(Math.max(c.st, 0), stations[n]));
     const d = dirs[seg], nn = left2(d);
@@ -420,7 +425,7 @@ export function subLayout(s: Substructure, origin: { x: number; y: number }, top
 export function segText(g: SegInfo): string {
   const l = Math.round(g.length).toLocaleString('de-DE');
   if (g.kind === 'fund') return `Fundament ${l} mm · ${g.shape === 'closed' ? 'geschlossen' : g.shape === 'one' ? '1 Öffnung' : '2 Öffnungen'}`;
-  if (g.kind === 'steel') return `Stahlträger ${l} mm`;
+  if (g.kind === 'steel') return `Stahlträger ${l} mm${g.dz ? ` · ${g.dz > 0 ? '+' : ''}${g.dz.toLocaleString('de-DE')} mm Höhe` : ''}`;
   return `Lücke ${l} mm`;
 }
 
@@ -434,7 +439,7 @@ export function splitSeg(s: Substructure, i: number, t: number): Substructure {
   const p = { x: a.x + ((b.x - a.x) * t) / L, y: a.y + ((b.y - a.y) * t) / L };
   const g = s.segs[i];
   const pts = [...s.pts.slice(0, i + 1), p, ...s.pts.slice(i + 1)];
-  const segs = [...s.segs.slice(0, i), { kind: g.kind }, { kind: g.kind }, ...s.segs.slice(i + 1)];
+  const segs = [...s.segs.slice(0, i), { ...g }, { ...g }, ...s.segs.slice(i + 1)];
   return cleanSub({ ...s, pts, segs });
 }
 
@@ -443,7 +448,7 @@ export function removePoint(s: Substructure, j: number): Substructure {
   if (s.pts.length <= 2) return s;
   const pts = s.pts.filter((_, k) => k !== j);
   const segs = j === 0 ? s.segs.slice(1) : j === s.pts.length - 1 ? s.segs.slice(0, -1)
-    : [...s.segs.slice(0, j - 1), { kind: s.segs[j - 1].kind }, ...s.segs.slice(j + 1)];
+    : [...s.segs.slice(0, j - 1), { ...s.segs[j - 1] }, ...s.segs.slice(j + 1)];
   return cleanSub({ ...s, pts, segs });
 }
 

@@ -89,7 +89,7 @@ export function createSubstructurePanel(o: {
     const L = Math.hypot(s.pts[seg + 1].x - s.pts[seg].x, s.pts[seg + 1].y - s.pts[seg].y);
     const R = o.readOnly() ? ' disabled' : '';
     chooser.innerHTML = `<span class="sub-ch-t"><b>${letter(seg)}–${letter(seg + 1)}</b> ${fmt(L)} mm</span>${(['fund', 'steel', 'none'] as SubKind[]).map((k) =>
-      `<button type="button" class="seg-k${s.segs[seg].kind === k ? ' on' : ''}" data-ch-kind="${k}" aria-pressed="${s.segs[seg].kind === k}"${R}>${KIND_TEXT[k]}</button>`).join('')}`;
+      `<button type="button" class="seg-k${s.segs[seg].kind === k ? ' on' : ''}" data-ch-kind="${k}" aria-pressed="${s.segs[seg].kind === k}"${R}>${KIND_TEXT[k]}</button>`).join('')}${s.segs[seg].kind === 'steel' ? dzIn(`data-ch-dz`, s.segs[seg].dz ?? 0, R) : ''}`;
     chooser.hidden = false;
     const w = chooser.offsetWidth, h = chooser.offsetHeight;
     chooser.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)))}px`;
@@ -104,9 +104,27 @@ export function createSubstructurePanel(o: {
     const i = chooserSeg, k = b.dataset.chKind as SubKind;
     sel = { part: k === 'steel' ? 'beam' : 'fund', seg: i };
     const r = chooser.getBoundingClientRect();
-    patch(s, { segs: s.segs.map((x, j) => (j === i ? { kind: k } : x)) });
+    patch(s, { segs: s.segs.map((x, j) => (j === i ? { ...(k === 'steel' && x.dz ? { dz: x.dz } : {}), kind: k } : x)) });
     showChooser(i, r.left + r.width / 2, r.bottom + 22);
   });
+  // 0.430 (Basti): Stahlträger-Abschnitt um ein Maß absenken (−) / anheben (+)
+  chooser.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    const s = cur();
+    if (!t.matches('[data-ch-dz]') || !s || chooserSeg < 0) return;
+    const r = chooser.getBoundingClientRect(), i = chooserSeg;
+    setDz(s, i, t.value);
+    showChooser(i, r.left + r.width / 2, r.bottom + 22);
+  });
+  chooser.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('input')) { e.preventDefault(); (e.target as HTMLInputElement).blur(); } });
+  function setDz(s: Substructure, i: number, raw: string) {
+    const v = Number(String(raw).replace(',', '.').replace('+', ''));
+    const dz = Number.isFinite(v) ? Math.round(v) : 0;
+    patch(s, { segs: s.segs.map((x, j) => (j === i ? (dz ? { kind: x.kind, dz } : { kind: x.kind }) : x)) });
+  }
+  function dzIn(attr: string, v: number, R: string) {
+    return `<label class="sub-dz" title="Diesen Stahlträger-Abschnitt absenken (z. B. -150) oder anheben (z. B. 150). Die Abschnitte daneben bleiben."><span>Höhe ±</span><input type="number" step="10" ${attr} value="${Math.round(v)}"${R} /><span class="muted small">mm</span></label>`;
+  }
 
   const fmt = (v: number) => Math.round(v).toLocaleString('de-DE');
   function letter(i: number) { return i < 26 ? String.fromCharCode(65 + i) : `P${i + 1}`; }
@@ -889,7 +907,7 @@ export function createSubstructurePanel(o: {
       return `<div class="sub-seg${on ? ' on' : ''}">
           <div class="sub-seg-head"><button type="button" class="sub-seg-name" data-sub-segpick="${i}"><b>${letter(i)}–${letter(i + 1)}</b> <span class="muted small">${esc(segText(g))}</span></button>
             <label class="sub-len" title="Länge ändern – die folgenden Punkte wandern mit"><input type="number" step="50" data-sub-len="${i}" value="${Math.round(g.length)}"${R} /><span class="muted small">mm</span></label></div>
-          <div class="sub-seg-kinds">${kinds}
+          <div class="sub-seg-kinds">${kinds}${g.kind === 'steel' ? dzIn(`data-sub-dz="${i}"`, s.segs[i]?.dz ?? 0, R) : ''}
             <button type="button" class="icon-btn" data-sub-split="${i}"${R} title="Abschnitt in der Mitte teilen">✂</button>
             <button type="button" class="icon-btn" data-sub-segdel="${i}"${s.pts.length <= 2 ? ' disabled' : R} title="${i > 0 && i < s.segs.length - 1 ? 'Strecke löschen – der Unterbau wird hier in zwei geteilt' : 'Strecke löschen'}">✕</button></div>
         </div>`;
@@ -1056,7 +1074,7 @@ export function createSubstructurePanel(o: {
     const kb = t.closest<HTMLElement>('[data-sub-kind]');
     if (kb) {
       const i = Number(kb.dataset.seg), k = kb.dataset.subKind as SubKind;
-      patch(s, { segs: s.segs.map((x, j) => (j === i ? { kind: k } : x)) });
+      patch(s, { segs: s.segs.map((x, j) => (j === i ? { ...(k === 'steel' && x.dz ? { dz: x.dz } : {}), kind: k } : x)) });
       return;
     }
     if (t.closest('[data-sub-split]')) {
@@ -1092,6 +1110,7 @@ export function createSubstructurePanel(o: {
     if (t.dataset.subProf) { patch(s, { [t.dataset.subProf]: t.value } as Partial<Substructure>); return; }
     if (t.matches('[data-sub-name]')) { t.blur(); patch(s, { name: t.value }); return; }
     if (t.matches('[data-sub-top]')) { t.blur(); patch(s, { top: t.value.trim() && Number.isFinite(n) && n > 0 ? n : undefined }); return; }
+    if (t.dataset.subDz !== undefined) { t.blur(); setDz(s, Number(t.dataset.subDz), t.value); return; }
     if (t.dataset.subLen !== undefined) { t.blur(); if (!Number.isFinite(n)) { draw(); return; } change(s.id, setSegLength(s, Number(t.dataset.subLen), n)); return; }
     if (t.dataset.subShow) { patch(s, { [t.dataset.subShow]: !t.checked } as Partial<Substructure>); return; }
     if (t.matches('[data-sub-glass]')) patch(s, { glass: t.checked });

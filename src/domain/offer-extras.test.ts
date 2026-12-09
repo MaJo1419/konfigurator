@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanExtras, cleanRates, extraLines, extrasTotal } from './offer-extras';
 
-describe('Montage/Elektrik (0.431)', () => {
+describe('Montage/Elektrik (0.432)', () => {
   it('rechnet pauschal x % vom Mechanik-Angebot', () => {
     const l = extraLines({ montage: 'pct', elektrik: 'calc' }, { montagePct: 8, elektrikPct: 12 }, 100_000);
     expect(l).toEqual([{ key: 'montage', label: 'Montage', pct: 8, amount: 8000 }]);

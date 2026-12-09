@@ -4,7 +4,7 @@ import type { ExtraRates } from '@/domain/offer-extras';
 import { esc, toast } from '@/ui/dom';
 
 /**
- * 0.431 (Basti 2026-12-09): Admin › Einstellungen › Montage, Elektrik & Fracht.
+ * 0.432 (Basti 2026-12-09): Admin › Einstellungen › Montage, Elektrik & Fracht.
  * Prozentsätze für „pauschal x % vom Mechanik-Angebot“. Kalkulation und Fracht: coming soon.
  */
 export function renderOfferCalcTab(host: HTMLElement): void {

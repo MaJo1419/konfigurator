@@ -2,7 +2,7 @@ import { EXTRA_LABEL, type ExtraKey, type ExtraMode, type ExtraRates, type Offer
 import { esc } from '@/ui/dom';
 
 /**
- * 0.431 (Basti): Abschnitt „Montage, Elektrik & Fracht“ – im Angebotsfenster und in der Angebot-Karte gleich.
+ * 0.432 (Basti): Abschnitt „Montage, Elektrik & Fracht“ – im Angebotsfenster und in der Angebot-Karte gleich.
  * Montage/Elektrik: ohne · pauschal x % vom Mechanik-Angebot · Kalkulation (coming soon). Fracht: coming soon.
  */
 const pctText = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });

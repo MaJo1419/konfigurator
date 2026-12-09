@@ -1,5 +1,5 @@
 /**
- * 0.431 (Basti 2026-12-09): Montage, Elektrik und Fracht beim Angebot.
+ * 0.432 (Basti 2026-12-09): Montage, Elektrik und Fracht beim Angebot.
  * Montage/Elektrik: Variante 1 pauschal x % vom Mechanik-Angebot (Satz im Admin), Variante 2 Kalkulation (kommt noch).
  * Fracht: kommt noch. Die Wahl gilt je Anlage (Project.offerExtras).
  */
