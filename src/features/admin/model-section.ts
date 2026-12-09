@@ -116,6 +116,8 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
   onAddPort?: (p: [number, number, number]) => void;
   /** gemessenen Punkt als Einfügepunkt YE übernehmen */
   onSetInsert?: (p: [number, number, number]) => void;
+  /** 0.435: neues Modell gespeichert, YE sitzt jetzt im Nullpunkt (Formular nachführen) */
+  onYeZero?: () => void;
   /** 0.102: parametrisches Bauteil – 3D aus dem Generator (null = Bauart 3D-Modell) */
   generated?: () => Promise<import('three').Object3D | null>;
   /** 0.105: Klick auf ein Teil in der 3D-Ansicht (PA-Editor) */
@@ -323,12 +325,16 @@ export function attachModelSection(dlg: HTMLElement, asset: Asset, extra: {
       const preview = await v.snapshot(480, 360, 'image/jpeg');
       const zero = imported.frames?.find((f) => isZeroFrame(f.name));
       setStatus('Wird hochgeladen …');
+      const yeZero = !current.insert && !current.gen;
       current = await uploadModel(current, {
         glb: imported.glb, preview, step: keepStep.checked || fromZip || hull ? step : undefined, fileName: (fromZip ? `${picked.filter(isZip).map((f) => f.name).join(', ')}: ` : '') + (glbFile && stepFile ? `${glbFile.name} + ${stepFile.name}` : file.name), measured, frames: imported.frames,
         triangles: imported.triangles, ratio: imported.ratio, hull,
         // 0.390 (Basti): „ksy-fliencky“ in der Datei → Nullpunkt sitzt automatisch dort (auch wenn vorher ein anderer eingestellt war)
         origin: zero ? { preset: 'ins', offset: [0, 0, 0], rotZ: 0 } : undefined,
+        // 0.435 (Basti): neues Modell → YE sitzt im Nullpunkt (statt Mitte der Einlaufkante)
+        insert: yeZero ? [0, 0, 0] : undefined,
       });
+      if (yeZero) extra.onYeZero?.();
       // Maße übernehmen, wenn noch keine eingetragen sind
       const empty = (['laenge', 'breite', 'hoehe'] as const).every((k) => !dlg.querySelector<HTMLInputElement>(`[name=dim-${k}]`)!.value);
       if (empty) takeDims.click();

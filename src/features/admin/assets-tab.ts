@@ -5,6 +5,7 @@ import type { Catalog } from '@/data/catalog-repo';
 import { normalizeKurz } from '@/domain/placement';
 import { readRules } from './rules-section';
 import { assetCsvDialog } from './csv-import';
+import { assetBatchDialog } from './asset-batch-import';
 import { fencePartsDialog, walkPartsDialog } from './fence-parts';
 import { laufArtFromName, laufArtOf, laufArtText, LAUF_ARTEN } from '@/domain/walkway';
 import { fenceNameUnknown, fenceRoleOf, fenceRoleText, ZAUN_ARTEN, zaunArtValue } from '@/domain/fence';
@@ -255,7 +256,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
         title="${st.edit ? 'Bearbeiten in der Liste beenden (sperren)' : 'Gesperrt – antippen: Name, Kurzzeichen, WW-Seite, Preis und Info direkt in der Tabelle ändern'}">${st.edit ? '🔓 Bearbeiten' : '🔒 Gesperrt'}</button>
       ${groups ? '' : '<button type="button" class="btn" data-action="fence-parts" title="Fehlende Teile des Sicherheitszauns anlegen (Zaunelement, Türen, Hydraulik, Schiebetüren, Portal)">▦ Zaun-Standardteile</button>'}
       ${groups ? '' : '<button type="button" class="btn" data-action="walk-parts" title="Fehlende Preisteile für Übergänge und Laufwege anlegen (Laufsteg je m, Treppenstufe, Zwischenpodest, Geländer je m, Stütze)">▦ Laufweg-Standardteile</button>'}
-      ${groups ? '' : '<button type="button" class="btn" data-action="csv-import" title="Viele Assets auf einmal aus einer CSV-Datei (Excel) anlegen: Name, Werkzeugwechselseite, Kurzzeichen">⇪ CSV-Import</button>'}
+      ${groups ? '' : '<button type="button" class="btn" data-action="csv-import" title="Viele Assets auf einmal aus einer CSV-Datei (Excel) anlegen: Name, Werkzeugwechselseite, Kurzzeichen">⇪ CSV-Import</button><button type="button" class="btn" data-action="batch-import" title="Viele Assets auf einmal mit 3D-Modell: Excel/CSV-Liste + STEP-Dateien, Umwandlung im Hüllmodell-Werkzeug">⇪ Sammel-Import (mit 3D)</button>'}
       <button type="button" class="btn accent" data-action="new">+ ${groups ? 'Maschinengruppe' : 'Asset'}</button>
     </div>
     <div class="sel-bar" role="region" aria-label="Sammelaktionen für die abgehakten Zeilen" data-sel-bar hidden>
@@ -435,6 +436,7 @@ export function renderAssetsTab(panel: HTMLElement, c: Catalog, groups: boolean)
     },
     new: () => newAssetDialog(c, groups),
     'csv-import': () => assetCsvDialog(c),
+    'batch-import': () => assetBatchDialog(c),
     'fence-parts': () => fencePartsDialog(c),
     'walk-parts': () => walkPartsDialog(c),
     'zaun-art': () => { /* Auswahl – gespeichert wird beim Ändern */ },

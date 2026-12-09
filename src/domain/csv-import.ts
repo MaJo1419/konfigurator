@@ -60,7 +60,7 @@ export function parseCsv(text: string, delim = detectDelimiter(text)): string[][
 }
 
 /** Überschrift einer Spalte vereinfachen: klein, ohne Umlaute/Leerzeichen/Satzzeichen */
-const simple = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
+export const simple = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
 
 export interface CsvTable<K extends string> {
   /** je Datenzeile: Zeilennummer in der Datei (1 = Kopfzeile) und Werte je Spalte */
@@ -73,7 +73,11 @@ export interface CsvTable<K extends string> {
 
 /** Kopfzeile den bekannten Spalten zuordnen (mehrere Schreibweisen je Spalte), leere Zeilen weglassen */
 export function readTable<K extends string>(text: string, columns: Record<K, readonly string[]>): CsvTable<K> {
-  const all = parseCsv(text);
+  return readRows(parseCsv(text), columns);
+}
+
+/** 0.435: wie readTable, aber aus fertigen Zeilen (z. B. aus einer Excel-Datei) */
+export function readRows<K extends string>(all: string[][], columns: Record<K, readonly string[]>): CsvTable<K> {
   const headIdx = all.findIndex((r) => r.some((x) => x.trim()));
   const keys = Object.keys(columns) as K[];
   if (headIdx < 0) return { rows: [], missing: keys, ignored: [] };
@@ -96,7 +100,7 @@ export const sameName = (a: string, b: string): boolean =>
   a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** Kurzzeichen prüfen: leer erlaubt; sonst nur Buchstaben, höchstens 6 (wie im Katalog) */
-function checkKurz(raw: string): { kurz?: string; err?: string } {
+export function checkKurz(raw: string): { kurz?: string; err?: string } {
   if (!raw) return {};
   const kurz = normalizeKurz(raw);
   if (kurz !== raw.replace(/\s+/g, '')) return { err: `Kurzzeichen „${raw}“: nur Buchstaben, höchstens 6 (z. B. ZD)` };
