@@ -4447,6 +4447,21 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .mc-list-wrap { max-height: 60vh; overflow: auto; margin-top: 8px; }
 .mc-members td code { white-space: nowrap; }
 .ap-code code { font-weight: 700; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+
+/* 0.431 Montage, Elektrik & Fracht im Angebot */
+.oex-grp { display: grid; gap: 0; padding: 4px 10px 6px; }
+.oex-grp > b { font-size: .92rem; }
+.offer-pop .oex-grp label.oex-opt, .oex-grp label.oex-opt { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; cursor: pointer; }
+.oex-grp label.oex-opt input { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 1px 0 0; accent-color: var(--accent); flex-shrink: 0; }
+.oex-grp label.soon { cursor: default; opacity: .6; }
+.oex-soon { display: inline-block; font-size: .68rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, #f59e0b 22%, transparent); color: #b45309; vertical-align: 1px; }
+.olv-set .oex-grp { padding: 4px 0 6px; }
+.oc { display: grid; gap: 12px; }
+.oc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.oc-card h3 { margin: 0 0 8px; }
+.oc-card h4 { margin: 10px 0 4px; font-size: .92rem; }
+.oc-pct .row { align-items: center; gap: 6px; }
+.oc-pct input { width: 110px; font-size: 1.1rem; font-weight: 600; }
 /* 0.430 Unterbau: Stahlträger absenken/anheben */
 .sub-dz { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; white-space: nowrap; }
 .sub-dz input { width: 76px; min-height: 0; padding: 3px 6px; }

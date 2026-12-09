@@ -14,6 +14,7 @@ import { kennung } from '@/domain/catalog';
 import { L, T, dateText, euro, missingTexts, num, offerLang, setOfferLang, type Lang, type LangDict } from '@/domain/offer-i18n';
 import type { Offer, OfferAccessory, OfferHead, OfferPosition, OfferSection } from '@/domain/offer';
 import type { InfoList, InfoListRow } from '@/domain/offer-lists';
+import { extrasTotal } from '@/domain/offer-extras';
 import { CAPA_FIELDS, fmtN, type CapaCut, type CapaReport } from '@/domain/simulation/capa-report';
 import { MM, TILE_VARS, growTile, textHeight, fillVars, type PageKind, type TableDesign, type TileDesign, type VarMap } from '@/domain/offer-layout';
 import { blockText, blocksContent, optionLines, optionsHeight } from './offer-blocks';
@@ -324,6 +325,22 @@ function cover(head: OfferHead, plantName: string, drawing: string | null): Cont
   } as Content;
 }
 
+// ---------- Summen (0.431 mit Montage/Elektrik) ----------
+
+/** Gesamtsumme netto: Mechanik (alle Positionen) + Montage/Elektrik pauschal */
+export const grossOf = (offer: Offer) => offer.total + extrasTotal(offer.extras);
+const extraLabel = (e: NonNullable<Offer['extras']>[number]) => T('{0} ({1} % vom Mechanik-Angebot)', T(e.label), num(e.pct));
+/** Summenzeilen: ohne Zuschläge „Summe netto (n Positionen)“, sonst Summe Mechanik, Montage, Elektrik, Gesamtsumme netto */
+function totalRows(offer: Offer): { label: string; value: number; total: boolean }[] {
+  const n = plural(offer.positions.length, 'Position', 'Positionen');
+  if (!offer.extras?.length) return [{ label: T('Summe netto ({0})', n), value: offer.total, total: true }];
+  return [
+    { label: T('Summe Mechanik ({0})', n), value: offer.total, total: false },
+    ...offer.extras.map((e) => ({ label: extraLabel(e), value: e.amount, total: false })),
+    { label: T('Gesamtsumme netto'), value: grossOf(offer), total: true },
+  ];
+}
+
 // ---------- Zusammenfassung ----------
 
 function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, lists: InfoList[]): Content {
@@ -336,7 +353,7 @@ function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, 
   const tiles: Content[] = [
     tile(T('Positionen').replace(/^./, (x) => x.toUpperCase()), num(offer.positions.length)),
     ...(grouped ? [tile(T('Bereiche'), num(grouped.length))] : []),
-    tile(T('Gesamtpreis netto'), formatEuro(offer.total), true),
+    tile(T('Gesamtpreis netto'), formatEuro(grossOf(offer)), true),
   ];
   const kv = (rows: [string, string, boolean?][]): Content => ({
     table: { widths: ['auto', '*'], body: rows.map(([k, v, b]) => [{ text: k, style: 'muted' }, { text: v, bold: !!b, alignment: 'right' }]) },
@@ -346,12 +363,13 @@ function summary(head: OfferHead, offer: Offer, grouped: OfferSection[] | null, 
     [T('Maschinen'), formatEuro(machines)],
     [T('Optionen'), formatEuro(options)],
     ...(grouped ? grouped.map((s) => [s.title, formatEuro(s.total)] as [string, string]) : []),
+    ...(offer.extras?.length ? [[T('Summe Mechanik'), formatEuro(offer.total), true] as [string, string, boolean], ...offer.extras.map((e) => [extraLabel(e), formatEuro(e.amount)] as [string, string])] : []),
   ];
   const left: Content[] = [{ text: T('Anlage'), bold: true, margin: [0, 0, 0, 4] }];
   left.push(head.rows.length ? kv(head.rows.map((r) => [r.label, r.value])) : { text: T('Keine Verkaufs-Infos eingetragen.'), style: 'muted' });
   const right: Content[] = [{ text: T('Preise'), bold: true, margin: [0, 0, 0, 4] }, kv(prices), {
     margin: [0, 4, 0, 0],
-    table: { widths: ['*', 'auto'], body: [[{ text: T('Summe netto'), bold: true }, { text: formatEuro(offer.total), bold: true, alignment: 'right' }]] },
+    table: { widths: ['*', 'auto'], body: [[{ text: T('Summe netto'), bold: true }, { text: formatEuro(grossOf(offer)), bold: true, alignment: 'right' }]] },
     layout: { hLineWidth: (i: number) => (i === 0 ? 1.2 : 0), vLineWidth: () => 0, hLineColor: () => INK, paddingLeft: () => 0, paddingRight: () => 0, paddingTop: () => 4 },
   } as Content];
   const sums = lists.filter((l) => l.numeric);
@@ -392,8 +410,10 @@ function overviewTable(offer: Offer, grouped: OfferSection[] | null, afterSummar
       kinds.push('sub');
     }
   } else for (const p of offer.positions) { body.push(row(p)); kinds.push('row'); }
-  body.push([{ text: T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen')), colSpan: 5, bold: true, fontSize: 10.5 }, '', '', '', '', { text: formatEuro(offer.total), bold: true, fontSize: 10.5, alignment: 'right' }]);
-  kinds.push('total');
+  for (const r of totalRows(offer)) {
+    body.push([{ text: r.label, colSpan: 5, bold: true, fontSize: r.total ? 10.5 : 9 }, '', '', '', '', { text: formatEuro(r.value), bold: true, fontSize: r.total ? 10.5 : 9, alignment: 'right' }]);
+    kinds.push(r.total ? 'total' : 'sum');
+  }
   const th = (t: string, right = false) => ({ text: t, style: 'th', alignment: right ? 'right' : 'left' });
   const last = kinds.length - 1;
   return {
@@ -443,12 +463,12 @@ function sumLine(offer: Offer): Content {
     margin: [0, 8, 0, 0],
     table: {
       widths: ['*', 'auto'],
-      body: [[
-        { text: T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen')), bold: true, fontSize: 12 },
-        { text: formatEuro(offer.total), bold: true, fontSize: 12, alignment: 'right' },
-      ]],
+      body: totalRows(offer).map((r) => [
+        { text: r.label, bold: true, fontSize: r.total ? 12 : 10 },
+        { text: formatEuro(r.value), bold: true, fontSize: r.total ? 12 : 10, alignment: 'right' },
+      ]),
     },
-    layout: { hLineWidth: (i: number) => (i === 0 ? 1.5 : 0), vLineWidth: () => 0, paddingTop: () => 6 },
+    layout: { hLineWidth: (i: number, node: ContentTable) => (i === 0 ? 1.5 : i === node.table.body.length - 1 && i > 0 ? 0.8 : 0), vLineWidth: () => 0, paddingTop: () => 6 },
   } as Content;
 }
 
@@ -825,10 +845,11 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
     }
   } else offer.positions.forEach(row);
   if (t.sum) {
-    const label = T('Summe netto ({0})', plural(offer.positions.length, 'Position', 'Positionen'));
-    body.push(n > 1 ? [{ text: label, colSpan: n - 1, bold: true }, ...pad(n - 2), { text: formatEuro(offer.total), bold: true, alignment: 'right', noWrap: true }]
-      : [{ text: `${label}: ${formatEuro(offer.total)}`, bold: true }]);
-    kinds.push('sum');
+    for (const r of totalRows(offer)) {
+      body.push(n > 1 ? [{ text: r.label, colSpan: n - 1, bold: true }, ...pad(n - 2), { text: formatEuro(r.value), bold: true, alignment: 'right', noWrap: true }]
+        : [{ text: `${r.label}: ${formatEuro(r.value)}`, bold: true }]);
+      kinds.push(r.total ? 'sum' : 'sub');
+    }
   }
   const last = body.length - 1;
   let zebra = 0;
@@ -857,7 +878,11 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
  */
 export function sumVars(offer: Offer, sections: OfferSection[] | undefined, lists: InfoList[]): Record<string, string> {
   const out: Record<string, string> = {
-    'Summe netto': formatEuro(offer.total),
+    'Summe netto': formatEuro(grossOf(offer)),
+    // 0.431: Mechanik = alle Positionen, dazu Montage/Elektrik pauschal (leer, wenn nicht gewählt)
+    'Summe Mechanik': formatEuro(offer.total),
+    Montage: formatEuro(offer.extras?.find((e) => e.key === 'montage')?.amount ?? 0),
+    Elektrik: formatEuro(offer.extras?.find((e) => e.key === 'elektrik')?.amount ?? 0),
     'Summe Maschinen': formatEuro(offer.positions.reduce((s, p) => s + p.machinePrice, 0)),
     'Summe Optionen': formatEuro(offer.positions.reduce((s, p) => s + p.accessoryPrice, 0)),
     Positionen: String(offer.positions.length),
