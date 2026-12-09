@@ -1121,7 +1121,7 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 /* 0.089: NGO-Vorlage mit Überschriften und Bausteinen */
 .tpl-editor { display: grid; gap: 4px; margin-top: 8px; }
 .tpl-rows { display: grid; }
-.tpl-head { display: grid; grid-template-columns: 28px 24px minmax(180px, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 14px 0 6px; border-bottom: 2px solid var(--accent); }
+.tpl-head { display: grid; grid-template-columns: 28px 24px minmax(180px, 1fr) auto auto auto auto; gap: 8px; align-items: center; padding: 14px 0 6px; border-bottom: 2px solid var(--accent); }
 .tpl-head input[data-f=name] { font-weight: 700; font-size: 1.05rem; }
 .tpl-head .drag-handle { margin-top: 0; }
 .tpl-head .tpl-multi { white-space: nowrap; margin: 0; }

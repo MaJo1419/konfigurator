@@ -5,7 +5,7 @@ import {
 } from '@/domain/catalog';
 import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/domain/generators/pa';
 import { cleanValue, familyOf, genDerive, genNames, genOf, paramLimits, partsText, type AssetGen, type GenValues } from '@/domain/generators';
-import { openDialog } from '@/ui/dialog';
+import { fail, openDialog } from '@/ui/dialog';
 import { esc } from '@/ui/dom';
 
 /** 0.403: Fenster kann in der Funktionszentrale (anderes Browserfenster) liegen – dort greift instanceof nicht */
@@ -133,7 +133,7 @@ export function openSettingsPopup(opts: {
       const stds = n.multi ? defaultChoices(n, owner) : [defaultChoice(n, owner)];
       const cur = ngoVal(n);
       const on = (c: NgoChoice) => (Array.isArray(cur) ? cur.includes(choiceKey(c)) : cur === choiceKey(c));
-      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}"><legend>${esc(n.name)}${n.multi ? ' <span class="muted small">mehrere wählbar</span>' : ''}</legend>
+      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}"><legend>${esc(n.name)}${n.multi ? ` <span class="muted small">mehrere wählbar${n.required ? ', mindestens eins' : ''}</span>` : ''}</legend>
         ${allowedChoices(n, owner).map((c) => {
           const k = `${n.id}|${choiceKey(c)}`;
           return `<label class="ngo-opt">
@@ -215,6 +215,9 @@ export function openSettingsPopup(opts: {
       if (hasGen && presets.length) { r.preset = preset; r.manual = preset ? [...manual].filter((v) => presetRows().some((x) => x.v === v)) : []; }
       if (list.length) {
         r.selections = readNgo(f);
+        // 0.437: „mindestens eins“ bei „mehrere wählbar“
+        const empty = list.find((n) => n.kind === 'choice' && n.multi && n.required && !(r.selections![n.id] as string[] | undefined)?.length);
+        if (empty) fail(`Bei „${empty.name}“ muss mindestens ein Baustein angehakt sein.`);
         if (editing || !item.ngo) r.copy = copyOf(f);
       }
       await opts.onSave(r);
@@ -481,6 +484,17 @@ export function openSettingsPopup(opts: {
   });
   form.addEventListener('input', update);
   form.addEventListener('change', update);
+  // 0.437: letzten Haken einer Überschrift mit „mindestens eins“ nicht abwählen lassen
+  form.addEventListener('change', (e) => {
+    const x = e.target as HTMLInputElement;
+    if (x.type !== 'checkbox' || x.checked || !x.name.startsWith('ngo:')) return;
+    const n = list.find((y) => `ngo:${y.id}` === x.name);
+    if (n?.kind !== 'choice' || !n.multi || !n.required) return;
+    if (form.querySelector(`input[name="${CSS.escape(x.name)}"]:checked`)) return;
+    x.checked = true;
+    form.querySelector<HTMLElement>('.msg')!.textContent = `Bei „${n.name}“ muss mindestens ein Baustein angehakt sein.`;
+    update();
+  });
   form.addEventListener('focusout', (e) => {
     if (!hasGen) return;
     const el = e.target as HTMLInputElement;
