@@ -828,6 +828,8 @@ export interface Project {
   fences?: import('./fence').Fence[];
   /** 0.286 (Basti): alle Zäune im Angebot als eine Position ganz am Schluss, ohne Positionsnummer */
   fenceAsOne?: boolean; // 0.289: fehlt = an (Standard)
+  /** 0.431 (Basti): Montage/Elektrik/Fracht im Angebot, siehe domain/offer-extras.ts */
+  offerExtras?: import('./offer-extras').OfferExtras;
   /** 0.293 (Basti): Bild fürs Angebot für die Zaun-Position (Prospekt); fehlt = 3D-Bild aller Zäune */
   fencePhoto?: PhotoRef;
   /** 0.309 (Basti): eine Halle – seit 0.311 nur noch gelesen (alte Anlagen), siehe `halls` */

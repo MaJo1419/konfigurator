@@ -60,7 +60,10 @@ export interface Offer {
   positions: OfferPosition[];
   /** Positionen, deren Maschine es im Katalog nicht mehr gibt */
   missing: number;
+  /** Summe aller Positionen (Mechanik) */
   total: number;
+  /** 0.431: Montage/Elektrik pauschal – stehen unter der Summe Mechanik */
+  extras?: import('./offer-extras').ExtraLine[];
 }
 
 /** Positionsnummer: 1 → „010“, 2 → „020“, 12 → „120“, 100 → „1000“ */

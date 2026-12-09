@@ -10,6 +10,8 @@ import { errorText } from '@/core/errors';
 import type { OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import { LANGS, isForeign, langName, type ForeignLang, type Lang } from '@/domain/offer-i18n';
 import { dockHeadButtons, type SideDock } from './side-dock';
+import type { ExtraRates, OfferExtras } from '@/domain/offer-extras';
+import { extrasHtml, readExtras } from './offer-extras-ui';
 
 export type OfferPartKey = 'cover' | 'summary' | 'table' | 'picture' | 'details' | 'capa';
 export interface OfferLiveOpts { withAreas: boolean; pics: Set<string>; parts: Record<OfferPartKey, boolean>; lists: Set<string>; letter: boolean }
@@ -27,6 +29,11 @@ export interface OfferLiveCtx {
   hasFences(): boolean;
   fenceAsOne(): boolean;
   setFenceAsOne(v: boolean): void;
+  /** 0.431 (Basti): Montage/Elektrik/Fracht – gilt für die Anlage */
+  extras(): OfferExtras | undefined;
+  setExtras(e: OfferExtras): void;
+  rates(): Promise<ExtraRates>;
+  readOnly(): boolean;
   /** alle Positionen (für „Vorschaubilder“) */
   uids(): Promise<string[]>;
   build(o: OfferLiveOpts, tpl: OfferTemplate | null, lang: Lang): Promise<{ bytes: Uint8Array; name: string; missing: string[] } | null>;
@@ -103,6 +110,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
   let templates: OfferTemplates | null = null;
   let tpl: OfferTemplate | null = null;
   let lists: { key: string; label: string; info: string }[] = [];
+  let rates: ExtraRates | null = null;
   let last: { bytes: Uint8Array; name: string } | null = null;
   /** 0.413: angezeigte Sprache der Vorschau */
   let view: Lang = 'de';
@@ -119,6 +127,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
     // ohne eigene Wahl: Haken nach der Vorlage
     if (tpl && !Object.keys(ch.parts).length) ch.parts = { ...templateParts(tpl) };
     lists = await ctx.lists().catch(() => []);
+    rates = await ctx.rates().catch(() => null);
     loaded = true;
     drawSettings();
   }
@@ -140,6 +149,8 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       ${partOn('details') ? box('data-olv-flag="pics"', ch.pics, 'Vorschaubilder', 'Bild bei jeder Position') : ''}
       ${ctx.hasAreas() ? box('data-olv-flag="areas"', ch.areas, 'Nach Bereichen gliedern') : ''}
       ${ctx.hasFences() ? box('data-olv-fence', ctx.fenceAsOne(), 'Zaun als eine Position am Schluss', 'alle Zäune zusammen, ohne Pos.-Nr.') : ''}
+      <div class="olv-sec">Montage, Elektrik &amp; Fracht</div>
+      ${extrasHtml(ctx.extras(), rates, 'oex-live', ctx.readOnly())}
       ${lists.length ? `<div class="olv-sec">Technische Listen</div>${lists.map((l) => box(`data-olv-list="${esc(l.key)}"`, ch.lists[l.key] !== false, l.label, l.info)).join('')}` : ''}
       <div class="olv-sec">Vorschau</div>
       ${box('data-olv-flag="auto"', ch.auto, 'Automatisch aktualisieren', 'nach jeder Änderung an der Anlage')}`;
@@ -214,6 +225,7 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
       return;
     }
     if (t.matches('[data-olv-fence]')) { ctx.setFenceAsOne(t.checked); settingChanged(); return; }
+    if (t.matches('[data-oex]')) { ctx.setExtras(readExtras(setEl, ctx.extras())); settingChanged(); return; }
     if (t.dataset.olvPart) { ch.parts = { ...ch.parts, [t.dataset.olvPart]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvList) { ch.lists = { ...ch.lists, [t.dataset.olvList]: t.checked }; settingChanged(); return; }
     if (t.dataset.olvFlag) {

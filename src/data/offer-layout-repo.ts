@@ -1,6 +1,7 @@
 import { doc } from 'firebase/firestore';
 import { LANGS, applyMoves, cleanLangDict, emptyDict, type ForeignLang, type LangDict, type TextMove } from '@/domain/offer-i18n';
 import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
+import { cleanRates, type ExtraRates } from '@/domain/offer-extras';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 import { getDoc, onSnapshot, setDoc } from './fs';
@@ -94,3 +95,11 @@ export async function moveTranslations(moves: TextMove[]): Promise<number> {
   }
   return n;
 }
+
+/** 0.431: Sätze für Montage/Elektrik pauschal (settings/offerCalc) */
+const calcRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerCalc');
+export async function getExtraRates(): Promise<ExtraRates> {
+  const s = await getDoc(calcRef());
+  return cleanRates(s.exists() ? s.data() : null);
+}
+export const saveExtraRates = (r: ExtraRates) => setDoc(calcRef(), { ...cleanRates(r), updatedAt: Date.now() });

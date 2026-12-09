@@ -12,6 +12,8 @@ import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
+import type { ExtraRates } from '@/domain/offer-extras';
+import { extrasHtml, readExtras, sameExtras } from './offer-extras-ui';
 import { LANGS, isForeign, langName, localeOf, type ForeignLang, type Lang } from '@/domain/offer-i18n';
 import type { DesignAssets, Img } from './offer-layout-pdf';
 import { catalogNgoSet, defaultNgoValue, displayName, firstLine, kennung, formatEuro, selectedChoice, isActive, isGroup, itemNgoSet, itemPrice, isItemFixed, hasAssetInfo, sawFloorZ, sawFloorT, machineBaseZ, snapshotNgos, type Asset, type Ngo, type NgoOwner, type Project, type ProjectItem } from '@/domain/catalog';
@@ -572,6 +574,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     hasFences: () => !!project?.fences?.length,
     fenceAsOne: () => project?.fenceAsOne !== false,
     setFenceAsOne: (v) => { if (project && !readOnly) persist({ ...project, fenceAsOne: v }); else readOnlyHint(); },
+    // 0.431 Montage/Elektrik/Fracht
+    extras: () => project?.offerExtras,
+    setExtras: (e) => { if (project && !readOnly) persist({ ...project, offerExtras: e }); else readOnlyHint(); },
+    rates: () => loadExtraRates(),
+    readOnly: () => readOnly,
     uids: async () => {
       if (!project || !catalog) return [];
       const { buildOffer } = await import('@/domain/offer');
@@ -3462,6 +3469,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
         localStorage.setItem(OFFER_PARTS_KEY, JSON.stringify({ parts, lists: { ...prev.lists, ...lists } } satisfies OfferChoice));
       } catch { /* egal */ }
       // 0.430 (Basti): Zaun-Schalter auch im Angebotsfenster – gilt für die Anlage; Zaun-Bild folgt der neuen Position (fence:all ↔ je Zaun)
+      // 0.431 (Basti): Montage/Elektrik/Fracht – gilt für die Anlage
+      const ex = readExtras(popEl, project?.offerExtras);
+      if (project && !readOnly && !sameExtras(ex, project.offerExtras)) persist({ ...project, offerExtras: ex });
       const asOneEl = popEl.querySelector<HTMLInputElement>('[data-offer-fence-asone]');
       if (asOneEl && project && !readOnly && asOneEl.checked !== (project.fenceAsOne !== false)) persist({ ...project, fenceAsOne: asOneEl.checked });
       if ([...pics].some((u) => u.startsWith('fence:'))) { pics.add('fence:all'); for (const f of project?.fences ?? []) pics.add(`fence:${f.id}`); }
@@ -3941,6 +3951,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.404: Angebots-Layout aus dem Admin (fehlt = bisheriges Angebot)
     // 0.405: mehrere Vorlagen – zuletzt gewählte (Browser) oder der Standard
     offerTemplates = await import('@/data/offer-layout-repo').then((r) => r.getOfferTemplates()).catch(() => null);
+    await loadExtraRates();
     let lastTpl: string | null = null;
     try { lastTpl = localStorage.getItem(OFFER_TPL_KEY); } catch { /* egal */ }
     const { findTemplate } = await import('@/domain/offer-layout');
@@ -3988,6 +3999,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         ${partRow(OFFER_PARTS.find((x) => x.key === 'capa')!)}
         ${groups().length ? `<label><input type="checkbox" data-offer-areas /> <span><b>Nach Bereichen gliedern</b><br /><span class="muted small">Zwischensummen je Bereich; im Detail beginnt jeder Bereich auf einer neuen Seite</span></span></label>` : ''}
         ${project?.fences?.length ? `<label><input type="checkbox" data-offer-fence-asone${project.fenceAsOne !== false ? ' checked' : ''}${readOnly ? ' disabled' : ''} /> <span><b>Zaun als eine Position am Schluss</b><br /><span class="muted small">alle Zäune zusammen, ohne Pos.-Nr. (gleicher Schalter wie im Zaun-Fenster)</span></span></label>` : ''}
+        <div class="offer-sec">Montage, Elektrik &amp; Fracht <span class="muted small">gilt für die Anlage</span></div>
+        ${extrasHtml(project?.offerExtras, extraRates, 'oex-pop', readOnly)}
         <div class="offer-sec">Technische Listen <span class="muted small">je eine Seite</span></div>
         ${lists.map((l) => `<label><input type="checkbox" data-offer-list="${esc(l.key)}"${saved.lists[l.key] === false ? '' : ' checked'} />
           <span><b>${esc(l.label)}</b><br /><span class="muted small">${l.rows.length} ${l.rows.length === 1 ? 'Eintrag' : 'Einträge'}${l.numeric ? ` · gesamt ${esc(fmtN(l.total))}${l.unit ? ` ${esc(l.unit)}` : ''}` : ''}</span></span></label>`).join('')
@@ -4031,6 +4044,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     if (t.dataset.convUid) setConveyor(t.dataset.convUid, t.dataset.convK === 'speed' ? 'speed' : 'mode', t.value);
   });
+
+  /** 0.431: Sätze für Montage/Elektrik (Admin) – beim Öffnen von Angebotsfenster/-karte frisch geladen */
+  let extraRates: ExtraRates | null = null;
+  async function loadExtraRates(): Promise<ExtraRates> {
+    const { DEFAULT_RATES } = await import('@/domain/offer-extras');
+    extraRates = await import('@/data/offer-layout-repo').then((r) => r.getExtraRates()).catch(() => extraRates ?? DEFAULT_RATES);
+    return extraRates;
+  }
 
   /** 0.404: Angebots-Layout geladen beim Öffnen des Angebotsfensters */
   let offerLayout: OfferTemplate | null = null;
@@ -4111,6 +4132,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const { buildOffer, offerSections, offerHead } = await import('@/domain/offer');
       const { infoLists } = await import('@/domain/offer-lists');
       const offer = addFences(buildOffer(project.items, catalog), project);
+      // 0.431: Montage/Elektrik pauschal x % vom Mechanik-Angebot
+      const { extraLines } = await import('@/domain/offer-extras');
+      const ex = extraLines(project.offerExtras, extraRates ?? await loadExtraRates(), offer.total);
+      if (ex.length) offer.extras = ex;
       const tags = new Map(offer.positions.map((p) => [p.uid, p.pos]));
       const areas = o.withAreas ? project.areas ?? [] : undefined;
       const needs = layout ? (await import('@/domain/offer-layout')).layoutNeeds(layout) : null;
@@ -4145,7 +4170,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const name = `Angebot ${project.name}`.replace(/[\\/:*?"<>|]+/g, '-').trim();
       const capa = o.parts.capa ? animBar?.capa() ?? null : null;
       if (o.parts.capa && !capa && !quiet) toast('Kapazität: noch keine Linie – Seite bleibt weg.');
-      const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total, count: offer.positions.length, lang }) : undefined;
+      const design = layout ? await offerDesign(layout, { drawing, overview, letter: o.letter, total: offer.total + ex.reduce((s2, e) => s2 + e.amount, 0), count: offer.positions.length, lang }) : undefined;
       const dict = lang !== 'de' ? await import('@/data/offer-layout-repo').then((m) => m.getLangDict(lang)).catch(() => null) : null;
       const missing: string[] = [];
       const bytes = await offerPdfBytes({ plantName: project.name, head, offer, parts: o.parts, drawing, overview, images, pictures: o.pics, sections, lists, sumLists: allLists, capa, design, lang, dict, missing });
