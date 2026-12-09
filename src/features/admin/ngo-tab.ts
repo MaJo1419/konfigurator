@@ -459,7 +459,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
   const table = (n: Extract<Ngo, { kind: 'choice' }>) => `
     ${group(n.id, n.name, n.choices.length)}
     <div class="mx-scroll"><table class="mx" data-mx-ngo="${esc(n.id)}">
-      <thead><tr><th></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${esc(ngoPriceText(ch))}</small></button></th>`).join('')}</tr></thead>
+      <thead><tr><th class="mx-machine"></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${esc(ngoPriceText(ch))}</small></button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => {
         const on = hasTpl(a, t) && a.ngoIds.includes(n.id);
         const allowed = new Set(on ? allowedChoices(n, a).map(choiceKey) : []);
@@ -476,7 +476,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
   const others = otherNgos.length ? `
     ${group('other', 'Weitere NGO', otherNgos.length)}
     <div class="mx-scroll"><table class="mx" data-mx-other>
-      <thead><tr><th></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
+      <thead><tr><th class="mx-machine"></th>${otherNgos.map((n) => `<th><button type="button" class="mx-col" data-mx-col="${esc(n.id)}" title="Bei allen an- oder abhaken">${esc(n.name)}</button></th>`).join('')}</tr></thead>
       <tbody>${members.map((a) => `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${otherNgos.map((n) => `<td><label class="mx-cell"><input type="checkbox" data-mx-has value="${esc(n.id)}" ${hasTpl(a, t) && a.ngoIds.includes(n.id) ? 'checked' : ''} /></label></td>`).join('')}</tr>`).join('')}</tbody>
     </table></div></details>` : '';
   return `<section class="card ngo-matrix">
