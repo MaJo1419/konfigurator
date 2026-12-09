@@ -1,7 +1,10 @@
 /**
  * Maschinencode (Basti 2026-12-07/08): jede platzierte Maschine bekommt einen festen, lesbaren Code für Angebot,
- * Fertigung und SAP (max. 40 Zeichen). Er beginnt immer mit dem Kurzzeichen; danach folgen – in der Reihenfolge
- * der Code-Vorlage – Variablen, GO, NGO, Trenner und fester Text, z. B. „VZO-4000-M55“.
+ * Fertigung und SAP (max. 40 Zeichen). Seit 0.438 (Basti 2026-12-09) ist alles frei anzuordnen: Kurzzeichen, Name,
+ * Asset-Nr., WW-Seite, Variablen, GO, NGO, Trenner und fester Text, z. B. „VZO-4000-M55“. Alte Vorlagen (ohne
+ * Merker „free“) hatten das Kurzzeichen fest vorn – sie bekommen es als ersten Baustein (normCodeParts).
+ * Eine NGO-Überschrift darf mehrmals vorkommen; jeder NGO-Baustein kann auf bestimmte Bausteine der Gruppe
+ * beschränkt sein („only“), damit Teile einer Mehrfachauswahl an verschiedenen Stellen im Code stehen.
  * Gleiche Ausführung = gleicher Code. Eine Code-Vorlage gilt für mehrere Assets (z. B. alle VZO), geändert wird
  * sie einmal. Bausteine werden über den Namen der Variable/GO/NGO gefunden (Groß-/Kleinschreibung egal), damit
  * eine Vorlage zu allen Maschinen mit gleich benannten Variablen passt.
@@ -17,6 +20,14 @@ export const CODE_MAX = 40;
 export const SPECIAL_SUFFIX = '-S';
 
 export type CodePart =
+  /** Merker (unsichtbar): neue Vorlage – Kurzzeichen steht NICHT automatisch vorn (0.438) */
+  | { id: string; kind: 'free' }
+  /** Kurzzeichen des Assets (z. B. VZO) */
+  | { id: string; kind: 'kurz' }
+  /** Name des Assets (ohne Leer-/Sonderzeichen) */
+  | { id: string; kind: 'name' }
+  /** Asset-Nr. (z. B. 00012) */
+  | { id: string; kind: 'nr' }
   /** Trenner, z. B. „-“ – steht nur zwischen zwei Teilen, die wirklich etwas schreiben */
   | { id: string; kind: 'sep'; text: string }
   /** fester Text */
@@ -31,7 +42,17 @@ export type CodePart =
    * NGO: Auswahl → Kürzel des gewählten Bausteins (codes je Bezeichnung, fehlt = Kurzzeichen des Bausteins),
    * Ja/Nein → Kürzel bei „Ja“, Zahl → Kürzel + Zahl (nur > 0)
    */
-  | { id: string; kind: 'ngo'; name: string; code?: string; codes?: Record<string, string> };
+  | { id: string; kind: 'ngo'; name: string; code?: string; codes?: Record<string, string>; /** nur diese Bausteine der Gruppe (choiceCodeKey); leer/fehlt = alle */ only?: string[] };
+
+/** Feste ids des Merkers und des Kurzzeichens alter Vorlagen – damit eingefrorene alte Stände gleich bleiben */
+const FREE_ID = 'free', KURZ_ID = 'kurz';
+/** Alte Vorlage (Kurzzeichen fest vorn) → neue Form mit Kurzzeichen als erstem Baustein; neue bleibt wie sie ist */
+export function normCodeParts(parts: CodePart[]): CodePart[] {
+  if (parts.some((p) => p.kind === 'free')) return parts;
+  return [{ id: FREE_ID, kind: 'free' }, { id: KURZ_ID, kind: 'kurz' }, ...parts];
+}
+/** Deckt dieser NGO-Baustein den Baustein (Bezeichnung) der Gruppe ab? */
+export const covers = (p: Extract<CodePart, { kind: 'ngo' }>, label: string): boolean => !p.only?.length || p.only.includes(choiceCodeKey(label));
 
 export interface CodeTemplate {
   id: string;
@@ -45,7 +66,7 @@ export interface CodeTemplate {
 export type CodeSlot =
   | { kind: 'var'; name: string; values: (number | string)[]; /** größter/längster möglicher Wert (für die Länge) */ widest: string }
   | { kind: 'go'; name: string; kurz: string }
-  | { kind: 'ngo-choice'; name: string; choices: { label: string; kurz: string }[] }
+  | { kind: 'ngo-choice'; name: string; choices: { label: string; kurz: string }[]; multi?: boolean }
   | { kind: 'ngo-bool'; name: string; kurz: string }
   | { kind: 'ngo-number'; name: string; kurz: string; widest: string };
 
@@ -59,7 +80,7 @@ export type CodeValue =
   | { kind: 'ngo-bool'; on: boolean; kurz: string }
   | { kind: 'ngo-number'; value: number; kurz: string };
 
-export interface CodeInput { kurz: string; values: Map<string, CodeValue>; ww?: string; special?: boolean }
+export interface CodeInput { kurz: string; name?: string; nr?: string; values: Map<string, CodeValue>; ww?: string; special?: boolean }
 
 export const nameKey = (s: string) => s.trim().toLowerCase();
 /** Bezeichnung eines NGO-Bausteins als Schlüssel für die Kürzel der Vorlage */
@@ -105,7 +126,7 @@ function ngoSlot(n: Ngo, a?: Pick<Asset, 'ngoChoices'>): CodeSlot {
   if (n.kind === 'choice') {
     const allowed = a?.ngoChoices?.[n.id];
     const list = n.choices.filter((c) => !allowed || allowed.includes(c.id ?? c.label));
-    return { kind: 'ngo-choice', name: n.name, choices: list.map((c) => ({ label: firstLine(c.label), kurz: (c.kurz ?? '').trim() })) };
+    return { kind: 'ngo-choice', name: n.name, choices: list.map((c) => ({ label: firstLine(c.label), kurz: (c.kurz ?? '').trim() })), ...(n.multi ? { multi: true } : {}) };
   }
   if (n.kind === 'bool') return { kind: 'ngo-bool', name: n.name, kurz: (n.kurz ?? '').trim() };
   return { kind: 'ngo-number', name: n.name, kurz: (n.kurz ?? '').trim(), widest: codeNumber(n.max ?? 99) };
@@ -149,7 +170,7 @@ export function assetInput(a: Asset, src: NgoSource): CodeInput {
   const g = genOf(a);
   if (g) genInput(g.cfg, g.values, values);
   for (const n of assetNgos(a, src).filter((x) => a.ngoIds.includes(x.id))) ngoInput(n, defaultNgoValue(n, a), a, values);
-  return { kurz: kurzPrefix(a), values, ww: a.wwSeite };
+  return { kurz: kurzPrefix(a), name: a.name, nr: a.id, values, ww: a.wwSeite };
 }
 
 /** Werte einer platzierten Position (eigene Kopie von Maßen und NGO) */
@@ -162,7 +183,7 @@ export function itemInput(it: ProjectItem, a: Asset, src: NgoSource): CodeInput 
     const n = set.ngos.get(id);
     if (n) ngoInput(n, it.selections[id] ?? defaultNgoValue(n, set.owner), set.owner, values);
   }
-  return { kurz: kurzPrefix(a), values, ww: a.wwSeite, special: isSpecial(it) };
+  return { kurz: kurzPrefix(a), name: a.name, nr: a.id, values, ww: a.wwSeite, special: isSpecial(it) };
 }
 
 /** Sonderausführung: Text eines gewählten NGO-Bausteins wurde an der Position von Hand geändert (ItemNgo.orig) */
@@ -183,11 +204,14 @@ function isSpecial(it: ProjectItem): boolean {
 // ───────────────────────── Code bilden ─────────────────────────
 
 /** Text eines Bausteins bei diesen Werten ('' = schreibt nichts) */
-export function partText(p: CodePart, values: Map<string, CodeValue>, ww?: string): string {
+export function partText(p: CodePart, input: Pick<CodeInput, 'kurz' | 'name' | 'nr' | 'values' | 'ww'>): string {
   if (p.kind === 'text') return cleanCodeText(p.text);
-  if (p.kind === 'sep') return '';
-  if (p.kind === 'ww') return cleanCodeText(ww ?? '');
-  const v = values.get(nameKey(p.name));
+  if (p.kind === 'sep' || p.kind === 'free') return '';
+  if (p.kind === 'ww') return cleanCodeText(input.ww ?? '');
+  if (p.kind === 'kurz') return cleanCodeText(input.kurz);
+  if (p.kind === 'name') return cleanCodeText(input.name ?? '');
+  if (p.kind === 'nr') return cleanCodeText(input.nr ?? '');
+  const v = input.values.get(nameKey(p.name));
   if (!v) return '';
   if (p.kind === 'var') {
     if (v.kind !== 'var' && v.kind !== 'ngo-number') return '';
@@ -198,11 +222,12 @@ export function partText(p: CodePart, values: Map<string, CodeValue>, ww?: strin
   if (p.kind === 'go') return (v.kind === 'go' || v.kind === 'ngo-bool') && v.on ? own || cleanCodeText(v.kurz) : '';
   // NGO
   if (v.kind === 'ngo-choice') {
+    if (!covers(p, v.label)) return '';
     const set = p.codes?.[choiceCodeKey(v.label)];
     return cleanCodeText(set !== undefined ? set : v.kurz);
   }
   if (v.kind === 'ngo-multi') {
-    return v.picks.map((c) => { const set = p.codes?.[choiceCodeKey(c.label)]; return cleanCodeText(set !== undefined ? set : c.kurz); }).join('');
+    return v.picks.filter((c) => covers(p, c.label)).map((c) => { const set = p.codes?.[choiceCodeKey(c.label)]; return cleanCodeText(set !== undefined ? set : c.kurz); }).join('');
   }
   if (v.kind === 'ngo-bool' || v.kind === 'go') return v.on ? own || cleanCodeText(v.kurz) : '';
   if (v.kind === 'ngo-number') return v.value > 0 ? (own || cleanCodeText(v.kurz)) + codeNumber(v.value) : '';
@@ -214,11 +239,12 @@ export function partText(p: CodePart, values: Map<string, CodeValue>, ww?: strin
  * (keine doppelten oder hängenden Trenner, wenn z. B. eine GO aus ist). Ohne Vorlage = nur das Kurzzeichen.
  */
 export function buildCode(tpl: Pick<CodeTemplate, 'parts'> | undefined, input: CodeInput): string {
-  let out = cleanCodeText(input.kurz);
+  if (!tpl) return cleanCodeText(input.kurz) + (input.special ? SPECIAL_SUFFIX : '');
+  let out = '';
   let sep = '';
-  for (const p of tpl?.parts ?? []) {
+  for (const p of normCodeParts(tpl.parts)) {
     if (p.kind === 'sep') { if (out) sep = cleanCodeText(p.text); continue; }
-    const t = partText(p, input.values, input.ww);
+    const t = partText(p, input);
     if (!t) continue;
     out += sep + t;
     sep = '';
@@ -229,11 +255,14 @@ export function buildCode(tpl: Pick<CodeTemplate, 'parts'> | undefined, input: C
 /** Längster möglicher Code eines Assets mit dieser Vorlage (Zeichen) – inkl. „-S“ */
 export function maxCodeLength(tpl: Pick<CodeTemplate, 'parts'>, a: Asset, src: NgoSource): number {
   const slots = new Map(assetSlots(a, src).map((s) => [nameKey(s.name), s]));
-  let len = cleanCodeText(kurzPrefix(a)).length;
+  let len = 0;
   let pendingSep = 0;
-  for (const p of tpl.parts) {
-    if (p.kind === 'sep') { pendingSep = cleanCodeText(p.text).length; continue; }
-    const n = p.kind === 'ww' ? (a.wwSeite ?? '').length : partMaxLen(p, slots);
+  for (const p of normCodeParts(tpl.parts)) {
+    if (p.kind === 'sep') { if (len) pendingSep = cleanCodeText(p.text).length; continue; }
+    const n = p.kind === 'ww' ? cleanCodeText(a.wwSeite ?? '').length
+      : p.kind === 'kurz' ? cleanCodeText(kurzPrefix(a)).length
+        : p.kind === 'name' ? cleanCodeText(a.name).length
+          : p.kind === 'nr' ? cleanCodeText(a.id).length : partMaxLen(p, slots);
     if (!n) continue;
     len += pendingSep + n;
     pendingSep = 0;
@@ -243,7 +272,7 @@ export function maxCodeLength(tpl: Pick<CodeTemplate, 'parts'>, a: Asset, src: N
 
 function partMaxLen(p: CodePart, slots: Map<string, CodeSlot>): number {
   if (p.kind === 'text') return cleanCodeText(p.text).length;
-  if (p.kind === 'sep' || p.kind === 'ww') return 0;
+  if (p.kind === 'sep' || p.kind === 'ww' || p.kind === 'free' || p.kind === 'kurz' || p.kind === 'name' || p.kind === 'nr') return 0;
   const s = slots.get(nameKey(p.name));
   if (!s) return 0;
   const own = p.kind === 'var' ? '' : cleanCodeText(p.code ?? '');
@@ -252,7 +281,12 @@ function partMaxLen(p: CodePart, slots: Map<string, CodeSlot>): number {
     return w ? cleanCodeText(p.prefix ?? '').length + w.length + cleanCodeText(p.suffix ?? '').length : 0;
   }
   if (s.kind === 'go' || s.kind === 'ngo-bool') return (own || cleanCodeText(s.kurz)).length;
-  if (s.kind === 'ngo-choice') return Math.max(0, ...s.choices.map((c) => cleanCodeText(p.kind === 'ngo' && p.codes?.[choiceCodeKey(c.label)] !== undefined ? p.codes[choiceCodeKey(c.label)] : c.kurz).length));
+  if (s.kind === 'ngo-choice') {
+    const lens = s.choices.filter((c) => p.kind !== 'ngo' || covers(p, c.label))
+      .map((c) => cleanCodeText(p.kind === 'ngo' && p.codes?.[choiceCodeKey(c.label)] !== undefined ? p.codes[choiceCodeKey(c.label)] : c.kurz).length);
+    // Mehrfachauswahl: alle Kürzel hintereinander
+    return s.multi ? lens.reduce((x, y) => x + y, 0) : Math.max(0, ...lens);
+  }
   if (s.kind === 'ngo-number') return (own || cleanCodeText(s.kurz)).length + s.widest.length;
   return 0;
 }
@@ -266,15 +300,21 @@ export interface CodeCheck {
   noCode: string[];
   /** Baustein-Art passt nicht (z. B. GO-Baustein, aber die Maschine hat eine Variable dieses Namens) */
   wrongKind: string[];
+  /** Bausteine einer NGO-Gruppe, die in keinem NGO-Baustein der Vorlage vorkommen („Gruppe: Baustein“) */
+  uncovered: string[];
+  /** Bausteine einer NGO-Gruppe, die in mehreren NGO-Bausteinen vorkommen */
+  twice: string[];
   maxLen: number;
 }
 
 /** Prüft eine Vorlage gegen eine Maschine */
 export function checkTemplate(tpl: Pick<CodeTemplate, 'parts'>, a: Asset, src: NgoSource): CodeCheck {
   const slots = new Map(assetSlots(a, src).map((s) => [nameKey(s.name), s]));
-  const r: CodeCheck = { missing: [], noCode: [], wrongKind: [], maxLen: maxCodeLength(tpl, a, src) };
+  const r: CodeCheck = { missing: [], noCode: [], wrongKind: [], uncovered: [], twice: [], maxLen: maxCodeLength(tpl, a, src) };
+  /** je NGO-Gruppe: wie oft jeder Baustein abgedeckt ist */
+  const hits = new Map<string, Map<string, number>>();
   for (const p of tpl.parts) {
-    if (p.kind === 'sep' || p.kind === 'text' || p.kind === 'ww') continue;
+    if (p.kind === 'sep' || p.kind === 'text' || p.kind === 'ww' || p.kind === 'free' || p.kind === 'kurz' || p.kind === 'name' || p.kind === 'nr') continue;
     const s = slots.get(nameKey(p.name));
     if (!s) { r.missing.push(p.name); continue; }
     const ok = p.kind === 'var' ? s.kind === 'var' || s.kind === 'ngo-number'
@@ -284,10 +324,22 @@ export function checkTemplate(tpl: Pick<CodeTemplate, 'parts'>, a: Asset, src: N
     const own = p.kind !== 'var' ? cleanCodeText(p.code ?? '') : '';
     if ((s.kind === 'go' || s.kind === 'ngo-bool') && !own && !cleanCodeText(s.kurz)) r.noCode.push(p.name);
     if (s.kind === 'ngo-choice' && p.kind === 'ngo') {
+      const h = hits.get(nameKey(p.name)) ?? new Map<string, number>();
+      hits.set(nameKey(p.name), h);
       for (const c of s.choices) {
+        // nicht abgedeckt zählt nur, wenn der Baustein überhaupt ein Kürzel hat (z. B. „Standard“ ohne Kürzel nicht)
+        if (!covers(p, c.label)) { if (cleanCodeText(c.kurz)) h.set(c.label, h.get(c.label) ?? 0); continue; }
+        h.set(c.label, (h.get(c.label) ?? 0) + 1);
         const set = p.codes?.[choiceCodeKey(c.label)];
         if (!cleanCodeText(set !== undefined ? set : c.kurz)) r.noCode.push(`${p.name}: ${c.label}`);
       }
+    }
+  }
+  for (const [g, h] of hits) {
+    const name = slots.get(g)?.name ?? g;
+    for (const [label, n] of h) {
+      if (n === 0) r.uncovered.push(`${name}: ${label}`);
+      else if (n > 1) r.twice.push(`${name}: ${label}`);
     }
   }
   return r;
@@ -322,7 +374,7 @@ export function cleanCodeTemplates(raw: unknown): CodeTemplate[] {
     const parts = (Array.isArray(t.parts) ? t.parts : []).filter((p): p is CodePart => !!p && typeof p === 'object' && typeof (p as CodePart).kind === 'string' && typeof (p as CodePart).id === 'string');
     const assets = (Array.isArray(t.assets) ? t.assets : []).filter((id): id is string => typeof id === 'string' && !seen.has(id));
     assets.forEach((id) => seen.add(id));
-    out.push({ id: t.id, name: t.name, parts, assets });
+    out.push({ id: t.id, name: t.name, parts: normCodeParts(parts), assets });
   }
   return out;
 }
@@ -334,7 +386,7 @@ export function cleanCodeTemplates(raw: unknown): CodeTemplate[] {
 export function withCodeParts(assets: Asset[], list: CodeTemplate[] | undefined): Asset[] {
   if (!list?.length) return assets;
   const by = new Map<string, CodePart[]>();
-  for (const t of list) for (const id of t.assets) by.set(id, t.parts);
+  for (const t of list) for (const id of t.assets) by.set(id, normCodeParts(t.parts));
   return assets.map((a) => (by.has(a.id) ? { ...a, codeParts: by.get(a.id) } : a));
 }
 

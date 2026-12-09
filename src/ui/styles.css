@@ -4417,7 +4417,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .mc-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .mc-part { display: grid; grid-template-columns: auto 82px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; }
 .mc-part.dragging { opacity: .7; }
-.mc-fixed { opacity: .85; }
+.mc-kurz, .mc-name, .mc-nr { background: color-mix(in srgb, var(--t-indigo) 18%, transparent); }
 .mc-kind { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-align: center; background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .mc-var { background: color-mix(in srgb, var(--t-blue) 18%, transparent); }
 .mc-go { background: color-mix(in srgb, var(--t-orange) 20%, transparent); }
@@ -4430,6 +4430,10 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .mc-choice { display: grid; gap: 2px; font-size: 12px; min-width: 0; }
 .mc-choice span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
 .mc-choice input { width: 100%; min-width: 0; }
+.mc-choice-h { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; cursor: pointer; }
+.mc-choice-h input { width: auto; flex: none; margin: 0; }
+.mc-choice.off .mc-choice-h { color: var(--muted, #888); font-weight: 400; text-decoration: line-through; }
+.mc-hint { flex-basis: 100%; margin: 4px 0 0; }
 .mc-ww { background: color-mix(in srgb, var(--t-teal) 18%, transparent); }
 .mc-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .mc-sample { margin: 12px 0 4px; font-size: 15px; }

@@ -11,6 +11,7 @@
 import type { Asset, Project } from './catalog';
 import type { AssetGen } from './generators/types';
 import { stableJson } from './project-merge';
+import { normCodeParts } from './machine-code';
 
 export type FrozenAssets = Record<string, Asset>;
 
@@ -87,7 +88,7 @@ const comparable = (a: Asset) => {
 /** Ist der Katalog-Stand anders als der eingefrorene? */
 export const isOutdated = (frozen: Asset, current: Asset): boolean => comparable(withParts(frozen, current)) !== comparable(current);
 /** Stand ohne Code-Vorlage zählt mit der aktuellen Vorlage (siehe withFrozen) – kein Katalog-Update nur dafür */
-const withParts = (f: Asset, c: Asset): Asset => (f.codeParts || !c.codeParts ? f : { ...f, codeParts: c.codeParts });
+const withParts = (f: Asset, c: Asset): Asset => (f.codeParts ? { ...f, codeParts: normCodeParts(f.codeParts) } : !c.codeParts ? f : { ...f, codeParts: c.codeParts });
 
 /** Was hat sich geändert – in Worten, für den Hinweis */
 const GROUPS: [string, (keyof Asset)[]][] = [
