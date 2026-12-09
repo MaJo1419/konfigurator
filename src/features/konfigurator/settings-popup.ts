@@ -1,6 +1,6 @@
 import {
-  allowedChoices, basePrice, choiceKey, ngoOrigKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice,
-  type Asset, type ItemNgo, type Ngo, type NgoSet, type NgoValue, type ProjectItem,
+  allowedChoices, basePrice, choiceKey, ngoOrigKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice, selectedChoices, defaultChoices,
+  type Asset, type ItemNgo, type Ngo, type NgoChoice, type NgoSet, type NgoValue, type ProjectItem,
   assetPdfs,
 } from '@/domain/catalog';
 import { angleToHeight, heightToAngle, presetValues, prevDistNames } from '@/domain/generators/pa';
@@ -123,18 +123,22 @@ export function openSettingsPopup(opts: {
   const amt = (x: { surcharge: number; surchargeF?: string }) => ngoPrice(x, names);
   const ngoVal = (n: Ngo): NgoValue => {
     const v = item.selections[n.id];
+    if (n.kind === 'choice' && n.multi) return selectedChoices(n, v, owner).map(choiceKey);
     if (n.kind === 'choice') { const c = selectedChoice(n, v, owner); return c ? choiceKey(c) : ''; }
     return v ?? defaultNgoValue(n, owner);
   };
   const ngoField = (n: Ngo) => {
     if (n.kind === 'choice') {
-      const std = defaultChoice(n, owner);
-      return `<fieldset class="ngo-pick"><legend>${esc(n.name)}</legend>
+      // 0.435: „mehrere wählbar“ = Haken statt Auswahlpunkt, Standard dürfen mehrere sein
+      const stds = n.multi ? defaultChoices(n, owner) : [defaultChoice(n, owner)];
+      const cur = ngoVal(n);
+      const on = (c: NgoChoice) => (Array.isArray(cur) ? cur.includes(choiceKey(c)) : cur === choiceKey(c));
+      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}"><legend>${esc(n.name)}${n.multi ? ' <span class="muted small">mehrere wählbar</span>' : ''}</legend>
         ${allowedChoices(n, owner).map((c) => {
           const k = `${n.id}|${choiceKey(c)}`;
           return `<label class="ngo-opt">
-          <input type="radio" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${ngoVal(n) === choiceKey(c) ? 'checked' : ''} />
-          <span class="ngo-label grow"><span class="ngo-view">${esc(c.label)}${c === std ? ' <span class="badge">Standard</span>' : ''}</span>
+          <input type="${n.multi ? 'checkbox' : 'radio'}" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${on(c) ? 'checked' : ''} />
+          <span class="ngo-label grow"><span class="ngo-view">${esc(c.label)}${stds.includes(c) ? ' <span class="badge">Standard</span>' : ''}</span>
             <textarea class="ngo-edit" rows="2" data-edit="${esc(k)}|label" aria-label="Bezeichnung für diese Position">${esc(c.label)}</textarea></span>
           <span class="right"><span class="ngo-view" data-ngo-amt="${esc(k)}">${amt(c) ? `+ ${formatEuro(amt(c))}` : formatEuro(0)}</span>
             <input class="ngo-edit ngo-price" type="number" inputmode="decimal" step="any" data-edit="${esc(k)}|price" value="${amt(c)}" data-was="${amt(c)}" aria-label="Preis in € für diese Position" /></span>
@@ -271,6 +275,10 @@ export function openSettingsPopup(opts: {
     const sel: Record<string, NgoValue> = {};
     for (const n of list) {
       const name = `ngo:${n.id}`;
+      if (n.kind === 'choice' && n.multi) {
+        sel[n.id] = [...f.querySelectorAll<HTMLInputElement>(`input[name="${CSS.escape(name)}"]:checked`)].map((x) => x.value);
+        continue;
+      }
       if (n.kind === 'choice') {
         const r = f.querySelector<HTMLInputElement>(`input[name="${CSS.escape(name)}"]:checked`);
         if (r) sel[n.id] = r.value;
@@ -313,7 +321,14 @@ export function openSettingsPopup(opts: {
     });
   }
   function copyOf(f: HTMLFormElement): ItemNgo {
-    const ngosNow = JSON.parse(JSON.stringify(editing ? editedList(f) : list.map((n) => (n.kind === 'choice' ? { ...n, choices: allowedChoices(n, owner).map((c) => ({ ...c, id: choiceKey(c) })) } : n)))) as Ngo[];
+    const ngosNow = (JSON.parse(JSON.stringify(editing ? editedList(f) : list.map((n) => (n.kind === 'choice' ? { ...n, choices: allowedChoices(n, owner).map((c) => ({ ...c, id: choiceKey(c) })) } : n)))) as Ngo[])
+      // 0.435: bei „mehrere wählbar“ steckt der Standard der Kopie in den Std.-Haken der Bausteine
+      .map((n) => {
+        const was = list.find((x) => x.id === n.id);
+        if (n.kind !== 'choice' || !n.multi || was?.kind !== 'choice') return n;
+        const std = new Set(defaultChoices(was, owner).map(choiceKey));
+        return { ...n, choices: n.choices.map(({ isDefault: _d, ...c }) => (std.has(choiceKey(c)) ? { ...c, isDefault: true } : c)) };
+      });
     // Maschinencode „-S“: ursprüngliche Bezeichnung umbenannter Bausteine merken (zurückbenannt = wieder Standard)
     const orig: Record<string, string> = { ...(item.ngo?.orig ?? {}) };
     for (const n of ngosNow) {
@@ -329,7 +344,7 @@ export function openSettingsPopup(opts: {
       ngos: ngosNow,
       ...(Object.keys(orig).length ? { orig } : {}),
       defaults: Object.fromEntries(list.flatMap((n) => {
-        if (n.kind !== 'choice') return [];
+        if (n.kind !== 'choice' || n.multi) return [];
         const d = defaultChoice(n, owner);
         return d ? [[n.id, choiceKey(d)]] : [];
       })),
@@ -403,6 +418,13 @@ export function openSettingsPopup(opts: {
       }
     }
     for (const n of cur) {
+      if (n.kind === 'choice' && n.multi) {
+        for (const c of selectedChoices(n, sel[n.id], owner)) {
+          const add = ngoPrice(c, names);
+          if (add) rows.push(row(`NGO ${esc(n.name)}: ${esc(c.label.split('\n')[0])}`, add));
+        }
+        continue;
+      }
       const add = ngoSurcharge(n, sel[n.id], owner, names);
       if (!add) continue;
       const v = sel[n.id];

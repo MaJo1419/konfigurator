@@ -5,7 +5,7 @@
  * Zahlen: einzeln, je Bereich und gesamt summiert. Text: nur aufgeführt.
  * Reine Rechenregeln, keine Grafik und kein Firebase.
  */
-import { choiceKey, defaultNgoValue, firstLine, kennung, itemNgoSet, selectedChoice, type Asset, type AssetType, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
+import { choiceKey, defaultNgoValue, firstLine, kennung, itemNgoSet, selectedChoices, type Asset, type AssetType, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { areaGroups, type Area } from './areas';
 import type { Offer } from './offer';
 
@@ -99,11 +99,11 @@ function pickedOptions(selections: Record<string, unknown>, set: NgoSet, live: M
     const v = selections[id] ?? defaultNgoValue(n, set.owner);
     const cat = live.get(id);
     if (n.kind === 'choice') {
-      const c = selectedChoice(n, v, set.owner);
-      if (!c) continue;
-      const fromCat: NgoChoice | undefined = cat?.kind === 'choice' ? cat.choices.find((x) => choiceKey(x) === choiceKey(c)) : undefined;
-      const fields = { ...(fromCat?.fields ?? {}), ...(c.fields ?? {}) };
-      if (Object.keys(fields).length) out.push({ text: `${n.name}: ${firstLine(c.label)}`, fields });
+      for (const c of selectedChoices(n, v, set.owner)) {
+        const fromCat: NgoChoice | undefined = cat?.kind === 'choice' ? cat.choices.find((x) => choiceKey(x) === choiceKey(c)) : undefined;
+        const fields = { ...(fromCat?.fields ?? {}), ...(c.fields ?? {}) };
+        if (Object.keys(fields).length) out.push({ text: `${n.name}: ${firstLine(c.label)}`, fields });
+      }
     } else if (n.kind === 'bool') {
       if (v !== true) continue;
       const fields = { ...(cat?.kind === 'bool' ? cat.fields ?? {} : {}), ...(n.fields ?? {}) };

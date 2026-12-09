@@ -151,7 +151,7 @@ export function renderNgoTab(panel: HTMLElement, c: Catalog): void {
         <button type="button" class="btn" data-action="new" title="NGO mit Ja/Nein oder Zahl (z. B. Meter)">+ NGO Ja/Nein oder Zahl</button>
         <button type="button" class="btn danger" data-action="delete-tpl">🗑 Vorlage löschen</button>
       </div>
-      <p class="muted small"><strong>1. Bausteine:</strong> <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt. <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach „Vorlage speichern“.</p>
+      <p class="muted small"><strong>1. Bausteine:</strong> <strong>Überschrift</strong> (z. B. „Motoren“) fasst die Bausteine darunter zusammen; im Konfigurator wird je Überschrift einer gewählt (Haken „mehrere wählbar“ = mehrere gleichzeitig). <strong>Bezeichnung</strong> kommt ins Angebot, <strong>Info</strong> ist nur intern. <strong>Std.</strong> = Standard je Überschrift (darf 0,00 € kosten). Zeilen am Griff ⠿ ziehen zum Verschieben. Danach „Vorlage speichern“.</p>
       ${templateEditorHtml(ngos, members)}
       ${ngos.some((n) => n.kind !== 'choice') ? `<h3>Weitere NGO (Ja/Nein, Zahl)</h3><div class="list">
         ${ngos.filter((n) => n.kind !== 'choice').map((n) => {
@@ -243,6 +243,7 @@ function headRow(members: Asset[], n?: Ngo): string {
     <button type="button" class="icon-btn tpl-fold" data-fold aria-expanded="true" title="Bausteine ein- oder ausklappen">▾</button>
     ${dragHandleHtml('Überschrift verschieben')}
     <input data-f="name" value="${esc(n?.name ?? '')}" placeholder="Überschrift, z. B. Motoren" aria-label="Überschrift" />
+    <label class="check small tpl-multi" title="Im Konfigurator mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahlpunkt); Std. darf dann bei mehreren stehen"><input type="checkbox" data-f="multi" ${n?.kind === 'choice' && n.multi ? 'checked' : ''} /> mehrere wählbar</label>
     <span class="muted small"><span data-fold-count></span>${n ? `bei ${used} von ${members.length} Masch.` : 'neu'}</span>
     <span class="entry-btns">
       <button type="button" class="btn small" data-add-here title="Baustein unter dieser Überschrift anfügen">+ Baustein</button>
@@ -355,6 +356,8 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     const rows = [...list.querySelectorAll<HTMLElement>('.tpl-row')];
     let i = rows.indexOf(x.closest('.tpl-row')!);
     while (i > 0 && rows[i].dataset.kind === 'e') i--;
+    // 0.435: „mehrere wählbar“ – mehrere Standards erlaubt
+    if (rows[i]?.querySelector<HTMLInputElement>('[data-f=multi]')?.checked) return;
     for (let k = i + 1; k < rows.length && rows[k].dataset.kind === 'e'; k++) {
       const box = rows[k].querySelector<HTMLInputElement>('[data-f=std]')!;
       if (box !== x) box.checked = false;
@@ -399,7 +402,9 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
         if (!name) { err = 'Bitte jeder Überschrift einen Namen geben.'; break; }
         const id = row.dataset.id || newId('ngo');
         row.dataset.id = id;
-        groups.push({ ...(old.get(id) as Extract<Ngo, { kind: 'choice' }> | undefined ?? {}), id, name, kind: 'choice', choices: [] });
+        const { multi: _m, ...was } = (old.get(id) as Extract<Ngo, { kind: 'choice' }> | undefined) ?? ({} as Partial<Extract<Ngo, { kind: 'choice' }>>);
+        const multi = (f('multi') as HTMLInputElement | null)?.checked;
+        groups.push({ ...was, id, name, kind: 'choice', choices: [], ...(multi ? { multi: true } : {}) });
         continue;
       }
       const label = f('label')!.value.replace(/\s+$/, '').replace(/^\s*\n/, '');
@@ -423,7 +428,7 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     if (empty.length) { toast(`Unter „${empty[0].name}“ steht noch kein Baustein.`, 'err'); return; }
     const others = (t.ngos ?? []).filter((n) => n.kind !== 'choice');
     // 0.094: Standard in der Vorlage geändert → gilt wieder für alle Maschinen dieser Vorlage (deren eigener Standard fällt weg)
-    const stdOf = (n?: Ngo) => (n?.kind === 'choice' ? n.choices.find((ch) => ch.isDefault)?.id : undefined);
+    const stdOf = (n?: Ngo) => (n?.kind === 'choice' ? n.choices.filter((ch) => ch.isDefault).map((ch) => ch.id).join('|') : undefined);
     const changed = groups.filter((g) => stdOf(g) !== stdOf(old.get(g.id))).map((g) => g.id);
     const reset = changed.length ? members.filter((a) => hasTpl(a, t) && changed.some((id) => a.ngoDefaults?.[id] !== undefined)) : [];
     try {

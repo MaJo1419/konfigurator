@@ -7,7 +7,7 @@
  * eine Vorlage zu allen Maschinen mit gleich benannten Variablen passt.
  * Gespeichert in settings/codeTemplates. Reine Rechenregeln, keine Grafik und kein Firebase.
  */
-import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, ngoOrigKey, selectedChoice, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
+import { assetNgos, defaultNgoValue, firstLine, itemNgoSet, ngoOrigKey, selectedChoice, selectedChoices, type Asset, type Ngo, type NgoSource, type ProjectItem } from './catalog';
 import { familyOf, genOf, paramLimits, PA_FAMILY_ID, type AssetGen, type GenValues } from './generators';
 import { kurzPrefix } from './placement';
 
@@ -54,6 +54,8 @@ export type CodeValue =
   | { kind: 'var'; value: number | string }
   | { kind: 'go'; on: boolean; kurz: string }
   | { kind: 'ngo-choice'; label: string; kurz: string }
+  /** 0.435: „mehrere wählbar“ – alle gewählten Bausteine, ihre Kürzel stehen hintereinander */
+  | { kind: 'ngo-multi'; picks: { label: string; kurz: string }[] }
   | { kind: 'ngo-bool'; on: boolean; kurz: string }
   | { kind: 'ngo-number'; value: number; kurz: string };
 
@@ -132,7 +134,9 @@ function genInput(cfg: AssetGen, values: GenValues, into: Map<string, CodeValue>
 
 function ngoInput(n: Ngo, value: unknown, owner: Parameters<typeof defaultNgoValue>[1], into: Map<string, CodeValue>): void {
   const k = nameKey(n.name);
-  if (n.kind === 'choice') {
+  if (n.kind === 'choice' && n.multi) {
+    into.set(k, { kind: 'ngo-multi', picks: selectedChoices(n, value, owner).map((c) => ({ label: firstLine(c.label), kurz: (c.kurz ?? '').trim() })) });
+  } else if (n.kind === 'choice') {
     const c = selectedChoice(n, value, owner);
     if (c) into.set(k, { kind: 'ngo-choice', label: firstLine(c.label), kurz: (c.kurz ?? '').trim() });
   } else if (n.kind === 'bool') into.set(k, { kind: 'ngo-bool', on: value === true, kurz: (n.kurz ?? '').trim() });
@@ -168,9 +172,10 @@ function isSpecial(it: ProjectItem): boolean {
   const owner = { ngoDefaults: it.ngo.defaults };
   for (const n of it.ngo.ngos) {
     if (n.kind !== 'choice') continue;
-    const c = selectedChoice(n, it.selections[n.id] ?? defaultNgoValue(n, owner), owner);
-    const was = c ? orig[ngoOrigKey(n.id, c.id ?? c.label)] : undefined;
-    if (c && was !== undefined && was.trim() !== c.label.trim()) return true;
+    for (const c of selectedChoices(n, it.selections[n.id] ?? defaultNgoValue(n, owner), owner)) {
+      const was = orig[ngoOrigKey(n.id, c.id ?? c.label)];
+      if (was !== undefined && was.trim() !== c.label.trim()) return true;
+    }
   }
   return false;
 }
@@ -195,6 +200,9 @@ export function partText(p: CodePart, values: Map<string, CodeValue>, ww?: strin
   if (v.kind === 'ngo-choice') {
     const set = p.codes?.[choiceCodeKey(v.label)];
     return cleanCodeText(set !== undefined ? set : v.kurz);
+  }
+  if (v.kind === 'ngo-multi') {
+    return v.picks.map((c) => { const set = p.codes?.[choiceCodeKey(c.label)]; return cleanCodeText(set !== undefined ? set : c.kurz); }).join('');
   }
   if (v.kind === 'ngo-bool' || v.kind === 'go') return v.on ? own || cleanCodeText(v.kurz) : '';
   if (v.kind === 'ngo-number') return v.value > 0 ? (own || cleanCodeText(v.kurz)) + codeNumber(v.value) : '';

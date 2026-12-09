@@ -81,11 +81,12 @@ export interface FieldDef {
  * Einträge dort angeboten werden und welcher Standard ist; im Konfigurator wird daraus gewählt.
  */
 export type Ngo =
-  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[] }
+  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[]; /** 0.435 (Basti): mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahl) */ multi?: boolean }
   | { id: string; name: string; kind: 'bool'; /** 0.250: Kurzzeichen der Option, z. B. „Me“ → Me1, Me2 … in der Anlage */ kurz?: string; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
   | { id: string; name: string; kind: 'number'; /** 0.250: Kurzzeichen (zählt, sobald die Zahl > 0 ist) */ kurz?: string; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
-export type NgoValue = string | boolean | number;
+/** 0.435: string[] = gewählte Bausteine einer Überschrift mit „mehrere wählbar“ */
+export type NgoValue = string | boolean | number | string[];
 
 /**
  * Ein Eintrag einer Auswahlliste. `id` bleibt stabil, auch wenn die Bezeichnung geändert wird.
@@ -438,21 +439,45 @@ export function defaultChoice(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Ngo
 }
 
 export function defaultNgoValue(ngo: Ngo, asset?: NgoAsset): NgoValue {
+  if (ngo.kind === 'choice' && ngo.multi) return defaultChoices(ngo, asset).map(choiceKey);
   if (ngo.kind === 'choice') { const c = defaultChoice(ngo, asset); return c ? choiceKey(c) : ''; }
   if (ngo.kind === 'bool') return false;
   return ngo.default ?? ngo.min ?? 0;
 }
 
+/**
+ * 0.435: Standard bei „mehrere wählbar“: alle Bausteine mit Std.-Haken der Vorlage, dazu der Standard der Maschine.
+ * Darf leer sein (nichts gewählt).
+ */
+export function defaultChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: NgoAsset): NgoChoice[] {
+  const own = asset?.ngoDefaults?.[ngo.id];
+  return allowedChoices(ngo, asset).filter((c) => c.isDefault || (own !== undefined && choiceKey(c) === own));
+}
+
+/**
+ * 0.435: alle gewählten Bausteine einer Überschrift (Reihenfolge wie in der Vorlage).
+ * Einzelauswahl = höchstens einer (wie selectedChoice); „mehrere wählbar“ = die angehakten, ohne Wert der Standard.
+ * Ein einzelner Wert (Überschrift war vorher Einzelauswahl) zählt als dieser eine Baustein.
+ */
+export function selectedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown, asset?: NgoAsset): NgoChoice[] {
+  if (!ngo.multi) { const c = selectedChoice(ngo, Array.isArray(value) ? value[0] : value, asset); return c ? [c] : []; }
+  if (value === undefined || value === null || value === '') return defaultChoices(ngo, asset);
+  const keys = Array.isArray(value) ? value : [value];
+  const picked = new Set(keys.map((k) => findChoice(ngo, k)).filter(Boolean));
+  return allowedChoices(ngo, asset).filter((c) => picked.has(c));
+}
+
 /** Gewählter Eintrag; nicht (mehr) angebotene Auswahl zählt wie der Standard. */
 export function selectedChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown, asset?: NgoAsset): NgoChoice | undefined {
-  const c = value === undefined ? undefined : findChoice(ngo, value);
+  if (ngo.multi) return selectedChoices(ngo, value, asset)[0];
+  const c = value === undefined ? undefined : findChoice(ngo, Array.isArray(value) ? value[0] : value);
   return c && allowedChoices(ngo, asset).includes(c) ? c : defaultChoice(ngo, asset);
 }
 
 /** Aufpreis einer gewählten Option. */
 export function ngoSurcharge(ngo: Ngo, value: NgoValue | undefined, asset?: NgoAsset, names?: PaNames): number {
   const v = value ?? defaultNgoValue(ngo, asset);
-  if (ngo.kind === 'choice') { const c = selectedChoice(ngo, v, asset); return c ? ngoPrice(c, names) : 0; }
+  if (ngo.kind === 'choice') return selectedChoices(ngo, v, asset).reduce((s, c) => s + ngoPrice(c, names), 0);
   if (ngo.kind === 'bool') return v === true ? ngoPrice(ngo, names) : 0;
   return (Number(v) || 0) * ngo.unitPrice;
 }
@@ -560,6 +585,12 @@ export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
     if (n.kind === 'choice') {
       const choices = allowedChoices(n, a).map((ch) => ({ ...ch, id: choiceKey(ch) }));
       if (!choices.length) continue;
+      if (n.multi) {
+        // 0.435: mehrere wählbar – Standard steckt in den Haken der Kopie
+        const std = new Set(defaultChoices(n, a).map(choiceKey));
+        ngos.push({ ...n, choices: choices.map(({ isDefault: _d, ...rest }) => (std.has(rest.id) ? { ...rest, isDefault: true } : rest)) });
+        continue;
+      }
       const std = defaultChoice(n, a);
       if (std) defaults[id] = choiceKey(std);
       ngos.push({ ...n, choices: choices.map(({ isDefault: _d, ...rest }) => rest) });
