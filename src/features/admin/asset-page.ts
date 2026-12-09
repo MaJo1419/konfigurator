@@ -1,6 +1,7 @@
 import { errorText } from '@/core/errors';
 import { isAdmin } from '@/data/auth';
 import { saveAsset, watchCatalog, type Catalog } from '@/data/catalog-repo';
+import { renderCodeTab } from './code-tab';
 import { assetInput, buildCode, checkTemplate, CODE_MAX, templateOfAsset } from '@/domain/machine-code';
 import { navigate, routeParam } from '@/core/router';
 import { asWwSeite, isGroup, kennung, type Asset } from '@/domain/catalog';
@@ -25,7 +26,7 @@ import { moveTranslations } from '@/data/offer-layout-repo';
 import { textMove } from '@/domain/offer-i18n';
 import { attachModelSection, modelFileHtml, modelViewerHtml, originFieldsetHtml } from './model-section';
 
-type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo';
+type TabId = 'allgemein' | 'bauart' | 'masse' | 'ports' | 'regeln' | 'bearbeitung' | 'datei' | 'ngo' | 'code';
 const TAB_KEY = 'konfigurator.assetTab';
 
 /**
@@ -70,6 +71,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
       { id: 'datei' as TabId, label: '3D-Datei', html: modelFileHtml() },
     ]),
     { id: 'ngo', label: 'NGO (nicht grafisch)', html: parts.ngo },
+    // 0.439 (Basti 2026-12-09): Code-Regel direkt im Asset anlegen und auf andere übertragen
+    ...(group ? [] : [{ id: 'code' as TabId, label: 'Maschinencode', html: '<div class="ap-mc" data-mc-box></div>' }]),
   ];
   let tab: TabId = 'allgemein';
   try { tab = (localStorage.getItem(TAB_KEY) as TabId) || 'allgemein'; } catch { /* egal */ }
@@ -117,6 +120,8 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   showTab(tab);
 
   bindAssetForm(form, form, c, asset, parts);
+  const mcBox = form.querySelector<HTMLElement>('[data-mc-box]');
+  if (mcBox) renderCodeTab(mcBox, c, { assetId: asset.id }); // eigener Speichern-Knopf (gemeinsame Code-Regeln)
   bindProcess(form);
   // 0.271: Planungs-PDF (wirkt sofort, „Speichern“ übernimmt den aktuellen Stand)
   const pdf = bindPlanPdf(form, asset);
@@ -202,14 +207,14 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
   const setDirty = (on: boolean) => { dirty = on; dirtyBadge.hidden = !on; };
   form.addEventListener('input', (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest('.viewer, [data-alang-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return; // Messen/Hochladen ändern das Formular nicht
+    if (t.closest('.viewer, [data-alang-box], [data-mc-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return; // Messen/Hochladen ändern das Formular nicht
     if (['name', 'kurz'].includes(t.getAttribute('name') ?? '')) updateTitle();
     setDirty(true);
   });
   form.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.getAttribute('name') === 'wwSeite') updateTitle();
-    if (t.closest('.viewer, [data-alang-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return;
+    if (t.closest('.viewer, [data-alang-box], [data-mc-box]') || t.matches('[data-file], [data-keep-step], [data-pdf-file]')) return;
     setDirty(true);
   });
   // „Nullpunkt verschieben“ aus dem Messen ändert die Verschiebungsfelder
@@ -300,11 +305,11 @@ function renderEditor(main: HTMLElement, c: Catalog, asset: Asset, ownWindow: bo
 function codeBoxHtml(a: Asset, c: Catalog): string {
   const t = templateOfAsset(a.id, c.codeTemplates);
   const src = { types: c.types, ngos: c.ngos, ngoTemplates: c.ngoTemplates };
-  const link = '<a href="#/admin?seite=codes">Admin → Maschinencode</a>';
+  const link = 'Reiter „Maschinencode“ (oben)';
   if (!t) {
     return `<fieldset class="ap-code"><legend>Maschinencode</legend>
       <p class="small"><span class="warn-text">Keine Code-Vorlage zugeordnet</span> – der Code ist nur das Kurzzeichen <code>${esc(buildCode(undefined, assetInput(a, src)))}</code>.</p>
-      <p class="muted small">Zuordnen: ${link} → Vorlage öffnen → „Regel übertragen…“.</p></fieldset>`;
+      <p class="muted small">Anlegen oder übernehmen: ${link}.</p></fieldset>`;
   }
   const chk = checkTemplate(t, a, src);
   const notes = [chk.missing.length ? `fehlt: ${chk.missing.join(', ')}` : '', chk.noCode.length ? `ohne Kürzel: ${chk.noCode.join(', ')}` : ''].filter(Boolean);

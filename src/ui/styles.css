@@ -4475,3 +4475,10 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 /* 0.430 Unterbau: Stahlträger absenken/anheben */
 .sub-dz { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; white-space: nowrap; }
 .sub-dz input { width: 76px; min-height: 0; padding: 3px 6px; }
+/* 0.439 Maschinencode direkt im Asset */
+.mc-wrap.one { grid-template-columns: minmax(0, 1fr); }
+.mc-own { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 10px 12px; margin: 0 0 12px; }
+.mc-own > .grow { align-self: center; }
+.mc-pick.sug { background: color-mix(in srgb, var(--t-teal) 10%, transparent); }
+.mc-sug { background: color-mix(in srgb, var(--t-teal) 22%, transparent); font-size: 11px; }
+.ap-mc .toolbar { flex-wrap: wrap; }
