@@ -885,7 +885,15 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     for (const n of nodes.values()) if (n.off && n.offByTwin && twinOn.has(n.uid) && n.obj && n.place) { twinWas.set(n.group, n.group.visible); n.group.visible = true; }
     const items = [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && (!n.off || twinWas.has(n.group)) && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj! }));
     // 0.280: Zäune (Pfosten, Rahmen, Platten, Sturz) wie Maschinen; Türbogen kommt als Linie dazu
-    if (fenceRoot?.visible) for (const c of fenceRoot.children) if (c.visible && c.userData.uid) items.push({ uid: c.userData.uid as string, obj: c });
+    // 0.429 (Basti): eingefärbte Zaunteile als eigene Besitzer „fence:<id>~<Farbe>“ (feste Farbe in der Zeichnung);
+    // ausgeblendet/gläsern gilt für den ganzen Zaun
+    if (fenceRoot?.visible) for (const c of fenceRoot.children) {
+      if (!c.visible || !c.userData.uid) continue;
+      const uid = c.userData.uid as string;
+      const parts = c.children.filter((p) => p.userData.color);
+      if (!parts.length || spec.off?.includes(uid) || spec.glass?.includes(uid)) { items.push({ uid, obj: c }); continue; }
+      for (const p of c.children) if (!(p as THREE.LineSegments).isLineSegments) items.push({ uid: p.userData.color ? `${uid}~${p.userData.color as string}` : uid, obj: p });
+    }
     for (let i = 0; i < 120 && (backdrop?.userData.pending ?? 0) > 0; i++) await new Promise((r) => setTimeout(r, 250));
     // 0.220: Hintergründe mit Haken „in Zeichnung“ (Linien mit userData.toDrawing)
     // 0.225: Teile mit gleichem Besitzer (Hintergrund ohne eigene Farbe) zusammenfassen

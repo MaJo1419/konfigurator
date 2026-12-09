@@ -1200,7 +1200,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (!b) return null;
     // 0.356: Seite einer Spiegel-Variante, die diese Ansicht nicht zeigt, steht nicht in der Liste (Umschalter oben)
     const twinOff = new Set(twinOv(v).off);
-    const uids = [...new Set(b.p.uids)].filter((u) => !twinOff.has(u));
+    // 0.429: eingefärbte Zaunteile („fence:<id>~<Farbe>“) stehen nicht eigens in der Liste – sie folgen ihrem Zaun
+    const uids = [...new Set(b.p.uids)].filter((u) => !twinOff.has(u) && !u.includes('~'));
     if (!uids.length) return null;
     const list = uids.map((u) => ({ u, ...ownerLabel(u) })).sort((a, c) => a.text.localeCompare(c.text, 'de', { numeric: true }));
     // Maschinen in Listen-Reihenfolge (wie Positionsliste)

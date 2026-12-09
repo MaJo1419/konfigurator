@@ -2,13 +2,14 @@ import { normalizeTag } from '@/domain/placement';
 import { tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import {
   doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth, insertTags,
-  FENCE, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
+  FENCE, extendFence, joinTarget, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
 } from '@/domain/fence';
 import { formatEuro, type Asset, type PhotoRef, type Placement } from '@/domain/catalog';
 import { PHOTO_HINT } from '@/ui/shrink-image';
 import type { FenceLayer, FenceSel, InsertSpec } from '@/render3d/fence-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
 import { esc, toast } from '@/ui/dom';
+import { bindColorPicks, colorPick } from '@/ui/color-picker';
 
 /**
  * 0.280 Sicherheitszaun: Knopf „Zaun“ oben, Fenster mit „Zaun zeichnen“, Türen/Hydraulik zum Ziehen,
@@ -209,6 +210,22 @@ export function createFencePanel(o: {
         <div class="fence-actions"><button type="button" class="btn" data-fence-delcorner${wf.pts.length <= 2 || o.readOnly() ? ' disabled' : ''}>Eckpunkt löschen</button></div>
         <p class="note">Eckpunkt im 3D ziehen; Doppelklick auf eine Strecke = neuer Eckpunkt.</p></div>`);
     }
+    // 0.429 (Basti): einfärben – Einsatz, gewählte Felder, Strecke, ganzer Zaun (Standard-Farbtabelle, eine Farbe je Teil)
+    {
+      const rows: string[] = [];
+      const pick = (attr: string, v: string | undefined, title: string, label: string) =>
+        `<div class="fence-seg fence-colrow">${colorPick(attr, v, { title, none: 'keine eigene Farbe', disabled: o.readOnly(), cls: 'sm' })}<span>${label}</span></div>`;
+      if (ins) rows.push(pick('data-fence-col="ins"', ins.color, 'Farbe dieses Teils', `${kz}diese ${ins.kind === 'door' ? 'Tür' : ins.kind === 'slide' ? 'Schiebetür' : ins.kind === 'portal' ? 'Portal' : 'Hydraulik'}`));
+      const fl = (sel?.fields ?? []).map((k) => lay.fields[k]).filter((x): x is NonNullable<typeof x> => !!x && !x.insert);
+      if (fl.length) {
+        const cs = new Set(fl.map((x) => f.fieldColors?.[x.key] ?? ''));
+        rows.push(pick('data-fence-col="fields"', cs.size === 1 ? [...cs][0] : '', 'Farbe der gewählten Felder', `${fl.length === 1 ? 'gewähltes Feld' : `${fl.length} gewählte Felder`}`));
+        for (const sg of [...new Set(fl.map((x) => x.seg))]) rows.push(pick(`data-fence-col="seg" data-seg="${sg}"`, f.segColors?.[String(sg)], `Farbe Strecke ${sg + 1}`, `Strecke ${sg + 1}`));
+      }
+      rows.push(pick('data-fence-col="all"', f.color, 'Farbe des ganzen Zauns', `ganzer Zaun ${esc(tags().get(f.id) ?? '')}`));
+      out.push(`<div class="fence-box"><div class="fence-sub">Farbe</div>${rows.join('')}
+        <p class="note">Feld im 3D anklicken = Feld und seine Strecke einfärben, Strg + Klick = mehrere Felder. Feld vor Strecke vor ganzem Zaun.</p></div>`);
+    }
     const segRows = segs.map((s, i) => {
       const pass = lay.fields.filter((x) => x.seg === i && x.kind === 'pass');
       const start = f.passStart?.includes(i);
@@ -220,6 +237,7 @@ export function createFencePanel(o: {
     out.push(`<div class="fence-box">
       <div class="fence-sub">${esc(tags().get(f.id) ?? '')} · ${esc(fenceSummary(wf))}</div>
       <div class="fence-seg">Standardelement <label class="fence-w"><input type="number" min="300" step="10" data-fence-width value="${fenceWidth(f)}"${ro} /> mm</label><span class="muted small">Pfostenmitte–Pfostenmitte</span></div>
+      ${f.closed ? '' : `<div class="fence-actions"><button type="button" class="btn" data-fence-cont="end"${ro}>✎ Weiterzeichnen</button><button type="button" class="btn ghost" data-fence-cont="start"${ro}>am Anfang</button></div>`}
       <div class="fence-seg"><label><input type="checkbox" data-fence-closed ${f.closed ? 'checked' : ''}${wf.pts.length < 3 || o.readOnly() ? ' disabled' : ''} /> geschlossen (letzter Punkt zurück zum ersten)</label></div>
       ${segRows}
       ${lay.dropped.length ? `<p class="err small">${lay.dropped.length} Einsatz (Tür/Hydraulik/Portal) passt auf ihrer Strecke nicht mehr – Strecke verlängern oder Einsatz versetzen.</p>` : ''}
@@ -296,6 +314,7 @@ export function createFencePanel(o: {
     const b = t.closest<HTMLElement>('button, input[type=checkbox]');
     if (!b) return;
     if (b.matches('[data-fence-close]')) { show(false); return; }
+    if (b.matches('[data-fence-cont]') && sel) { layer?.continueDraw(sel.id, b.dataset.fenceCont === 'start'); return; }
     if (b.matches('[data-fence-photo-remove]')) {
       if (o.readOnly()) { o.onReadOnlyTry(); return; }
       if (!confirm('Eigenes Bild fürs Angebot entfernen? Dann kommt wieder das 3D-Bild aller Zäune.')) return;
@@ -342,6 +361,23 @@ export function createFencePanel(o: {
       if (f) void o.setPhoto(f).then(draw);
       return;
     }
+    if (t.matches('[data-fence-col]') && sel) {
+      const v = t.value || '', id = sel.id, kind = t.dataset.fenceCol;
+      const s0 = sel;
+      change(id, (f) => {
+        const n: Fence = { ...f };
+        const set = (rec: Record<string, string> | undefined, keys: string[]) => { const r = { ...(rec ?? {}) }; for (const k of keys) { if (v) r[k] = v; else delete r[k]; } return Object.keys(r).length ? r : undefined; };
+        if (kind === 'all') { if (v) n.color = v; else delete n.color; }
+        else if (kind === 'seg') { const r = set(f.segColors, [t.dataset.seg ?? '']); if (r) n.segColors = r; else delete n.segColors; }
+        else if (kind === 'fields') {
+          const lay = fenceLayout(withWorld(f));
+          const keys = (s0.fields ?? []).map((k) => lay.fields[k]).filter((x) => x && !x.insert).map((x) => x.key);
+          const r = set(f.fieldColors, keys); if (r) n.fieldColors = r; else delete n.fieldColors;
+        } else if (kind === 'ins' && s0.insert) n.inserts = (f.inserts ?? []).map((x) => { if (x.id !== s0.insert) return x; const y = { ...x }; if (v) y.color = v; else delete y.color; return y; });
+        return n;
+      });
+      return;
+    }
     if (t.matches('[data-fence-asone]')) { o.setAsOne(t.checked); toast(t.checked ? 'Zaun steht im Angebot als eine Position am Schluss (ohne Pos.-Nr.).' : 'Zaun steht im Angebot wieder je Zaun mit Pos.-Nr.', 'ok'); return; }
     if (!sel) return;
     if (t.matches('[data-fence-pw]')) {
@@ -380,6 +416,7 @@ export function createFencePanel(o: {
   };
   pop.addEventListener('click', onClick);
   pop.addEventListener('change', onChangeEv);
+  const unbindColors = bindColorPicks(pop);
   pop.addEventListener('keydown', onKeyIn);
   pop.addEventListener('pointerdown', onPalDown);
 
@@ -428,6 +465,15 @@ export function createFencePanel(o: {
           host: o.host,
           onSelect: (x) => select(x),
           onCreate: (pts, closed) => {
+            // 0.429 (Basti): an einem Ende eines anderen Zauns angesetzt → fragen, ob beide ein Zaun werden
+            const j = closed ? null : joinTarget(list, worldOf, pts);
+            if (j && j.add.length && confirm(`Mit ${tags().get(j.id) ?? 'dem Zaun'} verbinden? Dann wird daraus ein Zaun.\n(Abbrechen = eigener neuer Zaun)`)) {
+              sel = { id: j.id };
+              change(j.id, (f) => extendFence(f, j.add, j.atStart));
+              o.onSelectFence(j.id);
+              toast(`Zaun ${tags().get(j.id)} verlängert.`, 'ok');
+              return;
+            }
             const a = anchorNow();
             const f: Fence = { id: newId(), pts, ...(closed ? { closed: true } : {}), ...(a ? { anchor: { uid: a.uid, place: { ...a.place } } } : {}) };
             sel = { id: f.id };
@@ -436,6 +482,12 @@ export function createFencePanel(o: {
             toast(`Zaun ${tags().get(f.id)} angelegt – Türen jetzt aus dem Fenster ins Feld ziehen.`, 'ok');
           },
           onChange: (id, patch) => change(id, patch),
+          onExtend: (id, add, atStart, close) => {
+            sel = { id };
+            change(id, (f) => { const n = extendFence(f, add, atStart); return close ? { ...n, closed: true } : n; });
+            o.onSelectFence(id);
+            toast(close ? `Zaun ${tags().get(id)} geschlossen.` : `Zaun ${tags().get(id)} weitergezeichnet.`, 'ok');
+          },
           onMoveInsert: (from, to, ins) => {
             const next = list.map((f) => {
               const isFrom = f.id === from, isTo = f.id === to;
@@ -513,6 +565,7 @@ export function createFencePanel(o: {
       scene?.setFence(null);
       scene?.setFenceInput(null);
       document.removeEventListener('keydown', onKey);
+      unbindColors();
       pop.remove();
       bar.remove();
     },

@@ -4,7 +4,7 @@
  * Maße siehe domain/fence.ts (FENCE).
  */
 import * as THREE from 'three';
-import { doorGeo, FENCE, slideGeo, fenceLayout, type Fence, type FenceField, type FencePt, type FenceXY } from '@/domain/fence';
+import { doorGeo, FENCE, fieldColor, slideGeo, fenceLayout, type Fence, type FenceField, type FencePt, type FenceXY } from '@/domain/fence';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
@@ -30,6 +30,22 @@ export function fenceLook(): FenceLook {
     swingLine: new THREE.LineBasicMaterial({ color: 0x16a34a }),
     pass: new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.2, roughness: 0.7 }),
   };
+}
+
+/** 0.429 (Basti): eingefärbtes Aussehen je Farbe (Pfosten, Rahmen, Gitter, Hydraulik-Platte) – einmal gebaut, geteilt */
+const tinted = new Map<string, FenceLook>();
+export function tintedLook(look: FenceLook, color: string): FenceLook {
+  let t = tinted.get(color);
+  if (!t) {
+    const c = new THREE.Color(color);
+    const m = (base: THREE.MeshStandardMaterial) => { const x = base.clone(); x.color.copy(c); return x; };
+    const mesh = look.mesh.clone();
+    mesh.color.copy(c);
+    mesh.opacity = 1;
+    t = { ...look, post: m(look.post), frame: m(look.frame), hyd: m(look.hyd), mesh };
+    tinted.set(color, t);
+  }
+  return t;
 }
 
 /** Quader von a nach b (Grundriss), Querschnitt `t` (quer) × `h` (hoch), Unterkante z0 */
@@ -154,23 +170,41 @@ export interface FenceBuild {
  * Zaun bauen. `pts` = Eckpunkte wie heute (mitgewandert), `center` = Mitte der Anlage (Innenseite bei offenen Zäunen).
  * Jedes Teil trägt userData.fence (id) und userData.field (Feldnummer, Pfosten = Feld, zu dem er gehört).
  */
-export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, look: FenceLook, o: { showPass?: boolean; tags?: Map<string, string> } = {}): FenceBuild {
+export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, look0: FenceLook, o: {
+  showPass?: boolean; tags?: Map<string, string>;
+  /** 0.429: Farben aus dem Zaun anwenden (nicht bei gläsern/Vorschau) */
+  colors?: boolean;
+  /** 0.429: an diesen Enden steht schon der Pfosten eines anderen Zauns – hier keinen eigenen */
+  skipStart?: boolean; skipEnd?: boolean;
+} = {}): FenceBuild {
   const fx: Fence = { ...f, pts };
   const lay = fenceLayout(fx);
   const g = new THREE.Group();
   g.name = `fence:${f.id}`;
   g.userData.uid = `fence:${f.id}`;
-  const lines: number[] = [];
+  /** Drähte je Aussehen (eingefärbte Felder bekommen eigene Linien) */
+  const lineSets = new Map<FenceLook, number[]>();
+  const linesOf = (l: FenceLook) => { let a = lineSets.get(l); if (!a) lineSets.set(l, (a = [])); return a; };
+  /** 0.429: Farbe je Feld (Schlüssel) für die Zeichnung */
+  const colorByField: (string | undefined)[] = [];
+  g.userData.fieldColors = colorByField;
   /** 0.286: Kurzzeichen je Einsatz (SHy1 …) – Punkt oben mittig auf dem Feld, für das Schild im 3D und die Zeichnung */
   const tagPts: FenceTagPt[] = [];
   g.userData.tagPts = tagPts;
   const tag = (o3: THREE.Object3D, field: number) => { o3.traverse((c) => { c.userData.fence = f.id; c.userData.field = field; }); };
   lay.fields.forEach((x, i) => {
     const part = new THREE.Group();
+    const col = o.colors ? fieldColor(f, x) : undefined;
+    colorByField.push(col);
+    const look = col ? tintedLook(look0, col) : look0;
+    const lines = linesOf(look);
+    part.userData.color = col;
     const rot = Math.atan2(x.b[1] - x.a[1], x.b[0] - x.a[0]);
-    // Pfosten + Grundplatte am Anfang des Elements
-    part.add(block(x.a, FENCE.post, FENCE.post, FENCE.plateT, FENCE.postH - FENCE.plateT, rot, look.post));
-    part.add(block(x.a, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
+    // Pfosten + Grundplatte am Anfang des Elements (0.429: nicht, wenn dort schon der Pfosten eines anderen Zauns steht)
+    if (!(i === 0 && o.skipStart)) {
+      part.add(block(x.a, FENCE.post, FENCE.post, FENCE.plateT, FENCE.postH - FENCE.plateT, rot, look.post));
+      part.add(block(x.a, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
+    }
     if (x.kind === 'std' || x.kind === 'pass') {
       gridPanel(part, x.a, x.b, look, lines, x.kind === 'pass' && o.showPass ? look.pass : look.frame);
     } else if (x.kind === 'slide') {
@@ -198,19 +232,23 @@ export function buildFence(f: Fence, pts: FenceXY[], center: FencePt | null, loo
     const t = x.insert ? o.tags?.get(x.insert.id) : undefined;
     if (x.insert && t) tagPts.push({ uid: `fenceins:${x.insert.id}`, text: t, p: [(x.a[0] + x.b[0]) / 2, (x.a[1] + x.b[1]) / 2, FENCE.postH + FENCE.lintel] });
   });
-  if (lay.endPost) {
+  if (lay.endPost && !o.skipEnd) {
     const x = lay.fields[lay.fields.length - 1];
+    const col = o.colors ? fieldColor(f, x) : undefined;
+    const look = col ? tintedLook(look0, col) : look0;
     const rot = Math.atan2(x.b[1] - x.a[1], x.b[0] - x.a[0]);
     const end = new THREE.Group();
     end.add(block(x.b, FENCE.post, FENCE.post, FENCE.plateT, FENCE.postH - FENCE.plateT, rot, look.post));
     end.add(block(x.b, FENCE.plate, FENCE.plate, 0, FENCE.plateT, rot, look.plate));
+    end.userData.color = col;
     tag(end, lay.fields.length - 1);
     g.add(end);
   }
-  if (lines.length) {
+  for (const [lk, lines] of lineSets) {
+    if (!lines.length) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
-    const l = new THREE.LineSegments(geo, look.mesh);
+    const l = new THREE.LineSegments(geo, lk.mesh);
     l.userData.fence = f.id;
     l.userData.meshLines = true;
     g.add(l);
