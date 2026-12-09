@@ -1137,7 +1137,11 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .ngo-matrix h2 { font-size: 1.1rem; margin: 0 0 4px; }
 .ngo-matrix h3 { font-size: 1rem; margin: 16px 0 6px; }
 .mx-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
-.mx { border-collapse: collapse; width: max-content; min-width: 100%; font-size: .9rem; }
+.mx { border-collapse: collapse; width: max-content; font-size: .9rem; table-layout: fixed; }
+/* 0.436 (Basti): feste Spaltenbreiten – Kästchen stehen unter ihrer Überschrift und über alle Bereiche untereinander */
+.mx th, .mx td { width: 170px; min-width: 170px; max-width: 170px; }
+.mx .mx-machine { width: 260px; min-width: 260px; max-width: 260px; }
+.mx .mx-col:not(.mx-rowbtn) { margin: 0 auto; text-align: center; }
 .mx th, .mx td { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding: 4px 8px; text-align: center; }
 .mx thead th { position: sticky; top: 0; background: var(--surface-2); vertical-align: bottom; }
 .mx-machine { text-align: left !important; white-space: nowrap; position: sticky; left: 0; background: var(--surface); font-weight: 600; }
