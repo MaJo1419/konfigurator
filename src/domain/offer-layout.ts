@@ -514,10 +514,22 @@ export function defaultTable(): TableDesign {
   return { cols: ['pos', 'label', 'kennung', 'machine', 'optprice', 'total'].map(pick), size: 8.5, headFill: '#eef2f7', headColor: '#57606a', zebra: false, sum: true, picH: 12 };
 }
 
+/**
+ * 0.446 (Basti): nur Gesamtpreis – die Zeilen „Maschinenpreis“ und „Optionen“ der alten Standard-Kachel fallen weg
+ * (nur, wenn sie noch unverändert sind); das Optionsfeld bekommt deren Platz.
+ */
+const OLD_PRICE_ROWS: Record<string, string> = { 't-p1': 'Maschinenpreis', 't-p1v': '{Maschinenpreis}', 't-p2': 'Optionen', 't-p2v': '{Optionenpreis}' };
+function dropOldPriceRows(list: LayoutBlock[]): LayoutBlock[] {
+  const old = list.filter((b) => b.kind === 'text' && OLD_PRICE_ROWS[b.id] !== undefined && b.text === OLD_PRICE_ROWS[b.id]);
+  if (!old.length) return list;
+  const gone = new Set(old.map((b) => b.id));
+  return list.filter((b) => !gone.has(b.id)).map((b) => (b.id === 't-opt' && b.kind === 'options' && b.h === 14 && old.length === 4 ? { ...b, h: 25 } : b));
+}
+
 function cleanTile(v: unknown): TileDesign | undefined {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== 'object' || !Array.isArray(o.blocks)) return undefined;
-  const t: TileDesign = { h: num(o.h, 60, 5, 280), gap: num(o.gap, 5, 0, 50), blocks: blocks(o.blocks) };
+  const t: TileDesign = { h: num(o.h, 60, 5, 280), gap: num(o.gap, 5, 0, 50), blocks: dropOldPriceRows(blocks(o.blocks)) };
   if (o.noTitle === true) t.noTitle = true;
   if (o.noSum === true) t.noSum = true;
   return t;
