@@ -145,3 +145,13 @@ describe('Maschinencode 0.438 – alles frei, NGO-Gruppe an mehreren Stellen', (
     expect(two.twice).toEqual(['Ausstattung: Laser']);
   });
 });
+
+describe('Maschinencode 0.440 – Regel im Asset', () => {
+  it('eigene Regel im Asset geht vor alter Vorlage, [] = nur Kurzzeichen', () => {
+    const own = [{ id: 'f', kind: 'free' as const }, { id: 'n', kind: 'nr' as const }];
+    const [a1, a2] = withCodeParts([asset('1', { codeParts: own }), asset('2', { codeParts: [] })], [{ ...tpl, assets: ['1', '2'] }]);
+    expect(a1.codeParts).toBe(own);
+    expect(buildCode({ parts: a1.codeParts! }, assetInput(a1, src))).toBe('1');
+    expect(buildCode({ parts: a2.codeParts! }, assetInput(a2, src))).toBe('VZO');
+  });
+});
