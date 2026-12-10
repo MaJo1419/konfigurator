@@ -12,6 +12,9 @@ import { esc } from '@/ui/dom';
 const isInput = (t: EventTarget | null | undefined): t is HTMLInputElement => !!t && (t as Element).tagName === 'INPUT';
 import { fileUrl } from '@/data/model-storage';
 
+/** 0.443: dezentes Schloss (Linie, Textfarbe) für vorkonfigurierte Überschriften */
+const LOCK_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+
 /**
  * 0.143: EIN Fenster „Einstellungen“ je Position (ersetzt „Maße“ 0.102 und „Optionen“ 0.087).
  *   Maße – Variablen einer PA (z. B. Länge, Rollenanzahl): ändern 3D und Preis
@@ -135,7 +138,7 @@ export function openSettingsPopup(opts: {
       const on = (c: NgoChoice) => (Array.isArray(cur) ? cur.includes(choiceKey(c)) : cur === choiceKey(c));
       // 0.440 (Basti): gesperrt = vorkonfiguriert – sichtbar, aber nicht änderbar
       const locked = ngoIsLocked(n, owner);
-      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}${locked ? ' locked' : ''}"><legend>${esc(n.name)}${locked ? ' <span class="badge lock-badge" title="Im Admin vorkonfiguriert und gesperrt – hier nicht änderbar">🔒 vorkonfiguriert</span>' : n.multi ? ` <span class="muted small">mehrere wählbar${n.required ? ', mindestens eins' : ''}</span>` : ''}</legend>
+      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}${locked ? ' locked' : ''}"><legend>${esc(n.name)}${locked ? ` <span class="ngo-preset" title="Im Admin vorkonfiguriert und gesperrt – hier nicht änderbar">${LOCK_SVG}vorkonfiguriert</span>` : n.multi ? ` <span class="muted small">mehrere wählbar${n.required ? ', mindestens eins' : ''}</span>` : ''}</legend>
         ${allowedChoices(n, owner).map((c) => {
           const k = `${n.id}|${choiceKey(c)}`;
           return `<label class="ngo-opt">
