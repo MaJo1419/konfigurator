@@ -129,3 +129,18 @@ describe('0.408 selbst gestaltete Seiten', () => {
     expect(unknownLayoutVars('{Summe Halle 1} {Leistung gesamt} {Quatsch}', v)).toEqual(['Quatsch']);
   });
 });
+
+describe('0.446 alte Kachel: nur Gesamtpreis', async () => {
+  const { cleanOfferLayout: clean, defaultOfferLayout: d, defaultTile } = await import('./offer-layout');
+  it('unveränderte Zeilen Maschinenpreis/Optionen fallen weg, geänderte bleiben', () => {
+    const base = defaultTile(176);
+    const old = { ...base, blocks: [...base.blocks.map((b) => (b.id === 't-opt' ? { ...b, h: 14 } : b)),
+      { id: 't-p1', kind: 'text', x: 50, y: 40, w: 60, h: 4.5, text: 'Maschinenpreis' }, { id: 't-p1v', kind: 'text', x: 124, y: 40, w: 50, h: 4.5, text: '{Maschinenpreis}' },
+      { id: 't-p2', kind: 'text', x: 50, y: 45, w: 60, h: 4.5, text: 'Optionen' }, { id: 't-p2v', kind: 'text', x: 124, y: 45, w: 50, h: 4.5, text: '{Optionenpreis}' }] };
+    const t = clean({ ...d(), tile: old })?.tile;
+    expect(t?.blocks.some((b) => b.id.startsWith('t-p1') || b.id.startsWith('t-p2'))).toBe(false);
+    expect(t?.blocks.find((b) => b.id === 't-opt')?.h).toBe(25);
+    const own = { ...old, blocks: old.blocks.map((b) => (b.id === 't-p1' ? { ...b, text: 'Preis Maschine' } : b)) };
+    expect(clean({ ...d(), tile: own })?.tile?.blocks.some((b) => b.id === 't-p1')).toBe(true);
+  });
+});
