@@ -387,7 +387,8 @@ export function withCodeParts(assets: Asset[], list: CodeTemplate[] | undefined)
   if (!list?.length) return assets;
   const by = new Map<string, CodePart[]>();
   for (const t of list) for (const id of t.assets) by.set(id, normCodeParts(t.parts));
-  return assets.map((a) => (by.has(a.id) ? { ...a, codeParts: by.get(a.id) } : a));
+  // eigene Regel im Asset (0.440) geht vor
+  return assets.map((a) => (!a.codeParts && by.has(a.id) ? { ...a, codeParts: by.get(a.id) } : a));
 }
 
 /** Maschinencode einer platzierten Position (Vorlage aus dem – ggf. eingefrorenen – Asset) */

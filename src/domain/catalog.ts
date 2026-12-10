@@ -338,8 +338,9 @@ export interface Asset {
   /** 0.236 (Basti): true = inaktiv – im Konfigurator nirgends mehr angeboten (Leiste, ⊕, Vorschläge, Tauschen); bereits verbaute bleiben */
   inactive?: boolean;
   /**
-   * Maschinencode: Bausteine der Code-Vorlage dieses Assets – NUR im Speicher (aus settings/codeTemplates angehängt,
-   * siehe withCodeParts), wird mit der Anlage eingefroren (0.400), damit fertige Codes bleiben. Nie im Asset-Dokument speichern.
+   * Maschinencode: Bausteine der Code-Regel dieses Assets. Seit 0.440 im Asset-Dokument gespeichert (Reiter „Maschinencode“);
+   * fehlt sie, gilt eine alte gemeinsame Vorlage aus settings/codeTemplates (withCodeParts). [] = keine Regel (nur Kurzzeichen).
+   * Wird mit der Anlage eingefroren (0.400), damit fertige Codes bleiben.
    */
   codeParts?: import('./machine-code').CodePart[];
   createdAt: number;

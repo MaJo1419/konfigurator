@@ -45,7 +45,6 @@ export const ADMIN_AREAS: AdminArea[] = [
         { id: 'ngo', label: 'NGO-Vorlagen', text: 'Optionen ohne Grafik, mit Preis oder Preisformel', tone: 'violet', icon: I.option },
         { id: 'fields', label: 'Infofelder', text: 'Eigene Felder je Asset (Gewicht, Leistung …)', tone: 'teal', icon: I.field },
         { id: 'categories', label: 'Kategorien & Maschinenarten', text: 'Ordnung im Katalog', tone: 'sky', icon: I.tag },
-        { id: 'codes', label: 'Maschinencode', text: 'Code je Ausführung für Angebot, Fertigung und SAP', tone: 'teal', icon: I.barcode },
       ] },
       { label: 'Regeln', pages: [
         { id: 'typeGaps', label: 'Typ-Abstände', text: 'Welche Maschine mit welchem Maß hinter welcher stehen darf', tone: 'orange', icon: I.gap },

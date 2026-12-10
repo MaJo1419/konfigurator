@@ -12,7 +12,7 @@ import type { MachineGroup } from '@/domain/machine-groups';
 import type { DrawSymbol } from '@/domain/draw-symbols';
 import { migrateNgosToTypes } from '@/domain/ngo-migration';
 import { cleanTypeGaps, type TypeGap } from '@/domain/type-gaps';
-import { cleanCodeTemplates, type CodeTemplate } from '@/domain/machine-code';
+import { cleanCodeTemplates, withCodeParts, type CodePart, type CodeTemplate } from '@/domain/machine-code';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';
 
@@ -91,7 +91,8 @@ function sorted(c: Catalog): Catalog {
     codeTemplates: [...(c.codeTemplates ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'de')),
     ngos: [...c.ngos].sort((a, b) => a.name.localeCompare(b.name)),
     ngoTemplates: [...c.ngoTemplates].sort((a, b) => a.name.localeCompare(b.name, 'de')),
-    assets: [...c.assets].sort((a, b) => a.id.localeCompare(b.id)),
+    // 0.440: Code-Regel gehört zum Asset (Asset.codeParts); alte gemeinsame Vorlagen gelten nur noch für Assets ohne eigene Regel
+    assets: withCodeParts([...c.assets], c.codeTemplates).sort((a, b) => a.id.localeCompare(b.id)),
     machineGroups: [...c.machineGroups].sort((a, b) => a.name.localeCompare(b.name, 'de') || a.id.localeCompare(b.id)),
     drawSymbols: [...c.drawSymbols].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '', 'de') || a.name.localeCompare(b.name, 'de')),
     parts: [...c.parts].sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '', 'de') || a.name.localeCompare(b.name, 'de')),
@@ -250,7 +251,9 @@ export async function setAssetsActive(ids: string[], active: boolean): Promise<v
   await commitOps(ids.map((id) => (b) => b.update(ref(COLLECTIONS.assets, id), { inactive: !active, updatedAt: now })));
 }
 // codeParts hängt nur im Speicher am Asset (Maschinencode, siehe domain/machine-code.ts) – nie mitspeichern
-export const saveAsset = ({ codeParts: _c, ...a }: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
+export const saveAsset = (a: Asset) => setDoc(ref(COLLECTIONS.assets, a.id), { ...a, updatedAt: Date.now() });
+/** 0.440 Maschinencode „Übertragen…“: nur die Code-Regel eines anderen Assets ersetzen (sonst nichts anfassen) */
+export const saveAssetCode = (id: string, parts: CodePart[]) => updateDoc(ref(COLLECTIONS.assets, id), { codeParts: JSON.parse(JSON.stringify(parts)) as CodePart[], updatedAt: Date.now() });
 export const deleteAsset = (id: string) => deleteDoc(ref(COLLECTIONS.assets, id));
 
 /** 0.239: ein Asset frisch aus der Datenbank lesen (null = gibt es nicht mehr) */
