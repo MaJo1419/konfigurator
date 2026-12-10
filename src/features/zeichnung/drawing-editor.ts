@@ -166,6 +166,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     <div class="drw-main">
       <div class="drw-canvas" data-drw-canvas>
         <div class="drw-hint" data-drw-hint hidden></div>
+        <div class="drw-bomoff" data-drw-bomoff hidden></div>
         <div class="drw-busy" data-drw-busy><span data-drw-busy-text>Ansicht wird berechnet …</span></div>
       </div>
       <aside class="drw-side" data-drw-side></aside>
@@ -872,6 +873,11 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
 
   // ---------- Zeichnen ----------
   function drawSheet() {
+    // 0.449 (Basti): ausgeblendete Stückliste war schwer wiederzufinden – Hinweis mit Knopf auf dem Blatt
+    const bomOff = $('[data-drw-bomoff]');
+    const hiddenBom = !!pg().bom && !pg().bom!.on;
+    bomOff.hidden = !hiddenBom;
+    if (hiddenBom) bomOff.innerHTML = `<span>${ICONS.bom ?? ''} Stückliste ausgeblendet</span>${o.readOnly ? '' : '<button type="button" data-drw="bom-pick">Wieder zeigen</button>'}`;
     const s = sheet();
     canvas.querySelector('svg')?.remove();
     canvas.insertAdjacentHTML('afterbegin', s.svg);
@@ -1582,7 +1588,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
           : btn(`data-drw-add-view="${k.kind}"`, `v-${k.kind}`, short, `＋ ${k.label} aufs Blatt (${k.hint})`, { off: false, cls: 'drw-new' });
       }).join('') + btn('data-drw="recalc"', 'recalc', 'Neu berechnen', 'Linien neu aus dem 3D-Modell berechnen', { edit: false })),
       group('Einfügen', btn('data-drw="add-text"', 'text', 'Text', 'Freitext aufs Blatt setzen')
-        + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? 'Stückliste einstellen' : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
+        + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? (pg().bom!.on ? 'Stückliste einstellen' : 'Stückliste ist ausgeblendet – antippen = wieder aufs Blatt') : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
         + btn('data-drw="lib-panel"', 'lib', 'Bibliothek', 'Symbol-Bibliothek: Symbole aufs Blatt ziehen', { on: panel === 'lib' })
         + btn('data-drw="psym-panel"', 'psym', 'Prozess\u00adsymbole', 'Prozesssymbole: so kommt der Stamm aus der Maschine (aus dem Schnittbild der Animation)', { on: panel === 'psym', edit: false })
         + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
@@ -2061,7 +2067,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         doc.pages.splice(pageIdx, 1);
         void gotoPage(Math.max(0, pageIdx - 1), true);
       } break;
-      case 'bom-toggle': if (pg().bom) { pg().bom!.on = !pg().bom!.on; keepScroll(() => changed()); } break;
+      case 'bom-toggle': if (pg().bom) { pg().bom!.on = !pg().bom!.on; keepScroll(() => changed()); drawRibbon(); } break;
       case 'bom-widths': if (pg().bom) { pg().bom!.widths = {}; keepScroll(() => changed()); } break;
       case 'cut-flip': if (v?.section) { v.section.dir = v.section.dir === 1 ? -1 : 1; void recomputeSection(v); } break;
       case 'recalc': proj.clear(); geoCache.clear(); void computeAll(); break;
@@ -2072,7 +2078,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'dim-stop': setDimTool(null); break;
       case 'dim-overall': if (v) overallDims(v); break;
       case 'dim-remove': if (sel?.type === 'dim' && pg().dims) { const id = sel.id; pg().dims = pg().dims!.filter((x) => x.id !== id); sel = null; picked = []; changed(); } break;
-      case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); } else pick([{ type: 'bom', id: '1' }]); } break;
+      case 'bom-pick': if (pg().bom) { if (!pg().bom!.on) { pg().bom!.on = true; pick([{ type: 'bom', id: '1' }]); changed(); drawRibbon(); } else pick([{ type: 'bom', id: '1' }]); } break;
       case 'lib-panel': panel = panel === 'lib' ? null : 'lib'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'title-panel': panel = panel === 'title' ? null : 'title'; sel = null; picked = []; markSel(); drawSide(); break;
       case 'psym-reset': doc.symAll = { ...PROC_SYM_DEFAULT }; keepScroll(() => changed()); break;
@@ -2636,6 +2642,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
   canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // kein Auto-Scroll mit dem Mausrad
   canvas.addEventListener('pointerdown', (e) => {
     if (!svg || e.button > 1) return;
+    // 0.449 Knöpfe in Hinweisen auf dem Blatt (Fertig, Stückliste wieder zeigen) nicht als Blatt-Klick fangen
+    if ((e.target as HTMLElement).closest?.('.drw-bomoff, .drw-hint button')) return;
     canvas.setPointerCapture(e.pointerId);
     // 0.137 mittlere Maustaste oder Leertaste: Blatt schieben
     if (e.button === 1 || spaceDown) {
