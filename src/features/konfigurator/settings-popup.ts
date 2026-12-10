@@ -406,7 +406,9 @@ export function openSettingsPopup(opts: {
     }
     const cur = editing ? editedList(form) : list;
     const curSet: NgoSet = { ngos: new Map(cur.map((n) => [n.id, n])), owner };
-    const rows: string[] = [row('Grundpreis', basePrice(asset, byId))];
+    // 0.442 (Basti): Grundpreis 0 nicht zeigen
+    const base = basePrice(asset, byId);
+    const rows: string[] = base ? [row('Grundpreis', base)] : [];
     if (hasGen && values) {
       const d = genDerive(g!.cfg, values, ctx);
       if (d) {
@@ -426,16 +428,17 @@ export function openSettingsPopup(opts: {
       if (n.kind === 'choice' && n.multi) {
         for (const c of selectedChoices(n, sel[n.id], owner)) {
           const add = ngoPrice(c, names);
-          if (add) rows.push(row(`NGO ${esc(n.name)}: ${esc(c.label.split('\n')[0])}`, add));
+          if (add) rows.push(row(esc(c.label.split('\n')[0]), add)); // 0.442: nur der Baustein-Text
         }
         continue;
       }
       const add = ngoSurcharge(n, sel[n.id], owner, names);
       if (!add) continue;
       const v = sel[n.id];
-      const what = n.kind === 'choice' ? selectedChoice(n, v, owner)?.label.split('\n')[0] ?? ''
-        : n.kind === 'number' ? `${(Number(v) || 0).toLocaleString('de-DE')} × ${formatEuro(n.unitPrice)}` : '';
-      rows.push(row(`NGO ${esc(n.name)}${what ? `: ${esc(what)}` : ''}`, add));
+      // 0.442 (Basti): ohne „NGO …“ – Auswahl = nur Baustein-Text, Ja/Nein = Name, Zahl = Name: Menge × Preis
+      const label = n.kind === 'choice' ? selectedChoice(n, v, owner)?.label.split('\n')[0] ?? n.name
+        : n.kind === 'number' ? `${n.name}: ${(Number(v) || 0).toLocaleString('de-DE')} × ${formatEuro(n.unitPrice)}` : n.name;
+      rows.push(row(esc(label), add));
     }
     const total = itemPrice(asset, sel, byId, curSet, values ? { gen: { cfg: g!.cfg, values, at: 0 } } : item);
     priceEl.innerHTML = `${rows.join('')}<strong>Summe</strong><strong class="right">${formatEuro(total)}</strong>`;
