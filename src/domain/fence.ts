@@ -603,6 +603,58 @@ export function insertCorner(f: Fence, seg: number, p: FenceXY): Fence {
   return remapColors({ ...f, pts, inserts: (f.inserts ?? []).map((x) => ({ ...x, seg: mv(x.seg) })), passStart: (f.passStart ?? []).map(mv) }, f, mv);
 }
 
+/**
+ * 0.448 (Basti): Länge einer Strecke ändern. Der Endpunkt rückt in Streckenrichtung, alle Punkte dahinter wandern mit
+ * (Form bleibt). Bei geschlossenem Zaun gleicht die Schlussstrecke aus – sie selbst ist nicht einstellbar.
+ */
+export function setSegLength(f: Fence, seg: number, len: number): Fence {
+  const n = f.pts.length;
+  if (seg < 0 || seg >= n - 1 || !(len >= FENCE.minSeg)) return f;
+  const a = f.pts[seg], b = f.pts[seg + 1];
+  const l0 = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = l0 > 0 ? (b.x - a.x) / l0 : 0, uy = l0 > 0 ? (b.y - a.y) / l0 : 1;
+  const dx = ux * (len - l0), dy = uy * (len - l0);
+  return { ...f, pts: f.pts.map((p, i) => (i > seg ? { x: Math.round((p.x + dx) * 10) / 10, y: Math.round((p.y + dy) * 10) / 10 } : p)) };
+}
+
+/** Teilstück eines Zauns: Punkte `from`..`to` (einschließlich), Strecken um `from` verschoben */
+function slicePart(f: Fence, pts: FenceXY[], map: (s: number) => number): Fence {
+  const out: Fence = { ...f, pts };
+  delete out.closed;
+  const segs = pts.length - 1;
+  const ok = (s: number) => s >= 0 && s < segs;
+  out.inserts = (f.inserts ?? []).map((x) => ({ ...x, seg: map(x.seg) })).filter((x) => ok(x.seg));
+  out.passStart = [...new Set((f.passStart ?? []).map(map).filter(ok))];
+  if (!out.inserts.length) delete out.inserts;
+  if (!out.passStart.length) delete out.passStart;
+  return remapColors(out, f, map);
+}
+
+/**
+ * 0.448 (Basti): Strecke löschen. Offener Zaun: am Anfang/Ende wird er kürzer, in der Mitte zerfällt er in zwei Zäune
+ * (der zweite bekommt `newId`, ohne Kurzzeichen/Pos.-Nr. von Hand). Geschlossener Zaun: wird an dieser Strecke geöffnet.
+ * Teile mit weniger als 2 Punkten fallen weg (Ergebnis kann leer sein).
+ */
+export function removeSegment(f: Fence, seg: number, newId: string): Fence[] {
+  const n = f.pts.length;
+  if (f.closed && n > 2) {
+    if (seg < 0 || seg >= n) return [f];
+    const k = seg + 1;
+    const pts = [...f.pts.slice(k), ...f.pts.slice(0, k)];
+    return [slicePart(f, pts, (s) => (s - k + n) % n)];
+  }
+  if (seg < 0 || seg >= n - 1) return [f];
+  const parts: Fence[] = [];
+  const A = f.pts.slice(0, seg + 1), B = f.pts.slice(seg + 1);
+  if (A.length >= 2) parts.push(slicePart(f, A, (s) => (s < seg ? s : -1)));
+  if (B.length >= 2) {
+    const b = slicePart(f, B, (s) => (s > seg ? s - seg - 1 : -1));
+    if (parts.length) { b.id = newId; delete b.tag; delete b.pos; }
+    parts.push(b);
+  }
+  return parts;
+}
+
 /** 0.429: Strecken-/Feldfarben auf neue Streckennummern umschreiben (Strecken < 0 fallen weg) */
 function remapColors(out: Fence, f: Fence, map: (s: number) => number): Fence {
   const segs = Math.max(1, out.closed ? out.pts.length : out.pts.length - 1);

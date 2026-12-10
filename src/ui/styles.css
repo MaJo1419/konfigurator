@@ -2765,7 +2765,10 @@ legend::before, .set-sec > summary strong::before {
 .fence-xy label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .fence-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .fence-actions .btn { min-height: 38px; font-size: .88rem; }
-.fence-segrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .86rem; }
+.fence-segrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: .86rem; padding: 4px 0; border-top: 1px solid var(--border); }
+.fence-seghead { display: flex; align-items: center; gap: 8px; }
+.fence-seghead .fence-w input { width: 90px; }
+.fence-segpass { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .fence-segrow .pass { color: #ea580c; font-weight: 600; }
 .fence-bom { width: 100%; border-collapse: collapse; font-size: .86rem; }
 .fence-bom td { padding: 4px 4px; border-top: 1px solid var(--border); vertical-align: top; }
