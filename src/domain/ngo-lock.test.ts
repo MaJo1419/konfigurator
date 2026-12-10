@@ -45,3 +45,21 @@ describe('0.440 mehrere Standards + Sperre je Maschine', () => {
     expect(again.ngos.some((n) => n.kind === 'choice' && n.locked)).toBe(false);
   });
 });
+
+describe('0.445 Reihenfolge wie in der Vorlage', () => {
+  it('Überschriften und Bausteine folgen der Vorlage, nicht dem Zuordnen', async () => {
+    const { ngoOrder } = await import('./catalog');
+    expect(ngoOrder(['n2', 'x', 'n1'], [{ id: 'n1' }, { id: 'n2' }])).toEqual(['n1', 'n2', 'x']);
+    const a = { ...base, ngoIds: ['n2', 'n1'] };
+    expect(catalogSetIds(a)).toEqual(['n1', 'n2']);
+    const copy = snapshotNgos(a, src);
+    expect(copy.ngos.map((n) => n.id)).toEqual(['n1', 'n2']);
+    // alte Kopie in falscher Reihenfolge, Bausteine vertauscht
+    const old = { ...copy, ngos: [...copy.ngos].reverse().map((n) => (n.kind === 'choice' ? { ...n, choices: [...n.choices].reverse() } : n)) };
+    const set = itemNgoSet({ ngo: old }, a, src);
+    expect(set.owner.ngoIds).toEqual(['n1', 'n2']);
+    const n1 = set.ngos.get('n1')!;
+    expect(n1.kind === 'choice' && n1.choices.map((ch) => ch.id)).toEqual(['v', 'va', '2v']);
+  });
+});
+function catalogSetIds(a: Asset): string[] { return itemNgoSet({}, a, src).owner.ngoIds; }
