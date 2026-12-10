@@ -5,7 +5,7 @@ import { moveTranslations } from '@/data/offer-layout-repo';
 import { ngoMoves } from '@/domain/offer-i18n';
 import { resetLangTab } from './offer-lang-tab';
 import { deleteNgoTemplate, newId, patchAssets, purgeAllNgos, saveNgoTemplate } from '@/data/catalog-repo';
-import { allowedChoices, choiceKey, defaultChoice, firstLine, formatEuro, isGroup, kennung, nameMatches, ngoPriceInput, ngoPriceText, readNgoPrice, type Asset, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
+import { allowedChoices, choiceKey, defaultChoice, defaultChoices, firstLine, formatEuro, isGroup, kennung, nameMatches, ngoPriceInput, ngoPriceText, readNgoPrice, type Asset, type FieldDef, type InfoValues, type Ngo, type NgoChoice, type NgoTemplate } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
@@ -432,13 +432,14 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
     // 0.094: Standard in der Vorlage geändert → gilt wieder für alle Maschinen dieser Vorlage (deren eigener Standard fällt weg)
     const stdOf = (n?: Ngo) => (n?.kind === 'choice' ? n.choices.filter((ch) => ch.isDefault).map((ch) => ch.id).join('|') : undefined);
     const changed = groups.filter((g) => stdOf(g) !== stdOf(old.get(g.id))).map((g) => g.id);
-    const reset = changed.length ? members.filter((a) => hasTpl(a, t) && changed.some((id) => a.ngoDefaults?.[id] !== undefined)) : [];
+    const reset = changed.length ? members.filter((a) => hasTpl(a, t) && changed.some((id) => a.ngoDefaults?.[id] !== undefined || a.ngoDefaultSets?.[id] !== undefined)) : [];
     try {
       await saveTypeNgos(t, [...groups, ...others]);
       if (reset.length) await patchAssets(reset.map((a) => a.id), (a) => {
         const ngoDefaults = { ...(a.ngoDefaults ?? {}) };
-        changed.forEach((id) => delete ngoDefaults[id]);
-        return { ...a, ngoDefaults };
+        const ngoDefaultSets = { ...(a.ngoDefaultSets ?? {}) };
+        changed.forEach((id) => { delete ngoDefaults[id]; delete ngoDefaultSets[id]; });
+        return { ...a, ngoDefaults, ngoDefaultSets };
       });
       dirty.hidden = true;
       toast('Vorlage gespeichert');
@@ -461,18 +462,20 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
   const table = (n: Extract<Ngo, { kind: 'choice' }>) => `
     ${group(n.id, n.name, n.choices.length)}
     <div class="mx-scroll"><table class="mx" data-mx-ngo="${esc(n.id)}">
-      <thead><tr><th class="mx-machine"></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${esc(ngoPriceText(ch))}</small></button></th>`).join('')}</tr></thead>
+      <thead><tr><th class="mx-machine"></th>${n.choices.map((ch) => `<th><button type="button" class="mx-col" data-mx-col="${esc(choiceKey(ch))}" title="Bei allen an- oder abhaken">${esc(firstLine(ch.label))}<small>${esc(ngoPriceText(ch))}</small></button></th>`).join('')}<th class="mx-lock-col" title="Gesperrt = im Konfigurator vorkonfiguriert: der Standard gilt fest und kann nicht geändert werden">🔒</th></tr></thead>
       <tbody>${members.map((a) => {
         const on = hasTpl(a, t) && a.ngoIds.includes(n.id);
         const allowed = new Set(on ? allowedChoices(n, a).map(choiceKey) : []);
-        const std = on ? defaultChoice(n, a) : undefined;
-        return `<tr data-mx-row="${esc(a.id)}">${rowHead(a)}${n.choices.map((ch) => {
+        // 0.440: „mehrere wählbar“ = mehrere Standards (Haken), sonst einer (Punkt)
+        const stds = new Set(on ? (n.multi ? defaultChoices(n, a) : [defaultChoice(n, a)]).filter(Boolean).map((ch) => choiceKey(ch!)) : []);
+        const locked = on && !!a.ngoLocked?.includes(n.id);
+        return `<tr data-mx-row="${esc(a.id)}" ${locked ? 'class="mx-locked"' : ''}>${rowHead(a)}${n.choices.map((ch) => {
           const k = choiceKey(ch);
           return `<td><label class="mx-cell">
             <input type="checkbox" data-mx-has value="${esc(k)}" ${allowed.has(k) ? 'checked' : ''} aria-label="${esc(firstLine(ch.label))} bei ${esc(a.name)}" />
-            <input type="radio" name="std-${esc(n.id)}-${esc(a.id)}" data-mx-std ${ch.isDefault ? 'data-tpl-std' : ''} value="${esc(k)}" ${std && choiceKey(std) === k ? 'checked' : ''} ${allowed.has(k) ? '' : 'disabled'} title="Standard bei dieser Maschine" aria-label="Standard" />
+            <input type="${n.multi ? 'checkbox' : 'radio'}" ${n.multi ? '' : `name="std-${esc(n.id)}-${esc(a.id)}"`} class="mx-std${n.multi ? ' multi' : ''}" data-mx-std ${ch.isDefault ? 'data-tpl-std' : ''} value="${esc(k)}" ${stds.has(k) ? 'checked' : ''} ${allowed.has(k) ? '' : 'disabled'} title="Standard bei dieser Maschine" aria-label="Standard" />
           </label></td>`;
-        }).join('')}</tr>`;
+        }).join('')}<td class="mx-lock-cell"><button type="button" class="mx-lock" data-mx-lock aria-pressed="${locked}" ${allowed.size ? '' : 'disabled'} title="${locked ? 'Gesperrt: im Konfigurator vorkonfiguriert (Standard fest) – klicken zum Entsperren' : 'Offen: im Konfigurator frei wählbar – klicken zum Sperren (Standard gilt dann fest)'}">${locked ? '🔒' : '🔓'}</button></td></tr>`;
       }).join('')}</tbody>
     </table></div></details>`;
   const others = otherNgos.length ? `
@@ -483,7 +486,7 @@ function matrixHtml(t: NgoTemplate, ngos: Ngo[], members: Asset[]): string {
     </table></div></details>` : '';
   return `<section class="card ngo-matrix">
     <h2>2. Zuordnen: welche Maschine bekommt welche Bausteine? (${members.length} Maschinen)</h2>
-    <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine. <strong>Baustein</strong> (Spaltenkopf) anklicken = bei allen Maschinen an-/abhaken. <strong>Maschinenname</strong> anklicken = alle Bausteine dieser Maschine an-/abhaken. Danach „Übernehmen“.</p>
+    <p class="muted small">Haken = diese Maschine bekommt den Baustein. Punkt daneben = Standard bei dieser Maschine (bei „mehrere wählbar“ ein kleiner Haken – dann dürfen mehrere Standard sein). <strong>🔒</strong> hinten = gesperrt: im Konfigurator vorkonfiguriert, der Standard gilt fest. <strong>Baustein</strong> (Spaltenkopf) anklicken = bei allen Maschinen an-/abhaken. <strong>Maschinenname</strong> anklicken = alle Bausteine dieser Maschine an-/abhaken. Danach „Übernehmen“.</p>
     <form data-matrix novalidate>
       ${choiceNgos.map(table).join('')}${others}
       <div class="row tpl-foot"><button type="button" class="btn small" data-mx-tplstd title="Bei allen Maschinen den Standard aus der Vorlage (Bausteine) setzen, wo der Baustein angehakt ist">★ Standards aus Vorlage</button><span class="spacer"></span><span class="badge warn" data-mx-dirty hidden>Nicht übernommen</span><button type="submit" class="btn primary-inline">Übernehmen</button></div>
@@ -501,18 +504,32 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
   const syncRow = (tr: HTMLElement) => {
     const cells = [...tr.querySelectorAll<HTMLElement>('.mx-cell')];
     let first: HTMLInputElement | undefined; let tpl: HTMLInputElement | undefined; let any = false;
+    let multi = false;
     for (const c of cells) {
       const box = c.querySelector<HTMLInputElement>('[data-mx-has]')!;
       const r = c.querySelector<HTMLInputElement>('[data-mx-std]');
       if (!r) continue;
+      if (r.type === 'checkbox') multi = true;
       r.disabled = !box.checked;
       if (!box.checked) r.checked = false;
       if (box.checked && !first) first = r;
       if (box.checked && r.hasAttribute('data-tpl-std')) tpl = r;
       if (r.checked) any = true;
     }
-    // 0.094: fehlt der Standard, gilt der Standard aus der Vorlage (sonst der erste angehakte)
-    if (!any && (tpl ?? first)) (tpl ?? first)!.checked = true;
+    // 0.094: fehlt der Standard, gilt der Standard aus der Vorlage (sonst der erste angehakte); bei „mehrere wählbar“ darf er leer sein
+    if (!multi && !any && (tpl ?? first)) (tpl ?? first)!.checked = true;
+    // 0.440: Schloss nur, wenn die Maschine Bausteine dieser Überschrift hat
+    const lock = tr.querySelector<HTMLButtonElement>('[data-mx-lock]');
+    if (lock) {
+      lock.disabled = !first;
+      if (!first) setLock(lock, false);
+    }
+  };
+  const setLock = (lock: HTMLButtonElement, on: boolean) => {
+    lock.setAttribute('aria-pressed', String(on));
+    lock.textContent = on ? '🔒' : '🔓';
+    lock.title = on ? 'Gesperrt: im Konfigurator vorkonfiguriert (Standard fest) – klicken zum Entsperren' : 'Offen: im Konfigurator frei wählbar – klicken zum Sperren (Standard gilt dann fest)';
+    lock.closest('tr')?.classList.toggle('mx-locked', on);
   };
   form.addEventListener('change', (e) => {
     dirty.hidden = false;
@@ -534,9 +551,17 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
       setAll([...table.querySelectorAll<HTMLInputElement>('[data-mx-has]')], table, all.dataset.mxAll === '1');
       return;
     }
+    const lock = el.closest<HTMLButtonElement>('[data-mx-lock]');
+    if (lock) {
+      setLock(lock, lock.getAttribute('aria-pressed') !== 'true');
+      dirty.hidden = false;
+      return;
+    }
     if (el.closest('[data-mx-tplstd]')) {
-      form.querySelectorAll<HTMLInputElement>('[data-mx-std][data-tpl-std]').forEach((r) => {
-        if (r.closest('.mx-cell')!.querySelector<HTMLInputElement>('[data-mx-has]')!.checked) r.checked = true;
+      form.querySelectorAll<HTMLInputElement>('[data-mx-std]').forEach((r) => {
+        const has = r.closest('.mx-cell')!.querySelector<HTMLInputElement>('[data-mx-has]')!.checked;
+        if (r.type === 'checkbox') r.checked = has && r.hasAttribute('data-tpl-std');
+        else if (has && r.hasAttribute('data-tpl-std')) r.checked = true;
       });
       dirty.hidden = false;
       toast('Standards aus der Vorlage gesetzt – bitte „Übernehmen“');
@@ -556,15 +581,24 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = form.querySelector<HTMLButtonElement>('[type=submit]')!;
-    const next = new Map<string, Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults' | 'ngoTemplate'>>();
+    const next = new Map<string, Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults' | 'ngoDefaultSets' | 'ngoLocked' | 'ngoTemplate'>>();
     for (const a of members) {
       const ngoIds: string[] = []; const ngoChoices: Record<string, string[]> = {}; const ngoDefaults: Record<string, string> = {};
+      const ngoDefaultSets: Record<string, string[]> = {}; const ngoLocked: string[] = [];
       for (const n of ngos) {
         if (n.kind === 'choice') {
           const tr = form.querySelector<HTMLElement>(`table[data-mx-ngo="${CSS.escape(n.id)}"] tr[data-mx-row="${CSS.escape(a.id)}"]`);
           const keys = tr ? [...tr.querySelectorAll<HTMLInputElement>('[data-mx-has]:checked')].map((b) => b.value) : [];
           if (!keys.length) continue;
           ngoIds.push(n.id); ngoChoices[n.id] = keys;
+          if (tr!.querySelector('[data-mx-lock]')?.getAttribute('aria-pressed') === 'true') ngoLocked.push(n.id);
+          if (n.multi) {
+            // 0.440: mehrere Standards – nur speichern, wenn anders als die Std.-Haken der Vorlage
+            const stds = [...tr!.querySelectorAll<HTMLInputElement>('[data-mx-std]:checked')].map((r) => r.value).filter((k) => keys.includes(k));
+            const tplStds = n.choices.filter((ch) => ch.isDefault && keys.includes(choiceKey(ch))).map(choiceKey);
+            if (stds.join('|') !== tplStds.join('|')) ngoDefaultSets[n.id] = stds;
+            continue;
+          }
           const std = tr!.querySelector<HTMLInputElement>('[data-mx-std]:checked')?.value;
           // 0.094: nur eigener Standard wird gespeichert; gleich wie in der Vorlage = Vorlage gilt
           const tplStd = n.choices.find((ch) => ch.isDefault);
@@ -574,8 +608,8 @@ function bindMatrix(form: HTMLFormElement, t: NgoTemplate, ngos: Ngo[], members:
           if (box?.checked) ngoIds.push(n.id);
         }
       }
-      const was = hasTpl(a, t) ? { ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? {}, ngoDefaults: a.ngoDefaults ?? {} } : null;
-      const now = { ngoIds, ngoChoices, ngoDefaults };
+      const was = hasTpl(a, t) ? { ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? {}, ngoDefaults: a.ngoDefaults ?? {}, ngoDefaultSets: a.ngoDefaultSets ?? {}, ngoLocked: a.ngoLocked ?? [] } : null;
+      const now = { ngoIds, ngoChoices, ngoDefaults, ngoDefaultSets, ngoLocked };
       // nur speichern, was sich geändert hat; Maschinen ohne Haken behalten ihre bisherige (andere) Vorlage
       if (!was && !ngoIds.length) continue;
       if (was && JSON.stringify(was) === JSON.stringify(now)) continue;

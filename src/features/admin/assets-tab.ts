@@ -12,7 +12,7 @@ import { readPorts } from './ports-section';
 import { createAsset, deleteAsset, getAsset, deleteLegacyTemplate, legacyBaukasten, patchAsset, setAssetsActive } from '@/data/catalog-repo';
 import { deleteAllModelFiles, deleteFile, filesUsedByOthers, FREE_BYTES, modelStorageUsage } from '@/data/model-storage';
 import {
-  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isActive, isGroup, kennung, type Asset, type Component, type Ngo,
+  GROUP_CATEGORY, WW_SEITEN, asWwSeite, basePrice, choiceKey, defaultChoice, defaultChoices, firstLine, templateAssignment, assetNgos, bestTemplate, type NgoChoice, type NgoOwner, createsCycle, formatEuro, ngoPriceText, isActive, isGroup, kennung, type Asset, type Component, type Ngo,
 } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { dimsFieldsHtml, modelSectionHtml, readDims, readOrigin } from './model-section';
@@ -626,7 +626,7 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
   // 0.087: neue Maschine = ganze NGO-Vorlage ihrer Maschinenart, sonst wie im Formular angehakt
   // 0.090: neue Maschine = Vorlage, deren Name im Maschinennamen vorkommt
   const tpl = a ? undefined : bestTemplate(name, c.ngoTemplates);
-  const { ngoIds, ngoChoices, ngoDefaults } = a ? readNgoAssign(d, assetNgos(a, c)) : templateAssignment(tpl?.ngos ?? []);
+  const { ngoIds, ngoChoices, ngoDefaults, ngoDefaultSets, ngoLocked } = a ? readNgoAssign(d, assetNgos(a, c)) : templateAssignment(tpl?.ngos ?? []);
   const wwSeite = group ? undefined : asWwSeite(d.get('wwSeite'));
   const description = String(d.get('description') ?? '').trim();
   return {
@@ -640,6 +640,8 @@ export function readAssetForm(c: Catalog, a: Asset | null, group: boolean, form:
     ngoIds,
     ngoChoices,
     ngoDefaults,
+    ngoDefaultSets,
+    ngoLocked,
     ...(tpl ? { ngoTemplate: tpl.id } : {}),
     dims: readDims(d),
     origin: readOrigin(d),
@@ -815,6 +817,9 @@ export function readNgoAssign(d: FormData, ngos: Ngo[]): Required<NgoOwner> {
   // Je Auswahllisten-NGO: welche Einträge angeboten werden
   const ngoChoices: Record<string, string[]> = {};
   const ngoDefaults: Record<string, string> = {};
+  const ngoDefaultSets: Record<string, string[]> = {};
+  const locks = new Set(d.getAll('ngolock').map(String));
+  const ngoLocked = ngoIds.filter((id) => locks.has(id));
   for (const id of ngoIds) {
     const n = ngos.find((x) => x.id === id);
     if (n?.kind !== 'choice') continue;
@@ -822,10 +827,19 @@ export function readNgoAssign(d: FormData, ngos: Ngo[]): Required<NgoOwner> {
     if (!keys.length) fail(`Bei „${n.name}“ bitte mindestens einen Eintrag anhaken.`);
     // Immer ausdrücklich speichern: neue Einträge der Vorlage kommen nicht automatisch dazu
     ngoChoices[id] = keys;
+    if (n.multi) {
+      // 0.440: mehrere Standards – nur speichern, wenn anders als die Std.-Haken der Vorlage
+      const stds = d.getAll(`ngodef-${id}`).map(String).filter((k) => keys.includes(k));
+      const order = n.choices.map(choiceKey);
+      stds.sort((x, y) => order.indexOf(x) - order.indexOf(y));
+      const tplStds = n.choices.filter((ch) => ch.isDefault && keys.includes(choiceKey(ch))).map(choiceKey);
+      if (stds.join('|') !== tplStds.join('|')) ngoDefaultSets[id] = stds;
+      continue;
+    }
     const def = String(d.get(`ngodef-${id}`) ?? '');
     if (def && keys.includes(def)) ngoDefaults[id] = def;
   }
-  return { ngoIds, ngoChoices, ngoDefaults };
+  return { ngoIds, ngoChoices, ngoDefaults, ngoDefaultSets, ngoLocked };
 }
 
 /** Suche, Filter und Sortierung über der NGO-Liste */
@@ -865,8 +879,9 @@ export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
   const allowed = a?.ngoChoices?.[n.id];
   // Noch nicht zugewiesen: nichts vorbelegt, Einträge wählst du selbst
   const isOn = (ch: NgoChoice) => on && (!allowed || allowed.includes(choiceKey(ch)));
-  const std = on && a ? defaultChoice(n, a) : undefined;
-  const stdKey = std ? choiceKey(std) : '';
+  // 0.440: „mehrere wählbar“ = mehrere Standards (Haken)
+  const stds = new Set(on && a ? (n.multi ? defaultChoices(n, a) : [defaultChoice(n, a)]).filter(Boolean).map((ch) => choiceKey(ch!)) : []);
+  const locked = on && !!a?.ngoLocked?.includes(n.id);
   const maxPrice = Math.max(0, ...n.choices.map((ch) => ch.surcharge || 0));
   return `<div class="ngo-item" data-ngo-item data-name="${esc(n.name)}" data-price="${maxPrice}">
     <div class="ngo-head">
@@ -874,6 +889,7 @@ export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
       ${check}
       <button type="button" class="ngo-name grow" data-ngo-toggle>${esc(n.name)}</button>
       <span class="muted small" data-ngo-count></span>
+      <label class="ngo-lock" title="Gesperrt = im Konfigurator vorkonfiguriert: der Standard gilt fest und kann nicht geändert werden"><input type="checkbox" name="ngolock" value="${esc(n.id)}" ${locked ? 'checked' : ''} aria-label="${esc(n.name)} sperren (vorkonfiguriert)" /> 🔒</label>
     </div>
     <div class="ngo-choices" data-ngo-choices="${esc(n.id)}" hidden>
       <div class="ngo-table-head">
@@ -889,7 +905,7 @@ export function ngoAssignHtml(n: Ngo, a: NgoOwner | null): string {
             <span class="grow"><span class="ngo-label">${esc(ch.label)}</span>${ch.info ? `<span class="ngo-info muted small">${esc(ch.info)}</span>` : ''}</span>
           </label>
           <span class="muted small right">${esc(ngoPriceText(ch))}</span>
-          <label class="ngo-std" title="Standard bei dieser Maschine"><input type="radio" name="ngodef-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${choiceKey(ch) === stdKey ? 'checked' : ''} ${isOn(ch) ? '' : 'disabled'} aria-label="Standard bei dieser Maschine" /></label>
+          <label class="ngo-std" title="Standard bei dieser Maschine"><input type="${n.multi ? 'checkbox' : 'radio'}" name="ngodef-${esc(n.id)}" value="${esc(choiceKey(ch))}" ${stds.has(choiceKey(ch)) ? 'checked' : ''} ${isOn(ch) ? '' : 'disabled'} aria-label="Standard bei dieser Maschine" /></label>
         </div>`).join('')}
       </div>
     </div>
@@ -925,11 +941,12 @@ export function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
     let checked: HTMLInputElement | undefined;
     let first: HTMLInputElement | undefined;
     for (const r of rows) {
-      const box = r.querySelector<HTMLInputElement>('input[type=checkbox]')!;
-      const radio = r.querySelector<HTMLInputElement>('input[type=radio]');
+      const box = r.querySelector<HTMLInputElement>('input[name^="ngoch-"]')!;
+      const radio = r.querySelector<HTMLInputElement>('input[name^="ngodef-"]');
       if (!radio) continue;
       radio.disabled = !box.checked;
       if (!box.checked) radio.checked = false;
+      if (radio.type === 'checkbox') continue; // 0.440: mehrere Standards dürfen auch leer sein
       if (box.checked && (!first || (r.hasAttribute('data-tpl-std') && !first.closest('[data-tpl-std]')))) first = radio;
       if (radio.checked) checked = radio;
     }
@@ -939,7 +956,7 @@ export function bindNgoList(scope: HTMLElement, form: HTMLFormElement): void {
   const count = (item: HTMLElement) => {
     const el = item.querySelector<HTMLElement>('[data-ngo-count]');
     if (!el) return;
-    const boxes = [...item.querySelectorAll<HTMLInputElement>('[data-choice] input[type=checkbox]')];
+    const boxes = [...item.querySelectorAll<HTMLInputElement>('[data-choice] input[name^="ngoch-"]')];
     const n = boxes.filter((b) => b.checked).length;
     el.textContent = n === boxes.length ? `alle ${boxes.length} Einträge` : `${n} von ${boxes.length} Einträgen`;
   };
