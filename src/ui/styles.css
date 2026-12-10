@@ -261,10 +261,11 @@ legend { font-weight: 600; padding: 0 6px; }
 .ngo-head .ngo-lock { display: inline-flex; align-items: center; gap: 4px; margin: 0; white-space: nowrap; cursor: pointer; }
 .ngo-head .ngo-lock input[type=checkbox] { width: 18px; height: 18px; }
 /* 0.440: gesperrte Überschrift im Konfigurator */
-.ngo-pick.locked { background: color-mix(in srgb, var(--err) 5%, transparent); }
+.ngo-pick.locked { background: var(--surface-2); }
 .ngo-pick.locked .ngo-opt { cursor: default; }
-.ngo-pick.locked input:disabled { opacity: .7; }
-.ngo-pick .badge.lock-badge { background: var(--err); color: #fff; }
+.ngo-pick.locked input:disabled { opacity: .6; }
+.ngo-pick.locked .ngo-opt { opacity: .85; }
+.ngo-pick .ngo-preset { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-size: .75rem; font-weight: 400; color: var(--muted); vertical-align: 1px; }
 /* NGO-Art: globale Liste der Einträge */
 .entry-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
 .entry-head, .entry-row { display: grid; grid-template-columns: 24px minmax(180px, 1.4fr) minmax(140px, 1fr) 40px 64px 120px 92px 104px; gap: 8px; align-items: start; }
@@ -1165,9 +1166,9 @@ body.ld-dragging, body.ld-dragging * { cursor: grabbing !important; user-select:
 .mx th.mx-lock-col, .mx td.mx-lock-cell { width: 56px; min-width: 56px; max-width: 56px; }
 .mx-lock { border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-sm); width: 34px; height: 30px; font-size: 1rem; cursor: pointer; opacity: .55; }
 .mx-lock:hover:not(:disabled) { opacity: 1; border-color: var(--accent); }
-.mx-lock[aria-pressed=true] { opacity: 1; border-color: var(--err); background: color-mix(in srgb, var(--err) 12%, var(--surface)); }
+.mx-lock[aria-pressed=true] { opacity: 1; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .mx-lock:disabled { opacity: .2; cursor: default; }
-.mx tr.mx-locked td { background: color-mix(in srgb, var(--err) 5%, transparent); }
+.mx tr.mx-locked td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .mx tbody tr:hover td, .mx tbody tr:hover th { background: var(--surface-2); }
 /* 0.092: NGO-Vorlagen-Liste, Matrix-Zeilenknopf */
 .ngo-list h2 { font-size: 1.1rem; margin: 0; }
