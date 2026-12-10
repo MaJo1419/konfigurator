@@ -8,7 +8,7 @@
  *  - Das Info-Feld eines NGO-Eintrags kommt NIE ins Angebot
  */
 import { twinCounts, twinStates } from './twin';
-import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, ngoPrice, selectedChoice, selectedChoices, choiceKey, type Asset, type AssetType, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
+import { defaultNgoValue, itemNames, itemNgoSet, itemPrice, machinePrice as machineOnly, ngoSurcharge, ngoPrice, selectedChoice, selectedChoices, choiceKey, type Asset, type AssetType, type NgoChoice, type NgoValue, type Category, type Ngo, type NgoSet, type NgoTemplate, type ProjectItem } from './catalog';
 import { itemLabels } from './placement';
 import { optTagId } from './option-tags';
 import { positionNumbers } from './positions';
@@ -75,6 +75,11 @@ const WW_TEXT: Record<string, string> = { WWR: 'Werkzeugwechsel rechts', WWL: 'W
  * Gewähltes Zubehör (NGO) einer Position: Bezeichnung und Preis je Option, nie die interne Info.
  * `names` = Werte der Maschine für Preisformeln (0.205); ohne = feste Preise.
  */
+/** 0.443 (Basti): Text eines Bausteins im Angebot – eigener Angebotstext, sonst die Bezeichnung */
+export function offerLabel(c: Pick<NgoChoice, 'label' | 'offerText'>): string {
+  return (c.offerText?.trim() ? c.offerText : c.label).replace(/\r\n?/g, '\n').trim();
+}
+
 export function accessories(selections: Record<string, unknown>, set: NgoSet, names?: Record<string, number>): OfferAccessory[] {
   const out: OfferAccessory[] = [];
   const { ngos, owner } = set;
@@ -86,12 +91,12 @@ export function accessories(selections: Record<string, unknown>, set: NgoSet, na
     if (n.kind === 'choice' && n.multi) {
       // 0.435: mehrere wählbar – je gewähltem Baustein eine Zeile mit seinem Preis
       for (const c of selectedChoices(n, v, owner)) {
-        const text = c.label.replace(/\r\n?/g, '\n').trim();
+        const text = offerLabel(c);
         if (text) out.push({ art: n.name, text, price: ngoPrice(c, names), key: `ngo:${id}:${choiceKey(c)}` });
       }
     } else if (n.kind === 'choice') {
       const c = selectedChoice(n, v, owner);
-      const text = c?.label.replace(/\r\n?/g, '\n').trim();
+      const text = c ? offerLabel(c) : '';
       if (text) out.push({ art: n.name, text, price, key: `ngo:${id}` });
     } else if (n.kind === 'bool') {
       if (v === true) out.push({ art: n.name, text: n.name, price, key: `ngo:${id}` });

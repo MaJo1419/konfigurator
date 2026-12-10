@@ -259,7 +259,7 @@ function templateEditorHtml(ngos: Ngo[], members: Asset[]): string {
     .join('');
   return `<form class="tpl-editor" data-tpl novalidate>
     ${varHint(members)}
-    <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+    <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung</span><span>Info (intern)</span><span title="Leer = Bezeichnung">Text fürs Angebot</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
     <div class="tpl-rows" data-tpl-rows>${rows || '<p class="muted" data-tpl-empty>Noch keine Bausteine. Leg zuerst eine Überschrift an, z. B. „Motoren“.</p>'}</div>
     <div class="row wrap tpl-foot">
       <button type="button" class="btn" data-tpl-add-head>+ Überschrift</button>
@@ -413,6 +413,7 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       if (!label.trim()) continue;
       if (!groups.length) { err = 'Über dem ersten Baustein fehlt eine Überschrift.'; break; }
       const info = f('info')!.value.trim();
+      const offerText = f('offer')?.value.replace(/\s+$/, '').replace(/^\s*\n/, '') ?? '';
       const idEl = f('id') as HTMLInputElement;
       if (!idEl.value) idEl.value = newId('opt');
       const fields = readFields(row);
@@ -420,6 +421,7 @@ function bindTemplateEditor(form: HTMLFormElement, t: NgoTemplate, members: Asse
       groups[groups.length - 1].choices.push({
         id: idEl.value, label, ...readNgoPrice(f('price')!.value),
         ...(info ? { info } : {}),
+        ...(offerText.trim() ? { offerText } : {}),
         ...(kurz ? { kurz } : {}),
         ...(fields ? { fields } : {}),
         ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),
@@ -706,8 +708,9 @@ function choiceRow(members: Asset[], ngoId: string | null, ch?: NgoChoice): stri
   return `<div class="entry-row sortable" data-entry>
     ${dragHandleHtml('Eintrag verschieben')}
     <input type="hidden" data-f="id" value="${esc(ch?.id ?? (ch && ngoId ? key : ''))}" />
-    <textarea data-f="label" rows="2" placeholder="Text fürs Angebot (Enter = neue Zeile)" aria-label="Bezeichnung (kommt ins Angebot)">${esc(ch?.label ?? '')}</textarea>
+    <textarea data-f="label" rows="2" placeholder="Bezeichnung (Enter = neue Zeile)" aria-label="Bezeichnung (im Angebot, wenn kein eigener Angebotstext)">${esc(ch?.label ?? '')}</textarea>
     <textarea data-f="info" rows="2" placeholder="Nur zur Info, kommt nicht ins Angebot" aria-label="Info (intern)">${esc(ch?.info ?? '')}</textarea>
+    <textarea data-f="offer" rows="2" placeholder="Leer = Bezeichnung" aria-label="Text fürs Angebot (statt der Bezeichnung)" title="0.443: steht im Angebot statt der Bezeichnung – leer = Bezeichnung">${esc(ch?.offerText ?? '')}</textarea>
     <label class="entry-std" title="Standard in der Vorlage (gilt, wenn die Maschine keinen eigenen Standard hat)"><input type="checkbox" data-f="std" ${ch?.isDefault ? 'checked' : ''} aria-label="Standard" /></label>
     <input class="entry-kurz" data-f="kurz" value="${esc(ch?.kurz ?? '')}" maxlength="6" autocomplete="off" spellcheck="false" placeholder="–" aria-label="Kurzzeichen" title="Kurzzeichen dieses Bausteins, z. B. Me (Höhenüberwachung) – in der Anlage Me1, Me2 …, zählt mit Maschinen gleichen Kurzzeichens. Leer = keins" />
     <label class="entry-price"><input data-f="price" value="${esc(ngoPriceInput(ch))}" spellcheck="false" autocomplete="off" aria-label="Preis in € oder Formel" title="Preis in € oder Formel mit den Variablen der Maschine, z. B. Anzahl Rollen * 300" /><span>€</span></label>
@@ -745,7 +748,7 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           <input type="search" class="grow" placeholder="Einträge durchsuchen (Bezeichnung oder Info)" aria-label="Einträge durchsuchen" data-entry-search />
           <span class="muted small" data-entry-count></span>
         </div>
-        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung (Angebot)</span><span>Info (intern)</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
+        <div class="entry-head" aria-hidden="true"><span></span><span>Bezeichnung</span><span>Info (intern)</span><span title="Leer = Bezeichnung">Text fürs Angebot</span><span>Std.</span><span title="Kurzzeichen in der Anlage, z. B. Me → Me1, Me2 …">Kurzz.</span><span>Preis</span><span>Verwendet</span><span></span></div>
         <div class="choices">${(n?.kind === 'choice' && n.choices.length ? n.choices : [undefined]).map((ch) => choiceRow(members, n?.id ?? null, ch)).join('')}</div>
         <button type="button" class="btn" data-add-choice>+ Eintrag</button>
       </fieldset>
@@ -789,11 +792,13 @@ function ngoDialog(c: Catalog, t: NgoTemplate, n: Ngo | null): void {
           const f = (k: string) => row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-f="${k}"]`)!;
           const label = f('label').value.replace(/\s+$/, '').replace(/^\s*\n/, '');
           const info = f('info').value.trim();
+          const offerText = row.querySelector<HTMLTextAreaElement>('[data-f="offer"]')?.value.replace(/\s+$/, '').replace(/^\s*\n/, '') ?? '';
           const fields = readFields(row);
           const kurz = normalizeKurz(row.querySelector<HTMLInputElement>('[data-f="kurz"]')?.value ?? '');
           return {
             id: f('id').value || newId('opt'), label, ...readNgoPrice(f('price').value),
             ...(info ? { info } : {}),
+            ...(offerText.trim() ? { offerText } : {}),
             ...(kurz ? { kurz } : {}),
             ...(fields ? { fields } : {}),
             ...((f('std') as HTMLInputElement).checked ? { isDefault: true } : {}),

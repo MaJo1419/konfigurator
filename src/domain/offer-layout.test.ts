@@ -91,10 +91,10 @@ describe('0.406 Positions-Kachel', async () => {
   const { defaultTile, growTile, textHeight, cleanOfferLayout: clean } = await import('./offer-layout');
   it('Optionen wachsen, darunter rutscht nach, Rahmen wächst mit', () => {
     const t = defaultTile(176);
-    const g = growTile(t, (b) => (b.kind === 'options' ? 24 : null));
+    const g = growTile(t, (b) => (b.kind === 'options' ? 35 : null)); // 0.444: Optionen 25 hoch (ohne Maschinen-/Optionenpreis)
     const by = (id: string) => g.blocks.find((b) => b.id === id)!;
     expect(g.h).toBe(72);
-    expect(by('t-opt').h).toBe(24);
+    expect(by('t-opt').h).toBe(35);
     expect(by('t-p3').y).toBeCloseTo(61.5);
     expect(by('t-frame').h).toBe(72);
     expect(by('t-pos').y).toBe(1.6);

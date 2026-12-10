@@ -268,7 +268,7 @@ legend { font-weight: 600; padding: 0 6px; }
 .ngo-pick .ngo-preset { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-size: .75rem; font-weight: 400; color: var(--muted); vertical-align: 1px; }
 /* NGO-Art: globale Liste der Einträge */
 .entry-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.entry-head, .entry-row { display: grid; grid-template-columns: 24px minmax(180px, 1.4fr) minmax(140px, 1fr) 40px 64px 120px 92px 104px; gap: 8px; align-items: start; }
+.entry-head, .entry-row { display: grid; grid-template-columns: 24px minmax(160px, 1.3fr) minmax(120px, 1fr) minmax(140px, 1.2fr) 40px 64px 120px 92px 104px; gap: 8px; align-items: start; }
 .entry-head { font-size: .8rem; font-weight: 600; color: var(--muted); padding: 0 0 4px; border-bottom: 1px solid var(--border); }
 .entry-row { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .entry-row[hidden] { display: none; }
