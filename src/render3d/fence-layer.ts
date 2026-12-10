@@ -277,7 +277,21 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
 
   // ---------- Zeichnen ----------
   /** `cont` (0.429): Weiterzeichnen an Zaun `id` – pts[0] ist der Ansatzpunkt (Ende bzw. Anfang des Zauns) */
-  let drawing: { pts: FencePt[]; hover: FencePt | null; preview: THREE.Group | null; line: THREE.Line | null; cont?: { id: string; atStart: boolean; corner: number } } | null = null;
+  let drawing: {
+    pts: FencePt[]; hover: FencePt | null; preview: THREE.Group | null; line: THREE.Line | null; cont?: { id: string; atStart: boolean; corner: number };
+    /** 0.447 (Basti): getippte Länge der nächsten Strecke (mm), Richtung = Maus */
+    typed?: string;
+  } | null = null;
+  /** letzte Mausposition beim Zeichnen (für den Hinweis nach Tastatur-Eingabe) */
+  let drawXY: [number, number] | null = null;
+  /** Richtung der nächsten Strecke: zur Maus, sonst wie die letzte Strecke, sonst +Y */
+  function typedDir(): [number, number] {
+    const d = drawing!, n = d.pts.length, last = d.pts[n - 1];
+    if (d.hover) { const dx = d.hover[0] - last[0], dy = d.hover[1] - last[1], l = Math.hypot(dx, dy); if (l > 1) return [dx / l, dy / l]; }
+    if (n >= 2) { const a = d.pts[n - 2], dx = last[0] - a[0], dy = last[1] - a[1], l = Math.hypot(dx, dy); if (l > 1) return [dx / l, dy / l]; }
+    return [0, 1];
+  }
+  const typedLen = (): number => Number((drawing?.typed ?? '').replace(',', '.'));
   const drawFence = (): Fence => ({ id: '__draw', pts: (drawing?.pts ?? []).concat(drawing?.hover ? [drawing.hover] : []).map((p) => ({ x: p[0], y: p[1] })) });
 
   function drawPreview(cx?: number, cy?: number, how = '') {
@@ -298,6 +312,13 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     }
     if (cx === undefined || cy === undefined) return;
     const n = drawing.pts.length;
+    if (n && drawing.typed !== undefined) {
+      const v = typedLen();
+      showTip(`<b>Länge: ${drawing.typed}<span class="fence-caret">|</span> mm</b>`
+        + `${v >= FENCE.minSeg ? ` · ${(() => { const lay = fenceLayout({ id: 'x', pts: [{ x: 0, y: 0 }, { x: 0, y: v }] }); const std = lay.fields.filter((x) => x.kind === 'std').length; const pass = lay.fields.filter((x) => x.kind === 'pass'); return `${std}× Standard${pass.length ? ` + Passfeld ${pass.map((x) => fmt(x.width)).join(' / ')} mm` : ''}`; })()}` : ''}`
+        + `<br><span class="muted">Richtung = Maus · Enter = Ecke setzen · ⌫ = Ziffer weg · Esc = Eingabe weg</span>`, cx, cy);
+      return;
+    }
     if (!n) { showTip(`<b>Zaun zeichnen</b><br>Ersten Punkt klicken${how ? ` · rastet ein: ${how}` : ''}`, cx, cy); return; }
     if (!drawing.hover) { showTip(`<b>${drawing.cont && n === 1 ? 'Weiterzeichnen' : `Ecke ${n} gesetzt`}</b><br><span class="muted">nächste Ecke klicken · Doppelklick/Enter = fertig</span>`, cx, cy); return; }
     const last = drawing.pts[n - 1];
@@ -309,7 +330,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     const closing = !!ct && Math.hypot(drawing.hover[0] - ct[0], drawing.hover[1] - ct[1]) < 1;
     showTip(`<b>${fmt(len)} mm</b> · ${std}× Standard${pass.length ? ` + Passfeld ${pass.map((x) => fmt(x.width)).join(' / ')} mm` : ''}`
       + `${how ? `<br><span class="muted">rastet ein: ${how}</span>` : ''}`
-      + `<br><span class="muted">${closing ? 'Klick = Zaun schließen' : drawing.cont && n === 1 ? 'Weiterzeichnen: nächste Ecke klicken · Esc = nur Eckpunkt wählen' : 'Klick = Ecke · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg'}</span>`, cx, cy);
+      + `<br><span class="muted">${closing ? 'Klick = Zaun schließen' : drawing.cont && n === 1 ? 'Weiterzeichnen: nächste Ecke klicken · Esc = nur Eckpunkt wählen' : 'Klick = Ecke · oder Länge tippen + Enter · Doppelklick/Enter = fertig · Esc = abbrechen · ⌫ = letzten Punkt weg'}</span>`, cx, cy);
   }
 
   /** 0.429: anderes Ende des Zauns, an dem weitergezeichnet wird */
@@ -351,6 +372,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
     if (drawing.preview) { group.remove(drawing.preview); disposeFence(drawing.preview); }
     if (drawing.line) { group.remove(drawing.line); drawing.line.geometry.dispose(); }
     drawing = null;
+    drawXY = null;
     showTip(null);
     window.removeEventListener('keydown', onDrawKey, true);
     o.onDrawState(false);
@@ -359,9 +381,36 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
   const onDrawKey = (e: KeyboardEvent) => {
     if (!drawing) return;
     if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+    // 0.447 (Basti): Länge per Tastatur – Ziffern tippen, Enter setzt die Ecke in Mausrichtung
+    const n = drawing.pts.length;
+    const redraw = () => drawPreview(drawXY?.[0], drawXY?.[1]);
+    if (n && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key) || (drawing.typed !== undefined && (e.key === ',' || e.key === '.'))) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const t = (drawing.typed ?? '') + e.key;
+      if (/^\d{0,6}([.,]\d{0,1})?$/.test(t)) drawing.typed = t;
+      redraw();
+      return;
+    }
+    if (drawing.typed !== undefined) {
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const v = Math.round(typedLen());
+        if (!(v >= FENCE.minSeg)) { drawing.typed = undefined; redraw(); return; }
+        const [dx, dy] = typedDir(), last = drawing.pts[n - 1];
+        const q: FencePt = [Math.round(last[0] + dx * v), Math.round(last[1] + dy * v)];
+        drawing.pts.push(q);
+        drawing.typed = undefined;
+        // Maus zeigt weiter in dieselbe Richtung – Vorschau ab der neuen Ecke
+        drawing.hover = null;
+        redraw();
+        return;
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); drawing.typed = drawing.typed.slice(0, -1) || undefined; redraw(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); drawing.typed = undefined; redraw(); return; }
+    }
     if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); finishDraw(false); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (drawing.pts.length >= 2 || drawing.cont) finishDraw(false); else endDraw(); }
-    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); if (!drawing.cont || drawing.pts.length > 1) drawing.pts.pop(); drawPreview(); }
+    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopImmediatePropagation(); if (!drawing.cont || drawing.pts.length > 1) drawing.pts.pop(); drawPreview(drawXY?.[0], drawXY?.[1]); }
   };
 
   // ---------- Ziehen (Ecke, Tür) ----------
@@ -530,6 +579,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
         if (n && Math.hypot(s.p[0] - drawing.pts[n - 1][0], s.p[1] - drawing.pts[n - 1][1]) < FENCE.minSeg) { if (n >= 2) finishDraw(false); return true; }
         drawing.pts.push(s.p);
         drawing.hover = null;
+        drawing.typed = undefined;
         drawPreview(e.clientX, e.clientY, s.how);
         return true;
       }
@@ -572,6 +622,7 @@ export function createFenceLayer(o: FenceLayerOptions): FenceLayer {
         const p = floorOf(ray);
         const n = drawing.pts.length;
         if (p) {
+          drawXY = [e.clientX, e.clientY];
           const s = snapDraw(p, n ? drawing.pts[n - 1] : null, e.clientX, e.clientY, closeTargets());
           const same = drawing.hover && drawing.hover[0] === s.p[0] && drawing.hover[1] === s.p[1];
           drawing.hover = s.p;
