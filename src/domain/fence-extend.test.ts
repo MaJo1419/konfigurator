@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extendFence, fenceLayout, fieldColor, insertCorner, joinTarget, removeCorner, type Fence } from './fence';
+import { extendFence, fenceLayout, fieldColor, insertCorner, joinTarget, removeCorner, removeSegment, setSegLength, type Fence } from './fence';
 
 const f0: Fence = {
   id: 'a', pts: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 4000 }],
@@ -52,5 +52,38 @@ describe('0.429 Zaun einfärben', () => {
     expect(a.segColors).toEqual({ 2: '#ff0000' });
     const b = removeCorner(a, 1);
     expect(b.segColors).toEqual({ 1: '#ff0000' });
+  });
+});
+
+describe('0.448 Strecken bearbeiten', () => {
+  const f = { id: 'a', pts: [{ x: 0, y: 0 }, { x: 0, y: 5000 }, { x: 1000, y: 5000 }, { x: 1000, y: 9000 }], inserts: [{ id: 'd', seg: 2, slot: 0, kind: 'door' as const, width: 1000 }], segColors: { '0': '#f00', '2': '#0f0' } };
+  it('Länge ändern schiebt die Punkte dahinter mit', () => {
+    const g = setSegLength(f, 0, 6000);
+    expect(g.pts).toEqual([{ x: 0, y: 0 }, { x: 0, y: 6000 }, { x: 1000, y: 6000 }, { x: 1000, y: 10000 }]);
+  });
+  it('Strecke in der Mitte löschen = zwei Zäune', () => {
+    const r = removeSegment(f, 1, 'b');
+    expect(r.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(r[0].pts.length).toBe(2);
+    expect(r[1].pts).toEqual([{ x: 1000, y: 5000 }, { x: 1000, y: 9000 }]);
+    expect(r[1].inserts?.[0].seg).toBe(0);
+    expect(r[0].segColors).toEqual({ '0': '#f00' });
+    expect(r[1].segColors).toEqual({ '0': '#0f0' });
+  });
+  it('erste/letzte Strecke löschen = kürzer', () => {
+    expect(removeSegment(f, 0, 'b').map((x) => x.pts.length)).toEqual([3]);
+    expect(removeSegment(f, 0, 'b')[0].id).toBe('a');
+    expect(removeSegment(f, 2, 'b')[0].inserts).toBeUndefined();
+  });
+  it('geschlossen: Strecke löschen öffnet den Zaun', () => {
+    const c = { ...f, closed: true };
+    const r = removeSegment(c, 3, 'b');
+    expect(r.length).toBe(1);
+    expect(r[0].closed).toBeUndefined();
+    expect(r[0].pts[0]).toEqual({ x: 0, y: 0 });
+    expect(r[0].inserts?.[0].seg).toBe(2);
+    const r2 = removeSegment(c, 1, 'b');
+    expect(r2[0].pts[0]).toEqual({ x: 1000, y: 5000 });
+    expect(r2[0].inserts?.[0].seg).toBe(0);
   });
 });

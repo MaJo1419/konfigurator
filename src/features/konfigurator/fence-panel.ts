@@ -2,7 +2,7 @@ import { normalizeTag } from '@/domain/placement';
 import { tagRows, TAG_NEWLINE_HINT } from '@/ui/tag-input';
 import {
   doorWidths, slideWidths, fenceAssets, fenceBom, fenceLayout, fencePoints, fencePrice, fenceSegments, fenceSummary, fenceTags, fenceWidth, insertTags,
-  FENCE, extendFence, joinTarget, rebaseFence, removeCorner, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
+  FENCE, extendFence, joinTarget, rebaseFence, removeCorner, removeSegment, setSegLength, type Fence, type FenceAssets, type FenceInsert, type FencePt, type FenceXY,
 } from '@/domain/fence';
 import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
 import type { FenceLayer, FenceSel, InsertSpec } from '@/render3d/fence-layer';
@@ -70,7 +70,7 @@ export function createFencePanel(o: {
   const bar = document.createElement('div');
   bar.className = 'fence-bar';
   bar.hidden = true;
-  bar.innerHTML = `<span class="fence-bar-txt"><b>Zaun zeichnen</b> · Ecken klicken oder Länge tippen + Enter · Klick auf den ersten Punkt = schließen · Doppelklick/Enter = fertig · ⌫ = Punkt zurück</span>
+  bar.innerHTML = `<span class="fence-bar-txt"><b>Zaun zeichnen</b> · Ecken klicken oder Länge tippen + Enter · Klick auf den ersten Punkt = schließen · Doppelklick/Enter = fertig · ⌫ = letzte Strecke neu</span>
     <button type="button" class="btn accent" data-fence-bar="done">Fertig</button><button type="button" class="btn" data-fence-bar="cancel">Abbrechen</button>`;
   o.host.append(bar);
   bar.addEventListener('click', (e) => {
@@ -203,7 +203,7 @@ export function createFencePanel(o: {
       const p = wf.pts[sel.corner];
       out.push(`<div class="fence-box sel"><div class="fence-sub">Eckpunkt ${sel.corner + 1}</div>
         <div class="fence-xy"><label>X <input type="number" step="10" data-fence-cx value="${Math.round(p.x)}"${ro} /></label><label>Y <input type="number" step="10" data-fence-cy value="${Math.round(p.y)}"${ro} /></label><span class="muted small">mm</span></div>
-        <div class="fence-actions"><button type="button" class="btn" data-fence-delcorner${wf.pts.length <= 2 || o.readOnly() ? ' disabled' : ''}>Eckpunkt löschen</button></div>
+        <div class="fence-actions"><button type="button" class="btn" data-fence-branch="corner"${ro} title="Neuen Zaun an diesem Eckpunkt ansetzen (T-Form)">⊢ Abzweig von hier</button><button type="button" class="btn" data-fence-delcorner${wf.pts.length <= 2 || o.readOnly() ? ' disabled' : ''}>Eckpunkt löschen</button></div>
         <p class="note">Eckpunkt im 3D ziehen; Doppelklick auf eine Strecke = neuer Eckpunkt.</p></div>`);
     }
     // 0.429 (Basti): einfärben – Einsatz, gewählte Felder, Strecke, ganzer Zaun (Standard-Farbtabelle, eine Farbe je Teil)
@@ -222,18 +222,24 @@ export function createFencePanel(o: {
       out.push(`<div class="fence-box"><div class="fence-sub">Farbe</div>${rows.join('')}
         <p class="note">Feld im 3D anklicken = Feld und seine Strecke einfärben, Strg + Klick = mehrere Felder. Feld vor Strecke vor ganzem Zaun.</p></div>`);
     }
+    // 0.448 (Basti): Länge je Strecke eintippen, Strecke löschen (Mitte = Zaun teilt sich in zwei)
     const segRows = segs.map((s, i) => {
       const pass = lay.fields.filter((x) => x.seg === i && x.kind === 'pass');
       const start = f.passStart?.includes(i);
-      return `<div class="fence-segrow"><span><b>Strecke ${i + 1}</b> · ${fmt(s.len)} mm${pass.length ? ` · <span class="pass">Passfeld ${pass.map((x) => fmt(x.width)).join(' + ')}</span>` : ' · geht auf'}</span>
-        ${pass.length ? `<span class="pill seg2 small"><button type="button" data-fence-pass="${i}" data-v="start" class="${start ? 'on' : ''}"${ro}>Anfang</button><button type="button" data-fence-pass="${i}" data-v="end" class="${start ? '' : 'on'}"${ro}>Ende</button></span>` : ''}</div>`;
+      const closing = !!f.closed && i === segs.length - 1;
+      return `<div class="fence-segrow">
+        <span class="fence-seghead"><b>Strecke ${i + 1}</b>
+          <label class="fence-w"><input type="number" min="${FENCE.minSeg}" max="200000" step="10" data-fence-seglen="${i}" value="${Math.round(s.len)}"${closing ? ' disabled title="Schlussstrecke ergibt sich aus den anderen"' : ro} /> mm</label>
+          <button type="button" class="icon-btn" data-fence-segdel="${i}" title="Strecke ${i + 1} löschen${!f.closed && i > 0 && i < segs.length - 1 ? ' – der Zaun teilt sich in zwei' : ''}" aria-label="Strecke ${i + 1} löschen"${ro}>✕</button></span>
+        <span class="fence-segpass">${pass.length ? `<span class="pass">Passfeld ${pass.map((x) => fmt(x.width)).join(' + ')}</span>` : '<span class="muted small">geht auf</span>'}
+        ${pass.length ? `<span class="pill seg2 small"><button type="button" data-fence-pass="${i}" data-v="start" class="${start ? 'on' : ''}"${ro}>Anfang</button><button type="button" data-fence-pass="${i}" data-v="end" class="${start ? '' : 'on'}"${ro}>Ende</button></span>` : ''}</span></div>`;
     }).join('');
     const bom = fenceBom(wf, fa(), it);
     const bomRows = bom.map((l) => `<tr><td>${l.count}×</td><td>${l.tags?.length ? `<b class="kurz">${esc(l.tags.join(', '))}</b> ` : ''}${esc(l.name)}${l.note ? ` <span class="muted small">(${esc(l.note)})</span>` : ''}</td><td class="r">${l.each ? formatEuro(l.count * l.each) : '–'}</td></tr>`).join('');
     out.push(`<div class="fence-box">
       <div class="fence-sub">${esc(tags().get(f.id) ?? '')} · ${esc(fenceSummary(wf))}</div>
       <div class="fence-seg">Standardelement <label class="fence-w"><input type="number" min="300" step="10" data-fence-width value="${fenceWidth(f)}"${ro} /> mm</label><span class="muted small">Pfostenmitte–Pfostenmitte</span></div>
-      ${f.closed ? '' : `<div class="fence-actions"><button type="button" class="btn" data-fence-cont="end"${ro}>✎ Weiterzeichnen</button><button type="button" class="btn ghost" data-fence-cont="start"${ro}>am Anfang</button></div>`}
+      <div class="fence-actions">${f.closed ? '' : `<button type="button" class="btn" data-fence-cont="end"${ro}>✎ Weiterzeichnen</button><button type="button" class="btn ghost" data-fence-cont="start"${ro}>am Anfang</button>`}<button type="button" class="btn ghost" data-fence-branch="post"${ro} title="Neuen Zaun an einem Pfosten oder Eckpunkt mitten im Zaun ansetzen">⊢ Abzweig (T)</button></div>
       <div class="fence-seg"><label><input type="checkbox" data-fence-closed ${f.closed ? 'checked' : ''}${wf.pts.length < 3 || o.readOnly() ? ' disabled' : ''} /> geschlossen (letzter Punkt zurück zum ersten)</label></div>
       ${segRows}
       ${lay.dropped.length ? `<p class="err small">${lay.dropped.length} Einsatz (Tür/Hydraulik/Portal) passt auf ihrer Strecke nicht mehr – Strecke verlängern oder Einsatz versetzen.</p>` : ''}
@@ -254,7 +260,7 @@ export function createFencePanel(o: {
       <div class="bd-body">
         <button type="button" class="btn ${drawingOn ? 'accent' : ''} fence-draw" data-fence-draw aria-pressed="${drawingOn}"${o.readOnly() ? ' disabled' : ''}>✎ ${drawingOn ? 'Zeichnen beenden' : 'Zaun zeichnen'}</button>
         <p class="note">${drawingOn
-          ? 'Punkte im 3D klicken (Ecken), rastet alle 250 mm, in 45°-Schritten, an Maschinen-Ecken und am Hintergrund ein. Länge per Tastatur: Zahl tippen (mm) + Enter = Ecke in Mausrichtung. Klick auf den ersten Punkt = schließen, Doppelklick/Enter = fertig, ⌫ = letzten Punkt weg, Esc = fertig/abbrechen.'
+          ? 'Punkte im 3D klicken (Ecken), rastet alle 250 mm, in 45°-Schritten, an Maschinen-Ecken und am Hintergrund ein. Länge per Tastatur: Zahl tippen (mm) + Enter = Ecke in Mausrichtung. Klick auf den ersten Punkt = schließen, Doppelklick/Enter = fertig, ⌫ = letzte Strecke wieder an der Maus (neu zeigen oder Länge tippen), Esc = fertig/abbrechen.'
           : `Den Zaun-Verlauf im 3D zeichnen: Zaunelemente (${fmt(cur ? fenceWidth(cur) : FENCE.stdWidth)} mm) werden automatisch aufgereiht, der Rest je Strecke wird ein Passfeld.`}</p>
         ${anchorNote}
         <div class="fence-sub">Ins Zaunfeld ziehen</div>
@@ -291,6 +297,19 @@ export function createFencePanel(o: {
     const b = t.closest<HTMLElement>('button, input[type=checkbox]');
     if (!b) return;
     if (b.matches('[data-fence-close]')) { show(false); return; }
+    // 0.448 (Basti): in der Mitte weiterzeichnen = Abzweig (T) – eigener Zaun, Anschluss am Pfosten
+    if (b.matches('[data-fence-branch]') && sel && layer) {
+      if (o.readOnly()) { o.onReadOnlyTry(); return; }
+      if (b.dataset.fenceBranch === 'corner' && sel.corner !== undefined) {
+        const f = list.find((x) => x.id === sel!.id);
+        const p = f ? worldOf(f)[sel.corner] : undefined;
+        if (p) { layer.startDraw(p); toast('Abzweig: nächste Ecke klicken oder Länge tippen + Enter.'); }
+        return;
+      }
+      layer.startDraw();
+      toast('Abzweig: ersten Punkt auf einen Pfosten oder Eckpunkt des Zauns klicken – rastet ein.');
+      return;
+    }
     if (b.matches('[data-fence-cont]') && sel) { layer?.continueDraw(sel.id, b.dataset.fenceCont === 'start'); return; }
     if (b.matches('[data-fence-draw]')) {
       if (!layer) return;
@@ -300,6 +319,22 @@ export function createFencePanel(o: {
     if (b.dataset.fenceSel) { select({ id: b.dataset.fenceSel }); return; }
     if (b.dataset.fenceGlass) { const id = b.dataset.fenceGlass; change(id, (f) => { const n = { ...f }; if (f.glass) delete n.glass; else n.glass = true; return n; }); return; }
     if (b.dataset.fenceDel) { removeFence(b.dataset.fenceDel); return; }
+    if (b.dataset.fenceSegdel !== undefined && sel) {
+      if (o.readOnly()) { o.onReadOnlyTry(); return; }
+      const id = sel.id, i = Number(b.dataset.fenceSegdel);
+      const f0 = list.find((x) => x.id === id);
+      if (!f0) return;
+      const base = rebaseFence(f0, f0.anchor && anchorNow()?.uid !== f0.anchor.uid ? null : anchorNow());
+      const parts = removeSegment(base, i, newId());
+      if (!parts.length) { removeFence(id); return; }
+      const at = list.findIndex((x) => x.id === id);
+      const next = [...list];
+      next.splice(at, 1, ...parts);
+      sel = { id: parts[0].id };
+      commit(next);
+      toast(parts.length > 1 ? `Strecke ${i + 1} gelöscht – der Zaun ist jetzt zwei Zäune.` : f0.closed ? `Strecke ${i + 1} gelöscht – der Zaun ist jetzt offen.` : `Strecke ${i + 1} gelöscht.`, 'ok');
+      return;
+    }
     if (b.dataset.fenceSwing) { setIns({ swing: b.dataset.fenceSwing as 'in' | 'out' }); return; }
     if (b.dataset.fenceHinge) { setIns({ hinge: b.dataset.fenceHinge as 'L' | 'R' }); return; }
     if (b.dataset.fenceDw) { setIns({ width: Number(b.dataset.fenceDw) }); return; }
@@ -351,6 +386,13 @@ export function createFencePanel(o: {
       portalLen = v;
       t.blur();
       setIns({ width: v });
+      return;
+    }
+    if (t.matches('[data-fence-seglen]')) {
+      const i = Number(t.dataset.fenceSeglen), v = Math.round(Number(t.value));
+      if (!(v >= FENCE.minSeg && v <= 200000)) { toast(`Länge: ${fmt(FENCE.minSeg)} bis 200.000 mm`, 'err'); draw(); return; }
+      t.blur();
+      change(sel.id, (f) => setSegLength(f, i, v));
       return;
     }
     if (t.matches('[data-fence-closed]')) { change(sel.id, (f) => { const n = { ...f }; if (t.checked) n.closed = true; else delete n.closed; return n; }); return; }
