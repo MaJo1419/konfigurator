@@ -573,8 +573,16 @@ export function templateAssignment(ngos: Ngo[]): Required<NgoOwner> {
 }
 
 /** NGO eines Assets laut Katalog */
-export const catalogNgoSet = (a: Asset, c: NgoSource): NgoSet =>
-  ({ ngos: new Map(assetNgos(a, c).map((n) => [n.id, n])), owner: a });
+export const catalogNgoSet = (a: Asset, c: NgoSource): NgoSet => {
+  const tpl = assetNgos(a, c);
+  return { ngos: new Map(tpl.map((n) => [n.id, n])), owner: { ...a, ngoIds: ngoOrder(a.ngoIds, tpl) } };
+};
+
+/** 0.445 (Basti): NGO immer in der Reihenfolge der Vorlage (nicht in der Reihenfolge des Zuordnens); Unbekannte hinten */
+export function ngoOrder(ids: string[], tpl: Pick<Ngo, 'id'>[]): string[] {
+  const at = new Map(tpl.map((n, i) => [n.id, i]));
+  return ids.map((id, i) => ({ id, i, k: at.get(id) ?? tpl.length + i })).sort((x, y) => x.k - y.k || x.i - y.i).map((x) => x.id);
+}
 
 /**
  * 0.087: Kopie der NGO einer Maschine für eine platzierte Position.
@@ -600,7 +608,7 @@ export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
   const set = catalogNgoSet(a, c);
   const ngos: Ngo[] = [];
   const defaults: Record<string, string> = {};
-  for (const id of a.ngoIds) {
+  for (const id of set.owner.ngoIds) {
     let n = set.ngos.get(id);
     if (!n) continue;
     if (n.kind === 'choice') {
@@ -626,9 +634,19 @@ export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
 /** NGO einer Position: eigene Kopie (0.087), sonst wie die Maschine im Katalog (ältere Positionen) */
 export function itemNgoSet(it: Pick<ProjectItem, 'ngo'>, a: Asset, c: NgoSource): NgoSet {
   if (!it.ngo) return catalogNgoSet(a, c);
+  // 0.445: auch ältere Kopien in der Reihenfolge der Vorlage – Überschriften und Bausteine
+  const tpl = assetNgos(a, c);
+  const live = new Map(tpl.map((n) => [n.id, n]));
+  const sorted = (n: Ngo): Ngo => {
+    const l = live.get(n.id);
+    if (n.kind !== 'choice' || l?.kind !== 'choice') return n;
+    const ids = ngoOrder(n.choices.map(choiceKey), l.choices.map((ch) => ({ id: choiceKey(ch) })));
+    const byKey = new Map(n.choices.map((ch) => [choiceKey(ch), ch]));
+    return { ...n, choices: ids.map((k) => byKey.get(k)!) };
+  };
   return {
-    ngos: new Map(it.ngo.ngos.map((n) => [n.id, n])),
-    owner: { ngoIds: it.ngo.ngos.map((n) => n.id), ngoDefaults: it.ngo.defaults },
+    ngos: new Map(it.ngo.ngos.map((n) => [n.id, sorted(n)])),
+    owner: { ngoIds: ngoOrder(it.ngo.ngos.map((n) => n.id), tpl), ngoDefaults: it.ngo.defaults },
   };
 }
 
