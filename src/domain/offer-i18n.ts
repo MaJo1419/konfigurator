@@ -294,7 +294,7 @@ export interface TextEntry {
   where: string;
 }
 
-type NgoLike = { id: string; name: string; kind?: string; choices?: { label?: string }[] };
+type NgoLike = { id: string; name: string; kind?: string; choices?: { label?: string; offerText?: string }[] };
 type CatLike = {
   assets: { id: string; name: string; description?: string; category?: string; type?: string; active?: boolean; gen?: unknown }[];
   categories?: { code: string; name: string }[];
@@ -324,7 +324,7 @@ export function collectTexts(c: CatLike, layoutTexts: { de: string; where: strin
   const ngos = [...(c.types ?? []).flatMap((t) => t.ngos ?? []), ...(c.ngoTemplates ?? []).flatMap((t) => t.ngos), ...(c.ngos ?? [])];
   for (const n of ngos) {
     add(n.name, 'Optionen', 'Option');
-    for (const ch of n.choices ?? []) add(ch.label, 'Optionen', n.name);
+    for (const ch of n.choices ?? []) { add(ch.label, 'Optionen', n.name); if (ch.offerText) add(ch.offerText, 'Optionen', n.name); }
   }
   // GO-Namen (grafische Optionen eigener PA)
   for (const a of c.assets) {

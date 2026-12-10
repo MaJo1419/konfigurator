@@ -501,9 +501,8 @@ export function defaultTile(width = 176): TileDesign {
       t('t-name', 24, 1.6, width - 26, 5, '{Kurzzeichen}  {Kennung}', { bold: true }),
       { id: 't-pic', kind: 'pic', x: 2, y: 10, w: 45, h: 45, align: 'center' },
       t('t-info', 50, 10, width - 52, 12, '{Info}', { size: 9 }),
-      { id: 't-opt', kind: 'options', x: 50, y: 23, w: width - 52, h: 14, size: 9, prices: true },
-      t('t-p1', 50, 40, 60, 4.5, 'Maschinenpreis'), t('t-p1v', width - 52, 40, 50, 4.5, '{Maschinenpreis}', { align: 'right' }),
-      t('t-p2', 50, 45, 60, 4.5, 'Optionen'), t('t-p2v', width - 52, 45, 50, 4.5, '{Optionenpreis}', { align: 'right' }),
+      // 0.443 (Basti): nur Gesamtpreis, kein Maschinen-/Optionenpreis
+      { id: 't-opt', kind: 'options', x: 50, y: 23, w: width - 52, h: 25, size: 9, prices: true },
       { id: 't-l', kind: 'line', x: 50, y: 50, w: width - 52, h: 1, color: '#1f2328', lw: 0.8 },
       t('t-p3', 50, 51.5, 70, 5, 'Gesamtpreis Pos. {Pos}', { bold: true, size: 10 }), t('t-p3v', width - 52, 51.5, 50, 5, '{Gesamtpreis}', { bold: true, size: 10, align: 'right' }),
     ],

@@ -22,10 +22,10 @@ export interface BlockAssets {
 const INK = '#1f2328';
 const MUTED = '#57606a';
 
-/** Kopfzeile einer Option wie im bisherigen Angebot: „Art: Bezeichnung“, Folgezeilen eingerückt */
+/** Kopfzeile einer Option: nur der Baustein-Text (0.443, Basti: Überschrift nicht ins Angebot), Folgezeilen eingerückt */
 export function optionLines(a: OfferAccessory): { head: string; rest: string[] } {
   const lines = a.text.split('\n').map((l) => l.trim()).filter(Boolean);
-  const head = a.go || a.text === a.art ? lines[0] ?? a.art : `${a.art}: ${lines[0] ?? ''}`;
+  const head = lines[0] ?? a.art;
   return { head: a.tag ? `${a.tag}  ${head}` : head, rest: lines.slice(1) };
 }
 

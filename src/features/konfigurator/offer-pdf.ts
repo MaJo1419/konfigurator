@@ -472,24 +472,26 @@ function sumLine(offer: Offer): Content {
   } as Content;
 }
 
+/** 0.443 (Basti): Optionen mit 0 € erscheinen im Angebot nicht */
+const shownOptions = (p: OfferPosition): OfferAccessory[] => p.accessories.filter((a) => (a.price ?? 0) !== 0);
+
 /** `withPicture`: Bildspalte zeigen – mit Bild oder, wenn keins da ist, mit Platzhalter */
 function positionBox(p: OfferPosition, image: string | undefined, withPicture: boolean): Content {
   // 0.249 (Basti): je gewählter Option (GO oder NGO) eine Zeile, dahinter ihr Preis – rechtsbündig wie die Preise darunter
   const optionRow = (a: OfferAccessory) => {
+    // 0.443 (Basti): nur der Baustein-Text, ohne Überschrift
     const lines = a.text.split('\n').map((l) => l.trim()).filter(Boolean);
-    const head = a.go || a.text === a.art ? lines[0] ?? a.art : `${a.art}: ${lines[0] ?? ''}`;
+    const head = lines[0] ?? a.art;
     return [
       // 0.250: Kurzzeichen der Option (z. B. Me1) vorne, fett in der Kurzzeichen-Farbe
       { stack: [{ text: a.tag ? [{ text: `${a.tag}  `, bold: true, color: ACCENT }, head] : head }, ...lines.slice(1).map((l) => ({ text: l, color: MUTED, margin: [8, 0, 0, 0] }))] },
       { text: formatEuro(a.price ?? 0), alignment: 'right', noWrap: true },
     ];
   };
-  const options = p.accessories.map(optionRow);
+  const options = shownOptions(p).map(optionRow);
   const rows: unknown[][] = [
     [{ text: T('Optionen'), bold: true, fontSize: 9.5, color: ACCENT, colSpan: 2 }, ''],
     ...(options.length ? options : [[{ text: T('keine Optionen gewählt'), style: 'muted', colSpan: 2 }, '']]),
-    [T('Maschinenpreis'), { text: formatEuro(p.machinePrice), alignment: 'right', noWrap: true }],
-    [T('Optionen'), { text: formatEuro(p.accessoryPrice), alignment: 'right', noWrap: true }],
     [{ text: p.pos ? T('Gesamtpreis Pos. {0}', p.pos) : T('Gesamtpreis'), bold: true }, { text: formatEuro(p.total), bold: true, alignment: 'right', noWrap: true }],
   ];
   const firstPrice = 1 + Math.max(options.length, 1);
@@ -793,14 +795,14 @@ export function positionVars(base: VarMap, p: OfferPosition, fields: FieldInfo[]
 function tileContent(p: OfferPosition, tile: TileDesign, base: VarMap, d: DesignAssets, pic: string | null, fields: FieldInfo[]): Content {
   const vars = positionVars(base, p, fields);
   const g = growTile(tile, (b) => {
-    if (b.kind === 'options') return optionsHeight(b, p.accessories);
+    if (b.kind === 'options') return optionsHeight(b, shownOptions(p));
     if (b.kind === 'text' && (b.text?.includes('{') || offerLang() !== 'de')) return textHeight(fillVars(blockText(b), vars), b.w, b.size ?? 9.5, 1.15);
     return null;
   });
   return {
     unbreakable: true,
     stack: [
-      ...blocksContent(g.blocks, vars, { ...d, pic, options: p.accessories }, 'relative', ACCENT),
+      ...blocksContent(g.blocks, vars, { ...d, pic, options: shownOptions(p) }, 'relative', ACCENT),
       // Platz der Kachel im Fluss (unsichtbare Linie) + Abstand
       { canvas: [{ type: 'line', x1: 0, y1: 0, x2: 0, y2: g.h * MM, lineWidth: 0.01, lineColor: '#ffffff' }], margin: [0, 0, 0, tile.gap * MM] },
     ],
@@ -821,7 +823,7 @@ function designedTable(offer: Offer, grouped: OfferSection[] | null, t: TableDes
       case 'kennung': return { text: p.uid === 'fence:all' ? p.asset.name : kennung(p.asset), ...a };
       case 'code': return { text: p.code ?? '', ...a };
       case 'info': return { text: p.info ?? '', ...a };
-      case 'options': return { text: p.accessories.map((o) => optionLines(o).head).join('\n'), ...a };
+      case 'options': return { text: shownOptions(p).map((o) => optionLines(o).head).join('\n'), ...a };
       case 'machine': return { text: formatEuro(p.machinePrice), noWrap: true, ...a };
       case 'optprice': return { text: formatEuro(p.accessoryPrice), noWrap: true, ...a };
       case 'total': return { text: formatEuro(p.total), noWrap: true, bold: true, ...a };

@@ -104,6 +104,8 @@ export interface NgoChoice {
   surchargeF?: string;
   /** Nur zur Info im Admin (z. B. „für Maschine A, mit Anbauteilen“) – kommt NIE ins Angebot */
   info?: string;
+  /** 0.443 (Basti): Text fürs Angebot – wenn gefüllt, steht er im Angebot statt der Bezeichnung */
+  offerText?: string;
   /** 0.250 (Basti): Kurzzeichen dieses Bausteins, z. B. „Me“ für Höhenüberwachung → Me1, Me2 … in der Anlage */
   kurz?: string;
   /** 0.129: Infowerte dieses Eintrags (z. B. Motorleistung 5,5 kW), Schlüssel = FieldDef.key; kommen in die technischen Listen des Angebots */
