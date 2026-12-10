@@ -324,14 +324,14 @@ export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => 
   const projSnap = await getDocs(collection(db, COLLECTIONS.projects));
   const projects = projSnap.docs.map((d) => d.data() as { id: string; items?: { uid: string; selections?: unknown; ngo?: unknown }[] });
   const types = c.types.filter((t) => t.ngos?.length);
-  const assets = c.assets.filter((a) => a.ngoIds?.length || a.ngoChoices || a.ngoDefaults || a.ngoTemplate);
+  const assets = c.assets.filter((a) => a.ngoIds?.length || a.ngoChoices || a.ngoDefaults || a.ngoDefaultSets || a.ngoLocked?.length || a.ngoTemplate);
   const projs = projects.filter((p) => p.items?.some((it) => it.ngo || (it.selections && Object.keys(it.selections).length)));
   const backup = {
     at: new Date().toISOString(),
     globalNgos: c.ngos,
     typeNgos: types.map((t) => ({ id: t.id, ngos: t.ngos })),
     ngoTemplates: c.ngoTemplates,
-    assets: assets.map((a) => ({ id: a.id, ngoTemplate: a.ngoTemplate ?? null, ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? null, ngoDefaults: a.ngoDefaults ?? null })),
+    assets: assets.map((a) => ({ id: a.id, ngoTemplate: a.ngoTemplate ?? null, ngoIds: a.ngoIds, ngoChoices: a.ngoChoices ?? null, ngoDefaults: a.ngoDefaults ?? null, ngoDefaultSets: a.ngoDefaultSets ?? null, ngoLocked: a.ngoLocked ?? null })),
     projects: projs.map((p) => ({ id: p.id, items: (p.items ?? []).map((it) => ({ uid: it.uid, selections: it.selections ?? null, ngo: it.ngo ?? null })) })),
   };
   // Sicherung zuerst: als Datei beim Admin und zusätzlich in der Datenbank (settings/ngoBackup)
@@ -343,7 +343,7 @@ export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => 
   c.ngoTemplates.forEach((t) => ops.push((b) => b.delete(ref(COLLECTIONS.ngoTemplates, t.id))));
   types.forEach((t) => ops.push((b) => b.update(ref(COLLECTIONS.assetTypes, t.id), { ngos: [] })));
   const now = Date.now();
-  assets.forEach((a) => ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoIds: [], ngoChoices: fsDeleteField(), ngoDefaults: fsDeleteField(), ngoTemplate: fsDeleteField(), updatedAt: now })));
+  assets.forEach((a) => ops.push((b) => b.update(ref(COLLECTIONS.assets, a.id), { ngoIds: [], ngoChoices: fsDeleteField(), ngoDefaults: fsDeleteField(), ngoDefaultSets: fsDeleteField(), ngoLocked: fsDeleteField(), ngoTemplate: fsDeleteField(), updatedAt: now })));
   projs.forEach((p) => ops.push((b) => b.update(ref(COLLECTIONS.projects, p.id), {
     items: JSON.parse(JSON.stringify((p.items ?? []).map(({ ngo: _n, ...it }) => ({ ...it, selections: {} })))) as unknown[],
   })));

@@ -81,7 +81,7 @@ export interface FieldDef {
  * Einträge dort angeboten werden und welcher Standard ist; im Konfigurator wird daraus gewählt.
  */
 export type Ngo =
-  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[]; /** 0.435 (Basti): mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahl) */ multi?: boolean; /** 0.437 (Basti): bei „mehrere wählbar“ muss mindestens einer gewählt sein */ required?: boolean }
+  | { id: string; name: string; kind: 'choice'; choices: NgoChoice[]; /** 0.435 (Basti): mehrere Bausteine dieser Überschrift gleichzeitig wählbar (Haken statt Auswahl) */ multi?: boolean; /** 0.437 (Basti): bei „mehrere wählbar“ muss mindestens einer gewählt sein */ required?: boolean; /** 0.440 (Basti): nur in der Kopie einer Position – Überschrift ist vorkonfiguriert und gesperrt (Standard gilt fest) */ locked?: boolean }
   | { id: string; name: string; kind: 'bool'; /** 0.250: Kurzzeichen der Option, z. B. „Me“ → Me1, Me2 … in der Anlage */ kurz?: string; surcharge: number; /** 0.205: Preisformel (Vorrang vor surcharge, wenn sie bei der Maschine aufgeht) */ surchargeF?: string; /** 0.129: Infowerte bei „Ja“ (Schlüssel = FieldDef.key), kommen in die technischen Listen */ fields?: InfoValues }
   | { id: string; name: string; kind: 'number'; /** 0.250: Kurzzeichen (zählt, sobald die Zahl > 0 ist) */ kurz?: string; unit?: string; unitPrice: number; min?: number; max?: number; default?: number };
 
@@ -286,6 +286,13 @@ export interface Asset {
   ngoChoices?: Record<string, string[]>;
   /** Je Auswahllisten-NGO der Standard-Eintrag bei diesem Asset (fehlt = der erste angebotene) */
   ngoDefaults?: Record<string, string>;
+  /**
+   * 0.440 (Basti): bei Überschriften „mehrere wählbar“ die Standards dieser Maschine (mehrere möglich, auch leer).
+   * Fehlt der Eintrag, gelten die Std.-Haken der Vorlage (dazu ngoDefaults).
+   */
+  ngoDefaultSets?: Record<string, string[]>;
+  /** 0.440 (Basti): gesperrte Überschriften (NGO-ids) – im Konfigurator vorkonfiguriert, Standard gilt fest */
+  ngoLocked?: string[];
   /** Außenmaße; ohne Modell wird das Asset als Quader in dieser Größe gezeigt */
   dims?: Dims;
   /** Nullpunkt; fehlt = automatisch (Koordinatensystem „Basis“, sonst unten Mitte) */
@@ -411,7 +418,7 @@ export function createsCycle(groupId: string, candidateId: string, byId: Map<str
 }
 
 /** Was eine Maschine (oder eine platzierte Kopie) an NGO anbietet */
-export type NgoOwner = Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults'>;
+export type NgoOwner = Pick<Asset, 'ngoIds' | 'ngoChoices' | 'ngoDefaults' | 'ngoDefaultSets' | 'ngoLocked'>;
 
 /** Einträge einer Auswahlliste, die bei diesem Asset angeboten werden. */
 export function allowedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Pick<Asset, 'ngoChoices'>): NgoChoice[] {
@@ -426,7 +433,12 @@ export function findChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown
   return ngo.choices.find((c) => choiceKey(c) === value) ?? ngo.choices.find((c) => c.label === value);
 }
 
-type NgoAsset = Pick<Asset, 'ngoChoices' | 'ngoDefaults'>;
+type NgoAsset = Pick<Asset, 'ngoChoices' | 'ngoDefaults' | 'ngoDefaultSets' | 'ngoLocked'>;
+
+/** 0.440: Überschrift gesperrt (vorkonfiguriert)? – in der Kopie einer Position oder bei der Maschine */
+export function ngoIsLocked(ngo: Ngo, asset?: Pick<Asset, 'ngoLocked'>): boolean {
+  return ngo.kind === 'choice' && (!!ngo.locked || !!asset?.ngoLocked?.includes(ngo.id));
+}
 
 
 /** Standard-Eintrag bei diesem Asset: beim Asset gewählt, sonst der erste angebotene. */
@@ -450,6 +462,9 @@ export function defaultNgoValue(ngo: Ngo, asset?: NgoAsset): NgoValue {
  * Darf leer sein (nichts gewählt).
  */
 export function defaultChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: NgoAsset): NgoChoice[] {
+  // 0.440: eigene Standards der Maschine (mehrere) ersetzen die der Vorlage
+  const set = asset?.ngoDefaultSets?.[ngo.id];
+  if (set) return allowedChoices(ngo, asset).filter((c) => set.includes(choiceKey(c)));
   const own = asset?.ngoDefaults?.[ngo.id];
   return allowedChoices(ngo, asset).filter((c) => c.isDefault || (own !== undefined && choiceKey(c) === own));
 }
@@ -461,6 +476,8 @@ export function defaultChoices(ngo: Extract<Ngo, { kind: 'choice' }>, asset?: Ng
  */
 export function selectedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown, asset?: NgoAsset): NgoChoice[] {
   if (!ngo.multi) { const c = selectedChoice(ngo, Array.isArray(value) ? value[0] : value, asset); return c ? [c] : []; }
+  // 0.440: gesperrt = immer die Standards (vorkonfiguriert)
+  if (ngoIsLocked(ngo, asset)) return defaultChoices(ngo, asset);
   if (value === undefined || value === null || value === '') return defaultChoices(ngo, asset);
   const keys = Array.isArray(value) ? value : [value];
   const picked = new Set(keys.map((k) => findChoice(ngo, k)).filter(Boolean));
@@ -470,6 +487,7 @@ export function selectedChoices(ngo: Extract<Ngo, { kind: 'choice' }>, value: un
 /** Gewählter Eintrag; nicht (mehr) angebotene Auswahl zählt wie der Standard. */
 export function selectedChoice(ngo: Extract<Ngo, { kind: 'choice' }>, value: unknown, asset?: NgoAsset): NgoChoice | undefined {
   if (ngo.multi) return selectedChoices(ngo, value, asset)[0];
+  if (ngoIsLocked(ngo, asset)) return defaultChoice(ngo, asset);
   const c = value === undefined ? undefined : findChoice(ngo, Array.isArray(value) ? value[0] : value);
   return c && allowedChoices(ngo, asset).includes(c) ? c : defaultChoice(ngo, asset);
 }
@@ -548,7 +566,7 @@ export function templateAssignment(ngos: Ngo[]): Required<NgoOwner> {
     const d = n.choices.find((c) => c.isDefault);
     if (d) ngoDefaults[n.id] = choiceKey(d);
   }
-  return { ngoIds: ngos.map((n) => n.id), ngoChoices, ngoDefaults };
+  return { ngoIds: ngos.map((n) => n.id), ngoChoices, ngoDefaults, ngoDefaultSets: {}, ngoLocked: [] };
 }
 
 /** NGO eines Assets laut Katalog */
@@ -580,11 +598,14 @@ export function snapshotNgos(a: Asset, c: NgoSource): ItemNgo {
   const ngos: Ngo[] = [];
   const defaults: Record<string, string> = {};
   for (const id of a.ngoIds) {
-    const n = set.ngos.get(id);
+    let n = set.ngos.get(id);
     if (!n) continue;
     if (n.kind === 'choice') {
       const choices = allowedChoices(n, a).map((ch) => ({ ...ch, id: choiceKey(ch) }));
       if (!choices.length) continue;
+      // 0.440: gesperrt bei der Maschine → Kopie merkt sich die Sperre
+      if (a.ngoLocked?.includes(id)) n = { ...n, locked: true };
+      else if (n.locked) { const { locked: _l, ...rest } = n; n = rest; }
       if (n.multi) {
         // 0.435: mehrere wählbar – Standard steckt in den Haken der Kopie
         const std = new Set(defaultChoices(n, a).map(choiceKey));

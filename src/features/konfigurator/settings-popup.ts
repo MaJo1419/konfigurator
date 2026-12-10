@@ -1,5 +1,5 @@
 import {
-  allowedChoices, basePrice, choiceKey, ngoOrigKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice, selectedChoices, defaultChoices,
+  allowedChoices, basePrice, choiceKey, ngoOrigKey, defaultChoice, defaultNgoValue, formatEuro, itemPrice, kennung, ngoPrice, ngoSurcharge, selectedChoice, selectedChoices, defaultChoices, ngoIsLocked,
   type Asset, type ItemNgo, type Ngo, type NgoChoice, type NgoSet, type NgoValue, type ProjectItem,
   assetPdfs,
 } from '@/domain/catalog';
@@ -133,11 +133,13 @@ export function openSettingsPopup(opts: {
       const stds = n.multi ? defaultChoices(n, owner) : [defaultChoice(n, owner)];
       const cur = ngoVal(n);
       const on = (c: NgoChoice) => (Array.isArray(cur) ? cur.includes(choiceKey(c)) : cur === choiceKey(c));
-      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}"><legend>${esc(n.name)}${n.multi ? ` <span class="muted small">mehrere wählbar${n.required ? ', mindestens eins' : ''}</span>` : ''}</legend>
+      // 0.440 (Basti): gesperrt = vorkonfiguriert – sichtbar, aber nicht änderbar
+      const locked = ngoIsLocked(n, owner);
+      return `<fieldset class="ngo-pick${n.multi ? ' multi' : ''}${locked ? ' locked' : ''}"><legend>${esc(n.name)}${locked ? ' <span class="badge lock-badge" title="Im Admin vorkonfiguriert und gesperrt – hier nicht änderbar">🔒 vorkonfiguriert</span>' : n.multi ? ` <span class="muted small">mehrere wählbar${n.required ? ', mindestens eins' : ''}</span>` : ''}</legend>
         ${allowedChoices(n, owner).map((c) => {
           const k = `${n.id}|${choiceKey(c)}`;
           return `<label class="ngo-opt">
-          <input type="${n.multi ? 'checkbox' : 'radio'}" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${on(c) ? 'checked' : ''} />
+          <input type="${n.multi ? 'checkbox' : 'radio'}" name="ngo:${esc(n.id)}" value="${esc(choiceKey(c))}" ${on(c) ? 'checked' : ''} ${locked ? 'disabled' : ''} />
           <span class="ngo-label grow"><span class="ngo-view">${esc(c.label)}${stds.includes(c) ? ' <span class="badge">Standard</span>' : ''}</span>
             <textarea class="ngo-edit" rows="2" data-edit="${esc(k)}|label" aria-label="Bezeichnung für diese Position">${esc(c.label)}</textarea></span>
           <span class="right"><span class="ngo-view" data-ngo-amt="${esc(k)}">${amt(c) ? `+ ${formatEuro(amt(c))}` : formatEuro(0)}</span>

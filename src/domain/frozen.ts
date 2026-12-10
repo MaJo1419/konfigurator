@@ -97,7 +97,7 @@ const GROUPS: [string, (keyof Asset)[]][] = [
   ['Preis', ['price']],
   ['Parameter / Preisbausteine', ['gen']],
   ['Name / Kurzzeichen', ['name', 'kurz', 'wwSeite', 'category', 'type']],
-  ['Optionen (NGO)', ['ngoIds', 'ngoTemplate', 'ngoChoices', 'ngoDefaults']],
+  ['Optionen (NGO)', ['ngoIds', 'ngoTemplate', 'ngoChoices', 'ngoDefaults', 'ngoDefaultSets', 'ngoLocked']],
   ['Regeln', ['rules']],
   ['Bearbeitung (Animation)', ['process', 'conveyor']],
   ['Bestandteile', ['components']],
