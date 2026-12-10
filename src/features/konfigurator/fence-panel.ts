@@ -70,7 +70,7 @@ export function createFencePanel(o: {
   const bar = document.createElement('div');
   bar.className = 'fence-bar';
   bar.hidden = true;
-  bar.innerHTML = `<span class="fence-bar-txt"><b>Zaun zeichnen</b> · Ecken klicken · Klick auf den ersten Punkt = schließen · Doppelklick/Enter = fertig · ⌫ = Punkt zurück</span>
+  bar.innerHTML = `<span class="fence-bar-txt"><b>Zaun zeichnen</b> · Ecken klicken oder Länge tippen + Enter · Klick auf den ersten Punkt = schließen · Doppelklick/Enter = fertig · ⌫ = Punkt zurück</span>
     <button type="button" class="btn accent" data-fence-bar="done">Fertig</button><button type="button" class="btn" data-fence-bar="cancel">Abbrechen</button>`;
   o.host.append(bar);
   bar.addEventListener('click', (e) => {
@@ -254,7 +254,7 @@ export function createFencePanel(o: {
       <div class="bd-body">
         <button type="button" class="btn ${drawingOn ? 'accent' : ''} fence-draw" data-fence-draw aria-pressed="${drawingOn}"${o.readOnly() ? ' disabled' : ''}>✎ ${drawingOn ? 'Zeichnen beenden' : 'Zaun zeichnen'}</button>
         <p class="note">${drawingOn
-          ? 'Punkte im 3D klicken (Ecken), rastet alle 250 mm, in 45°-Schritten, an Maschinen-Ecken und am Hintergrund ein. Klick auf den ersten Punkt = schließen, Doppelklick/Enter = fertig, ⌫ = letzten Punkt weg, Esc = fertig/abbrechen.'
+          ? 'Punkte im 3D klicken (Ecken), rastet alle 250 mm, in 45°-Schritten, an Maschinen-Ecken und am Hintergrund ein. Länge per Tastatur: Zahl tippen (mm) + Enter = Ecke in Mausrichtung. Klick auf den ersten Punkt = schließen, Doppelklick/Enter = fertig, ⌫ = letzten Punkt weg, Esc = fertig/abbrechen.'
           : `Den Zaun-Verlauf im 3D zeichnen: Zaunelemente (${fmt(cur ? fenceWidth(cur) : FENCE.stdWidth)} mm) werden automatisch aufgereiht, der Rest je Strecke wird ein Passfeld.`}</p>
         ${anchorNote}
         <div class="fence-sub">Ins Zaunfeld ziehen</div>
