@@ -199,7 +199,7 @@ export function openSettingsPopup(opts: {
            ${list.length ? '<button type="button" class="btn small" data-ngo-editmode aria-pressed="false" title="Preise und Texte nur für diese Position ändern">✎ Anpassen</button>' : ''}
            <button type="button" class="btn small" data-refresh-ngo title="NGO neu aus dem Katalog übernehmen (eigene Anpassungen dieser Position gehen verloren)">↻ Aus Katalog</button>`)}
         ${hasGen ? '<p class="muted small">Die nachfolgenden Maschinen rücken beim Übernehmen automatisch nach.</p>' : ''}
-        <div class="set-price-wrap">${opts.codeOf ? '<p class="set-code" title="Maschinencode – entsteht aus Kurzzeichen, Maßen, GO und NGO (Code-Vorlage im Admin)">Maschinencode <code data-code></code></p>' : ''}<div class="price-box set-price" data-price></div></div>
+        <div class="set-price-wrap">${opts.codeOf ? '<p class="set-code" title="Maschinencode – entsteht aus Kurzzeichen, Maßen, GO und NGO (Code-Regel im Asset, Reiter „Maschinencode“)">Maschinencode <code data-code></code></p>' : ''}<div class="price-box set-price" data-price></div></div>
       </div>
     </div>`;
 
