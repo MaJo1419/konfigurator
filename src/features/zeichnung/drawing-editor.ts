@@ -946,6 +946,35 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     if (Math.hypot(p.x, p.y) < 0.25) delete all[uid]; else all[uid] = { x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 };
     if (Object.keys(all).length) v[key] = all; else delete v[key];
   }
+  /** 0.450 (Basti): markierte Kurzzeichen/Prozesssymbole */
+  const pickedLabels = () => picked.filter((x) => x.type === 'psym' || x.type === 'mark');
+  /** 0.450 (Basti): markierte Kurzzeichen/Prozesssymbole gemeinsam ausrichten (Blatt-mm, Mitte der Beschriftung) */
+  function alignLabels(how: 'top' | 'bottom' | 'left' | 'right' | 'dist') {
+    const list = pickedLabels();
+    if (list.length < 2) return;
+    const rects = new Map(items().map((x) => [keyOf(x.it), x.r]));
+    const pts = list.flatMap((x) => { const r = rects.get(keyOf(x)); return r ? [{ x, cx: r.x + r.w / 2, cy: r.y + r.h / 2 }] : []; });
+    if (pts.length < 2) return;
+    const move = (p: typeof pts[number], dx: number, dy: number) => { const f = labelOff(p.x); if (f) setLabelOff(p.x, { x: f.x + dx, y: f.y + dy }); };
+    if (how === 'top' || how === 'bottom') { const t = how === 'top' ? Math.min(...pts.map((p) => p.cy)) : Math.max(...pts.map((p) => p.cy)); for (const p of pts) move(p, 0, t - p.cy); }
+    else if (how === 'left' || how === 'right') { const t = how === 'left' ? Math.min(...pts.map((p) => p.cx)) : Math.max(...pts.map((p) => p.cx)); for (const p of pts) move(p, t - p.cx, 0); }
+    else {
+      // entlang der größeren Ausdehnung gleichmäßig verteilen
+      const spanX = Math.max(...pts.map((p) => p.cx)) - Math.min(...pts.map((p) => p.cx));
+      const spanY = Math.max(...pts.map((p) => p.cy)) - Math.min(...pts.map((p) => p.cy));
+      const byX = spanX >= spanY;
+      const s = [...pts].sort((a, b) => (byX ? a.cx - b.cx : a.cy - b.cy));
+      const a = byX ? s[0].cx : s[0].cy, b = byX ? s[s.length - 1].cx : s[s.length - 1].cy;
+      s.forEach((p, i) => { const t = a + ((b - a) * i) / (s.length - 1); if (byX) move(p, t - p.cx, 0); else move(p, 0, t - p.cy); });
+    }
+    keepScroll(() => changed());
+  }
+  /** 0.450 (Basti): alle Kurzzeichen bzw. Prozesssymbole einer Ansicht markieren */
+  function pickLabelsOf(v: SheetView, type: 'mark' | 'psym') {
+    const list = items().map((x) => x.it).filter((x) => x.type === type && labelOf(x)[0] === v.id);
+    if (!list.length) { note(type === 'mark' ? 'In dieser Ansicht stehen keine Kurzzeichen.' : 'In dieser Ansicht stehen keine Prozesssymbole.'); return; }
+    pick(list);
+  }
   /** 0.266 Bezugslinie eines Prozesssymbols (Schlüssel „sym:uid“) bzw. Kurzzeichens (uid) ein/aus */
   function setLeader(v: SheetView, key: string, on: boolean) {
     const set = new Set(v.noLeader ?? []);
@@ -1105,6 +1134,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const look = `<div class="drw-row"><span>Beschriftung je Maschine</span>${seg('data-drw-labels', LABEL_MODES.map((x) => ({ v: x.mode, label: x.label })), v.labels)}
         ${v.labels !== 'none' ? `<p class="muted small">${o.readOnly ? '' : 'Auf dem Blatt anfassen und ziehen zum Verschieben, Doppelklick = wieder automatisch.'}${moved ? ` ${moved} von Hand verschoben.` : ''}</p>` : ''}
         ${moved ? `<div class="drw-actions"><button type="button" class="btn small" data-drw="marks-reset"${dis()}>↺ Alle wieder automatisch</button></div>` : ''}
+        ${v.labels !== 'none' && !o.readOnly ? `<div class="drw-actions"><button type="button" class="btn small" data-drw-pick-labels="mark" title="Alle Kurzzeichen dieser Ansicht markieren – dann gemeinsam ziehen oder ausrichten">⬚ Alle Kurzzeichen markieren</button></div>` : ''}
         ${v.labels !== 'none' || symMoved.length ? `<label class="drw-switch"><input type="checkbox" data-drw-leaders${doc.noLeaders ? '' : ' checked'}${dis()} /><span>Bezugslinien zeigen</span></label>
         <p class="muted small">Gilt für alle Ansichten und Blätter, auch im PDF.</p>
         ${moved && !doc.noLeaders ? `<div class="drw-leaders">${Object.keys(v.markAt ?? {}).map((uid) => { const t = markText(uid, v.labels === 'pos' ? 'pos' : 'tag') || uid;
@@ -1140,6 +1170,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       ${acc('view-psym', 'psym', 'Prozesssymbole', symShown(v) ? `${Object.keys(doc.symbols ?? {}).length}` : 'aus', `<label class="drw-switch"><input type="checkbox" data-drw-symview="${esc(v.id)}"${symShown(v) ? ' checked' : ''}${dis()} /><span>in dieser Ansicht zeigen</span></label>
         <p class="muted small">${o.readOnly ? '' : 'Symbol auf dem Blatt anfassen und ziehen = verschieben (bleibt zuerst senkrecht über der Maschine, seitlich ziehen löst es), Doppelklick = wieder automatisch. Mit Shift/Strg mehrere markieren und gemeinsam ziehen.'}</p>
         <div class="drw-actions"><button type="button" class="btn small" data-drw="psym-panel">Maschinen wählen, Abstand, Größe …</button>
+        ${symShown(v) && !o.readOnly ? '<button type="button" class="btn small" data-drw-pick-labels="psym" title="Alle Prozesssymbole dieser Ansicht markieren – dann gemeinsam ziehen oder ausrichten">⬚ Alle markieren</button>' : ''}
         ${Object.keys(v.symAt ?? {}).length ? `<button type="button" class="btn small" data-drw="psym-reset"${dis()}>↺ Verschobene wieder automatisch</button>` : ''}</div>`)}
       ${acc('view-crop', 'crop', 'Ausschnitt', cropped ? 'zugeschnitten' : 'ganz', crop)}
       ${acc('view-cut', 'cut', v.kind === 'section' ? 'Schnitt' : 'Schnitt anlegen', v.kind === 'section' ? `${v.section!.letter}–${v.section!.letter}` : '', cut)}`;
@@ -1656,6 +1687,10 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <div class="drw-quick">${qb('data-drw="pick-none"', 'close', 'Aufheben', 'Markierung aufheben (Esc)', { edit: false })}
           ${picked.some((x) => x.type !== 'psym' && x.type !== 'mark') ? qb('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { danger: true }) : ''}</div>
         <p class="muted small drw-pad">Gemeinsam verschieben: eins davon anfassen und ziehen, oder Pfeiltasten (mit Shift 10 mm).</p>
+        ${pickedLabels().length > 1 ? `<p class="muted small drw-pad"><b>Kurzzeichen / Prozesssymbole ausrichten</b> (${pickedLabels().length} markiert):</p>
+          <div class="drw-quick">${qb('data-drw-align="top"', 'al-top', 'Oben', 'Alle auf eine Höhe – an der obersten ausrichten')}${qb('data-drw-align="bottom"', 'al-bottom', 'Unten', 'Alle auf eine Höhe – an der untersten ausrichten')}
+          ${qb('data-drw-align="left"', 'al-left', 'Links', 'Alle untereinander – an der linken ausrichten')}${qb('data-drw-align="right"', 'al-right', 'Rechts', 'Alle untereinander – an der rechten ausrichten')}
+          ${pickedLabels().length > 2 ? qb('data-drw-align="dist"', 'al-dist', 'Verteilen', 'Gleiche Abstände zwischen dem ersten und dem letzten') : ''}</div>` : ''}
         ${dimTargets().length > 1 ? `<p class="muted small drw-pad">Gilt für alle ${dimTargets().length} markierten Maße:</p>${dimFmtBody(dimTargets())}` : ''}
         ${pickedShapes().length ? `<div class="drw-quick">${(['move', 'copy', 'rotate', 'scale', 'mirror'] as ShapeToolKind[]).map((t) => qb(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t])).join('')}</div>
           <p class="muted small drw-pad">Gilt für alle ${pickedShapes().length} markierten Formen:</p>${shapeStyleBody(pickedShapes())}${saveSymBtn()}` : ''}`;
@@ -1952,6 +1987,8 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     }
     if (d.drwPage !== undefined) { void gotoPage(Number(d.drwPage)); return; }
     if (d.drwLabels && v) { v.labels = d.drwLabels as SheetView['labels']; changed(); return; }
+    if (d.drwAlign) { if (!o.readOnly) alignLabels(d.drwAlign as 'top'); return; }
+    if (d.drwPickLabels && v) { pickLabelsOf(v, d.drwPickLabels as 'mark'); return; }
     if (d.drwCut && v) { void addSection(v, d.drwCut === 'v'); return; }
     if (d.drwAcc) { openAcc(d.drwAcc); return; }
     if (d.drwPsymRow) {
