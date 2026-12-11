@@ -10,7 +10,7 @@ import { formatEuro } from '@/domain/catalog';
 import type { PlantScene, SceneInput } from '@/render3d/plant-scene';
 import { buildWalkObject, disposeWalk } from '@/render3d/walkway-object';
 import { isBridge, stairName, walkName } from '@/domain/walkway-offer';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 
 /**
  * 0.315 (Basti): Knopf „Laufwege“ oben neben der Halle. Fenster mit den Laufwegen der Anlage:
@@ -549,8 +549,8 @@ export function createWalkwayPanel(o: {
 
   let lastHtml = '';
   function draw() {
-    const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number], input[type=text], input:not([type]), select, textarea')) return;
+    // 0.452: beim Tippen / offener Auswahlliste nicht neu aufbauen – nachgeholt, sobald das Feld verlassen ist
+    if (!holdWhileEditing(pop, draw)) return;
     const ws = list();
     const w = cur();
     const tags = walkTags(ws);
