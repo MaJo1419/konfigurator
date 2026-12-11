@@ -65,6 +65,12 @@ export const ICONS: Record<string, string> = {
   'sh-offset': svg('<path d="M4 16c4-8 12-8 16 0"/><path d="M4 21c4-8 12-8 16 0" stroke-dasharray="2.5 2"/>'),
   'sh-trim': svg('<path d="M3 12h7M17 12h4" /><path d="M10 12h7" stroke-dasharray="1.5 2" opacity=".5"/><path d="M14 3v18"/><circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><path d="M8.5 7.5L12 11M8.5 16.5L12 13"/>'),
   lib: svg('<rect x="3" y="3" width="7" height="7" rx="1"/><circle cx="17.5" cy="6.5" r="3.5"/><path d="M6.5 14l3.5 6.5H3z"/><path d="M14 17.5h7M17.5 14v7"/>'),
+  /** 0.450 (Basti) Kurzzeichen/Prozesssymbole ausrichten */
+  'al-top': svg('<path d="M4 4h16"/><rect x="5" y="7" width="5" height="12" rx="1"/><rect x="14" y="7" width="5" height="7" rx="1"/>'),
+  'al-bottom': svg('<path d="M4 20h16"/><rect x="5" y="5" width="5" height="12" rx="1"/><rect x="14" y="10" width="5" height="7" rx="1"/>'),
+  'al-left': svg('<path d="M4 4v16"/><rect x="7" y="5" width="12" height="5" rx="1"/><rect x="7" y="14" width="7" height="5" rx="1"/>'),
+  'al-right': svg('<path d="M20 4v16"/><rect x="5" y="5" width="12" height="5" rx="1"/><rect x="10" y="14" width="7" height="5" rx="1"/>'),
+  'al-dist': svg('<rect x="3" y="8" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="8" rx="1"/><rect x="17" y="8" width="4" height="8" rx="1"/><path d="M2 20h20"/>'),
   undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
   redo: svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
 };
