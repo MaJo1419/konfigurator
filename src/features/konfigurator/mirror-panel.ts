@@ -1,6 +1,6 @@
 import { cleanMirror, defaultOffset, mirrorName, MIRROR_PARTS, type Mirror, type MirrorAxis, type MirrorPart } from '@/domain/mirror';
 import type { PlantScene } from '@/render3d/plant-scene';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 
 /**
  * 0.338 (Basti): Knopf „Linie spiegeln“ oben. Die ganze Linie (Maschinen, Zaun, Laufwege, Unterbau) über die
@@ -74,8 +74,8 @@ export function createMirrorPanel(o: {
   }
 
   function draw() {
-    const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number], input[type=text]')) return; // beim Tippen nicht neu aufbauen
+    // 0.452: beim Tippen / offener Auswahlliste nicht neu aufbauen – nachgeholt, sobald das Feld verlassen ist
+    if (!holdWhileEditing(pop, draw)) return;
     const list = o.mirrors();
     const m = cur();
     const ro = o.readOnly() ? ' disabled' : '';

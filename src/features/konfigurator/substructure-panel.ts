@@ -6,7 +6,7 @@ import {
 import type { Box2 } from '@/domain/walkway';
 import type { PlantScene, SceneInput } from '@/render3d/plant-scene';
 import { buildSubObject, disposeSub, type SubSel } from '@/render3d/substructure-object';
-import { esc } from '@/ui/dom';
+import { esc, holdWhileEditing } from '@/ui/dom';
 
 /**
  * 0.330 (Basti, 2026-11-30): Knopf „Unterbau“ – Fundament & Stahlunterbau per Skizze wie der Zaun.
@@ -947,8 +947,8 @@ export function createSubstructurePanel(o: {
 
   let lastHtml = '';
   function draw() {
-    const act = pop.ownerDocument.activeElement;
-    if (act && pop.contains(act) && act.matches('input[type=number], input[type=text], input:not([type]), select, textarea')) return;
+    // 0.452: beim Tippen / offener Auswahlliste nicht neu aufbauen – nachgeholt, sobald das Feld verlassen ist
+    if (!holdWhileEditing(pop, draw)) return;
     const ss = list();
     const s = cur();
     const R = ro();

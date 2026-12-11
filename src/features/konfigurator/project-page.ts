@@ -27,7 +27,7 @@ import { isDockFrame, nearestDir, portInfoText, type Port, type PortDir } from '
 import { family, INSERT_NAME, ownMatches, relationAt } from '@/domain/rules';
 import { FRONT_NAME, typeRelation } from '@/domain/type-gaps';
 import { byUse, countPortUsage, useScore, type PortUsage } from '@/domain/port-usage';
-import { esc, onAction, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, onAction, toast } from '@/ui/dom';
 import { applyUndoData, describeChange, sameData, undoData, type UndoStep } from '@/domain/undo-history';
 import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
 import { openDialog } from '@/ui/dialog';
@@ -2602,8 +2602,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.228: tippt man gerade eine Nummer / ein Kurzzeichen in der Liste, die Liste nicht neu aufbauen –
     // sonst ist das Eingabefeld weg und das Getippte verloren (kommt z. B. durch Nachrücken im 3D oder Speichern vor).
     // Beim Verlassen des Feldes wird ohnehin neu gezeichnet.
-    const typing = (document.activeElement as HTMLElement | null)?.closest?.('[data-pos-nr], [data-pos-kurz], [data-fence-kurz], [data-hall-name], [data-cl-listname], [data-imp-name-list], [data-walk-name], [data-walk-stairname], [data-mir-listname], [data-twin-name]');
-    if (typing && itemsEl.contains(typing)) { /* Liste bleibt stehen */ }
+    // 0.452 (Basti): gilt jetzt für jedes Feld in der Liste (auch Bereich umbenennen) und in jedem Fenster (abgedockt);
+    // nachgeholt wird, sobald das Feld verlassen ist.
+    if (!holdWhileEditing(itemsEl, () => drawProject())) { /* Liste bleibt stehen */ }
     else if (!project.items.length && !project.fences?.length && !hallsOf(project).length && !project.walkways?.length && !project.mirrors?.length && !project.clouds?.length && !project.imports3d?.length) itemsEl.innerHTML = '<p class="muted small">Noch keine Positionen.</p>';
     else if (!gs.length) itemsEl.innerHTML = rows(project.items) + fenceRows() + walk.listHtml() + hall.listHtml() + clouds.listHtml() + imports.listHtml() + mirror.listHtml() + twinListHtml(tSets);
     else itemsEl.innerHTML = gs.map((g) => {
@@ -2814,6 +2815,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const finish = (save: boolean) => {
       if (done) return;
       done = true;
+      // 0.452: Feld loslassen – sonst wartet die Liste mit dem Neuaufbau, bis woanders hingeklickt wird
+      if (inp.ownerDocument.activeElement === inp) inp.blur();
       if (save && (inp.value.trim() || undefined) !== a.name) setAreas(editArea(areaState(), id, { name: inp.value }));
       else drawProject();
     };

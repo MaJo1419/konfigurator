@@ -10,7 +10,7 @@ import {
 import type { Collision } from '@/render3d/import-collide';
 import type { ImportLayer } from '@/render3d/import-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 
 /**
  * 0.378 (Basti): fremde 3D-Daten (IFC aus Tekla, STEP aus Solid Edge …) in die Anlage holen.
@@ -323,9 +323,8 @@ export function createImportPanel(o: {
   }
 
   function draw() {
-    const a = pop.ownerDocument.activeElement;
-    // beim Tippen nicht neu aufbauen (Fokus und Getipptes bleiben)
-    if (a && pop.contains(a) && a.matches('input[type=number], input[type=search], input[data-imp-name]')) {
+    // beim Tippen / offener Auswahlliste nicht neu aufbauen (Fokus und Getipptes bleiben) – 0.452: nachgeholt beim Verlassen
+    if (!holdWhileEditing(pop, draw)) {
       if (busy) showProgress();
       return;
     }

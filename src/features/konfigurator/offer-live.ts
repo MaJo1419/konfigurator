@@ -5,7 +5,7 @@
  * Gestaltet wird weiter nur im Admin (Angebots-Layout); hier wird nur gewählt und angesehen.
  */
 import { UI_ICONS } from '@/ui/icons';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 import { errorText } from '@/core/errors';
 import type { OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import { LANGS, isForeign, langName, type ForeignLang, type Lang } from '@/domain/offer-i18n';
@@ -133,6 +133,8 @@ export function createOfferLive(host: HTMLElement, ctx: OfferLiveCtx): OfferLive
   }
 
   function drawSettings() {
+    // 0.452 (Basti): nicht neu aufbauen, solange eine Auswahl/ein Feld darin benutzt wird (Liste klappte sofort zu)
+    if (!holdWhileEditing(setEl, drawSettings)) return;
     const hasLetter = !!templates?.items.some((t) => t.letterFirst || t.letterFollow);
     const box = (attr: string, on: boolean, label: string, hint = '') =>
       `<label class="olv-row"><input type="checkbox" ${attr}${on ? ' checked' : ''} /><span>${esc(label)}${hint ? `<br /><span class="muted small">${esc(hint)}</span>` : ''}</span></label>`;

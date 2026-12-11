@@ -7,7 +7,7 @@ import {
 import { formatEuro, type Asset, type Placement } from '@/domain/catalog';
 import type { FenceLayer, FenceSel, InsertSpec } from '@/render3d/fence-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 import { bindColorPicks, colorPick } from '@/ui/color-picker';
 
 /**
@@ -252,8 +252,8 @@ export function createFencePanel(o: {
     const anchorNote = anchorNow() ? '' : '<p class="note">Tipp: Erst die Anlage bauen – der Zaun wandert dann mit, wenn die ganze Anlage verschoben wird.</p>';
     const t = tags();
     const cur = sel ? list.find((f) => f.id === sel!.id) : null;
-    const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number]')) return; // beim Tippen nicht neu aufbauen
+    // 0.452: beim Tippen / offener Auswahlliste nicht neu aufbauen – nachgeholt, sobald das Feld verlassen ist
+    if (!holdWhileEditing(pop, draw)) return;
     pop.innerHTML = `
       <div class="bd-head"><strong>Sicherheitszaun</strong><span class="spacer"></span>
         <button type="button" class="icon-btn" data-fence-close aria-label="Schließen" title="Schließen">✕</button></div>

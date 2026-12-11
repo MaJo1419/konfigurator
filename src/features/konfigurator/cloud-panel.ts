@@ -8,7 +8,7 @@ import {
 } from '@/domain/cloud';
 import type { CloudLayer } from '@/render3d/cloud-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 import { bindColorPicks, colorPick } from '@/ui/color-picker';
 
 /**
@@ -171,8 +171,7 @@ export function createCloudPanel(o: {
     scene?.setClash(clashes.map((x) => x.uid));
     drawBanner();
     if (before !== clashes.map((x) => x.uid).join()) {
-      const a = pop.ownerDocument.activeElement;
-      if (!pop.hidden && !(a && pop.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), select'))) draw();
+      if (!pop.hidden && holdWhileEditing(pop, draw)) draw();
     }
   }
   function drawBanner() {
@@ -540,8 +539,7 @@ export function createCloudPanel(o: {
       list = next ?? [];
       layer?.sync(list, loadCloudFile);
       scheduleCheck();
-      const a = pop.ownerDocument.activeElement;
-      if (!(a && pop.contains(a) && a.matches('input:not([type=checkbox]):not([type=range]), select'))) draw();
+      if (holdWhileEditing(pop, draw)) draw();
     },
     attach(s) {
       scene = s;

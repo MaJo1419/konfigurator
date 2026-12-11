@@ -6,7 +6,7 @@ import {
 } from '@/domain/backdrop';
 import type { BackdropLayer } from '@/render3d/backdrop-layer';
 import type { PlantScene } from '@/render3d/plant-scene';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 import { bindColorPicks, colorPick } from '@/ui/color-picker';
 
 /**
@@ -449,8 +449,7 @@ export function createBackdropPanel(o: {
       list = next ?? [];
       layer?.sync(list, loadBackdropLines);
       // nicht neu zeichnen, während man gerade etwas eintippt
-      const a = pop.ownerDocument.activeElement;
-      if (!(a && pop.contains(a) && a.matches('input:not([type=checkbox]), select'))) draw();
+      if (holdWhileEditing(pop, draw)) draw();
     },
     attach(s) {
       scene = s;

@@ -2,7 +2,7 @@ import { attachHall, clampHook, cleanHall, craneSpan, hallClearWidth, hallLayout
 import type { PlantScene } from '@/render3d/plant-scene';
 import { buildHallObject } from '@/render3d/hall-object';
 import * as THREE from 'three';
-import { esc, toast } from '@/ui/dom';
+import { esc, holdWhileEditing, toast } from '@/ui/dom';
 
 /**
  * 0.309 (Basti): Knopf „Halle“ oben neben dem Sicherheitszaun. Fenster mit Stützenraster (Anzahl + lichtes Maß),
@@ -159,7 +159,8 @@ export function createHallPanel(o: {
   function draw() {
     if (dragging) { held = true; return; }
     const active = pop.ownerDocument.activeElement;
-    if (active && pop.contains(active) && active.matches('input[type=number], select')) return; // beim Tippen / offenen Auswahlfeld nicht neu aufbauen
+    // 0.452: beim Tippen / offener Auswahlliste nicht neu aufbauen – nachgeholt, sobald das Feld verlassen ist
+    if (!holdWhileEditing(pop, draw)) return;
     // 0.329: Schieberegler mit Fokus (Pfeiltasten) nach dem Neuaufbau wieder fokussieren
     const keep = active && pop.contains(active) && active instanceof HTMLInputElement && active.dataset.craneRange
       ? { id: active.dataset.craneId ?? '', k: active.dataset.craneRange } : null;
