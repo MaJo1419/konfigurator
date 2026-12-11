@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Import3d, Import3dPart } from '@/domain/import3d';
 import { gltfLoader, gltfToApp } from './viewer';
 import { setGlassObj } from './plant-scene';
+import { batchImport, type ImportBatch } from './import-batch';
 
 /**
  * 0.378 fremde 3D-Daten (IFC/STEP) im 3D: je Import eine Gruppe (userData.uid „imp:<id>“), darin je Bauteil
@@ -31,6 +32,8 @@ interface Entry {
   parts: Import3dPart[];
   loading: boolean;
   glass: boolean;
+  /** 0.453 Sammelnetze fürs Anzeigen (Teile gleicher Farbe = ein Netz) */
+  batch: ImportBatch | null;
 }
 
 export function createImportLayer(): ImportLayer {
@@ -49,6 +52,7 @@ export function createImportLayer(): ImportLayer {
     f.userData.name = it.name;
     const off = new Set(it.off ?? []);
     for (const m of e.meshes) m.visible = !off.has(m.userData.part as number);
+    e.batch?.setOff(off);
     if (e.glass !== !!it.glass) { setGlassObj(f, !!it.glass); e.glass = !!it.glass; }
   }
 
@@ -66,18 +70,17 @@ export function createImportLayer(): ImportLayer {
         o.userData.part = x.i;
         parts[x.i] = { name: x.n ?? `Teil ${x.i + 1}`, type: x.t ?? '' };
         meshes.push(o);
-        o.traverse((c) => {
-          const m = c as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.castShadow = true;
-          m.receiveShadow = true;
-          m.raycast = THREE.Mesh.prototype.raycast;
-        });
       });
       for (let i = 0; i < parts.length; i++) parts[i] ??= { name: `Teil ${i + 1}`, type: '' };
+      // 0.453: Anzeige über wenige Sammelnetze; Einzelteile bleiben unsichtbare Stellvertreter (Zeichnung, Kollision)
+      e.batch = batchImport(gltf.scene, meshes);
       e.meshes = meshes;
       e.parts = parts;
-      e.frame.add(gltfToApp(gltf.scene));
+      const inner = gltfToApp(gltf.scene);
+      // feste Lage im Import: nicht jedes Bild für tausende Teile die Matrix neu bilden
+      inner.updateMatrixWorld(true);
+      inner.traverse((o) => { o.matrixAutoUpdate = false; });
+      e.frame.add(inner);
       e.loading = false;
       e.glass = false;
       const cur = last.find((x) => x.id === it.id);
@@ -118,7 +121,7 @@ export function createImportLayer(): ImportLayer {
           frame.name = it.name;
           frame.userData.uid = `imp:${it.id}`;
           group.add(frame);
-          e = { fileId: it.fileId, frame, meshes: [], parts: [], loading: true, glass: false };
+          e = { fileId: it.fileId, frame, meshes: [], parts: [], loading: true, glass: false, batch: null };
           objs.set(it.id, e);
           void load(it, e, get);
         }
