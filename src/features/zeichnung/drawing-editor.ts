@@ -1647,6 +1647,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         + btn('data-drw="redo"', 'redo', 'Vor', 'Wiederholen (Strg+Y)', { off: !redoStack.length })
         + btn('data-drw="box-mode"', 'boxsel', 'Rahmen', 'Rahmenauswahl (Taste B, vor allem für Touch): nach rechts aufziehen = nur was ganz drin liegt, nach links = alles, was der Rahmen berührt. Mit der Maus geht das auch ohne Knopf auf leerem Blatt.', { on: boxMode, edit: false })
         + btn('data-drw="pick-all"', 'all', 'Alles', 'Alles auf dem Blatt markieren (Strg+A)', { edit: false })
+        // 0.451 (Basti): alle Kurzzeichen bzw. alle Prozesssymbole des Blatts auf einen Klick
+        + btn('data-drw="pick-marks"', 'tags', 'Alle Kurz\u00adzeichen', 'Alle Kurzzeichen auf diesem Blatt markieren – dann gemeinsam ziehen oder ausrichten')
+        + btn('data-drw="pick-psyms"', 'psym', 'Alle Prozess\u00adsymbole', 'Alle Prozesssymbole auf diesem Blatt markieren – dann gemeinsam ziehen oder ausrichten')
         + btn('data-drw="pick-remove"', 'trash', 'Löschen', 'Markiertes löschen (Entf)', { off: !picked.length, cls: 'drw-rb-del' })),
     ].join('');
   }
@@ -2143,6 +2146,13 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'pick-all': pick(items().map((x) => x.it)); break;
       case 'box-mode': setBoxMode(!boxMode); break;
       case 'pick-none': pick([]); break;
+      case 'pick-marks': case 'pick-psyms': {
+        const type = d.drw === 'pick-marks' ? 'mark' : 'psym';
+        const list = items().map((x) => x.it).filter((x) => x.type === type);
+        if (!list.length) note(type === 'mark' ? 'Auf diesem Blatt stehen keine Kurzzeichen (Ansicht → Beschriftung je Maschine).' : 'Auf diesem Blatt stehen keine Prozesssymbole.');
+        else { pick(list); drawRibbon(); }
+        break;
+      }
       case 'pick-remove': removePicked(); break;
       case 'bom-add': pinCenters(); pg().bom = newBomCfg(); sel = { type: 'bom', id: '1' }; keepScroll(() => changed()); break;
       case 'bom-auto': if (pg().bom) { pinCenters(); pg().bom!.x = pg().bom!.y = null; changed(); } break;
