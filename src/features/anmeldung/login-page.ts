@@ -1,4 +1,5 @@
-import { authErrorText, login } from '@/data/auth';
+import { authErrorText, login, loginMicrosoft } from '@/data/auth';
+import { BACKEND } from '@/core/config';
 import { renderPublicLayout } from '@/ui/layout';
 import { ADMIN_IDLE_MIN, takeAdminTimedOut } from './admin-timeout';
 
@@ -9,7 +10,14 @@ export function renderLoginPage(root: HTMLElement): void {
   // 0.277: oben zwei Drittel Willkommen-Animation (Stamm wird profiliert), Anmeldefeld im unteren Drittel
   main.insertAdjacentHTML('beforebegin', `
       <div class="login-stage" aria-hidden="true"></div>`);
-  main.innerHTML = `
+  const microsoft = BACKEND === 'azure';
+  main.innerHTML = microsoft ? `
+      <form class="card login-card" novalidate>
+        <h1>Anlagen-Konfigurator</h1>
+        <p class="muted">Bitte mit deinem Microsoft-Konto anmelden.</p>
+        <p class="msg" role="alert"></p>
+        <button type="submit" class="primary">Mit Microsoft anmelden</button>
+      </form>` : `
       <form class="card login-card" novalidate>
         <h1>Anlagen-Konfigurator</h1>
         <p class="muted">Bitte Zugangspasswort eingeben.</p>
@@ -27,6 +35,13 @@ export function renderLoginPage(root: HTMLElement): void {
   }, 50);
 
   const form = main.querySelector('form')!;
+  if (microsoft) {
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      void loginMicrosoft().catch((e) => { const m = form.querySelector('.msg')!; m.textContent = authErrorText(e); m.className = 'msg err'; });
+    });
+    return;
+  }
   const input = form.elements.namedItem('password') as HTMLInputElement;
   const msg = main.querySelector<HTMLParagraphElement>('.msg')!;
   const submit = main.querySelector<HTMLButtonElement>('button[type=submit]')!;

@@ -32,7 +32,7 @@ const routes = [
 ];
 
 if (!isConfigured && !useEmulators) {
-  root.innerHTML = '<main class="shell"><p class="err">Firebase ist nicht konfiguriert (.env fehlt).</p></main>';
+  root.innerHTML = '<main class="shell"><p class="err">Die Datenanbindung ist nicht konfiguriert (.env fehlt).</p></main>';
 } else {
   let stopRouter: (() => void) | undefined;
   // Zugang freigeschaltet → Bereiche, sonst → Passwortseite. Firebase merkt sich die Anmeldung.

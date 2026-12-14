@@ -1,7 +1,7 @@
 import { cleanColors, type NamedColor } from '@/domain/colors';
 import {
   collection, deleteField as fsDeleteField, doc,
-} from 'firebase/firestore';
+} from './fs';
 import { deleteDoc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc } from './fs';
 import {
   DEFAULT_CATEGORIES, DEFAULT_FIELDS, DEFAULT_LINE_FIELDS, formatAssetNr,

@@ -54,17 +54,18 @@ export function buildApp({ db, auth, allowedOrigins = [] }: AppDeps): FastifyIns
 
   app.get('/api/me', async (req) => req.caller);
 
-  app.get<{ Querystring: { col?: string; id?: string } }>('/api/doc', async (req, reply) => {
+  app.get<{ Querystring: { col?: string; id?: string } }>('/api/doc', async (req) => {
     const col = str(req.query.col, 'col'); const id = str(req.query.id, 'id');
     need(canRead(req.caller!.role, col), col);
-    const d = await store.get(col, id);
-    return d ? d : reply.code(404).send({ error: 'not-found' });
+    const seq = await store.currentSeq(); // erst die Änderungsnummer, dann lesen: so geht zwischen beiden nichts verloren
+    return { doc: await store.get(col, id), seq };
   });
 
   app.get<{ Querystring: { col?: string; sort?: string } }>('/api/docs', async (req) => {
     const col = str(req.query.col, 'col');
     need(canRead(req.caller!.role, col), col);
-    return { docs: await store.list(col, req.query.sort === 'updatedAt' ? 'updatedAt' : undefined), seq: await store.currentSeq() };
+    const seq = await store.currentSeq(); // vor dem Lesen, siehe oben
+    return { docs: await store.list(col, req.query.sort === 'updatedAt' ? 'updatedAt' : undefined), seq };
   });
 
   app.get<{ Querystring: { col?: string } }>('/api/ids', async (req) => {

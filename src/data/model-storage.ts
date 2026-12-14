@@ -1,6 +1,6 @@
 import {
   collection, doc, Bytes,
-} from 'firebase/firestore';
+} from './fs';
 import { getDoc, getDocs, writeBatch } from './fs';
 import { assetPdfs, type Asset, type PhotoRef, type SheetRef, type ClipRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef, type Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';

@@ -1,39 +1,56 @@
 import {
-  onAuthStateChanged, signInWithEmailAndPassword, signOut, type User,
+  onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
-import { accessEmail, adminEmail } from '@/core/config';
+import { BACKEND, accessEmail, adminEmail } from '@/core/config';
 import { getFirebase } from './firebase';
+import { azureLogin, azureLogout, currentAzureUser, watchAzureUser, type AuthUser } from './azure/auth-azure';
 
 /**
  * Zugang per gemeinsamem Passwort. Technisch ist das eine Anmeldung bei Firebase
  * Authentication mit einem festen Konto (accessEmail). Das Passwort steht nirgends im Code,
  * Firebase prüft es auf dem Server und begrenzt Fehlversuche.
  */
-export type { User };
+/** Angemeldete Person (Firebase-Konto oder Microsoft-Konto mit Rolle) */
+export type User = AuthUser;
+const az = BACKEND === 'azure';
 
 export function watchUser(cb: (user: User | null) => void): () => void {
+  if (az) { void watchAzureUser(cb); return () => {}; }
   return onAuthStateChanged(getFirebase().auth, cb);
 }
 
+/** Name der angemeldeten Person (für „wer bearbeitet gerade“) */
+export function currentUserName(): string {
+  return (az ? currentAzureUser()?.displayName : getFirebase().auth.currentUser?.displayName)?.trim() ?? '';
+}
+
+/** Microsoft-Anmeldung (nur Azure-Modus): geht zur Microsoft-Seite und kommt angemeldet zurück */
+export const loginMicrosoft = azureLogin;
+
 export async function login(password: string): Promise<void> {
+  if (az) throw new Error('Bitte mit Microsoft anmelden.');
   await signInWithEmailAndPassword(getFirebase().auth, accessEmail, password);
 }
 
 /** Admin-Passwort prüfen. Ersetzt die normale Anmeldung durch das Admin-Konto (mehr Rechte). */
 export async function loginAdmin(password: string): Promise<void> {
+  if (az) throw new Error('Der Admin-Bereich braucht die Rolle „Admin“. Sie wird in Microsoft Entra vergeben.');
   await signInWithEmailAndPassword(getFirebase().auth, adminEmail, password);
 }
 
-export function isAdmin(user: User | null = getFirebase().auth.currentUser): boolean {
+export function isAdmin(user: User | null = az ? currentAzureUser() : getFirebase().auth.currentUser): boolean {
+  if (az) return user?.role === 'admin';
   return !!user && !!adminEmail && user.email === adminEmail;
 }
 
 export async function logout(): Promise<void> {
+  if (az) return azureLogout();
   await signOut(getFirebase().auth);
 }
 
 /** Übersetzt Firebase-Fehlercodes in verständliche Meldungen. */
 export function authErrorText(e: unknown): string {
+  if (az && e instanceof Error) return e.message;
   const code = (e as { code?: string })?.code ?? '';
   switch (code) {
     case 'auth/invalid-credential':

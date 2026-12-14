@@ -1,5 +1,5 @@
 import { errorText } from '@/core/errors';
-import { getFirebase } from '@/data/firebase';
+import { currentUserName } from '@/data/auth';
 import {
   acceptRequest, acquireLock, clearRequest, declineRequest, dropLock, heartbeatLock, isLockActive, releaseLock,
   requestLock, watchLock, LOCK_HEARTBEAT_MS, LOCK_REQUEST_MS, type Lock,
@@ -37,10 +37,10 @@ export function setMyName(name: string): void {
 }
 /** Name, den die anderen sehen: Anzeigename aus der Anmeldung, sonst der hier eingegebene, sonst „Jemand“ */
 export function myName(): string {
-  return getFirebase().auth.currentUser?.displayName?.trim() || storedName() || 'Jemand';
+  return currentUserName() || storedName() || 'Jemand';
 }
 /** 0.200 (Basti): Name ist Pflicht. Später kommt er aus dem Anmeldenamen (eigene Konten), dann entfällt die Frage. */
-export const hasName = () => !!(getFirebase().auth.currentUser?.displayName?.trim() || storedName());
+export const hasName = () => !!(currentUserName() || storedName());
 
 /** Einmal je Browser nach dem Namen fragen; false = ohne Namen geschlossen */
 function askName(): Promise<boolean> {

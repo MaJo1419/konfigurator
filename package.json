@@ -12,6 +12,7 @@
     "deploy": "npm run build && firebase deploy"
   },
   "dependencies": {
+    "@azure/msal-browser": "^5.31.2",
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",

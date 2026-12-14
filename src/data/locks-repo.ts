@@ -1,6 +1,6 @@
 import {
   collection, deleteField, doc,
-} from 'firebase/firestore';
+} from './fs';
 import { deleteDoc, onSnapshot, runTransaction } from './fs';
 import { COLLECTIONS } from './collections';
 import { getFirebase } from './firebase';

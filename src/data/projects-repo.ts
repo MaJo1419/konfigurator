@@ -1,6 +1,6 @@
 import {
   collection, doc, orderBy, query,
-} from 'firebase/firestore';
+} from './fs';
 import { deleteDoc, getDoc, getDocs, onSnapshot, setDoc } from './fs';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
