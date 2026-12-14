@@ -1,6 +1,6 @@
 name: Azure API veröffentlichen
 
-# Nur von Hand startbar. Baut die API als Docker-Bild, legt es bei GitHub (ghcr.io) ab,
+# Startet automatisch über „Release Test“ / „Freigabe Produktiv“ (oder von Hand). Baut die API als Docker-Bild, legt es bei GitHub (ghcr.io) ab,
 # richtet der API den Datenbank-Zugriff ein und stellt die neue Version in Azure ein.
 # Ändert NICHTS an der Live-Seite auf Firebase.
 on:
@@ -9,10 +9,18 @@ on:
       env:
         description: 'Umgebung'
         type: choice
-        options: [test]
+        options: [test, prod]
         default: test
       leser_oid:
         description: 'Optional: Objekt-ID einer Person, die die Datenbank nur ansehen darf'
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      env:
+        type: string
+        required: true
+      leser_oid:
         type: string
         default: ''
 
