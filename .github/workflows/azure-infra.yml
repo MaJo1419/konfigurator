@@ -50,10 +50,10 @@ jobs:
         if: ${{ inputs.nur_pruefen }}
         run: |
           az deployment group what-if -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }}
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }} location=${{ inputs.env == 'prod' && 'francecentral' || 'germanywestcentral' }}
       - name: Anlegen
         if: ${{ !inputs.nur_pruefen }}
         run: |
           az deployment group create -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }} \
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }} location=${{ inputs.env == 'prod' && 'francecentral' || 'germanywestcentral' }} \
             --query properties.outputs -o json
