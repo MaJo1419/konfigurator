@@ -40,8 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: azure-${{ inputs.env }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: api/package-lock.json }
       - name: Tests
         working-directory: api
@@ -54,7 +54,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker build -t "$IMAGE:${{ github.sha }}" api
           docker push "$IMAGE:${{ github.sha }}"
-      - uses: azure/login@v2
+      - uses: azure/login@v3
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
