@@ -25,7 +25,7 @@ env:
   AZURE_TENANT_ID: 1b9fd9af-1164-4e56-bb82-77b503588542
   AZURE_SUBSCRIPTION_ID: 5976c302-47bd-49a0-9951-aaccf30124b6
   # Entra-App „Konfigurator“ (Microsoft-Anmeldung), leer = API gesperrt. Keine Geheimnisse.
-  ENTRA_CLIENT_ID: ''
+  ENTRA_CLIENT_ID: 2601159c-7964-43e5-a6ae-90a32b1553e7
 
 jobs:
   infra:
