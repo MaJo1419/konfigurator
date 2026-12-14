@@ -38,7 +38,9 @@ export function buildApp({ db, auth, allowedOrigins = [] }: AppDeps): FastifyIns
     const e = err as { statusCode?: number; message?: string };
     const status = e.statusCode && e.statusCode < 500 ? e.statusCode : 500;
     if (status === 500) app.log.error(err);
-    return reply.code(status).send({ error: status === 500 ? 'Interner Fehler' : e.message });
+    // Nur in Test-/Entwicklungsumgebungen: Ursache des Fehlers mitschicken (zum Eingrenzen); in prod nie
+    const detail = status === 500 && process.env.APP_ENV !== 'prod' ? e.message : undefined;
+    return reply.code(status).send({ error: status === 500 ? 'Interner Fehler' : e.message, ...(detail ? { detail } : {}) });
   });
 
   app.get('/health', async () => ({ status: 'ok' }));
