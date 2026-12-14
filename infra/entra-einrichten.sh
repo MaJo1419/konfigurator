@@ -8,8 +8,21 @@ READER_ID=7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d03
 SCOPE_ID=7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d04
 TENANT=$(az account show --query tenantId -o tsv)
 
+# Falls ein früherer Lauf aus Versehen die App "konfigurator-deploy" verändert hat: zurücksetzen
+DEPLOY=b3a03fe1-2252-4020-a80a-f9c92b7b8439
+if [ -n "$(az ad app show --id $DEPLOY --query "appRoles[0].id" -o tsv 2>/dev/null)" ]; then
+  echo "0/4 Versehentliche Änderung an konfigurator-deploy zurücksetzen ..."
+  DOID=$(az ad app show --id $DEPLOY --query id -o tsv); DSP=$(az ad sp show --id $DEPLOY --query id -o tsv)
+  for A in $(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$DSP/appRoleAssignedTo" --query "value[].id" -o tsv); do
+    az rest --method DELETE --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$DSP/appRoleAssignedTo/$A" -o none
+  done
+  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$DSP" --headers "Content-Type=application/json" --body '{"appRoleAssignmentRequired":false}' -o none
+  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/$DOID" --headers "Content-Type=application/json" --body '{"appRoles":[{"allowedMemberTypes":["User"],"description":"Alles, auch Katalog und Einstellungen ändern","displayName":"Admin","id":"7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d01","isEnabled":false,"value":"admin"},{"allowedMemberTypes":["User"],"description":"Anlagen bearbeiten","displayName":"Bearbeiter","id":"7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d02","isEnabled":false,"value":"editor"},{"allowedMemberTypes":["User"],"description":"Nur lesen","displayName":"Leser","id":"7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d03","isEnabled":false,"value":"reader"}],"api":{"oauth2PermissionScopes":[{"id":"7d1e5a60-3c1b-4a55-9a0e-0b6a1f3c2d04","adminConsentDescription":"x","adminConsentDisplayName":"x","userConsentDescription":"x","userConsentDisplayName":"x","isEnabled":false,"type":"User","value":"access_as_user"}]}}' -o none
+  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/$DOID" --headers "Content-Type=application/json" --body '{"identifierUris":[],"appRoles":[],"api":{"requestedAccessTokenVersion":null,"oauth2PermissionScopes":[]},"spa":{"redirectUris":[]}}' -o none
+fi
+
 echo "1/4 App anlegen ..."
-APPID=$(az ad app list --display-name Konfigurator --query "[0].appId" -o tsv)
+APPID=$(az ad app list --display-name Konfigurator --query "[?displayName=='Konfigurator'].appId | [0]" -o tsv)
 [ -z "$APPID" ] && APPID=$(az ad app create --display-name Konfigurator --sign-in-audience AzureADMyOrg --query appId -o tsv)
 OID=$(az ad app show --id $APPID --query id -o tsv)
 
