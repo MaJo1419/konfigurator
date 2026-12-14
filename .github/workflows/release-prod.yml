@@ -1,0 +1,30 @@
+name: Freigabe Produktiv
+
+# Von Hand per Knopf (Actions → Freigabe Produktiv → Run workflow), nachdem der Stand in Azure Test geprüft ist.
+# Bringt denselben Stand (aktueller Stand von main) nach Azure Produktiv UND nach Firebase.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+jobs:
+  api:
+    uses: ./.github/workflows/azure-api.yml
+    with:
+      env: prod
+  web:
+    needs: api   # erst die API, dann die App
+    uses: ./.github/workflows/azure-web.yml
+    with:
+      env: prod
+  firebase:
+    needs: [api, web]   # Firebase erst, wenn Azure Produktiv fehlerfrei durch ist
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

@@ -8,7 +8,7 @@ on:
       env:
         description: 'Umgebung'
         type: choice
-        options: [test]
+        options: [test, prod]
         default: test
       nur_pruefen:
         description: 'Nur prüfen (what-if), nichts anlegen'
