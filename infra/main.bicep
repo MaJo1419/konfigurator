@@ -8,6 +8,9 @@ param env string
 
 param location string = resourceGroup().location
 
+@description('Ort der Datenbank (Deutschland nimmt für neue Konten derzeit keine neuen SQL-Server an)')
+param sqlLocation string = 'northeurope'
+
 @description('Ort der Webseiten-Verwaltungsdaten (Inhalt wird weltweit ausgeliefert; westeurope nimmt für neue Konten derzeit nicht an)')
 param swaLocation string = 'centralus'
 
@@ -72,7 +75,7 @@ resource blobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 // ---------- Datenbank (Azure SQL, dauerhaft gratis im Gratis-Kontingent) ----------
 resource sql 'Microsoft.Sql/servers@2023-08-01-preview' = {
   name: '${prefix}-sql-${take(token, 6)}'
-  location: location
+  location: sqlLocation
   tags: tags
   properties: {
     minimalTlsVersion: '1.2'
@@ -98,7 +101,7 @@ resource sqlAzureAccess 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview'
 resource db 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   parent: sql
   name: 'konfigurator'
-  location: location
+  location: sqlLocation
   tags: tags
   sku: { name: 'GP_S_Gen5_2', tier: 'GeneralPurpose', family: 'Gen5', capacity: 2 }
   properties: {
