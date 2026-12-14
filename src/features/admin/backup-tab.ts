@@ -1,0 +1,127 @@
+import { BACKEND } from '@/core/config';
+import { errorText } from '@/core/errors';
+import { collection, getDocs } from '@/data/fs';
+import { getFirebase } from '@/data/firebase';
+import { toast } from '@/ui/dom';
+
+/**
+ * Sicherung: alle Daten (Katalog, Einstellungen, Anlagen, Zeichnungen, 3D-Modelle, Hintergründe)
+ * als eine Textdatei (je Zeile ein Dokument) herunterladen – und in der Azure-Version wieder einspielen.
+ * Beim Herunterladen wird nichts verändert; Einspielen überschreibt gleiche Einträge, löscht aber nichts.
+ */
+const TOP = ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'ngoTemplates', 'assets', 'counters', 'templates', 'lineFields', 'settings', 'parts', 'machineGroups', 'drawSymbols', 'projects', 'drawings', 'modelFiles', 'backdropFiles'];
+const WITH_CHUNKS = new Set(['modelFiles', 'backdropFiles']);
+const BATCH_BYTES = 6_000_000;
+const BATCH_DOCS = 200;
+
+const b64 = (u: Uint8Array): string => {
+  let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+/** Firestore/Azure-Werte in reines JSON umwandeln (Bytes → { __bytes }) */
+function plain(v: unknown): unknown {
+  if (v === undefined) return null;
+  if (Array.isArray(v)) return v.map(plain);
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.toUint8Array === 'function') return { __bytes: b64((o.toUint8Array as () => Uint8Array)()) };
+    if (typeof o.toMillis === 'function') return (o.toMillis as () => number)();
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(o)) if (x !== undefined) out[k] = plain(x);
+    return out;
+  }
+  return v;
+}
+
+export async function exportBackup(progress: (t: string) => void): Promise<{ blob: Blob; count: number }> {
+  const { db } = getFirebase();
+  const lines: string[] = [];
+  const add = (col: string, id: string, data: unknown) => lines.push(JSON.stringify({ col, id, data: plain(data) }) + '\n');
+  for (const col of TOP) {
+    progress(`Lese ${col} …`);
+    const snap = await getDocs(collection(db, col));
+    for (const d of snap.docs) {
+      add(col, d.id, d.data());
+      if (WITH_CHUNKS.has(col)) {
+        const sub = `${col}/${d.id}/chunks`;
+        const cs = await getDocs(collection(db, col, d.id, 'chunks'));
+        for (const c of cs.docs) add(sub, c.id, c.data());
+      }
+    }
+  }
+  return { blob: new Blob(lines, { type: 'application/x-ndjson' }), count: lines.length };
+}
+
+export async function importBackup(file: File, progress: (t: string) => void): Promise<number> {
+  const { importRecords } = await import('@/data/azure/compat');
+  let batch: { col: string; id: string; data: unknown }[] = [];
+  let bytes = 0; let done = 0;
+  const flush = async () => {
+    if (batch.length === 0) return;
+    done += await importRecords(batch);
+    progress(`${done} Einträge eingespielt …`);
+    batch = []; bytes = 0;
+  };
+  const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  const take = async (line: string) => {
+    if (!line.trim()) return;
+    const r = JSON.parse(line) as { col: string; id: string; data: unknown };
+    batch.push(r); bytes += line.length;
+    if (bytes >= BATCH_BYTES || batch.length >= BATCH_DOCS) await flush();
+  };
+  for (;;) {
+    const { value, done: end } = await reader.read();
+    if (value) {
+      rest += value;
+      const parts = rest.split('\n');
+      rest = parts.pop() ?? '';
+      for (const l of parts) await take(l);
+    }
+    if (end) break;
+  }
+  await take(rest);
+  await flush();
+  return done;
+}
+
+export function renderBackupTab(host: HTMLElement): void {
+  const azure = BACKEND === 'azure';
+  host.innerHTML = `
+    <div class="card" style="max-width:640px">
+      <h2>Sicherung herunterladen</h2>
+      <p class="muted">Schreibt alles in eine Datei: Katalog, Einstellungen, Anlagen, Zeichnungen, 3D-Modelle. Es wird nichts verändert.
+        Das kann bei vielen 3D-Modellen ein paar Minuten dauern.</p>
+      <p><button class="primary" data-act="export">Sicherung herunterladen</button></p>
+      ${azure ? `<h2>Sicherung einspielen</h2>
+      <p class="muted">Liest eine zuvor heruntergeladene Sicherung. Gleiche Einträge werden überschrieben, nichts wird gelöscht.</p>
+      <p><input type="file" accept=".ndjson,.json,.txt" data-act="file" /> <button data-act="import">Einspielen</button></p>` : ''}
+      <p class="msg muted" role="status"></p>
+    </div>`;
+  const msg = host.querySelector<HTMLElement>('.msg')!;
+  const say = (t: string) => { msg.textContent = t; };
+  const exportBtn = host.querySelector<HTMLButtonElement>('[data-act=export]')!;
+  exportBtn.addEventListener('click', async () => {
+    exportBtn.disabled = true;
+    try {
+      const { blob, count } = await exportBackup(say);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `konfigurator-sicherung-${new Date().toISOString().slice(0, 10)}.ndjson`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      say(`Fertig: ${count} Einträge in der Datei.`);
+    } catch (e) { say(''); toast(`Sicherung fehlgeschlagen: ${errorText(e)}`, 'err'); }
+    exportBtn.disabled = false;
+  });
+  const imp = host.querySelector<HTMLButtonElement>('[data-act=import]');
+  imp?.addEventListener('click', async () => {
+    const f = host.querySelector<HTMLInputElement>('[data-act=file]')!.files?.[0];
+    if (!f) { say('Bitte zuerst eine Datei auswählen.'); return; }
+    imp.disabled = true;
+    try { say(`Fertig: ${await importBackup(f, say)} Einträge eingespielt.`); }
+    catch (e) { say(''); toast(`Einspielen fehlgeschlagen: ${errorText(e)}`, 'err'); }
+    imp.disabled = false;
+  });
+}

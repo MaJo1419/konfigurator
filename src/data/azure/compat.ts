@@ -169,6 +169,14 @@ async function apply(ops: Op[]): Promise<void> {
   hub.pollSoon();
 }
 
+/** Sicherung einspielen: Dokumente 1:1 schreiben (Bytes liegen schon als { __bytes } vor). Gibt die Zahl der geschriebenen Dokumente zurück. */
+export async function importRecords(recs: { col: string; id: string; data: unknown }[]): Promise<number> {
+  if (recs.length === 0) return 0;
+  await api('POST', '/api/apply', { ops: recs.map((r) => ({ op: 'set', col: r.col, id: r.id, data: r.data })) });
+  hub.pollSoon();
+  return recs.length;
+}
+
 export const setDoc = (ref: AzDocRef, data: unknown, o?: { merge?: boolean }) => apply([setOp(ref, data, o?.merge)]);
 export const updateDoc = (ref: AzDocRef, data: Record<string, unknown>) => apply([updateOp(ref, data)]);
 export const deleteDoc = (ref: AzDocRef) => apply([deleteOp(ref)]);

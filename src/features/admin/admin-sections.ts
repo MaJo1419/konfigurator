@@ -3,7 +3,7 @@
  * darin die Seiten als Kacheln, schön gegliedert. Hier steht nur die Gliederung;
  * welche Seite was zeichnet, regelt admin-page.ts.
  */
-export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout' | 'offerCalc' | 'codes';
+export type AdminPageId = 'assets' | 'typeGaps' | 'groups' | 'parts' | 'symbols' | 'ngo' | 'fields' | 'lineFields' | 'categories' | 'colors' | 'offerLayout' | 'offerCalc' | 'codes' | 'backup';
 export type AdminAreaId = 'katalog' | 'einstellungen';
 
 export interface AdminPage { id: AdminPageId; label: string; text: string; tone: string; icon: string }
@@ -28,6 +28,7 @@ const I = {
   colors: ic('<circle cx="12" cy="12" r="9"/><circle cx="8" cy="9.5" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="16" cy="9.5" r="1.3"/><path d="M12 21a3 3 0 0 1 0-6h2"/>'),
   barcode: ic('<path d="M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M20 5v14"/><path d="M9 5v14M16 5v14" opacity=".45"/>'),
   wrench: ic('<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L3 18l3 3 6.2-6.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z"/>'),
+  backup: ic('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>'),
   gear: ic('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'),
 };
 
@@ -63,6 +64,9 @@ export const ADMIN_AREAS: AdminArea[] = [
       { label: 'Zeichnung & Darstellung', pages: [
         { id: 'symbols', label: 'Zeichnungssymbole', text: 'Symbol-Bibliothek der Zeichnung', tone: 'indigo', icon: I.symbol },
         { id: 'colors', label: 'Farben', text: 'Standardfarben mit Namen für alle Anlagen', tone: 'orange', icon: I.colors },
+      ] },
+      { label: 'Daten', pages: [
+        { id: 'backup', label: 'Sicherung', text: 'Alles als Datei herunterladen oder wieder einspielen', tone: 'teal', icon: I.backup },
       ] },
     ],
   },
