@@ -53,6 +53,7 @@ const parse = (s: string): Json => JSON.parse(s) as Json;
 
 export class Store {
   constructor(private db: Db) {}
+  private get isMssql(): boolean { return this.db.getExecutor().adapter.constructor.name === 'MssqlAdapter'; }
 
   async get(col: string, id: string): Promise<StoredDoc | null> {
     const r = await this.db.selectFrom('docs').selectAll().where('col', '=', col).where('id', '=', id).where('deleted', '=', 0).executeTakeFirst();
@@ -79,7 +80,9 @@ export class Store {
       const versions: number[] = [];
       let seq = 0;
       for (const o of ops) {
-        const bumped = await trx.updateTable('meta').set((eb) => ({ v: eb('v', '+', 1) })).where('k', '=', 'seq').returning('v').executeTakeFirstOrThrow();
+        // ohne RETURNING (Azure SQL kennt es nicht): erst hochzählen, dann in derselben Transaktion lesen
+        await trx.updateTable('meta').set((eb) => ({ v: eb('v', '+', 1) })).where('k', '=', 'seq').execute();
+        const bumped = await trx.selectFrom('meta').select('v').where('k', '=', 'seq').executeTakeFirstOrThrow();
         seq = Number(bumped.v);
         const row = await trx.selectFrom('docs').selectAll().where('col', '=', o.col).where('id', '=', o.id).executeTakeFirst();
         const alive = !!row && row.deleted === 0;
@@ -120,7 +123,9 @@ export class Store {
 
   /** Was hat sich seit `since` geändert? cols = nur diese Collections (Pfadpräfix mit * am Ende erlaubt). */
   async changes(since: number, cols?: string[], limit = 500): Promise<{ seq: number; changes: Change[]; more: boolean }> {
-    const rows = await this.db.selectFrom('docs').selectAll().where('seq', '>', since).orderBy('seq').limit(limit + 1).execute();
+    // Begrenzung je Datenbank: Azure SQL kennt kein LIMIT (dort TOP), Postgres kein TOP
+    const base = this.db.selectFrom('docs').selectAll().where('seq', '>', since).orderBy('seq');
+    const rows = await (this.isMssql ? base.top(limit + 1) : base.limit(limit + 1)).execute();
     const match = (c: string) => !cols || cols.some((p) => (p.endsWith('*') ? c.startsWith(p.slice(0, -1)) : c === p));
     const more = rows.length > limit;
     const slice = rows.slice(0, limit);
