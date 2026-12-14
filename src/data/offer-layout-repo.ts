@@ -1,4 +1,4 @@
-import { doc } from 'firebase/firestore';
+import { doc } from './fs';
 import { LANGS, applyMoves, cleanLangDict, emptyDict, type ForeignLang, type LangDict, type TextMove } from '@/domain/offer-i18n';
 import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
 import { cleanRates, type ExtraRates } from '@/domain/offer-extras';

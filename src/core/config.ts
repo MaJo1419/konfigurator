@@ -8,9 +8,19 @@ export const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
+/** Wo die Daten liegen: 'firebase' (heute live) oder 'azure' (eigene API, Microsoft-Anmeldung). Entscheidet der Build. */
+export const BACKEND: 'firebase' | 'azure' = import.meta.env.VITE_BACKEND === 'azure' ? 'azure' : 'firebase';
+export const azureConfig = {
+  apiUrl: (import.meta.env.VITE_API_URL ?? '') as string,
+  clientId: (import.meta.env.VITE_ENTRA_CLIENT_ID ?? '') as string,
+  tenantId: (import.meta.env.VITE_ENTRA_TENANT_ID ?? '') as string,
+};
+
 export const useEmulators = import.meta.env.VITE_USE_EMULATORS === 'true';
 
-export const isConfigured = Boolean(firebaseConfig.projectId);
+export const isConfigured = BACKEND === 'azure'
+  ? Boolean(azureConfig.apiUrl && azureConfig.clientId && azureConfig.tenantId)
+  : Boolean(firebaseConfig.projectId);
 
 /**
  * Es gibt genau ein technisches Firebase-Konto. Auf der Startseite wird nur dessen
