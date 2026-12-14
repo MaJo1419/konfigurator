@@ -8,8 +8,8 @@ param env string
 
 param location string = resourceGroup().location
 
-@description('Ort der Webseite (Static Web Apps gibt es nicht in jeder Region)')
-param swaLocation string = 'westeurope'
+@description('Ort der Webseiten-Verwaltungsdaten (Inhalt wird weltweit ausgeliefert; westeurope nimmt für neue Konten derzeit nicht an)')
+param swaLocation string = 'centralus'
 
 @description('Objekt-ID des Kontos, das Datenbank-Administrator ist (hier: das Deploy-Konto, damit die Pipeline Tabellen anlegen kann)')
 param sqlAdminObjectId string
