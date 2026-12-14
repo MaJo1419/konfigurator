@@ -1,0 +1,65 @@
+name: Azure API veröffentlichen
+
+# Nur von Hand startbar. Baut die API als Docker-Bild, legt es bei GitHub (ghcr.io) ab,
+# richtet der API den Datenbank-Zugriff ein und stellt die neue Version in Azure ein.
+# Ändert NICHTS an der Live-Seite auf Firebase.
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: 'Umgebung'
+        type: choice
+        options: [test]
+        default: test
+
+permissions:
+  id-token: write
+  contents: read
+  packages: write
+
+env:
+  AZURE_CLIENT_ID: b3a03fe1-2252-4020-a80a-f9c92b7b8439
+  AZURE_TENANT_ID: 1b9fd9af-1164-4e56-bb82-77b503588542
+  AZURE_SUBSCRIPTION_ID: 5976c302-47bd-49a0-9951-aaccf30124b6
+  IMAGE: ghcr.io/majo1419/konfigurator-api
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    environment: azure-${{ inputs.env }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: api/package-lock.json }
+      - name: Tests
+        working-directory: api
+        run: |
+          npm ci
+          npm run typecheck
+          NODE_ENV=test npm test
+      - name: Bild bauen und bei GitHub ablegen
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -t "$IMAGE:${{ github.sha }}" api
+          docker push "$IMAGE:${{ github.sha }}"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Datenbank-Zugriff für die API einrichten
+        working-directory: api
+        run: |
+          RG=rg-konfigurator-${{ inputs.env }}
+          SERVER=$(az sql server list -g $RG --query "[0].fullyQualifiedDomainName" -o tsv)
+          IDNAME=konf-${{ inputs.env }}-api-id
+          CID=$(az identity show -g $RG -n $IDNAME --query clientId -o tsv)
+          TOKEN=$(az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv)
+          npm ci --omit=dev
+          node scripts/grant-db.mjs "$SERVER" konfigurator "$TOKEN" "$IDNAME" "$CID"
+      - name: Neue Version in Azure einstellen
+        run: |
+          RG=rg-konfigurator-${{ inputs.env }}
+          APP=konf-${{ inputs.env }}-api
+          az containerapp update -g $RG -n $APP --image "$IMAGE:${{ github.sha }}" -o none
+          echo "API-Adresse: https://$(az containerapp show -g $RG -n $APP --query properties.configuration.ingress.fqdn -o tsv)"

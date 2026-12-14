@@ -155,7 +155,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
     configuration: {
       ingress: {
         external: true
-        targetPort: 80
+        targetPort: 8080
         allowInsecure: false
         corsPolicy: {
           allowedOrigins: ['https://${swa.properties.defaultHostname}', 'http://localhost:5173']
@@ -172,6 +172,9 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           env: [
             { name: 'APP_ENV', value: env }
+            { name: 'PORT', value: '8080' }
+            { name: 'AUTH_MODE', value: 'lockdown' } // bis die Microsoft-Anmeldung (Etappe 5) steht, kommt niemand rein
+            { name: 'ALLOWED_ORIGINS', value: 'https://${swa.properties.defaultHostname}' }
             { name: 'DB_KIND', value: 'mssql' } // austauschbar: mssql oder postgres
             { name: 'DB_SERVER', value: sql.properties.fullyQualifiedDomainName }
             { name: 'DB_NAME', value: db.name }

@@ -39,14 +39,19 @@ jobs:
       - name: Objekt-ID des Deploy-Kontos holen
         id: sp
         run: echo "oid=$(az ad sp show --id ${{ env.AZURE_CLIENT_ID }} --query id -o tsv)" >> "$GITHUB_OUTPUT"
+      - name: Aktuelles API-Bild merken (damit ein erneutes Anlegen die API nicht zurücksetzt)
+        id: img
+        run: |
+          IMG=$(az containerapp show -g rg-konfigurator-${{ inputs.env }} -n konf-${{ inputs.env }}-api --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
+          echo "image=${IMG:-mcr.microsoft.com/k8se/quickstart:latest}" >> "$GITHUB_OUTPUT"
       - name: Prüfen (what-if)
         if: ${{ inputs.nur_pruefen }}
         run: |
           az deployment group what-if -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }}
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }}
       - name: Anlegen
         if: ${{ !inputs.nur_pruefen }}
         run: |
           az deployment group create -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} \
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} \
             --query properties.outputs -o json
