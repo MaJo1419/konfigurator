@@ -52,6 +52,15 @@ function unsetPath(obj: Json, path: string): void {
 const parse = (s: string): Json => JSON.parse(s) as Json;
 
 export class Store {
+  /**
+   * Letzte bekannte Änderungsnummer (nur im Speicher). Die App fragt alle paar Sekunden "Was ist neu?";
+   * solange sich nichts geändert hat, antwortet die API daraus – ohne die Datenbank anzufassen.
+   * So kann die Azure-SQL-Datenbank (Gratis-Tarif) zwischendurch schlafen.
+   * Gilt nur, wenn genau EINE API-Instanz läuft (maxReplicas = 1) – alle Änderungen laufen über sie.
+   */
+  private knownSeq: number | null = null;
+  private note(seq: number) { this.knownSeq = Math.max(this.knownSeq ?? 0, seq); }
+
   constructor(private db: Db) {}
   private get isMssql(): boolean { return this.db.getExecutor().adapter.constructor.name === 'MssqlAdapter'; }
 
@@ -76,7 +85,7 @@ export class Store {
   async apply(ops: Op[]): Promise<{ seq: number; versions: number[] }> {
     if (ops.length === 0) return { seq: await this.currentSeq(), versions: [] };
     if (ops.length > MAX_BATCH) throw new Error(`Zu viele Änderungen auf einmal (max. ${MAX_BATCH})`);
-    return this.db.transaction().execute(async (trx) => {
+    const res = await this.db.transaction().execute(async (trx) => {
       const versions: number[] = [];
       let seq = 0;
       for (const o of ops) {
@@ -114,15 +123,20 @@ export class Store {
       }
       return { seq, versions };
     });
+    this.note(res.seq);
+    return res;
   }
 
   async currentSeq(): Promise<number> {
     const r = await this.db.selectFrom('meta').select('v').where('k', '=', 'seq').executeTakeFirstOrThrow();
-    return Number(r.v);
+    const v = Number(r.v);
+    this.note(v);
+    return v;
   }
 
   /** Was hat sich seit `since` geändert? cols = nur diese Collections (Pfadpräfix mit * am Ende erlaubt). */
   async changes(since: number, cols?: string[], limit = 500): Promise<{ seq: number; changes: Change[]; more: boolean }> {
+    if (this.knownSeq !== null && since >= this.knownSeq) return { seq: this.knownSeq, changes: [], more: false };
     // Begrenzung je Datenbank: Azure SQL kennt kein LIMIT (dort TOP), Postgres kein TOP
     const base = this.db.selectFrom('docs').selectAll().where('seq', '>', since).orderBy('seq');
     const rows = await (this.isMssql ? base.top(limit + 1) : base.limit(limit + 1)).execute();
