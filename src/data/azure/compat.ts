@@ -27,7 +27,8 @@ async function api<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pro
   });
   if (!res.ok) {
     let b: unknown; try { b = await res.json(); } catch { /* egal */ }
-    const msg = (b as { error?: string } | undefined)?.error ?? `Fehler ${res.status}`;
+    const bb = b as { error?: string; detail?: string } | undefined;
+    const msg = (bb?.error ?? `Fehler ${res.status}`) + (bb?.detail ? ` (${bb.detail.slice(0, 200)})` : '');
     throw new ApiError(res.status, msg, b);
   }
   return revive(await res.json()) as T;
