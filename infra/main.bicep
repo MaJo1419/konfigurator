@@ -8,8 +8,8 @@ param env string
 
 param location string = resourceGroup().location
 
-@description('Ort der Datenbank (Deutschland nimmt für neue Konten derzeit keine neuen SQL-Server an)')
-param sqlLocation string = 'northeurope'
+@description('Ort der Datenbank (Deutschland und Nordeuropa nehmen für neue Konten derzeit keine neuen SQL-Server an)')
+param sqlLocation string = 'francecentral'
 
 @description('Ort der Webseiten-Verwaltungsdaten (Inhalt wird weltweit ausgeliefert; westeurope nimmt für neue Konten derzeit nicht an)')
 param swaLocation string = 'centralus'
@@ -74,7 +74,7 @@ resource blobRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 
 // ---------- Datenbank (Azure SQL, dauerhaft gratis im Gratis-Kontingent) ----------
 resource sql 'Microsoft.Sql/servers@2023-08-01-preview' = {
-  name: '${prefix}-sql-${take(token, 6)}'
+  name: '${prefix}-sql-${take(token, 6)}-${sqlLocation}'
   location: sqlLocation
   tags: tags
   properties: {
