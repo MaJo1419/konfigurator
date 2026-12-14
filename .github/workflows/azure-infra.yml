@@ -1,0 +1,52 @@
+name: Azure Umgebung anlegen/aktualisieren
+
+# Nur von Hand startbar (Actions → "Azure Umgebung anlegen/aktualisieren" → Run workflow).
+# Ändert NICHTS an der Live-Seite auf Firebase.
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: 'Umgebung'
+        type: choice
+        options: [test]
+        default: test
+      nur_pruefen:
+        description: 'Nur prüfen (what-if), nichts anlegen'
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write   # Anmeldung bei Azure ohne Passwort (OIDC)
+  contents: read
+
+# Diese drei Kennnummern sind keine Geheimnisse (Anmeldung läuft über OIDC, ohne Passwort).
+env:
+  AZURE_CLIENT_ID: b3a03fe1-2252-4020-a80a-f9c92b7b8439
+  AZURE_TENANT_ID: 1b9fd9af-1164-4e56-bb82-77b503588542
+  AZURE_SUBSCRIPTION_ID: 5976c302-47bd-49a0-9951-aaccf30124b6
+
+jobs:
+  infra:
+    runs-on: ubuntu-latest
+    environment: azure-${{ inputs.env }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Objekt-ID des Deploy-Kontos holen
+        id: sp
+        run: echo "oid=$(az ad sp show --id ${{ env.AZURE_CLIENT_ID }} --query id -o tsv)" >> "$GITHUB_OUTPUT"
+      - name: Prüfen (what-if)
+        if: ${{ inputs.nur_pruefen }}
+        run: |
+          az deployment group what-if -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }}
+      - name: Anlegen
+        if: ${{ !inputs.nur_pruefen }}
+        run: |
+          az deployment group create -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} \
+            --query properties.outputs -o json
