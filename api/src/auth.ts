@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Role } from './rules.js';
 
 /**
@@ -19,6 +20,38 @@ export function authenticatorFor(mode: string, env: NodeJS.ProcessEnv = process.
       return null;
     };
   }
-  if (mode === 'entra') throw new Error('AUTH_MODE=entra kommt in Etappe 5');
+  if (mode === 'entra') {
+    const tenantId = env.ENTRA_TENANT_ID; const clientId = env.ENTRA_CLIENT_ID;
+    if (!tenantId || !clientId) throw new Error('ENTRA_TENANT_ID und ENTRA_CLIENT_ID fehlen');
+    return entraAuthenticator({ tenantId, clientId });
+  }
   return async () => null; // lockdown
+}
+
+/**
+ * Microsoft-Anmeldung (Entra ID). Die App holt ein Token für diese API; hier wird geprüft:
+ * Unterschrift (Schlüssel von Microsoft), Aussteller = unser Mandant, Empfänger = unsere App, nicht abgelaufen.
+ * Die Rolle kommt aus den App-Rollen (Claim „roles“): admin > editor > reader. Ohne Rolle kein Zugriff.
+ * Für die Firma: nur ENTRA_TENANT_ID und ENTRA_CLIENT_ID tauschen.
+ */
+export function entraAuthenticator(o: { tenantId: string; clientId: string; keys?: JWTVerifyGetKey }): Authenticator {
+  const keys = o.keys ?? createRemoteJWKSet(new URL(`https://login.microsoftonline.com/${o.tenantId}/discovery/v2.0/keys`));
+  return async (req) => {
+    const h = req.headers.authorization;
+    if (!h?.startsWith('Bearer ')) return null;
+    try {
+      const { payload } = await jwtVerify(h.slice(7), keys, {
+        issuer: `https://login.microsoftonline.com/${o.tenantId}/v2.0`,
+        audience: [o.clientId, `api://${o.clientId}`],
+        algorithms: ['RS256'],
+      });
+      const roles = Array.isArray(payload.roles) ? payload.roles : [];
+      const role = (['admin', 'editor', 'reader'] as const).find((r) => roles.includes(r));
+      if (!role) return null;
+      const name = String(payload.name ?? payload.preferred_username ?? payload.oid ?? 'unbekannt');
+      return { name, role };
+    } catch {
+      return null;
+    }
+  };
 }

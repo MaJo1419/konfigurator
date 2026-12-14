@@ -18,6 +18,9 @@ param swaLocation string = 'centralus'
 param sqlAdminObjectId string
 param sqlAdminName string = 'konfigurator-deploy'
 
+@description('Client-ID der Entra-App „Konfigurator“. Leer = die API lässt niemanden herein (Sperre).')
+param entraClientId string = ''
+
 @description('Container-Bild der API. Anfangs ein Platzhalter, später das echte Bild.')
 param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
@@ -173,7 +176,9 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
           env: [
             { name: 'APP_ENV', value: env }
             { name: 'PORT', value: '8080' }
-            { name: 'AUTH_MODE', value: 'lockdown' } // bis die Microsoft-Anmeldung (Etappe 5) steht, kommt niemand rein
+            { name: 'AUTH_MODE', value: empty(entraClientId) ? 'lockdown' : 'entra' } // ohne Entra-App kommt niemand rein
+            { name: 'ENTRA_TENANT_ID', value: subscription().tenantId }
+            { name: 'ENTRA_CLIENT_ID', value: entraClientId }
             { name: 'ALLOWED_ORIGINS', value: 'https://${swa.properties.defaultHostname}' }
             { name: 'DB_KIND', value: 'mssql' } // austauschbar: mssql oder postgres
             { name: 'DB_SERVER', value: sql.properties.fullyQualifiedDomainName }
