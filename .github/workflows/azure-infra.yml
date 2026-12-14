@@ -24,6 +24,8 @@ env:
   AZURE_CLIENT_ID: b3a03fe1-2252-4020-a80a-f9c92b7b8439
   AZURE_TENANT_ID: 1b9fd9af-1164-4e56-bb82-77b503588542
   AZURE_SUBSCRIPTION_ID: 5976c302-47bd-49a0-9951-aaccf30124b6
+  # Entra-App „Konfigurator“ (Microsoft-Anmeldung), leer = API gesperrt. Keine Geheimnisse.
+  ENTRA_CLIENT_ID: ''
 
 jobs:
   infra:
@@ -48,10 +50,10 @@ jobs:
         if: ${{ inputs.nur_pruefen }}
         run: |
           az deployment group what-if -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }}
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }}
       - name: Anlegen
         if: ${{ !inputs.nur_pruefen }}
         run: |
           az deployment group create -g rg-konfigurator-${{ inputs.env }} -f infra/main.bicep \
-            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} \
+            -p env=${{ inputs.env }} sqlAdminObjectId=${{ steps.sp.outputs.oid }} apiImage=${{ steps.img.outputs.image }} entraClientId=${{ env.ENTRA_CLIENT_ID }} \
             --query properties.outputs -o json

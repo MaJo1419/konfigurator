@@ -85,3 +85,25 @@ describe('API', () => {
     expect(conflict.statusCode).toBe(409);
   });
 });
+
+describe('Microsoft-Anmeldung', () => {
+  it('prüft Aussteller, Empfänger, Ablauf und Rolle', async () => {
+    const { generateKeyPair, SignJWT, createLocalJWKSet, exportJWK } = await import('jose');
+    const { entraAuthenticator } = await import('../src/auth.js');
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    const jwk = { ...(await exportJWK(publicKey)), alg: 'RS256', use: 'sig', kid: 'k1' };
+    const auth = entraAuthenticator({ tenantId: 'T', clientId: 'C', keys: createLocalJWKSet({ keys: [jwk] }) });
+    const mk = (claims: Record<string, unknown>, o: { iss?: string; aud?: string; exp?: string } = {}) =>
+      new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(o.iss ?? 'https://login.microsoftonline.com/T/v2.0')
+        .setAudience(o.aud ?? 'C').setExpirationTime(o.exp ?? '5m').sign(privateKey);
+    const call = async (token: string | null) => auth({ headers: token ? { authorization: `Bearer ${token}` } : {} } as never);
+    expect(await call(await mk({ roles: ['editor'], name: 'Basti' }))).toEqual({ name: 'Basti', role: 'editor' });
+    expect((await call(await mk({ roles: ['reader', 'admin'] })))?.role).toBe('admin');
+    expect(await call(await mk({ roles: [] }))).toBeNull();
+    expect(await call(await mk({ roles: ['admin'] }, { aud: 'X' }))).toBeNull();
+    expect(await call(await mk({ roles: ['admin'] }, { iss: 'https://login.microsoftonline.com/FREMD/v2.0' }))).toBeNull();
+    expect(await call(await mk({ roles: ['admin'] }, { exp: '-1m' }))).toBeNull();
+    expect(await call('quatsch')).toBeNull();
+    expect(await call(null)).toBeNull();
+  });
+});
