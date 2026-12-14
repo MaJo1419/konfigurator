@@ -18,6 +18,7 @@ import { renderColorsTab, stopColorsTab } from './colors-tab';
 import { renderTypeGapsTab } from './type-gaps-tab';
 import { renderOfferLayoutTab, stopOfferLayoutTab } from './offer-layout-tab';
 import { renderOfferCalcTab } from './offer-calc-tab';
+import { renderBackupTab } from './backup-tab';
 
 /** 0.413: Admin in Bereiche und Seiten gegliedert (Kacheln) – siehe admin-sections.ts */
 const ADMIN_CRUMB: Crumb = { label: 'Admin', href: '#/admin' };
@@ -95,6 +96,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     if (tab === 'categories') renderCategoriesTab(host, c);
     if (tab === 'colors') renderColorsTab(host); // 0.335 Standardfarben mit Namen
     else stopColorsTab();
+    if (tab === 'backup') renderBackupTab(host); // Sicherung herunterladen / einspielen
     if (tab === 'offerCalc') renderOfferCalcTab(host); // 0.431 Montage, Elektrik & Fracht
     if (tab === 'offerLayout') renderOfferLayoutTab(host, c); // 0.404 Angebots-Layout-Designer
     else stopOfferLayoutTab();

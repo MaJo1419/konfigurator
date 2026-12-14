@@ -49,6 +49,19 @@ describe('App-Seite gegen die API', () => {
     expect((await az.getDoc(ref)).exists()).toBe(false);
   });
 
+  it('Sicherung einspielen: Einträge samt Bytes landen 1:1 in der Datenbank', async () => {
+    const data = new Uint8Array([1, 2, 3, 250]);
+    const b64 = Buffer.from(data).toString('base64');
+    const n = await az.importRecords([
+      { col: 'assets', id: 'a1', data: { name: 'Säge', n: 2 } },
+      { col: 'modelFiles/m/chunks', id: '0000', data: { data: { __bytes: b64 } } },
+    ]);
+    expect(n).toBe(2);
+    expect((await az.getDoc(az.doc(db, 'assets', 'a1'))).data()).toEqual({ name: 'Säge', n: 2 });
+    const c = await az.getDocs(az.collection(db, 'modelFiles/m/chunks'));
+    expect((c.docs[0]!.get('data') as az.Bytes).toUint8Array()).toEqual(data);
+  });
+
   it('Bytes (3D-Stücke) kommen unverändert zurück', async () => {
     const data = Uint8Array.from({ length: 70000 }, (_, i) => i % 251);
     await az.setDoc(az.doc(db, 'modelFiles', 'm', 'chunks', '0000'), { data: az.Bytes.fromUint8Array(data) });
