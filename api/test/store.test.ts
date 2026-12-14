@@ -1,6 +1,6 @@
 
 import { memoryDb } from './pglite.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticatorFor } from '../src/auth.js';
 import { migrate } from '../src/db.js';
 import { buildApp } from '../src/server.js';
@@ -23,6 +23,30 @@ describe('Store', () => {
     expect((await store.get('projects', 'a'))?.data).toEqual({ updatedAt: 5, x: { y: 1 } });
     await store.apply([{ op: 'delete', col: 'projects', id: 'a' }]);
     expect(await store.get('projects', 'a')).toBeNull();
+  });
+
+  it('changes: ohne Neuigkeiten kein Datenbankzugriff (Datenbank darf schlafen), mit Neuigkeiten richtig', async () => {
+    const db = await freshDb();
+    const st = new Store(db);
+    const w = await st.apply([{ op: 'set', col: 'projects', id: 'a', data: { n: 1 } }]);
+    const spy = vi.spyOn(db, 'selectFrom');
+    const none = await st.changes(w.seq);
+    expect(none).toEqual({ seq: w.seq, changes: [], more: false });
+    expect(spy).not.toHaveBeenCalled();
+    const w2 = await st.apply([{ op: 'set', col: 'projects', id: 'b', data: { n: 2 } }]);
+    const some = await st.changes(w.seq);
+    expect(some.changes.map((c) => c.id)).toEqual(['b']);
+    expect(some.seq).toBe(w2.seq);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('changes: nach Neustart (nichts im Speicher) wird einmal die Datenbank gefragt', async () => {
+    const db = await freshDb();
+    const w = await new Store(db).apply([{ op: 'set', col: 'projects', id: 'a', data: {} }]);
+    const fresh = new Store(db);
+    const spy = vi.spyOn(db, 'selectFrom');
+    expect((await fresh.changes(w.seq)).changes).toEqual([]);
+    expect(spy).toHaveBeenCalled();
   });
 
   it('sortiert nach updatedAt (neueste zuerst) und kennt Unter-Collections', async () => {

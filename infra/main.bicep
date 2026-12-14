@@ -189,7 +189,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
           ]
         }
       ]
-      scale: { minReplicas: 0, maxReplicas: 2 }
+      // genau eine Instanz: die API merkt sich die letzte Änderungsnummer im Speicher (siehe api/src/store.ts)
+      scale: { minReplicas: 0, maxReplicas: 1 }
     }
   }
 }
