@@ -59,6 +59,7 @@ export async function importBackup(file: File, progress: (t: string) => void): P
   let bytes = 0; let done = 0;
   const flush = async () => {
     if (batch.length === 0) return;
+    progress(`Sende ${batch.length} Einträge (${(bytes / 1e6).toFixed(1)} MB) … bisher ${done} eingespielt`);
     done += await importRecords(batch);
     progress(`${done} Einträge eingespielt …`);
     batch = []; bytes = 0;
@@ -96,8 +97,8 @@ export function renderBackupTab(host: HTMLElement): void {
       <p><button class="primary" data-act="export">Sicherung herunterladen</button></p>
       ${azure ? `<h2>Sicherung einspielen</h2>
       <p class="muted">Liest eine zuvor heruntergeladene Sicherung. Gleiche Einträge werden überschrieben, nichts wird gelöscht.</p>
-      <p><input type="file" accept=".ndjson,.json,.txt" data-act="file" /> <button data-act="import">Einspielen</button></p>` : ''}
-      <p class="msg muted" role="status"></p>
+      <p><input type="file" data-act="file" /> <button data-act="import">Einspielen</button></p>` : ''}
+      <p class="msg" role="status" style="min-height:1.5em;font-weight:600"></p>
     </div>`;
   const msg = host.querySelector<HTMLElement>('.msg')!;
   const say = (t: string) => { msg.textContent = t; };
@@ -120,6 +121,7 @@ export function renderBackupTab(host: HTMLElement): void {
     const f = host.querySelector<HTMLInputElement>('[data-act=file]')!.files?.[0];
     if (!f) { say('Bitte zuerst eine Datei auswählen.'); return; }
     imp.disabled = true;
+    say(`Datei „${f.name}“ (${(f.size / 1e6).toFixed(1)} MB) wird gelesen …`);
     try { say(`Fertig: ${await importBackup(f, say)} Einträge eingespielt.`); }
     catch (e) { say(''); toast(`Einspielen fehlgeschlagen: ${errorText(e)}`, 'err'); }
     imp.disabled = false;
