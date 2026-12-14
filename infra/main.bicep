@@ -118,6 +118,13 @@ resource db 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   }
 }
 
+// Automatische Sicherung: Wiederherstellung zu einem früheren Zeitpunkt (bis 14 Tage zurück)
+resource dbBackup 'Microsoft.Sql/servers/databases/backupShortTermRetentionPolicies@2023-08-01-preview' = {
+  parent: db
+  name: 'default'
+  properties: { retentionDays: 14, diffBackupIntervalInHours: 12 }
+}
+
 // ---------- API (Docker-Container, schläft bei Nichtnutzung) ----------
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: '${prefix}-logs'
