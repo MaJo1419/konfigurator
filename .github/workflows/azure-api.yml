@@ -11,6 +11,10 @@ on:
         type: choice
         options: [test]
         default: test
+      leser_oid:
+        description: 'Optional: Objekt-ID einer Person, die die Datenbank nur ansehen darf'
+        type: string
+        default: ''
 
 permissions:
   id-token: write
@@ -49,6 +53,8 @@ jobs:
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
       - name: Datenbank-Zugriff für die API einrichten
         working-directory: api
+        env:
+          LESER_OID: ${{ inputs.leser_oid }}
         run: |
           RG=rg-konfigurator-${{ inputs.env }}
           SERVER=$(az sql server list -g $RG --query "[0].fullyQualifiedDomainName" -o tsv)
@@ -56,7 +62,11 @@ jobs:
           CID=$(az identity show -g $RG -n $IDNAME --query clientId -o tsv)
           TOKEN=$(az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv)
           npm ci --omit=dev
-          node scripts/grant-db.mjs "$SERVER" konfigurator "$TOKEN" "$IDNAME" "$CID"
+          if [ -n "$LESER_OID" ]; then
+            node scripts/grant-db.mjs "$SERVER" konfigurator "$TOKEN" "$IDNAME" "$CID" db-leser "$LESER_OID"
+          else
+            node scripts/grant-db.mjs "$SERVER" konfigurator "$TOKEN" "$IDNAME" "$CID"
+          fi
       - name: Neue Version in Azure einstellen
         run: |
           RG=rg-konfigurator-${{ inputs.env }}
