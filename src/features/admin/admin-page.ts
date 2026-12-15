@@ -1,5 +1,5 @@
 import { errorText } from '@/core/errors';
-import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import { isAdmin } from '@/data/auth';
 import { migrateNgosOnce, migrateTypeTemplatesOnce, seedDefaultsIfEmpty, seedLineFieldsOnce, watchCatalog, type Catalog } from '@/data/catalog-repo';
 import { esc, toast } from '@/ui/dom';
 import { renderLayout, type Crumb } from '@/ui/layout';
@@ -42,7 +42,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     const main = renderLayout(root, area
       ? { back: '#/admin', crumbs: [{ label: 'Start', href: '#/' }, ADMIN_CRUMB, { label: area.label }] }
       : { back: '#/', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Admin' }] });
-    if (!isAdmin()) return renderAdminLogin(main);
+    if (!isAdmin()) return renderAdminOnly(main);
     main.classList.add('admin-home');
     main.innerHTML = area
       ? `<h1>${esc(area.label)}</h1><p class="muted lead">${esc(area.text)}</p>
@@ -62,7 +62,7 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
     back: `#/admin?bereich=${area!.id}`,
     crumbs: [{ label: 'Start', href: '#/' }, ADMIN_CRUMB, { label: area!.label, href: `#/admin?bereich=${area!.id}` }, { label: page.label }],
   });
-  if (!isAdmin()) return renderAdminLogin(main);
+  if (!isAdmin()) return renderAdminOnly(main);
   // 0.198 (Basti): Katalog nutzt 80 % der Seitenbreite
   main.classList.add('admin-wide');
   let catalog: Catalog | null = null;
@@ -125,36 +125,12 @@ export function renderAdminPage(root: HTMLElement): void | (() => void) {
   return () => { closeSheetFilter(); stopColorsTab(); stopOfferLayoutTab(); stop(); };
 }
 
-export function renderAdminLogin(main: HTMLElement): void {
+/** Wer kein Admin ist, sieht statt des Admin-Bereichs diesen Hinweis (die Rolle wird in Microsoft Entra vergeben). */
+export function renderAdminOnly(main: HTMLElement): void {
   main.innerHTML = `
-    <form class="card login-card" novalidate>
+    <div class="card login-card">
       <h1>Admin-Bereich</h1>
-      <p class="muted">Bitte Admin-Passwort eingeben.</p>
-      <label>Admin-Passwort
-        <input name="password" type="password" autocomplete="current-password" required autofocus />
-      </label>
-      <p class="msg" role="alert"></p>
-      <button type="submit" class="primary">Weiter</button>
-    </form>`;
-  const form = main.querySelector('form')!;
-  const input = form.elements.namedItem('password') as HTMLInputElement;
-  const msg = main.querySelector<HTMLParagraphElement>('.msg')!;
-  const submit = main.querySelector<HTMLButtonElement>('button[type=submit]')!;
-
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    if (!input.value) { msg.textContent = 'Bitte Passwort eingeben.'; msg.className = 'msg err'; return; }
-    submit.disabled = true;
-    submit.textContent = 'Prüfe …';
-    try {
-      await loginAdmin(input.value);
-      // Die Anmeldung wechselt auf das Admin-Konto, main.ts rendert die Seite neu.
-    } catch (e) {
-      msg.textContent = authErrorText(e);
-      msg.className = 'msg err';
-      input.select();
-      submit.disabled = false;
-      submit.textContent = 'Weiter';
-    }
-  });
+      <p class="muted">Dieser Bereich braucht die Rolle „Admin“. Sie wird in Microsoft Entra vergeben.</p>
+      <p><a class="btn" href="#/">Zur Startseite</a></p>
+    </div>`;
 }

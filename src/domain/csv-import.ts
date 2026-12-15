@@ -1,6 +1,6 @@
 /**
  * 0.268 (Basti): CSV-Import im Admin – NGO-Bausteine und Assets „im Paket“ anlegen.
- * Reine Logik (ohne Firebase/DOM): Datei lesen, Spalten erkennen, Vorschau planen
+ * Reine Logik (ohne Datenbank/DOM): Datei lesen, Spalten erkennen, Vorschau planen
  * (neu / ergänzt / übersprungen / Fehler). Gespeichert wird im Admin (features/admin/csv-import.ts).
  */
 import { normalizeKurz } from './placement';

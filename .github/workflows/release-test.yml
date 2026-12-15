@@ -1,7 +1,7 @@
 name: Release Test
 
 # Läuft automatisch bei jeder Änderung auf main: API und App gehen nach Azure Test.
-# Azure Produktiv bleibt unberührt (geht erst über „Freigabe Produktiv“). Firebase wird nicht mehr mitgepflegt.
+# Azure Produktiv bleibt unberührt (geht erst über „Freigabe Produktiv“).
 on:
   push:
     branches: [main]

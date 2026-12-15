@@ -987,12 +987,6 @@ button.measure-val:hover { border-color: currentColor; }
 .view-pop .sm-speed select { min-height: 0; height: 32px; }
 .sm-connect { justify-self: start; }
 .sm-box .note { margin: 2px 0 0; }
-.usage-box { display: grid; gap: 4px; font-size: 13px; }
-.usage-box .usage-line { margin: 0; }
-.usage-tab { border-collapse: collapse; font-size: 12px; }
-.usage-tab td { padding: 1px 6px 1px 0; }
-.usage-tab td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.usage-box .pill-btn { justify-self: start; }
 
 /* 0.082: Symbole am Element werden weit herausgezoomt kleiner (scale per JS) – Ankerpunkt bleibt stehen */
 .ps-tag { transform-origin: 0 0; } /* 0.209: Anker = Fuß des Stiels (Versatz steckt im transform) */

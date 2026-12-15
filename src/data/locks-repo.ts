@@ -1,9 +1,9 @@
 import {
+  db,
   collection, deleteField, doc,
 } from './fs';
 import { deleteDoc, onSnapshot, runTransaction } from './fs';
 import { COLLECTIONS } from './collections';
-import { getFirebase } from './firebase';
 
 /**
  * 0.128 Soft Lock: wer eine Anlage gerade bearbeitet. Ein Dokument je Anlage in `locks` (ID = Anlagen-ID).
@@ -32,18 +32,17 @@ export const LOCK_REQUEST_MS = 60_000; // Anfrage läuft nach 60 Sekunden ab
 
 export const isLockActive = (l: Lock | null, now = Date.now()): l is Lock => !!l && now - l.heartbeat < LOCK_EXPIRE_MS;
 
-const ref = (projectId: string) => doc(getFirebase().db, COLLECTIONS.locks, projectId);
+const ref = (projectId: string) => doc(db, COLLECTIONS.locks, projectId);
 
 /** 0.200: alle Sperren (für die Schlösser in der Anlagen-Übersicht), Schlüssel = Anlagen-ID */
 export function watchLocks(cb: (m: Map<string, Lock>) => void): () => void {
-  return onSnapshot(collection(getFirebase().db, COLLECTIONS.locks), (s) => {
+  return onSnapshot(collection(db, COLLECTIONS.locks), (s) => {
     cb(new Map(s.docs.map((d) => [d.id, d.data() as Lock])));
-  }, (e) => console.warn('Sperren nicht lesbar', e), { serverOnly: true });
+  }, (e) => console.warn('Sperren nicht lesbar', e));
 }
 
 export function watchLock(projectId: string, cb: (l: Lock | null) => void, onError?: (e: Error) => void): () => void {
-  // nur Stände vom Server: der Offline-Speicher kennt oft noch eine alte (schon gelöschte) Sperre
-  return onSnapshot(ref(projectId), (s) => cb(s.exists() ? (s.data() as Lock) : null), (e) => onError?.(e), { serverOnly: true });
+  return onSnapshot(ref(projectId), (s) => cb(s.exists() ? (s.data() as Lock) : null), (e) => onError?.(e));
 }
 
 /**
@@ -51,7 +50,7 @@ export function watchLock(projectId: string, cb: (l: Lock | null) => void, onErr
  * Gibt null zurück, wenn es geklappt hat, sonst die fremde, aktive Sperre.
  */
 export async function acquireLock(projectId: string, me: string, user: string): Promise<Lock | null> {
-  return runTransaction(getFirebase().db, async (tx) => {
+  return runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     const now = Date.now();
@@ -66,7 +65,7 @@ export async function acquireLock(projectId: string, me: string, user: string): 
 
 /** Heartbeat erneuern (nur solange die Sperre unsere ist) */
 export async function heartbeatLock(projectId: string, me: string, user: string): Promise<boolean> {
-  return runTransaction(getFirebase().db, async (tx) => {
+  return runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     if (!cur || cur.holder !== me) return false;
@@ -77,7 +76,7 @@ export async function heartbeatLock(projectId: string, me: string, user: string)
 
 /** Sperre freigeben, wenn sie unsere ist */
 export async function releaseLock(projectId: string, me: string): Promise<void> {
-  await runTransaction(getFirebase().db, async (tx) => {
+  await runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     if (s.exists() && (s.data() as Lock).holder === me) tx.delete(ref(projectId));
   });
@@ -88,7 +87,7 @@ export const dropLock = (projectId: string) => deleteDoc(ref(projectId));
 
 /** Übernehmen anfragen. false = die Sperre ist inzwischen weg oder es läuft schon eine andere Anfrage. */
 export async function requestLock(projectId: string, me: string, user: string): Promise<boolean> {
-  return runTransaction(getFirebase().db, async (tx) => {
+  return runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     const now = Date.now();
@@ -102,7 +101,7 @@ export async function requestLock(projectId: string, me: string, user: string): 
 
 /** Anfrage annehmen: die Sperre geht an die anfragende Person */
 export async function acceptRequest(projectId: string, me: string, fromId: string): Promise<boolean> {
-  return runTransaction(getFirebase().db, async (tx) => {
+  return runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     if (!cur || cur.holder !== me || cur.request?.fromId !== fromId) return false;
@@ -113,7 +112,7 @@ export async function acceptRequest(projectId: string, me: string, fromId: strin
 }
 
 export async function declineRequest(projectId: string, me: string, fromId: string): Promise<void> {
-  await runTransaction(getFirebase().db, async (tx) => {
+  await runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     if (!cur || cur.holder !== me || cur.request?.fromId !== fromId) return;
@@ -123,7 +122,7 @@ export async function declineRequest(projectId: string, me: string, fromId: stri
 
 /** Eigene Anfrage zurücknehmen (abgelaufen oder Ablehnung gelesen) */
 export async function clearRequest(projectId: string, me: string): Promise<void> {
-  await runTransaction(getFirebase().db, async (tx) => {
+  await runTransaction(db, async (tx) => {
     const s = await tx.get(ref(projectId));
     const cur = s.exists() ? (s.data() as Lock) : null;
     if (cur?.request?.fromId === me) tx.update(ref(projectId), { request: deleteField() });

@@ -200,7 +200,7 @@ export const partsUsingPart = (parts: Part[], id: string): Part[] =>
   parts.filter((p) => p.id !== id && p.build?.def.elements.some((e) => e.shape === 'baustein' && e.part?.id === id));
 
 /**
- * Verweis auf ein 3D-Modell in Firebase Storage.
+ * Verweis auf ein 3D-Modell (Chunks in der Datenbank bzw. im Blob-Lager, siehe data/model-storage.ts).
  * Ablage: assets/<ASSET-ID>/<version>/modell.glb (+ original.step, vorschau.png)
  * Das GLB folgt der glTF-Norm (Meter, Y oben); die App rechnet in mm mit Z oben um.
  */

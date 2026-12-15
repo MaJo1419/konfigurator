@@ -3,6 +3,4 @@ dist
 dev-dist
 .env
 .env.local
-.emulator-data
 *.log
-.firebase

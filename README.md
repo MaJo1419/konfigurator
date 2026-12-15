@@ -1,42 +1,42 @@
 # Anlagen-Konfigurator
 
-Progressive Web App zur Projektierung von Industrieanlagen.
-Hosting, Datenbank (Firestore) und Dateispeicher (Storage) laufen über Firebase.
-
-> Stand: technisches Grundgerüst, noch ohne Fachfunktionen und ohne Zugangskontrolle.
+Progressive Web App zur Projektierung von Industrieanlagen (2D/3D, Angebot, Zeichnung).
+Läuft auf Microsoft Azure: Web-App (Static Web Apps), API (Container Apps), Datenbank (Azure SQL),
+Dateiablage (Blob Storage), Anmeldung über Microsoft Entra ID. Es gibt zwei Umgebungen: Test und Produktiv.
 
 ## Aufbau
 
 ```
 src/
-  core/       Konfiguration und app-weite Basis (keine Fachlogik)
-  data/       einziger Zugriffspunkt auf Firebase (firebase.ts, collections.ts)
-  features/   je Fachfunktion ein Ordner (folgt)
+  core/       Konfiguration, Router, Fehlertexte (keine Fachlogik)
+  data/       einziger Zugriff auf die Datenbank (fs.ts → azure/compat.ts → API), Repos je Bereich
+  domain/     Fachlogik ohne Oberfläche
+  features/   je Fachfunktion ein Ordner
+  render3d/   3D-Raum (three.js), Import-Werkzeuge
   ui/         gemeinsame Oberfläche und Styles
-  main.ts     Einstieg, registriert den Service Worker (PWA)
-public/       statische Dateien (Icon)
-firebase.json, firestore.rules, storage.rules, firestore.indexes.json
+api/          API (Fastify + Kysely, Azure SQL oder Postgres), läuft als Docker-Container
+infra/        Azure-Bauplan (Bicep) und Einrichtungsskripte
+public/       statische Dateien, Hüllmodell-Werkzeug
+.env.azure-test, .env.azure-prod   öffentliche Kennungen je Umgebung (keine Geheimnisse)
 ```
 
 ## Lokal starten
 
-Voraussetzungen: Node.js 20+, Firebase CLI (`npm i -g firebase-tools`).
+Voraussetzung: Node.js 24.
 
 ```bash
 npm install
-cp .env.example .env          # Firebase-Werte eintragen oder VITE_USE_EMULATORS=true lassen
-npm run emulators             # Terminal 1: lokale Firestore/Storage-Emulatoren
-npm run dev                   # Terminal 2: App unter http://localhost:5173
+npm run dev:test      # App unter http://localhost:5173, spricht mit der Azure-Test-API
+npm test              # Tests
+npm run build         # Typen prüfen und bauen
 ```
 
-## Auf Firebase veröffentlichen
+`http://localhost:5173/` ist in der Entra-App als Rücksprung-Adresse eingetragen, die Anmeldung läuft wie im Test.
 
-1. In der Firebase-Konsole ein Projekt anlegen, Firestore und Storage aktivieren, eine Web-App registrieren.
-2. Die Werte der Web-App in `.env` eintragen, `VITE_USE_EMULATORS=false`.
-3. Projekt-ID in `.firebaserc` eintragen.
-4. `firebase login`, dann `npm run deploy`.
+## Veröffentlichen
 
-## Sicherheit
+- Jede Änderung auf `main` geht automatisch nach Azure Test („Release Test“).
+- Nach dem Prüfen: GitHub → Actions → „Freigabe Produktiv“ → Run workflow.
+- Die Version steht in `package.json` (`appVersion`), je Veröffentlichung +0.001.
 
-`firestore.rules` und `storage.rules` sind vorerst offen (Phase 1). Vor echter Nutzung
-wird Firebase Auth ergänzt und die Regeln werden eingeschränkt.
+Die frühere Firebase-Fassung wurde mit Version 0.463 entfernt; die letzte Firebase-Version war 0.462.

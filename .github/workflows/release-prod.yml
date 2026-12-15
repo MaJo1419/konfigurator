@@ -2,8 +2,6 @@ name: Freigabe Produktiv
 
 # Von Hand per Knopf (Actions → Freigabe Produktiv → Run workflow), nachdem der Stand in Azure Test geprüft ist.
 # Bringt den aktuellen Stand von main nach Azure Produktiv.
-# Firebase wird NICHT mehr mitgepflegt (2026-12-15): die alte Seite bleibt auf Version 0.462 stehen.
-# Notfalls von Hand: Actions → Deploy to Firebase → Run workflow.
 on:
   workflow_dispatch:
 
