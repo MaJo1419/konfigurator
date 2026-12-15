@@ -13,8 +13,10 @@ import { renderAssetPage } from '@/features/admin/asset-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
 import { renderProjectPage } from '@/features/konfigurator/project-page';
 import { installHelp, setHelpEnabled } from '@/features/hilfe/help';
+import { installEnvBadge } from '@/ui/env-badge';
 
 applyTheme();
+installEnvBadge();
 startLabelFit();
 registerSW({ immediate: true });
 // 0.301 Hilfe: Strg+K / ? / F1 überall
