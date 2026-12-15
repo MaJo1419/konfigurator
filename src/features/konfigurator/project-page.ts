@@ -3272,7 +3272,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     undoListBtn.setAttribute('aria-expanded', String(open));
     if (open) drawUndoList();
   };
-  undoListBtn.addEventListener('click', () => showUndoList(undoPop.hidden));
+  undoListBtn.addEventListener('click', () => showUndoList(!!undoPop.hidden));
   undoPop.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-undo-to], [data-redo-to]');
     if (!b) return;
@@ -3418,7 +3418,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (it) setFixed(it.uid, !isLocked(it));
     },
     select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
-    'view-menu': () => showMenu(viewPop.hidden),
+    'view-menu': () => showMenu(!!viewPop.hidden),
     // 0.383 (Basti): Positionen und Kapa auch oben in der Knopfleiste
     'fn-pos': () => dock.toggle('pos'),
     hub: () => dock.hub(true),

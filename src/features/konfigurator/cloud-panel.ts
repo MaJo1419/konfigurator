@@ -290,7 +290,7 @@ export function createCloudPanel(o: {
     if (!on) stopPick();
     draw();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   // ---------- Einfügen ----------
   function fail(f: File, e: unknown) {

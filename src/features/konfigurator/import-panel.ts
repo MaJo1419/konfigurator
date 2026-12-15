@@ -379,7 +379,7 @@ export function createImportPanel(o: {
     if (!on) stopPick();
     draw();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   file.addEventListener('change', () => {
     const fs = [...(file.files ?? [])];

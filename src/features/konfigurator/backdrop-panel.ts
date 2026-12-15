@@ -190,7 +190,7 @@ export function createBackdropPanel(o: {
     if (!on) stopPick();
     draw();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   // ---------- Einfügen ----------
   async function addFiles(files: File[]) {
