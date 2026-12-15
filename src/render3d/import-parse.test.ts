@@ -76,3 +76,21 @@ describe('Hilfen', () => {
     expect(toggleParts([1, 2, 3], [2], false)).toEqual([1, 3]);
   });
 });
+
+describe('0.462 dedupAccessorsFast', () => {
+  it('legt gleiche Datenblöcke zusammen, verschiedene bleiben getrennt', async () => {
+    const { Document } = await import('@gltf-transform/core');
+    const doc = new Document();
+    const buf = doc.createBuffer();
+    const acc = (a: number[], t: 'VEC3' | 'SCALAR') => doc.createAccessor().setType(t).setBuffer(buf)
+      .setArray(t === 'VEC3' ? new Float32Array(a) : (new Uint32Array(a) as never));
+    const mk = (pos: number[]) => doc.createMesh().addPrimitive(doc.createPrimitive().setAttribute('POSITION', acc(pos, 'VEC3')).setIndices(acc([0, 1, 2], 'SCALAR')));
+    const m = [mk([0, 0, 0, 1, 0, 0, 0, 1, 0]), mk([0, 0, 0, 1, 0, 0, 0, 1, 0]), mk([0, 0, 0, 2, 0, 0, 0, 1, 0])];
+    const { dedupAccessorsFast } = await import('./import-parse');
+    expect(dedupAccessorsFast(doc)).toBe(3); // 2. Netz: Punkte + Indizes, 3. Netz: Indizes
+    const p = m.map((x) => x.listPrimitives()[0]);
+    expect(p[1].getAttribute('POSITION')).toBe(p[0].getAttribute('POSITION'));
+    expect(p[2].getAttribute('POSITION')).not.toBe(p[0].getAttribute('POSITION'));
+    expect(p[2].getIndices()).toBe(p[0].getIndices());
+  });
+});

@@ -170,3 +170,65 @@ export function partsToDocument(parts: RawPart[], doc = new Document()): PartsDo
     max: [hi[0] - base[0], hi[1] - base[1], hi[2] - base[2]],
   };
 }
+
+/* ---------------- gleiche Datenblöcke zusammenlegen ---------------- */
+
+/** Bytes eines Datenblocks (ohne Kopie) */
+const bytesOf = (a: Accessor): Uint8Array | null => {
+  const arr = a.getArray();
+  return arr ? new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength) : null;
+};
+function sameBytes(x: Uint8Array, y: Uint8Array): boolean {
+  if (x.byteLength !== y.byteLength) return false;
+  for (let i = 0; i < x.byteLength; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+/** schneller Fingerabdruck (FNV-1a, bei langen Blöcken mit Schrittweite – Gleichheit wird danach exakt geprüft) */
+function fingerprint(u8: Uint8Array): number {
+  let h = 0x811c9dc5;
+  const step = u8.byteLength > 4096 ? Math.floor(u8.byteLength / 2048) : 1;
+  for (let i = 0; i < u8.byteLength; i += step) { h ^= u8[i]; h = Math.imul(h, 0x01000193); }
+  h ^= u8.byteLength;
+  return h >>> 0;
+}
+
+/**
+ * 0.462 Leistung (Basti: große Tekla-IFC dauern ewig): gleiche Datenblöcke (z. B. tausende gleiche Schrauben nach
+ * dem Quantisieren) zu einem zusammenlegen. Ersetzt dedup() aus glTF-Transform, das alle Blöcke gleicher Länge
+ * paarweise vergleicht – bei tausenden gleichen Schrauben quadratisch (Minuten). Hier über einen Fingerabdruck: linear.
+ * Rückgabe: Anzahl ersetzter Blöcke. Danach prune() aufrufen, damit die übrigen Blöcke verschwinden.
+ */
+export function dedupAccessorsFast(doc: Document): number {
+  const buckets = new Map<string, Accessor[]>();
+  const canon = new Map<Accessor, Accessor>();
+  let merged = 0;
+  const find = (a: Accessor): Accessor => {
+    const known = canon.get(a);
+    if (known) return known;
+    const u8 = bytesOf(a);
+    if (!u8 || a.getSparse()) { canon.set(a, a); return a; }
+    const key = `${a.getType()}|${a.getComponentType()}|${a.getNormalized()}|${a.getCount()}|${fingerprint(u8)}`;
+    let list = buckets.get(key);
+    if (!list) buckets.set(key, (list = []));
+    const hit = list.find((b) => sameBytes(bytesOf(b)!, u8));
+    const c = hit ?? a;
+    if (!hit) list.push(a);
+    canon.set(a, c);
+    return c;
+  };
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      for (const sem of prim.listSemantics()) {
+        const a = prim.getAttribute(sem)!;
+        const c = find(a);
+        if (c !== a) { prim.setAttribute(sem, c); merged++; }
+      }
+      const ix = prim.getIndices();
+      if (ix) {
+        const c = find(ix);
+        if (c !== ix) { prim.setIndices(c); merged++; }
+      }
+    }
+  }
+  return merged;
+}
