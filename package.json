@@ -16,14 +16,14 @@
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
-    "@mlightcad/libredwg-web": "^0.9.0",
-    "@types/pdfmake": "^0.3.3",
+    "@mlightcad/libredwg-web": "^0.9.11",
+    "@types/pdfmake": "^0.3.6",
     "firebase": "^12.6.0",
     "meshoptimizer": "^1.3.0",
     "occt-import-js": "^0.0.23",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
-    "pdfmake": "^0.3.13",
+    "pdfmake": "^0.3.16",
     "three": "^0.181.2",
     "three-bvh-csg": "^0.0.18",
     "three-mesh-bvh": "^0.9.18",
@@ -32,9 +32,15 @@
   "devDependencies": {
     "@types/three": "^0.181.0",
     "typescript": "~5.9.3",
-    "vite": "^7.2.0",
-    "vite-plugin-pwa": "^1.1.0",
+    "vite": "^7.3.8",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^4.0.0"
   },
-  "appVersion": "0.458"
+  "appVersion": "0.459",
+  "overrides": {
+    "workbox-build": {
+      "glob": "^15.0.5"
+    },
+    "@grpc/grpc-js": "~1.14.7"
+  }
 }

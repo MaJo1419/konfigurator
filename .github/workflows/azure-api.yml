@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: npm, cache-dependency-path: api/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: api/package-lock.json }
       - name: Tests
         working-directory: api
         run: |

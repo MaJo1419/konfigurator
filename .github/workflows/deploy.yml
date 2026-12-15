@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run build   # nutzt .env.production
@@ -35,10 +35,10 @@ jobs:
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       - name: Deploy Hosting
-        run: npx -y firebase-tools@14 deploy --only hosting --non-interactive --project konfigurator-74aa5
+        run: npx -y firebase-tools@15 deploy --only hosting --non-interactive --project konfigurator-74aa5
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
       - name: Deploy Firestore-Regeln und Indizes
-        run: npx -y firebase-tools@14 deploy --only firestore --non-interactive --project konfigurator-74aa5
+        run: npx -y firebase-tools@15 deploy --only firestore --non-interactive --project konfigurator-74aa5
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
