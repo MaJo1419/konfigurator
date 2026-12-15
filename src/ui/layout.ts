@@ -1,4 +1,4 @@
-import { isAdmin, logout } from '@/data/auth';
+import { isAdmin, isReader, logout } from '@/data/auth';
 import { esc } from './dom';
 import { bindThemeButton, themeButtonHtml } from './theme';
 import { helpButtonHtml } from '@/features/hilfe/help';
@@ -31,7 +31,7 @@ export function renderLayout(root: HTMLElement, opts: { title?: string; back?: b
         ${opts.back ? `<a class="btn ghost back-btn" href="${backHref}" aria-label="Zurück zu ${esc(backLabel)}" title="Zurück zu ${esc(backLabel)}">←</a>` : ''}
         <span class="title">${path}</span>
         <span class="spacer"></span>
-        ${isAdmin() ? '<span class="badge">Admin</span>' : '<a class="btn ghost" href="#/admin" data-admin-login title="Als Admin anmelden">Admin</a>'}
+        ${isAdmin() ? '<span class="badge">Admin</span>' : isReader() ? '<span class="badge">Leser</span>' : '<a class="btn ghost" href="#/admin" data-admin-login title="Als Admin anmelden">Admin</a>'}
         ${helpButtonHtml()}
         ${themeButtonHtml()}
         <button type="button" class="btn" data-logout>Abmelden</button>

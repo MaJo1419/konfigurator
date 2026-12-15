@@ -1,5 +1,5 @@
 import { errorText } from '@/core/errors';
-import { currentUserName } from '@/data/auth';
+import { currentUserName, isReader } from '@/data/auth';
 import {
   acceptRequest, acquireLock, clearRequest, declineRequest, dropLock, heartbeatLock, isLockActive, releaseLock,
   requestLock, watchLock, LOCK_HEARTBEAT_MS, LOCK_REQUEST_MS, type Lock,
@@ -133,6 +133,15 @@ export function startSoftLock(o: {
     if (a === 'ask') void ask();
     else if (a === 'take') void take();
   });
+
+  // 0.457: Rolle „Leser“ – immer Lesemodus, keine Sperre holen, kein Übernehmen
+  if (isReader()) {
+    banner.hidden = false;
+    banner.innerHTML = '<span class="lock-tag">👁 Nur lesen</span><span class="lock-text">Du hast die Rolle „Leser“: Du kannst die Anlage ansehen (3D und Zeichnung), aber nichts ändern.</span>';
+    mode = 'read';
+    setTimeout(() => { if (!stopped) o.onMode('read'); }, 0);
+    return { mode: () => 'read', nameChanged() { /* kein Name nötig */ }, stop() { stopped = true; banner.remove(); } };
+  }
 
   const setMode = (m: LockMode) => {
     if (mode === m) { render(); return; }

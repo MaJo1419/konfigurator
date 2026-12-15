@@ -2,6 +2,7 @@ import { copyProject, createFromTemplate, createProject, deleteProject, watchPro
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { drawingIds } from '@/data/drawings-repo';
 import { isLockActive, watchLocks, type Lock } from '@/data/locks-repo';
+import { isReader } from '@/data/auth';
 import { clientId } from './soft-lock';
 import { navigate, routeParam } from '@/core/router';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
@@ -56,7 +57,7 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
     <div class="toolbar">
       <h1 class="grow">Anlagen</h1>
       <span class="muted small" data-count></span>
-      <button type="button" class="btn accent" data-action="new">+ Neue Anlage</button>
+      ${isReader() ? '' : '<button type="button" class="btn accent" data-action="new">+ Neue Anlage</button>'}
     </div>
     <div class="sheet-tools">
       <input type="search" data-search placeholder="🔍 In allen Spalten suchen …" aria-label="Anlagen durchsuchen" autocomplete="off" />
@@ -157,7 +158,7 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
     count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
-        <td class="act act-front"><button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button>${lockBtn(p)}</td>
+        <td class="act act-front">${isReader() ? '' : `<button type="button" class="icon-btn" data-action="del" data-id="${esc(p.id)}" aria-label="Anlage löschen">🗑</button>`}${lockBtn(p)}</td>
         ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}${c.id === drawCol && drawings.has(p.id) ? ` <button type="button" class="drw-open" data-action="open-drawing" data-id="${esc(p.id)}" title="Zeichnung öffnen" aria-label="Zeichnung öffnen">📐</button>` : ''}</td>`).join('')}
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
@@ -185,6 +186,8 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
 
   /** 0.099 (Basti): beim Öffnen fragen – im aktuellen Stand weiterarbeiten oder gleich eine neue Version anlegen */
   function openChoice(p: Project) {
+    // 0.457: Leser öffnen Anlagen immer nur zum Ansehen
+    if (isReader()) { navigate(`/anlage?id=${p.id}&modus=lesen`); return; }
     const l = busyLock(p);
     const other = l && l.holder !== me ? l : null;
     // 0.200: belegt → wer bearbeitet, Nur lesen / Übernehmen anfragen statt „Weiter arbeiten“
