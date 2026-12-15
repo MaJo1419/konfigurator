@@ -1,7 +1,9 @@
 name: Freigabe Produktiv
 
 # Von Hand per Knopf (Actions → Freigabe Produktiv → Run workflow), nachdem der Stand in Azure Test geprüft ist.
-# Bringt denselben Stand (aktueller Stand von main) nach Azure Produktiv UND nach Firebase.
+# Bringt den aktuellen Stand von main nach Azure Produktiv.
+# Firebase wird NICHT mehr mitgepflegt (2026-12-15): die alte Seite bleibt auf Version 0.462 stehen.
+# Notfalls von Hand: Actions → Deploy to Firebase → Run workflow.
 on:
   workflow_dispatch:
 
@@ -24,7 +26,3 @@ jobs:
     uses: ./.github/workflows/azure-web.yml
     with:
       env: prod
-  firebase:
-    needs: [api, web]   # Firebase erst, wenn Azure Produktiv fehlerfrei durch ist
-    uses: ./.github/workflows/deploy.yml
-    secrets: inherit
