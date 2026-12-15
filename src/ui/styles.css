@@ -2974,30 +2974,9 @@ h3 { color: var(--accent-strong); }
 /* 0.296 Hinweis unter dem Kurzzeichen-Feld: Zeilenumbruch */
 .tag-hint { position: fixed; z-index: 9999; pointer-events: none; padding: 3px 8px; border-radius: var(--r-sm); background: var(--fg); color: var(--surface);
   font-size: .72rem; font-weight: 500; line-height: 1.3; white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,.2); opacity: .92; }
-/* 0.297 (Basti): Seitenleiste mit Icons am Rand, Fenster schweben als abgerundete Karten über dem 3D (3D bleibt stehen) */
-.plant { --rail: 58px; }
-.side-rail { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); z-index: 8; display: flex; flex-direction: column; gap: 6px; padding: 6px;
-  border-radius: var(--r-lg); border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(14px);
-  box-shadow: 0 10px 30px -10px rgba(0,0,0,.35); }
-.side-rail.left { right: auto; left: 12px; }
-.side-rail:empty, .side-rail:not(:has(.rail-btn)) { display: none; }
-.rail-btn { position: relative; display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: var(--r-lg); border: 0;
-  background: transparent; color: var(--fg); cursor: pointer; transition: background .15s, color .15s, box-shadow .2s, transform .15s; }
-.rail-btn .ui-ic { width: 22px; height: 22px; }
-.rail-btn:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-strong, var(--accent)); }
-.rail-btn:active { transform: scale(.94); }
-.rail-btn[aria-pressed="true"] { background: var(--grad, var(--accent)); color: #fff; box-shadow: var(--glow, 0 6px 16px -6px var(--accent)); }
-.rail-badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: var(--r-pill); display: grid; place-items: center;
-  font-size: .7rem; font-weight: 700; background: var(--accent); color: var(--accent-fg); border: 2px solid var(--surface); pointer-events: none; }
-.rail-badge[hidden] { display: none; }
-.rail-btn[aria-pressed="true"] .rail-badge { background: var(--surface); color: var(--accent-strong, var(--accent)); }
-/* Name des Icons beim Darüberfahren */
-.rail-tip { position: absolute; right: calc(100% + 12px); top: 50%; transform: translate(6px, -50%); white-space: nowrap; padding: 5px 10px; border-radius: var(--r-sm);
-  background: var(--fg); color: var(--surface); font-size: .8rem; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s; }
-.side-rail.left .rail-tip { right: auto; left: calc(100% + 12px); transform: translate(-6px, -50%); }
-@media (hover: hover) { .rail-btn:hover .rail-tip { opacity: 1; transform: translate(0, -50%); } }
-.plant.dock-open .rail-tip { display: none; }
-/* Karten: neben der Leiste, über dem 3D, gleiten weich herein */
+/* 0.297 (Basti): Fenster schweben als abgerundete Karten über dem 3D (3D bleibt stehen) */
+.plant { --rail: -10px; }   /* 0.464: Seitenleiste weg – Karten und Würfel sitzen am Rand (--rail = früher Breite der Leiste) */
+/* Karten: am Rand, über dem 3D, gleiten weich herein */
 /* 0.299: mehrere Karten offen → jede weitere rückt um --dock-shift (Breite der vorigen) weiter ins Bild */
 .plant .plant-pos.docked { right: calc(12px + var(--rail) + 10px + var(--dock-shift, 0px)); left: auto; width: min(var(--pw), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); z-index: 7; }
 .plant .plant-pos.docked.anim-side { width: min(var(--aw), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); }
@@ -3054,12 +3033,10 @@ h3 { color: var(--accent-strong); }
   .plant.rail-right:has(> .bd-pop:not([hidden])) .plant-host .viewcube { right: calc(min(420px, 100vw - 24px) + var(--rail) + 34px); }
   .plant.rail-right:has(> .fence-pop:not([hidden])) .plant-host .viewcube { right: calc(min(440px, 100vw - 24px) + var(--rail) + 34px); }
 }
-/* 0.297: Positionen-Karte etwas breiter (Namen bleiben lesbar); Handy: Leiste waagrecht über der Auswahlleiste */
+/* 0.297: Positionen-Karte etwas breiter (Namen bleiben lesbar) */
 .plant .plant-pos.docked:not(.anim-side) { width: min(calc(var(--pw) + 60px), calc(100vw - 34px - var(--rail) - 10px - var(--dock-shift, 0px))); }
 @media (max-width: 700px) {
-  .side-rail { top: auto; bottom: calc(var(--sb, 0px) + 22px); transform: none; flex-direction: row; }
-  .plant .plant-pos.docked, .plant .plant-pos.docked.anim-side, .plant .plant-pos.docked:not(.anim-side) { left: 10px; right: 10px; width: auto; top: 10px; bottom: calc(var(--sb, 0px) + 86px); z-index: 11; }
-  .rail-tip { display: none; }
+  .plant .plant-pos.docked, .plant .plant-pos.docked.anim-side, .plant .plant-pos.docked:not(.anim-side) { left: 10px; right: 10px; width: auto; top: 10px; bottom: calc(var(--sb, 0px) + 22px); z-index: 11; }
   /* Handy: kein eigenes Fenster (öffnet dort nur einen Tab) */
   .plant:not(.plant-undocked) .pos-head .dock-undock { display: none; }
 }
@@ -3107,11 +3084,6 @@ h3 { color: var(--accent-strong); }
 /* 0.299 (Basti): Karten auf eigenes Fenster abdocken (z. B. zweiter Bildschirm) */
 .pos-head .dock-undock .ui-ic { width: 18px; height: 18px; }
 .pos-head .dock-undock[aria-pressed="true"] .ui-ic { transform: rotate(180deg); }
-.rail-out { position: absolute; bottom: -4px; right: -4px; width: 20px; height: 20px; border-radius: 99px; display: none; place-items: center;
-  background: var(--surface); color: var(--accent-strong, var(--accent)); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border); pointer-events: none; }
-.rail-out .ui-ic { width: 12px; height: 12px; }
-.rail-btn.out .rail-out { display: grid; }
-.rail-btn.out[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent-strong, var(--accent)); box-shadow: inset 0 0 0 2px var(--accent); }
 /* im eigenen Fenster: Karte füllt das ganze Fenster */
 .plant.plant-undocked { position: fixed; inset: 0; overflow: hidden; background: var(--bg); }
 .plant.plant-undocked > .plant-pos.undocked { position: absolute; inset: 0; width: auto; right: 0; left: 0; top: 0; bottom: 0; z-index: 1; pointer-events: auto; }
@@ -3190,47 +3162,6 @@ button.help-krow { cursor: pointer; } button.help-krow:hover { background: var(-
 @media (prefers-reduced-motion: reduce) { .help-flash-ring { animation: none; } }
 .help-head, .help-tabs, .help-foot { flex: none; }
 .help-body { min-height: 0; }
-/* 0.300 (Basti): Leiste an 6 Stellen – Ecken des 3D und mittig links/rechts; Griff ⠿ zum Ziehen/Antippen */
-.rail-grip { display: grid; place-items: center; width: 44px; height: 20px; min-height: 0; padding: 0; margin-top: -2px; border: 0; border-radius: var(--r-sm);
-  background: transparent; color: var(--muted); cursor: grab; touch-action: none; transition: background .15s, color .15s; }
-.rail-grip svg { width: 22px; height: 11px; }
-.rail-grip:hover, .rail-grip[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-strong, var(--accent)); }
-.side-rail.dragging { cursor: grabbing; z-index: 40; box-shadow: 0 24px 50px -12px rgba(0,0,0,.5), 0 0 0 2px var(--accent); transition: none; }
-.side-rail.dragging .rail-grip { cursor: grabbing; color: var(--accent-strong, var(--accent)); }
-.plant.rail-dragging .rail-tip { display: none; }
-@media (min-width: 701px) {
-  .side-rail[data-pos^="t"], .rail-target[data-pos^="t"] { top: 72px; bottom: auto; transform: none; }
-  .side-rail[data-pos^="m"], .rail-target[data-pos^="m"] { top: 50%; bottom: auto; transform: translateY(-50%); }
-  .side-rail[data-pos^="b"], .rail-target[data-pos^="b"] { top: auto; bottom: calc(var(--sb, 0px) + 18px); transform: none; }
-  .side-rail[data-pos$="l"], .rail-target[data-pos$="l"] { left: 12px; right: auto; }
-  .side-rail[data-pos$="r"], .rail-target[data-pos$="r"] { right: 12px; left: auto; }
-}
-/* Zielmarken beim Ziehen */
-.rail-target { position: absolute; z-index: 30; border-radius: var(--r-lg); border: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; display: grid; place-items: center;
-  animation: rail-target-in .18s ease-out; transition: background .12s, border-color .12s, box-shadow .12s; }
-.rail-target span { writing-mode: vertical-rl; font-size: .72rem; font-weight: 600; color: var(--accent-strong, var(--accent)); opacity: .7; }
-.rail-target.hot { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent);
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent); }
-.rail-target.hot span { opacity: 1; }
-@keyframes rail-target-in { from { opacity: 0; scale: .9; } to { opacity: 1; scale: 1; } }
-/* Auswahl beim Antippen: Mini-Bildschirm mit 6 Stellen */
-.rail-picker { position: absolute; z-index: 40; display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--r-lg); border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(14px); box-shadow: 0 18px 40px -12px rgba(0,0,0,.4); animation: rail-target-in .15s ease-out; }
-.rail-picker b { font-size: .85rem; }
-.rail-picker small { font-size: .72rem; color: var(--muted); }
-.rail-picker-map { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 1fr); gap: 4px 72px; width: 150px; height: 104px; padding: 6px;
-  border-radius: var(--r-sm); border: 2px solid var(--border); background: linear-gradient(180deg, var(--surface-2, var(--bg)), color-mix(in srgb, var(--accent) 6%, var(--surface))); }
-.rail-picker-map button { min-height: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; cursor: pointer; display: grid; place-items: center; }
-.rail-picker-map button i { width: 10px; height: 22px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--fg) 22%, transparent); transition: background .12s, transform .12s; }
-.rail-picker-map button:hover i, .rail-picker-map button:focus-visible i { background: color-mix(in srgb, var(--accent) 60%, transparent); transform: scale(1.15); }
-.rail-picker-map button.on i { background: var(--grad, var(--accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
-.rail-picker-map button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* Handy: Leiste bleibt unten waagrecht, nur links/rechts (über ⇤/⇥ in der Karte) */
-@media (max-width: 700px) {
-  .rail-grip { display: none; }
-  .side-rail[data-pos$="l"] { left: 12px; right: auto; }
-}
 
 /* ==========================================================================
    0.302 (Basti): CAD-Look wie Siemens NX & Co. – zentrales Designsystem
@@ -3412,15 +3343,6 @@ input, select, textarea { min-height: var(--touch); }
 .pcard { transition: border-color .12s, background-color .12s; }
 @media (hover: hover) { .pcard:hover { transform: none; box-shadow: none; border-color: var(--accent); } }
 
-/* ---------- Seitenleiste (Icons) und Karten ---------- */
-.side-rail { padding: 3px; gap: 2px; background: var(--surface); backdrop-filter: none; box-shadow: var(--shadow-md); border-color: var(--border-strong); }
-.rail-btn { width: 40px; height: 40px; }
-.rail-btn:hover { background: var(--surface-2); color: var(--fg); }
-.rail-btn:active { transform: none; }
-.rail-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); box-shadow: inset 3px 0 0 var(--accent); }
-.side-rail.left .rail-btn[aria-pressed="true"] { box-shadow: inset -3px 0 0 var(--accent); }
-.rail-badge { border-radius: var(--r-sm); height: 16px; min-width: 16px; font-size: .62rem; top: -3px; right: -3px; border-width: 1px; }
-.rail-tip { border-radius: var(--r-sm); font-weight: 500; font-size: .75rem; }
 .plant .plant-pos.docked .pos-panel { box-shadow: var(--shadow-md); border: 1px solid var(--border-strong); transition: transform .18s ease, opacity .15s ease; }
 .plant .plant-pos.docked:not(.open) .pos-panel { transform: translateX(14px); }
 .plant .plant-pos.docked.left:not(.open) .pos-panel { transform: translateX(-14px); }
@@ -3733,7 +3655,7 @@ input, select, textarea { min-height: var(--touch); }
   .plant-top .anim-bar:not(.folded) { top: calc(100% + 2px); }
 }
 @media (min-width: 761px) {
-  .plant-host .viewcube, .plant-pos, .bd-pop, .pm-panel, .fence-bar, .plant-scene .ps-marked, .side-rail[data-pos^="t"], .rail-target[data-pos^="t"] { margin-top: var(--tb-x, 0px); }
+  .plant-host .viewcube, .plant-pos, .bd-pop, .pm-panel, .fence-bar, .plant-scene .ps-marked { margin-top: var(--tb-x, 0px); }
 }
 /* Laptop: Symbol-Knöpfe etwas schmaler, damit alles in eine Zeile passt */
 @media (min-width: 761px) and (max-width: 1440px) and (pointer: fine) {
@@ -3743,7 +3665,7 @@ input, select, textarea { min-height: var(--touch); }
 }
 
 /* 0.326 (Basti): Seitenleiste und Radialmenü in denselben Farben wie die Knopfleiste oben */
-.rail-btn, .radial-btn { --ic: var(--accent); }
+.radial-btn { --ic: var(--accent); }
 [data-rail="pos"], [data-rad-id="pos"]             { --ic: #3b82f6; }
 [data-rail="anim"], [data-rad-id="anim"]           { --ic: #e11d48; }
 [data-rad-id="measure"]                            { --ic: #ca8a04; }
@@ -3753,32 +3675,22 @@ input, select, textarea { min-height: var(--touch); }
 [data-rail="hall"], [data-rad-id="hall"]           { --ic: #b45309; }
 [data-rail="walk"], [data-rad-id="walk"]           { --ic: #f97316; }
 [data-rail="sub"], [data-rad-id="sub"]             { --ic: #0d9488; }
-.rail-btn, .radial-btn { --ic-d: var(--ic); }
-:root[data-theme="dark"] :is(.rail-btn, .radial-btn) { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
-.rail-btn > .ui-ic, .radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
-@media (hover: hover) {
-  .rail-btn:hover { background: color-mix(in srgb, var(--ic-d) 14%, var(--surface)); color: var(--ic-d); }
-  .rail-btn:hover > .ui-ic { transform: scale(1.15); }
-}
-.rail-btn[aria-pressed="true"] { background: var(--ic-d); color: #fff; box-shadow: none; }
-.rail-btn[aria-pressed="true"] > .ui-ic { color: #fff; }
-.rail-btn.out[aria-pressed="true"] { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); box-shadow: inset 0 0 0 2px var(--ic-d); }
-.rail-btn.out[aria-pressed="true"] > .ui-ic { color: var(--ic-d); }
+.radial-btn { --ic-d: var(--ic); }
+:root[data-theme="dark"] .radial-btn { --ic-d: color-mix(in srgb, var(--ic) 72%, #fff); }
+.radial-btn > .ui-ic { color: var(--ic-d); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
 .radial.show .radial-btn.hi, .radial.show .radial-btn:focus-visible { background: color-mix(in srgb, var(--ic-d) 16%, var(--surface)); border-color: var(--ic-d); }
 .radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { border-color: var(--ic-d); color: var(--ic-d); }
 .radial-btn.on, :root[data-theme="dark"] .radial-btn.on { background: var(--ic-d); border-color: var(--ic-d); }
 .radial-btn.on > .ui-ic { color: #fff; }
-/* Seitenleiste über das Auge ausgeblendet */
-.plant.rail-off .side-rail, .plant.rail-off .rail-target, .plant.rail-off .rail-picker { display: none !important; }
-.plant.rail-off { --rail: -10px; }   /* Karten und Würfel rücken an den Rand, wenn die Leiste weg ist */
+
 /* Zaun = schwarz; im Dunkel-Modus hellgrau, damit er sichtbar bleibt */
 :root[data-theme="dark"] :is(.plant-top [data-fence], [data-rail="fence"], [data-rad-id="fence"]) { --ic-d: #e5e7eb; }
-:root[data-theme="dark"] :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
+:root[data-theme="dark"] :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
 
 /* 0.327 (Basti): Zaun im Hell-Modus aktiv = nur schwarzes Symbol, keine schwarze Fläche (wirkt sonst zu schwer neben den anderen) */
-:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) {
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .radial-btn.on[data-rad-id="fence"]) {
   background: color-mix(in srgb, #111827 8%, var(--surface)); border-color: color-mix(in srgb, #111827 35%, transparent); box-shadow: none; }
-:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .rail-btn[data-rail="fence"][aria-pressed="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
+:root:not([data-theme="dark"]) :is(.plant-top .pill-btn[data-fence][aria-expanded="true"], .radial-btn.on[data-rad-id="fence"]) > .ui-ic { color: #111827; }
 
 /* 0.332 Unterbau: Auswahl am angeklickten Abschnitt, zwei Zeichnen-Knöpfe, Schritt-Hinweis */
 .sub-chooser { position: fixed; z-index: 61; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 999px;
@@ -3965,31 +3877,8 @@ input, select, textarea { min-height: var(--touch); }
 .cl-clash[hidden] { display: none; }
 
 /* ==========================================================================
-   0.383 (Basti): alle Funktionen oben UND in der Seitenleiste, Radialmenü selbst zusammenstellen
+   0.383 (Basti): alle Funktionen oben (Seitenleiste bis 0.463), Radialmenü selbst zusammenstellen
    ========================================================================== */
-/* Seitenleiste: Knöpfe scrollen, wenn der Platz nicht reicht; Griff bleibt sichtbar */
-.side-rail { max-height: calc(100% - 96px - var(--sb, 0px) - var(--tb-x, 0px)); }
-.rail-scroll { display: flex; flex-direction: column; gap: inherit; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
-  scrollbar-width: none; }
-.rail-scroll::-webkit-scrollbar { display: none; }
-.rail-scroll > .rail-btn { flex: none; }
-.rail-sep { flex: none; width: auto; height: 1px; margin: 3px 6px; border: 0; background: var(--border-strong, var(--border)); }
-.rail-btn:disabled { opacity: .38; cursor: not-allowed; }
-.rail-btn:disabled > .ui-ic { transform: none !important; }
-/* Rand-Schatten zeigt: da geht es noch weiter */
-.rail-scroll { mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
-/* Name beim Darüberfahren (ein Schild für alle Knöpfe, schwebt neben der Leiste) */
-.rail-tipf { position: fixed; z-index: 1200; transform: translate(6px, -50%); white-space: nowrap; padding: 5px 10px; border-radius: var(--r-sm);
-  background: var(--fg); color: var(--surface); font-size: .75rem; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity .12s, transform .12s; }
-.rail-tipf.left { transform: translate(-6px, -50%); }
-.rail-tipf.show { opacity: 1; transform: translate(0, -50%); }
-@media (max-width: 700px) {
-  .side-rail { max-height: none; max-width: calc(100% - 24px); }
-  .rail-scroll { flex-direction: row; overflow-x: auto; overflow-y: hidden;
-    mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
-  .rail-sep { width: 1px; height: auto; margin: 6px 3px; }
-  .rail-tipf { display: none; }
-}
 
 /* Farben der neuen Knöpfe – gleich wie oben in der Knopfleiste */
 [data-rail="measure"], [data-rad-id="measure"]       { --ic: #ca8a04; }
