@@ -1,16 +1,17 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { authenticatorFor, type Authenticator, type Caller } from './auth.js';
 import { createDb, migrate, type Db, type DbKind } from './db.js';
+import { blobStoreFromEnv, type BlobStore } from './blob.js';
 import { canRead, canWrite } from './rules.js';
 import { ConflictError, NotFoundError, Store, type Op } from './store.js';
 
 declare module 'fastify' { interface FastifyRequest { caller?: Caller } }
 
-export interface AppDeps { db: Db; auth: Authenticator; allowedOrigins?: string[] }
+export interface AppDeps { db: Db; auth: Authenticator; allowedOrigins?: string[]; blobs?: BlobStore }
 
-export function buildApp({ db, auth, allowedOrigins = [] }: AppDeps): FastifyInstance {
+export function buildApp({ db, auth, allowedOrigins = [], blobs }: AppDeps): FastifyInstance {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test', bodyLimit: 25 * 1024 * 1024 });
-  const store = new Store(db);
+  const store = new Store(db, blobs);
 
   // CORS: nur die eigene Webseite darf (siehe ALLOWED_ORIGINS)
   app.addHook('onRequest', async (req, reply) => {
@@ -96,6 +97,12 @@ export function buildApp({ db, auth, allowedOrigins = [] }: AppDeps): FastifyIns
     return { ...res, changes: res.changes.filter((c) => canRead(role, c.col)) };
   });
 
+  // Einmalig/wiederholbar (nur Admin): bestehende Modell-/Hintergrund-Teile ins Blob-Lager verschieben
+  app.post('/api/admin/migrate-blobs', async (req) => {
+    need(req.caller!.role === 'admin', 'admin');
+    return store.migrateBlobs();
+  });
+
   return app;
 }
 
@@ -106,6 +113,7 @@ export async function main() {
   const app = buildApp({
     db,
     auth: authenticatorFor(process.env.AUTH_MODE ?? 'lockdown'),
+    blobs: blobStoreFromEnv(),
     allowedOrigins: (process.env.ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
   });
   await app.listen({ port: Number(process.env.PORT ?? 80), host: '0.0.0.0' });

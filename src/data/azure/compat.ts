@@ -169,6 +169,9 @@ async function apply(ops: Op[]): Promise<void> {
   hub.pollSoon();
 }
 
+/** Große 3D-/Hintergrund-Teile aus der Datenbank ins Blob-Lager verschieben (ein Stapel pro Aufruf) */
+export const migrateBlobs = () => api<{ moved: number; remaining: number }>('POST', '/api/admin/migrate-blobs', {});
+
 /** Sicherung einspielen: Dokumente 1:1 schreiben (Bytes liegen schon als { __bytes } vor). Gibt die Zahl der geschriebenen Dokumente zurück. */
 export async function importRecords(recs: { col: string; id: string; data: unknown }[]): Promise<number> {
   if (recs.length === 0) return 0;

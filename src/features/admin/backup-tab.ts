@@ -97,7 +97,10 @@ export function renderBackupTab(host: HTMLElement): void {
       <p><button class="primary" data-act="export">Sicherung herunterladen</button></p>
       ${azure ? `<h2>Sicherung einspielen</h2>
       <p class="muted">Liest eine zuvor heruntergeladene Sicherung. Gleiche Einträge werden überschrieben, nichts wird gelöscht.</p>
-      <p><input type="file" data-act="file" /> <button data-act="import">Einspielen</button></p>` : ''}
+      <p><input type="file" data-act="file" /> <button data-act="import">Einspielen</button></p>
+      <h2>3D-Dateien ins Blob-Lager verschieben</h2>
+      <p class="muted">Verlegt große Modell- und Hintergrund-Teile aus der Datenbank ins Blob-Lager (spart Datenbank-Platz). Gefahrlos, kann beliebig oft gestartet werden; neue Uploads landen automatisch dort.</p>
+      <p><button data-act="blob">Verschieben</button></p>` : ''}
       <p class="msg" role="status" style="min-height:1.5em;font-weight:600"></p>
     </div>`;
   const msg = host.querySelector<HTMLElement>('.msg')!;
@@ -116,6 +119,7 @@ export function renderBackupTab(host: HTMLElement): void {
     } catch (e) { say(''); toast(`Sicherung fehlgeschlagen: ${errorText(e)}`, 'err'); }
     exportBtn.disabled = false;
   });
+  wireBlobButton(host, say);
   const imp = host.querySelector<HTMLButtonElement>('[data-act=import]');
   imp?.addEventListener('click', async () => {
     const f = host.querySelector<HTMLInputElement>('[data-act=file]')!.files?.[0];
@@ -125,5 +129,24 @@ export function renderBackupTab(host: HTMLElement): void {
     try { say(`Fertig: ${await importBackup(f, say)} Einträge eingespielt.`); }
     catch (e) { say(''); toast(`Einspielen fehlgeschlagen: ${errorText(e)}`, 'err'); }
     imp.disabled = false;
+  });
+}
+
+export function wireBlobButton(host: HTMLElement, say: (t: string) => void): void {
+  const b = host.querySelector<HTMLButtonElement>('[data-act=blob]');
+  b?.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const { migrateBlobs } = await import('@/data/azure/compat');
+      let total = 0;
+      for (;;) {
+        const r = await migrateBlobs();
+        total += r.moved;
+        say(`${total} Teile verschoben, ${r.remaining} offen …`);
+        if (r.remaining === 0 || r.moved === 0) break;
+      }
+      say(`Fertig: ${total} Teile verschoben.`);
+    } catch (e) { say(''); toast(`Verschieben fehlgeschlagen: ${errorText(e)}`, 'err'); }
+    b.disabled = false;
   });
 }
