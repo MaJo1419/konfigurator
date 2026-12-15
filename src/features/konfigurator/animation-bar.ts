@@ -299,7 +299,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
     unsaved = true;
     saveTimer = window.setTimeout(() => { unsaved = false; saveSim(); }, 500);
   });
-  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); o.dock.setBadge('anim', on ? '▶' : ''); };
+  const setPlay = (on: boolean) => { playing = on; const p = ctrl.querySelector<HTMLElement>('[data-a=play]')!; p.textContent = on ? '⏸' : '▶'; p.classList.toggle('on', on); };
   const onClick = (e: MouseEvent) => {
     const tb = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
     if (tb) { setTab(tb.dataset.tab as Tab); return; }

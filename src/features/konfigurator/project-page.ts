@@ -89,7 +89,6 @@ const PANELS_KEY = 'konfigurator.aufgeklappt';
 const NGO_AUTO_KEY = 'konfigurator.ngo-auto';
 /** 0.165: Fenster „Einstellungen“ auch bei Maschinen mit GO automatisch öffnen */
 const GO_AUTO_KEY = 'konfigurator.go-auto';
-const RAIL_SHOW_KEY = 'konfigurator.seitenleiste-sichtbar';
 /** 0.165: zugeklappte Bereiche im 👁-Menü (Überschriften) */
 const VIEW_CLOSED_KEY = 'konfigurator.view-closed';
 const DISPLAY_DEFAULT: SceneDisplay = { ports: { auto: true, cad: true, hand: true, ins: true }, labels: true, areas: true, axes: true, coords: true, gridLabels: true, gridArea: true, infos: true };
@@ -200,9 +199,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   let ngoAuto = true;
   try { ngoAuto = localStorage.getItem(NGO_AUTO_KEY) !== '0'; } catch { /* egal */ }
   let goAuto = true;
-  /** 0.326 (Basti): Seitenleiste über das Auge ganz aus-/einblenden */
-  let railShown = true;
-  try { railShown = localStorage.getItem(RAIL_SHOW_KEY) !== '0'; } catch { /* egal */ }
   try { goAuto = localStorage.getItem(GO_AUTO_KEY) !== '0'; } catch { /* egal */ }
 
   root.innerHTML = `
@@ -254,8 +250,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <label><input type="checkbox" data-show="gridLabels" ${display.gridLabels !== false ? 'checked' : ''} />Maßzahlen außen am Raster (alle 5 m)</label>
             <h4>Radialmenü</h4>
             <button type="button" class="btn small rad-cfg-btn" data-action="radial-config">${UI_ICONS.gear}<span>Radialmenü anpassen …</span></button>
-            <h4>Seitenleiste</h4>
-            <label><input type="checkbox" data-rail-show ${railShown ? 'checked' : ''} />Seitenleiste mit den Symbolen am Rand anzeigen (Fenster gehen auch über Knopfleiste und Radialmenü)</label>
             <h4>Menüs am gewählten Element</h4>
             <label><input type="checkbox" data-panel-default="tools" ${panelsDefault.tools ? 'checked' : ''} />Werkzeuge (oben) standardmäßig aufgeklappt</label>
             <label><input type="checkbox" data-panel-default="dims" ${panelsDefault.dims ? 'checked' : ''} />Lage-Menü (unten) standardmäßig aufgeklappt</label>
@@ -512,10 +506,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
     plant.style.setProperty('--tb-x', `${x > 20 ? Math.round(x) : 0}px`);
   }).observe(topEl);
 
-  // ---------- 0.297 (Basti): Seitenleiste mit Icons, Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster) ----------
+  // ---------- 0.297 (Basti): Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster); 0.464 ohne Seitenleiste ----------
   const posEl = $('[data-pos]');
   const dock = createSideDock(plant, (id) => { if (id === 'offer') offerLive.opened(); });
-  plant.classList.toggle('rail-off', !railShown);
   dock.add({
     id: 'pos', label: 'Positionen', icon: UI_ICONS.list, el: posEl, busy: () => !!grip || !popEl.hidden, popWidth: 520,
     // 0.299 (Basti): Positionen auf eigenem Fenster – Klicks/Haken, die sonst die Seite abhört, dort ebenfalls anbinden
@@ -621,8 +614,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     topFn('cad-export', '3D-Export', UI_ICONS.cadExport, 'ausgabe', '[data-action="cad-export"]'),
   ];
   const fnById = new Map(fns.map((f) => [f.id, f]));
-  // Seitenleiste: alle Funktionen, in Gruppen. Karten (Positionen, Zaun …) bringen ihren Knopf selbst mit,
-  // alles andere ist ein Knopf – auch Kapa, solange die Animation noch nicht geladen ist.
+  // Funktionszentrale: Karten als Reiter, alles andere als Knopf rechts – Reihenfolge wie diese Liste.
   for (const f of fns) dock.addAction({ id: f.id, label: f.label, icon: f.icon, run: () => f.run(), on: f.on, disabled: f.disabled });
   dock.setOrder(GROUP_ORDER.map((g) => fns.filter((f) => f.group === g).map((f) => f.id)));
   /** an/aus der Knöpfe (Seitenleiste ohne Karte, Positionen/Kapa oben) nachziehen, sobald sich oben oder an der Leiste etwas ändert */
@@ -2646,7 +2638,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
       gb.title = full ? 'Ganze Linie gläsern – antippen: alles wieder normal' : `Antippen: ganze Linie im 3D gläsern (durchsichtig)${gl ? ` – ${gl} schon gläsern` : ''}`;
     }
     [...root.querySelectorAll('[data-count]'), ...(posEl.isConnected && !root.contains(posEl) ? posEl.querySelectorAll('[data-count]') : [])].forEach((el) => { el.textContent = String(project!.items.length + (project!.fences?.length ?? 0)); });
-    dock.setBadge('pos', String(project!.items.length + (project!.fences?.length ?? 0)));
     $('[data-sum]').textContent = formatEuro(sum);
     emptyEl.hidden = project.items.length > 0 || !!project.fences?.length;
     if (!viewPop.hidden) drawGlassBox();
@@ -2976,12 +2967,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (c.dataset.showUid) setOff(new Set([c.dataset.showUid]), c.checked);
     else if (c.dataset.showArea) setOff(new Set(groups().find((g) => g.area.id === c.dataset.showArea)?.uids ?? []), c.checked);
     else if (c.hasAttribute('data-show-all')) setOff(null, c.checked);
-    else if (c.hasAttribute('data-rail-show')) {
-      railShown = c.checked;
-      try { localStorage.setItem(RAIL_SHOW_KEY, railShown ? '1' : '0'); } catch { /* egal */ }
-      if (!railShown) dock.open(null);
-      plant.classList.toggle('rail-off', !railShown);
-    }
   };
   root.addEventListener('change', onShowChange);
   // 0.280: Zaun-Zeilen in der Positionsliste (wählen, gläsern, ein/aus, löschen)
@@ -3477,6 +3462,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       closePop();
       void makeOffer($<HTMLButtonElement>('[data-action=offer]'), { withAreas, pics, parts, letter, lang, lists: new Set(Object.keys(lists).filter((k) => lists[k])) });
     },
+    // 0.464: Angebot-Vorschau (Karte) – war bis 0.463 über die Seitenleiste erreichbar
+    'offer-live': () => { closePop(); dock.open('offer'); },
     'offer-all': (el) => {
       const on = el.dataset.on === '1';
       popEl.querySelectorAll<HTMLInputElement>('[data-offer-part], [data-offer-list]').forEach((c) => { c.checked = on; });
@@ -3954,6 +3941,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     openPop(`
       <div class="offer-pop">
         <div class="offer-pop-head"><b>Angebot erstellen</b><span class="spacer"></span>
+          <button type="button" class="link small" data-action="offer-live" title="Angebot als Fenster mit Live-Vorschau der Seiten öffnen">Vorschau</button>
           <button type="button" class="link small" data-action="offer-all" data-on="1">alle</button>
           <button type="button" class="link small" data-action="offer-all" data-on="0">keine</button></div>
         <div class="offer-pop-body">

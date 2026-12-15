@@ -1,5 +1,5 @@
 /**
- * 0.383 (Basti): EINE Liste aller Funktionen der Anlage. Obere Knopfleiste, Seitenleiste und Radialmenü bauen
+ * 0.383 (Basti): EINE Liste aller Funktionen der Anlage. Obere Knopfleiste, Funktionszentrale und Radialmenü bauen
  * sich daraus – kommt eine Funktion dazu, ist sie überall da und kann nicht mehr an einer Stelle „verloren gehen“.
  * Das Radialmenü stellt sich jeder selbst aus dieser Liste zusammen (gemerkt je Browser).
  */
@@ -19,7 +19,7 @@ export interface PlantFn {
   label: string;
   icon: string;
   group: FnGroup;
-  /** Fenster mit Karte in der Seitenleiste (Klick dort klappt die Karte) – sonst nur Knopf, der `run` ausführt */
+  /** Fenster mit Karte (schwebt über dem 3D, Reiter in der Funktionszentrale) – sonst nur Knopf, der `run` ausführt */
   card?: boolean;
   /** Modus/Fenster gerade an */
   on?(): boolean;
