@@ -3,7 +3,7 @@
  * abgedockten Fenster (localStorage). Grundlage für die automatische Admin-Abmeldung.
  */
 const KEY = 'konfigurator.lastActivity';
-const EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
+const EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input', 'change'] as const;
 /** höchstens alle 15 s schreiben, damit Mausbewegungen nicht ständig localStorage beschreiben */
 const THROTTLE = 15_000;
 
@@ -23,9 +23,16 @@ export function lastActivity(): number {
   return Number.isFinite(v) && v > 0 ? Math.max(v, lastWrite) : Date.now();
 }
 
+/** 0.461: Zuhörer für jede Bedienung in einem verfolgten Fenster (z. B. 3D weckt dann die volle Bildrate) */
+const inputSubs = new Set<(e: Event) => void>();
+export function onInput(fn: (e: Event) => void): () => void {
+  inputSubs.add(fn);
+  return () => { inputSubs.delete(fn); };
+}
+
 /** Bedienung in einem Fenster (Hauptfenster oder abgedocktes Fenster) mitzählen. Rückgabe = wieder lösen. */
 export function trackActivity(win: Window): () => void {
-  const on = () => noteActivity();
+  const on = (e: Event) => { noteActivity(); for (const f of inputSubs) f(e); };
   for (const ev of EVENTS) win.addEventListener(ev, on, { capture: true, passive: true });
   return () => { for (const ev of EVENTS) win.removeEventListener(ev, on, { capture: true }); };
 }

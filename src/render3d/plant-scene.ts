@@ -1,4 +1,5 @@
 import { showTagHint, tagNewlineKey } from '@/ui/tag-input';
+import { onInput } from '@/core/activity';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { applySpaceMouse, spaceMouse } from './space-mouse';
@@ -555,10 +556,13 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const shows = (p: Port | undefined) => !!p && display.ports[p.source] !== false;
 
   // ---------- Größe und Kamera ----------
+  /** 0.461: Bildfläche wurde geleert (Größe geändert, Vorschaubild) → im nächsten Bild sofort neu zeichnen */
+  let forceDraw = true;
   const resize = () => {
     const w = container.clientWidth || 300;
     const h = container.clientHeight || 300;
     renderer.setSize(w, h, false);
+    forceDraw = true;
     setFrustum(w / h);
   };
   function setFrustum(aspect: number) {
@@ -3126,12 +3130,32 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     onActive: (on) => { if (on) { setSelected(null); setMulti([]); setBoxMode(false); } opts.onMeasure?.(on); },
   });
 
+  // 0.461 Leistung: ohne Bedienung und Bewegung nur noch ~4 Bilder/s statt 60 zeichnen.
+  // Jede Eingabe (Maus, Rad, Tasten, Felder) weckt die volle Bildrate für gut eine Sekunde;
+  // Animation, Ziehen, Messen, Kamerafahrten und gleitende Maschinen laufen immer voll.
+  const IDLE_MS = 250;
+  let busyUntil = performance.now() + 2000;
+  let lastDraw = 0;
+  let gliding = false;
+  const wake = () => { busyUntil = performance.now() + 1200; };
+  const wakeMove = (e: PointerEvent) => { if (e.buttons || container.contains(e.target as globalThis.Node | null)) wake(); };
+  const WAKE_EVENTS = ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'dragover', 'drop', 'resize', 'focus'] as const;
+  for (const ev of WAKE_EVENTS) window.addEventListener(ev, wake, { capture: true, passive: true });
+  window.addEventListener('pointermove', wakeMove, { capture: true, passive: true });
+  controls.addEventListener('change', wake);
+  // Bedienung in abgedockten Fenstern (Funktionszentrale, Positionen …) weckt das 3D ebenfalls
+  const offInput = onInput((e) => { if (e.type !== 'pointermove' || (e as PointerEvent).buttons) wake(); });
   const loop = () => {
     const now = performance.now();
     // 0.081: 3D-Maus bewegt die Kamera (im Grundriss nur Schieben/Zoomen)
-    if (!drag?.active && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize, view === '3d')) anim = null;
+    if (!drag?.active && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize, view === '3d')) { anim = null; wake(); }
     const dt = Math.min(0.1, (now - lastT) / 1000);
     lastT = now;
+    const busy = now < busyUntil || !!anim || !!followAt || !!drag?.active || !!frameCb || !!mirDrag || meter.active || gliding || forceDraw;
+    if (!busy && now - lastDraw < IDLE_MS) { raf = requestAnimationFrame(loop); return; }
+    lastDraw = now;
+    gliding = false;
+    forceDraw = false;
     if (frameCb) frameCb(dt);
     checkMirrors(now);
     if (followAt && !drag?.active) {
@@ -3165,6 +3189,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (to && n.group.position.distanceToSquared(to) > 0.25) {
         n.group.position.lerp(to, 0.35);
         n.group.updateMatrixWorld(true);
+        gliding = true;
       } else if (to) n.group.position.copy(to);
       const b = wbox(n);
       if (!n.obj || !b || n.off) { n.tag.hidden = true; if (n.info) n.info.hidden = true; continue; }
@@ -3446,6 +3471,10 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       if (drag) endDrag(true);
       previewAt(null);
       cancelAnimationFrame(raf);
+      for (const ev of WAKE_EVENTS) window.removeEventListener(ev, wake, { capture: true });
+      window.removeEventListener('pointermove', wakeMove, { capture: true });
+      controls.removeEventListener('change', wake);
+      offInput();
       offSpaceBtn();
       ro.disconnect();
       themeWatch.disconnect();

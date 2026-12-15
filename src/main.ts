@@ -8,10 +8,7 @@ import { watchUser } from '@/data/auth';
 import { renderLoginPage } from '@/features/anmeldung/login-page';
 import { watchAdminIdle } from '@/features/anmeldung/admin-timeout';
 import { renderHomePage } from '@/features/start/home-page';
-import { renderAdminPage } from '@/features/admin/admin-page';
-import { renderAssetPage } from '@/features/admin/asset-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
-import { renderProjectPage } from '@/features/konfigurator/project-page';
 import { installHelp, setHelpEnabled } from '@/features/hilfe/help';
 import { installEnvBadge } from '@/ui/env-badge';
 
@@ -23,6 +20,31 @@ registerSW({ immediate: true });
 installHelp();
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
+
+type PageRender = (root: HTMLElement) => void | (() => void);
+/**
+ * 0.461 Leistung: große Bereiche (Anlage mit 3D, Admin) erst laden, wenn man sie öffnet –
+ * die Startseite kommt so deutlich schneller. Wechselt man währenddessen weiter, wird nichts mehr gezeichnet.
+ */
+function lazyPage(load: () => Promise<PageRender>): PageRender {
+  return (el) => {
+    let stop: void | (() => void);
+    let gone = false;
+    const wait = setTimeout(() => { if (!gone) el.innerHTML = '<main class="shell"><p class="muted">Wird geladen …</p></main>'; }, 300);
+    load().then((render) => {
+      clearTimeout(wait);
+      if (!gone) stop = render(el);
+    }).catch((e) => {
+      clearTimeout(wait);
+      console.error(e);
+      if (!gone) el.innerHTML = '<main class="shell"><p class="err">Seite konnte nicht geladen werden – bitte die Seite neu laden (F5).</p></main>';
+    });
+    return () => { gone = true; clearTimeout(wait); if (typeof stop === 'function') stop(); };
+  };
+}
+const renderProjectPage = lazyPage(() => import('@/features/konfigurator/project-page').then((m) => m.renderProjectPage));
+const renderAdminPage = lazyPage(() => import('@/features/admin/admin-page').then((m) => m.renderAdminPage));
+const renderAssetPage = lazyPage(() => import('@/features/admin/asset-page').then((m) => m.renderAssetPage));
 
 /** Alle Seiten nach der Anmeldung. Neue Bereiche hier eintragen. */
 const routes = [
