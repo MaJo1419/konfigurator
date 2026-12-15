@@ -1,7 +1,7 @@
 /**
- * Azure-Weg der Datenschicht: dieselben Funktionen wie Firestore (doc, collection, getDoc, setDoc, onSnapshot,
- * writeBatch, runTransaction …), aber gegen unsere API. So müssen die Repos (projects-repo, catalog-repo …) nicht
- * umgeschrieben werden. Dieses Modul importiert nichts von Firebase.
+ * Datenschicht: Funktionen im Stil von Firestore (doc, collection, getDoc, setDoc, onSnapshot,
+ * writeBatch, runTransaction …), die gegen unsere API laufen. Die Repos (projects-repo, catalog-repo …) holen sie
+ * über src/data/fs.ts. Das Modul braucht keine Firebase-Bibliothek.
  *
  * Unterschiede zu Firestore:
  *  – Live-Abgleich per Nachfragen (alle paar Sekunden, nur bei sichtbarem Fenster) statt Websocket.
@@ -102,12 +102,15 @@ export function query(c: AzCollectionRef | AzQuery, ...cons: AzOrderBy[]): AzQue
 }
 
 // ---------- Schnappschüsse ----------
+/** Inhalt eines Dokuments (frei, die Repos setzen ihn auf ihre Typen) */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type DocData = { [field: string]: any };
 export class DocSnap {
   readonly id: string;
   readonly metadata = { fromCache: false, hasPendingWrites: false };
-  constructor(readonly ref: AzDocRef, private readonly value: Record<string, unknown> | null, readonly version = 0) { this.id = ref.id; }
+  constructor(readonly ref: AzDocRef, private readonly value: DocData | null, readonly version = 0) { this.id = ref.id; }
   exists(): boolean { return this.value !== null; }
-  data(): Record<string, unknown> | undefined { return this.value ?? undefined; }
+  data(): DocData | undefined { return this.value ?? undefined; }
   get(field: string): unknown {
     let cur: unknown = this.value;
     for (const k of field.split('.')) { if (cur && typeof cur === 'object') cur = (cur as Record<string, unknown>)[k]; else return undefined; }
@@ -123,7 +126,7 @@ export class QuerySnap {
   docChanges() { return this.changed.map((doc) => ({ type: 'modified' as const, doc, oldIndex: -1, newIndex: -1 })); }
 }
 
-interface Stored { col: string; id: string; data: Record<string, unknown>; version: number; seq: number }
+interface Stored { col: string; id: string; data: DocData; version: number; seq: number }
 const snapOf = (col: string, s: Stored) => new DocSnap(doc(azDb, col, s.id), s.data, s.version);
 const enc = encodeURIComponent;
 
@@ -268,7 +271,10 @@ const hub = new Hub();
 export const __hub = hub;
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hub.pollSoon(); });
 
-export function onSnapshot(ref: AzDocRef | AzCollectionRef | AzQuery, next: (s: never) => void, error?: (e: Error) => void): () => void {
+export type Unsubscribe = () => void;
+export function onSnapshot(ref: AzDocRef, next: (s: DocSnap) => void, error?: (e: Error) => void): Unsubscribe;
+export function onSnapshot(ref: AzCollectionRef | AzQuery, next: (s: QuerySnap) => void, error?: (e: Error) => void): Unsubscribe;
+export function onSnapshot(ref: AzDocRef | AzCollectionRef | AzQuery, next: (s: never) => void, error?: (e: Error) => void): Unsubscribe {
   let off: (() => void) | undefined; let dead = false;
   const fail = (e: unknown) => error?.(e instanceof Error ? e : new Error(String(e)));
   if (ref.type === 'document') {

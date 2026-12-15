@@ -2,7 +2,7 @@ import './ui/styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { applyTheme } from '@/ui/theme';
 import { startLabelFit } from '@/ui/label-fit';
-import { isConfigured, useEmulators } from '@/core/config';
+import { isConfigured } from '@/core/config';
 import { startRouter } from '@/core/router';
 import { watchUser } from '@/data/auth';
 import { renderLoginPage } from '@/features/anmeldung/login-page';
@@ -55,11 +55,11 @@ const routes = [
   { path: '/admin/asset', render: renderAssetPage },
 ];
 
-if (!isConfigured && !useEmulators) {
-  root.innerHTML = '<main class="shell"><p class="err">Die Datenanbindung ist nicht konfiguriert (.env fehlt).</p></main>';
+if (!isConfigured) {
+  root.innerHTML = '<main class="shell"><p class="err">Die Datenanbindung ist nicht konfiguriert (.env.azure-… fehlt).</p></main>';
 } else {
   let stopRouter: (() => void) | undefined;
-  // Zugang freigeschaltet → Bereiche, sonst → Passwortseite. Firebase merkt sich die Anmeldung.
+  // Angemeldet (Microsoft) → Bereiche, sonst → Anmeldeseite. MSAL merkt sich die Anmeldung.
   watchUser((user) => {
     stopRouter?.();
     stopRouter = undefined;

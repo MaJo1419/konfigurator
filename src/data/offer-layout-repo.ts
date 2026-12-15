@@ -1,9 +1,8 @@
-import { doc } from './fs';
+import { db, doc } from './fs';
 import { LANGS, applyMoves, cleanLangDict, emptyDict, type ForeignLang, type LangDict, type TextMove } from '@/domain/offer-i18n';
 import { cleanGlobalVars, cleanOfferLayout, cleanOfferTemplates, templateFiles, templatesFromLayout, type FileRef, type GlobalVar, type OfferLayout, type OfferTemplates } from '@/domain/offer-layout';
 import { cleanRates, type ExtraRates } from '@/domain/offer-extras';
 import { COLLECTIONS } from './collections';
-import { getFirebase } from './firebase';
 import { getDoc, onSnapshot, setDoc } from './fs';
 import { deleteFile, getFile, OFFER_FILE_PREFIX, putFile } from './model-storage';
 
@@ -12,8 +11,8 @@ import { deleteFile, getFile, OFFER_FILE_PREFIX, putFile } from './model-storage
  * Dateien (Briefpapier-PDF, Logo, Bilder) liegen wie die 3D-Modelle kostenlos in Firestore (modelFiles),
  * Ids beginnen mit „offer_“. Lesen dürfen alle mit Zugang, schreiben nur der Admin (Regel für settings).
  */
-const layoutRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerLayout');
-const varsRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerVars');
+const layoutRef = () => doc(db, COLLECTIONS.settings, 'offerLayout');
+const varsRef = () => doc(db, COLLECTIONS.settings, 'offerVars');
 
 export function watchOfferLayout(cb: (l: OfferLayout | null) => void, onError?: (e: Error) => void): () => void {
   return onSnapshot(layoutRef(), (s) => cb(s.exists() ? cleanOfferLayout(s.data()) : null), (e) => onError?.(e));
@@ -31,7 +30,7 @@ export async function getOfferLayout(): Promise<OfferLayout | null> {
  * Gibt es das noch nicht, wird das Layout von 0.404 (settings/offerLayout) zur Vorlage „Standard“
  * (gespeichert erst, wenn der Admin etwas ändert). null = noch gar kein Layout → bisheriges Angebot.
  */
-const templatesRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerTemplates');
+const templatesRef = () => doc(db, COLLECTIONS.settings, 'offerTemplates');
 export async function getOfferTemplates(): Promise<OfferTemplates | null> {
   const s = await getDoc(templatesRef());
   if (s.exists()) return cleanOfferTemplates(s.data());
@@ -68,7 +67,7 @@ export const dropOfferFile = (path: string | undefined) => (path?.startsWith(OFF
  * 0.413 Wörterbuch je Sprache: settings/offerLang_<code>. Gespeichert als Liste {d: deutsch, t: Übersetzung},
  * weil lange Infotexte als Firestore-Feldnamen zu lang wären.
  */
-const langRef = (code: string) => doc(getFirebase().db, COLLECTIONS.settings, `offerLang_${code}`);
+const langRef = (code: string) => doc(db, COLLECTIONS.settings, `offerLang_${code}`);
 type Pair = { d: string; t: string };
 const toPairs = (m: Record<string, string>): Pair[] => Object.entries(m).filter(([d, t]) => d.trim() && t.trim()).map(([d, t]) => ({ d, t }));
 const fromPairs = (v: unknown): Record<string, string> => {
@@ -97,7 +96,7 @@ export async function moveTranslations(moves: TextMove[]): Promise<number> {
 }
 
 /** 0.431: Sätze für Montage/Elektrik pauschal (settings/offerCalc) */
-const calcRef = () => doc(getFirebase().db, COLLECTIONS.settings, 'offerCalc');
+const calcRef = () => doc(db, COLLECTIONS.settings, 'offerCalc');
 export async function getExtraRates(): Promise<ExtraRates> {
   const s = await getDoc(calcRef());
   return cleanRates(s.exists() ? s.data() : null);

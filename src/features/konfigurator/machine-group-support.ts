@@ -3,7 +3,7 @@
  * Maschine) und „Als Maschinengruppe abspeichern“ im 3D-Raum einer Gruppe.
  */
 import { errorText } from '@/core/errors';
-import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import { isAdmin } from '@/data/auth';
 import { newId, saveMachineGroup, type Catalog } from '@/data/catalog-repo';
 import { GROUP_CATEGORY, type Asset, type Project, type ProjectItem } from '@/domain/catalog';
 import { carry } from '@/domain/chain';
@@ -66,8 +66,7 @@ export function openSaveGroupDialog(p: Project, c: Catalog, onSaved: (g: Machine
         <label>Holzlänge min. (mm) <input name="minLen" inputmode="numeric" value="${old?.minLen ?? ''}" placeholder="leer = egal" /></label>
         <label>Holzlänge max. (mm) <input name="maxLen" inputmode="numeric" value="${old?.maxLen ?? ''}" placeholder="leer = egal" /></label>
       </div>
-      ${isAdmin() ? '' : `<p class="muted small">Maschinengruppen darf nur der Admin speichern.</p>
-        <label>Admin-Passwort <input name="password" type="password" autocomplete="current-password" required /></label>`}`,
+      ${isAdmin() ? '' : `<p class="muted small">Maschinengruppen darf nur der Admin speichern.</p>`}`,
     onSubmit: async (form) => {
       const v = (k: string) => (form.elements.namedItem(k) as HTMLInputElement).value;
       const n = v('name').trim();
@@ -76,11 +75,7 @@ export function openSaveGroupDialog(p: Project, c: Catalog, onSaved: (g: Machine
       if (v('minLen').trim() && !minLen) fail('Holzlänge min.: bitte eine Zahl in mm (oder leer lassen).');
       if (v('maxLen').trim() && !maxLen) fail('Holzlänge max.: bitte eine Zahl in mm (oder leer lassen).');
       if (minLen && maxLen && minLen > maxLen) fail('Die min. Holzlänge ist größer als die max.');
-      if (!isAdmin()) {
-        const pw = v('password');
-        if (!pw) fail('Bitte Admin-Passwort eingeben.');
-        try { await loginAdmin(pw); } catch (e) { fail(authErrorText(e)); }
-      }
+      if (!isAdmin()) fail('Maschinengruppen darf nur der Admin speichern.');
       const now = Date.now();
       const g: MachineGroup = {
         id: old?.id ?? newId('mg'), name: n, info: v('info').trim() || undefined, minLen, maxLen,

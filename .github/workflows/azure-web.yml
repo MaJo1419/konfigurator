@@ -1,7 +1,6 @@
 name: Azure Web-App veröffentlichen
 
 # Startet automatisch über „Release Test“ / „Freigabe Produktiv“ (oder von Hand). Baut die App im Azure-Modus und lädt sie in die Static Web App (Test).
-# Ändert NICHTS an der Live-Seite auf Firebase.
 on:
   workflow_dispatch:
     inputs:

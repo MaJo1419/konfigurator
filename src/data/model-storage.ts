@@ -1,14 +1,14 @@
 import {
+  db,
   collection, doc, Bytes,
 } from './fs';
 import { getDoc, getDocs, writeBatch } from './fs';
 import { assetPdfs, type Asset, type PhotoRef, type SheetRef, type ClipRef, type Dims, type ModelFrame, type ModelRef, type Part, type PartBuild, type PdfRef, type Project } from '@/domain/catalog';
 import { COLLECTIONS } from './collections';
-import { getFirebase } from './firebase';
 import { deletePartDoc, patchAsset, saveAsset, savePart } from './catalog-repo';
 
 /**
- * Dateiablage für 3D-Modelle – kostenlos in Firestore (kein Firebase Storage nötig).
+ * Dateiablage für 3D-Modelle – in Stücken < 1 MB in der Datenbank (große Teile ins Blob-Lager).
  *
  * Jede Datei wird mit gzip komprimiert und in Stücke < 1 MB zerlegt:
  *   modelFiles/{dateiId}              → Kopf: Typ, Größe, Anzahl Stücke
@@ -35,7 +35,6 @@ async function gunzip(parts: Uint8Array[], mime: string): Promise<Blob> {
 
 /** Speichert eine Datei komprimiert in Stücken. */
 export async function putFile(id: string, blob: Blob | Uint8Array, mime: string, size = blob instanceof Blob ? blob.size : blob.byteLength, col: string = COLLECTIONS.modelFiles): Promise<number> {
-  const { db } = getFirebase();
   const data = blob instanceof Blob ? await gzip(blob) : blob;
   if (data.byteLength > MAX_FILE_BYTES) {
     throw new Error(`Die Datei ist auch komprimiert zu groß (${(data.byteLength / 1e6).toFixed(1).replace('.', ',')} MB, erlaubt sind ${MAX_FILE_BYTES / 1024 / 1024} MB). Bitte das Modell vereinfachen.`);
@@ -90,7 +89,6 @@ async function cacheDelete(id: string): Promise<void> {
 }
 
 async function getFileFromDb(id: string, col: string): Promise<Blob> {
-  const { db } = getFirebase();
   const head = doc(db, col, id);
   const h = (await getDoc(head)).data() as FileHead | undefined;
   if (!h) throw new Error('Datei nicht gefunden');
@@ -227,7 +225,6 @@ const filesOf = (m: ModelRef) => [m.glbPath, m.previewPath, m.stepPath].filter((
 
 /** Eine gespeicherte Datei samt aller Stücke löschen. */
 export async function deleteFile(id: string, col: string = COLLECTIONS.modelFiles): Promise<void> {
-  const { db } = getFirebase();
   const head = doc(db, col, id);
   const chunks = await getDocs(collection(head, 'chunks'));
   const refs = [...chunks.docs.map((d) => d.ref), head];
@@ -254,7 +251,7 @@ export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 /**
  * 0.271 (Basti): PDF mit Planungs-Infos zum Asset hochladen. Liegt wie die 3D-Modelle kostenlos
- * in Firestore (modelFiles, nur Admin schreibt, Zugang liest) – kein Firebase Storage nötig.
+ * in der Datenbank (modelFiles, nur Admin schreibt, alle lesen).
  * 0.272: mehrere PDFs je Asset – das neue kommt hinten an die Liste (Asset frisch gelesen, damit nichts überschrieben wird).
  */
 export async function uploadPlanPdf(asset: Asset, file: File): Promise<PdfRef[]> {
@@ -309,7 +306,7 @@ async function dropPdfFile(assetId: string, path: string): Promise<void> {
  * frisch nachsehen, welche Dateien andere Assets noch brauchen – die bleiben liegen.
  */
 export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string>> {
-  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.assets));
+  const snap = await getDocs(collection(db, COLLECTIONS.assets));
   const own = modelFilesOf(snap.docs.map((d) => d.data() as Asset).filter((a) => !exceptIds.includes(a.id)));
   return new Set([...own, ...(await filesInProjects())]);
 }
@@ -319,7 +316,7 @@ export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string
  * (auch frühere Versionen oder von gelöschten Assets) bleiben liegen, damit die Linie unverändert bleibt.
  */
 export async function filesInProjects(): Promise<Set<string>> {
-  const snap = await getDocs(collection(getFirebase().db, COLLECTIONS.projects));
+  const snap = await getDocs(collection(db, COLLECTIONS.projects));
   return modelFilesOf(snap.docs.flatMap((d) => Object.values((d.data() as Project).frozen ?? {})));
 }
 
@@ -352,7 +349,7 @@ let headCache: Map<string, number> | null = null;
 let headLoad: Promise<Map<string, number>> | null = null;
 function loadHeads(): Promise<Map<string, number>> {
   if (headCache) return Promise.resolve(headCache);
-  headLoad ??= getDocs(collection(getFirebase().db, COLLECTIONS.modelFiles)).then((snap) => {
+  headLoad ??= getDocs(collection(db, COLLECTIONS.modelFiles)).then((snap) => {
     headCache = new Map(snap.docs.map((d) => [d.id, (d.get('stored') as number | undefined) ?? 0]));
     return headCache;
   }).finally(() => { headLoad = null; });

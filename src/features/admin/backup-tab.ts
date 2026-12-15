@@ -1,12 +1,10 @@
-import { BACKEND } from '@/core/config';
 import { errorText } from '@/core/errors';
-import { collection, getDocs } from '@/data/fs';
-import { getFirebase } from '@/data/firebase';
+import { collection, db, getDocs } from '@/data/fs';
 import { toast } from '@/ui/dom';
 
 /**
  * Sicherung: alle Daten (Katalog, Einstellungen, Anlagen, Zeichnungen, 3D-Modelle, Hintergründe)
- * als eine Textdatei (je Zeile ein Dokument) herunterladen – und in der Azure-Version wieder einspielen.
+ * als eine Textdatei (je Zeile ein Dokument) herunterladen – und wieder einspielen.
  * Beim Herunterladen wird nichts verändert; Einspielen überschreibt gleiche Einträge, löscht aber nichts.
  */
 const TOP = ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'ngoTemplates', 'assets', 'counters', 'templates', 'lineFields', 'settings', 'parts', 'machineGroups', 'drawSymbols', 'projects', 'drawings', 'modelFiles', 'backdropFiles'];
@@ -19,7 +17,7 @@ const b64 = (u: Uint8Array): string => {
   return btoa(s);
 };
 
-/** Firestore/Azure-Werte in reines JSON umwandeln (Bytes → { __bytes }) */
+/** Datenbank-Werte in reines JSON umwandeln (Bytes → { __bytes }) */
 function plain(v: unknown): unknown {
   if (v === undefined) return null;
   if (Array.isArray(v)) return v.map(plain);
@@ -35,7 +33,6 @@ function plain(v: unknown): unknown {
 }
 
 export async function exportBackup(progress: (t: string) => void): Promise<{ blob: Blob; count: number }> {
-  const { db } = getFirebase();
   const lines: string[] = [];
   const add = (col: string, id: string, data: unknown) => lines.push(JSON.stringify({ col, id, data: plain(data) }) + '\n');
   for (const col of TOP) {
@@ -88,19 +85,18 @@ export async function importBackup(file: File, progress: (t: string) => void): P
 }
 
 export function renderBackupTab(host: HTMLElement): void {
-  const azure = BACKEND === 'azure';
   host.innerHTML = `
     <div class="card" style="max-width:640px">
       <h2>Sicherung herunterladen</h2>
       <p class="muted">Schreibt alles in eine Datei: Katalog, Einstellungen, Anlagen, Zeichnungen, 3D-Modelle. Es wird nichts verändert.
         Das kann bei vielen 3D-Modellen ein paar Minuten dauern.</p>
       <p><button class="primary" data-act="export">Sicherung herunterladen</button></p>
-      ${azure ? `<h2>Sicherung einspielen</h2>
+      <h2>Sicherung einspielen</h2>
       <p class="muted">Liest eine zuvor heruntergeladene Sicherung. Gleiche Einträge werden überschrieben, nichts wird gelöscht.</p>
       <p><input type="file" data-act="file" /> <button data-act="import">Einspielen</button></p>
       <h2>3D-Dateien ins Blob-Lager verschieben</h2>
       <p class="muted">Verlegt große Modell- und Hintergrund-Teile aus der Datenbank ins Blob-Lager (spart Datenbank-Platz). Gefahrlos, kann beliebig oft gestartet werden; neue Uploads landen automatisch dort.</p>
-      <p><button data-act="blob">Verschieben</button></p>` : ''}
+      <p><button data-act="blob">Verschieben</button></p>
       <p class="msg" role="status" style="min-height:1.5em;font-weight:600"></p>
     </div>`;
   const msg = host.querySelector<HTMLElement>('.msg')!;

@@ -1,5 +1,6 @@
 import { cleanColors, type NamedColor } from '@/domain/colors';
 import {
+  db,
   collection, deleteField as fsDeleteField, doc,
 } from './fs';
 import { deleteDoc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch, getDocs, getDoc } from './fs';
@@ -14,7 +15,6 @@ import { migrateNgosToTypes } from '@/domain/ngo-migration';
 import { cleanTypeGaps, type TypeGap } from '@/domain/type-gaps';
 import { cleanCodeTemplates, withCodeParts, type CodePart, type CodeTemplate } from '@/domain/machine-code';
 import { COLLECTIONS } from './collections';
-import { getFirebase } from './firebase';
 
 /** Alle Katalogdaten, live aus Firestore. */
 export interface Catalog {
@@ -57,7 +57,6 @@ const SOURCES: [Key, string, string][] = [
 
 /** Abonniert den ganzen Katalog; ruft cb bei jeder Änderung mit dem vollständigen Stand. */
 export function watchCatalog(cb: (c: Catalog) => void, onError?: (e: Error) => void): () => void {
-  const { db } = getFirebase();
   const state: Catalog = { categories: [], types: [], fields: [], lineFields: [], lineLayout: null, ngos: [], ngoTemplates: [], assets: [], parts: [], machineGroups: [], drawSymbols: [] };
   const loaded = new Set<Key | 'lineLayout' | 'typeGaps' | 'codeTemplates'>();
   const ready = () => { if (loaded.size === SOURCES.length + 3) cb(sorted(state)); };
@@ -103,11 +102,11 @@ const sortLineFields = (l: LineFieldDef[]) => [...l].sort((a, b) => a.sort - b.s
 
 /** 0.084: nur die Verkaufs-Felder abonnieren (Anlagenübersicht) */
 export function watchLineFields(cb: (l: LineFieldDef[]) => void, onError?: (e: Error) => void): () => void {
-  return onSnapshot(collection(getFirebase().db, COLLECTIONS.lineFields),
+  return onSnapshot(collection(db, COLLECTIONS.lineFields),
     (snap) => cb(sortLineFields(snap.docs.map((d) => d.data() as LineFieldDef))), (e) => onError?.(e));
 }
 
-const ref = (name: string, id: string) => doc(getFirebase().db, name, id);
+const ref = (name: string, id: string) => doc(db, name, id);
 
 /** 0.113 Bausteine */
 export const savePart = (p: Part) => setDoc(ref(COLLECTIONS.parts, p.id), stripUndefined(p));
@@ -131,7 +130,6 @@ export const saveType = (t: AssetType) => setDoc(ref(COLLECTIONS.assetTypes, t.i
 export const deleteType = (id: string) => deleteDoc(ref(COLLECTIONS.assetTypes, id));
 /** Viele Schreibvorgänge in Paketen (Firestore erlaubt max. 500 je Paket). */
 async function commitOps(ops: ((b: ReturnType<typeof writeBatch>) => void)[]): Promise<void> {
-  const { db } = getFirebase();
   for (let i = 0; i < ops.length; i += 400) {
     const batch = writeBatch(db);
     ops.slice(i, i + 400).forEach((op) => op(batch));
@@ -174,7 +172,7 @@ export const saveField = (f: FieldDef) => setDoc(ref(COLLECTIONS.fieldDefs, f.ke
 export const deleteField = (key: string) => deleteDoc(ref(COLLECTIONS.fieldDefs, key));
 /** 0.085: Layout der Verkaufs-Infos (null = Standard) */
 export function watchLineLayout(cb: (l: LineLayout | null) => void, onError?: (e: Error) => void): () => void {
-  return onSnapshot(doc(getFirebase().db, COLLECTIONS.settings, 'lineLayout'),
+  return onSnapshot(doc(db, COLLECTIONS.settings, 'lineLayout'),
     (snap) => cb(snap.exists() ? (snap.data() as LineLayout) : null), (e) => onError?.(e));
 }
 /** 0.392: Typ-Abstände speichern (Admin) */
@@ -184,7 +182,7 @@ export const saveCodeTemplates = (list: CodeTemplate[]) => setDoc(ref(COLLECTION
 export const saveLineLayout = (l: LineLayout) => setDoc(ref(COLLECTIONS.settings, 'lineLayout'), l);
 /** 0.335 Standardfarben (Admin, mit Namen) – settings/colors { list }; null = noch nicht festgelegt */
 export function watchColors(cb: (list: NamedColor[] | null) => void, onError?: (e: Error) => void): () => void {
-  return onSnapshot(doc(getFirebase().db, COLLECTIONS.settings, 'colors'),
+  return onSnapshot(doc(db, COLLECTIONS.settings, 'colors'),
     (snap) => cb(snap.exists() ? cleanColors((snap.data() as { list?: unknown }).list) : null), (e) => onError?.(e));
 }
 export const saveColors = (list: NamedColor[]) => setDoc(ref(COLLECTIONS.settings, 'colors'), { list: cleanColors(list), updatedAt: Date.now() });
@@ -204,7 +202,6 @@ export const deleteNgoTemplate = (id: string) => deleteDoc(ref(COLLECTIONS.ngoTe
  * Name = Kürzel der Maschinenart; Maschinen dieser Art mit NGO bekommen die neue Vorlage zugeordnet.
  */
 export async function migrateTypeTemplatesOnce(c: Catalog): Promise<boolean> {
-  const { db } = getFirebase();
   const flag = doc(db, COLLECTIONS.counters, 'ngoTemplatesMigration');
   if ((await getDoc(flag)).exists()) return false;
   const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
@@ -233,7 +230,6 @@ export async function patchAssets(ids: string[], patch: (a: Asset) => Asset): Pr
  * Die alte Collection ngos bleibt als Sicherung stehen. Ein Merker in counters verhindert ein zweites Mal.
  */
 export async function migrateNgosOnce(c: Catalog): Promise<boolean> {
-  const { db } = getFirebase();
   const flag = doc(db, COLLECTIONS.counters, 'ngoTypesMigration');
   if ((await getDoc(flag)).exists()) return false;
   const next = migrateNgosToTypes(c.types, c.assets, c.ngos);
@@ -275,11 +271,10 @@ export async function patchAsset(id: string, patch: (a: Asset) => Asset): Promis
  * Der Zähler wird in einer Transaktion hochgezählt, damit keine Nummer doppelt vergeben wird.
  */
 export async function createAsset(data: Omit<Asset, 'id' | 'createdAt' | 'updatedAt'>): Promise<Asset> {
-  const { db } = getFirebase();
   const counterRef = doc(db, COLLECTIONS.counters, 'global');
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(counterRef);
-    const next = (snap.exists() ? (snap.data().last as number) : 0) + 1;
+    const next = (snap.exists() ? (snap.data()?.last as number) : 0) + 1;
     const now = Date.now();
     const asset: Asset = { ...data, id: formatAssetNr(next), createdAt: now, updatedAt: now };
     tx.set(counterRef, { last: next });
@@ -290,7 +285,6 @@ export async function createAsset(data: Omit<Asset, 'id' | 'createdAt' | 'update
 
 /** Legt Standard-Kategorien und -Infofelder an, falls die Datenbank noch leer ist. */
 export async function seedDefaultsIfEmpty(): Promise<boolean> {
-  const { db } = getFirebase();
   const existing = await getDocs(collection(db, COLLECTIONS.categories));
   if (!existing.empty) return false;
   const batch = writeBatch(db);
@@ -305,7 +299,6 @@ export async function seedDefaultsIfEmpty(): Promise<boolean> {
  * dass gelöschte Felder nicht wiederkommen.
  */
 export async function seedLineFieldsOnce(): Promise<void> {
-  const { db } = getFirebase();
   const flag = doc(db, COLLECTIONS.counters, 'lineFieldsSeed');
   if ((await getDoc(flag)).exists()) return;
   const existing = await getDocs(collection(db, COLLECTIONS.lineFields));
@@ -323,7 +316,6 @@ export async function seedLineFieldsOnce(): Promise<void> {
  * in den Anlagen die NGO-Kopien und gewählten Optionen.
  */
 export async function purgeAllNgos(c: Catalog, saveBackup: (backup: unknown) => void): Promise<{ counts: { global: number; templates: number; types: number; assets: number; projects: number } }> {
-  const { db } = getFirebase();
   const projSnap = await getDocs(collection(db, COLLECTIONS.projects));
   const projects = projSnap.docs.map((d) => d.data() as { id: string; items?: { uid: string; selections?: unknown; ngo?: unknown }[] });
   const types = c.types.filter((t) => t.ngos?.length);
@@ -365,7 +357,7 @@ export function newId(prefix: string): string {
 let legacyIds: Promise<string[]> | null = null;
 export async function legacyBaukasten(assets: Asset[]): Promise<{ assets: Asset[]; templateIds: string[] }> {
   // 0.141: nur einmal je Sitzung lesen (vorher bei jeder Katalog-Änderung)
-  legacyIds ??= getDocs(collection(getFirebase().db, COLLECTIONS.legacyTemplates)).then((s) => s.docs.map((d) => d.id));
+  legacyIds ??= getDocs(collection(db, COLLECTIONS.legacyTemplates)).then((s) => s.docs.map((d) => d.id));
   legacyIds.catch(() => { legacyIds = null; });
   return { assets: assets.filter((a) => 'parametric' in a), templateIds: [...await legacyIds] };
 }
@@ -376,10 +368,10 @@ export async function deleteLegacyTemplate(id: string): Promise<void> {
 
 /** 0.268 CSV-Import: Vorlagen und Assets frisch aus der Datenbank lesen (Prüfung auf Doppelte direkt vor dem Speichern) */
 export async function getNgoTemplatesFresh(): Promise<NgoTemplate[]> {
-  return (await getDocs(collection(getFirebase().db, COLLECTIONS.ngoTemplates))).docs.map((d) => d.data() as NgoTemplate);
+  return (await getDocs(collection(db, COLLECTIONS.ngoTemplates))).docs.map((d) => d.data() as NgoTemplate);
 }
 export async function getAssetsFresh(): Promise<Asset[]> {
-  return (await getDocs(collection(getFirebase().db, COLLECTIONS.assets))).docs.map((d) => d.data() as Asset);
+  return (await getDocs(collection(db, COLLECTIONS.assets))).docs.map((d) => d.data() as Asset);
 }
 /** 0.268 CSV-Import: bei vorhandenen Assets nur das Kurzzeichen nachtragen */
 export async function setAssetKurz(list: { id: string; kurz: string }[]): Promise<void> {

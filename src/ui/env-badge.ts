@@ -1,5 +1,5 @@
 // 0.456: Kennzeichnung der Test-Umgebung. Nur sichtbar, wenn beim Bauen VITE_ENV_LABEL gesetzt ist
-// (steht in .env.azure-test). Produktiv und Firebase setzen nichts → dort ändert sich nichts.
+// (steht in .env.azure-test). Produktiv setzt nichts → dort ändert sich nichts.
 
 const ICON = (
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#ea580c"/>'

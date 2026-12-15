@@ -1,7 +1,6 @@
 name: Azure Umgebung anlegen/aktualisieren
 
 # Nur von Hand startbar (Actions → "Azure Umgebung anlegen/aktualisieren" → Run workflow).
-# Ändert NICHTS an der Live-Seite auf Firebase.
 on:
   workflow_dispatch:
     inputs:

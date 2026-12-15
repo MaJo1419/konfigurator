@@ -6,7 +6,7 @@ import { navigate, routeParam } from '@/core/router';
 import { asWwSeite, isGroup, kennung, type Asset } from '@/domain/catalog';
 import { esc, toast } from '@/ui/dom';
 import { renderLayout } from '@/ui/layout';
-import { renderAdminLogin } from './admin-page';
+import { renderAdminOnly } from './admin-page';
 import { assetFormParts, bindAssetForm, copyAssetDialog, openAssetWindow, readAssetForm, removeAsset } from './assets-tab';
 import { bindPorts, portsTabHtml } from './ports-section';
 import { bindRules, rulesTabHtml } from './rules-section';
@@ -34,7 +34,7 @@ const TAB_KEY = 'konfigurator.assetTab';
  */
 export function renderAssetPage(root: HTMLElement): void | (() => void) {
   const main = renderLayout(root, { back: '#/admin?seite=assets', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Admin', href: '#/admin' }, { label: 'Assets', href: '#/admin?seite=assets' }, { label: 'Asset' }] });
-  if (!isAdmin()) return renderAdminLogin(main);
+  if (!isAdmin()) return renderAdminOnly(main);
   const id = routeParam('id') ?? '';
   const ownWindow = routeParam('fenster') === '1';
   main.classList.add('full');

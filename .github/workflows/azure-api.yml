@@ -2,7 +2,6 @@ name: Azure API veröffentlichen
 
 # Startet automatisch über „Release Test“ / „Freigabe Produktiv“ (oder von Hand). Baut die API als Docker-Bild, legt es bei GitHub (ghcr.io) ab,
 # richtet der API den Datenbank-Zugriff ein und stellt die neue Version in Azure ein.
-# Ändert NICHTS an der Live-Seite auf Firebase.
 on:
   workflow_dispatch:
     inputs:

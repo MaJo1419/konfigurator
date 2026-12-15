@@ -4,7 +4,7 @@ import { routeParam, navigate } from '@/core/router';
 import { newId, patchAsset, saveDrawSymbol, watchCatalog, watchColors, type Catalog } from '@/data/catalog-repo';
 import { getGlobalColors, setGlobalColors, setProjectColors } from '@/ui/color-picker';
 import type { DrawSymbol } from '@/domain/draw-symbols';
-import { authErrorText, isAdmin, loginAdmin } from '@/data/auth';
+import { isAdmin } from '@/data/auth';
 import type { ProcessDef } from '@/domain/simulation/process';
 import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
@@ -39,8 +39,6 @@ import { familyOf, genDerive, genKey, genOf, setLineVars, snapshotGen } from '@/
 import { presetAfter } from '@/domain/generators/pa';
 import { lineKinds, openLineDialog } from './line-info';
 import { myName, setMyName, startSoftLock, storedName, type LockMode } from './soft-lock';
-import { onUsage, resetUsage } from '@/data/usage';
-import { usageHtml } from './usage-view';
 import { createBackdropPanel } from './backdrop-panel';
 import { createCloudPanel } from './cloud-panel';
 import { CLOUD_DRAW_COLOR } from '@/domain/cloud';
@@ -267,8 +265,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <h4>Dein Name</h4>
             <label class="my-name">Wird den anderen gezeigt, wenn du eine Anlage bearbeitest <input data-my-name maxlength="40" value="${esc(storedName())}" placeholder="Pflicht" required autocomplete="given-name" /></label>
             ${spaceMouse.supported ? `<h4>3D-Maus (SpaceMouse)</h4><div class="sm-box" data-sm></div>` : ''}
-            <h4>Datenbank-Zugriffe (Test)</h4>
-            <div class="usage-box" data-usage></div>
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
@@ -3662,8 +3658,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   /**
    * 0.146: Funktionen + Maße einer Position als neuen Vorschlag in den Katalog (Admin → Bearbeitung).
-   * Den Katalog darf nur der Admin ändern – ohne Admin-Anmeldung wird einmal das Admin-Passwort abgefragt.
-   * Hinweis: die Anmeldung als Admin baut die Seite neu auf (wie beim Admin-Bereich).
+   * Den Katalog darf nur der Admin ändern – alle anderen bekommen einen Hinweis.
    */
   async function processToCatalog(uid: string, proc: ProcessDef): Promise<boolean> {
     const it = project?.items.find((x) => x.uid === uid);
@@ -3679,26 +3674,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
       if (!confirm(`Als neuen Vorschlag in den Katalog übernehmen?\n${what}\n\nAndere Anlagen bekommen es als Katalog-Update angeboten.`)) return false;
       try { await save(); return true; } catch (e) { toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); return false; }
     }
-    return new Promise<boolean>((resolve) => {
-      let done = false;
-      openDialog({
-        title: 'Als Katalog-Vorschlag übernehmen',
-        body: `<p>${esc(what)} werden der neue Vorschlag für diese Maschine im Katalog.
-            Andere Anlagen bekommen es als Katalog-Update angeboten.</p>
-          <p class="muted small">Den Katalog darf nur der Admin ändern. Danach bleibst du als Admin angemeldet, die Seite lädt einmal neu.</p>
-          <label>Admin-Passwort <input name="password" type="password" autocomplete="current-password" required /></label>`,
-        submitLabel: 'Übernehmen',
-        onSubmit: async (form) => {
-          const pw = (form.elements.namedItem('password') as HTMLInputElement).value;
-          if (!pw) throw new Error('Bitte Admin-Passwort eingeben.');
-          try { await loginAdmin(pw); } catch (e) { throw new Error(authErrorText(e)); }
-          await save();
-          done = true;
-          resolve(true);
-        },
-        onClose: () => { if (!done) resolve(false); },
-      });
-    });
+    toast('Den Katalog darf nur der Admin ändern.', 'err');
+    return false;
   }
 
   /** 0.305 (Basti): ganze Linie als STEP (Solid Edge) oder IFC (Tekla) */
@@ -4367,16 +4344,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
       drawProject();
     },
   });
-  // 0.150: Zähler Lese-/Schreibvorgänge im 👁-Menü
-  const usageBox = $('[data-usage]');
-  const drawUsage = () => { if (!viewPop.hidden) usageBox.innerHTML = usageHtml(); };
-  const offUsage = onUsage(drawUsage);
-  const usageTimer = window.setInterval(drawUsage, 2000);
-  viewBtn.addEventListener('click', () => setTimeout(drawUsage));
-  usageBox.addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('[data-usage-reset]')) return;
-    resetUsage(); drawUsage();
-  });
   const nameIn = $<HTMLInputElement>('[data-my-name]');
   const onNameChange = () => {
     // 0.200: Name ist Pflicht – leer bleibt der alte
@@ -4395,7 +4362,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     walk.dispose();
     mirror.dispose();
     sub.dispose();
-    offUsage(); clearInterval(usageTimer);
     animBar?.close();
     offActions();
     root.removeEventListener('change', onShowChange);
