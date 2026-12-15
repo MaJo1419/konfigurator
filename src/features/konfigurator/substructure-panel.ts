@@ -1043,7 +1043,7 @@ export function createSubstructurePanel(o: {
     draw();
     pushScene();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   pop.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;

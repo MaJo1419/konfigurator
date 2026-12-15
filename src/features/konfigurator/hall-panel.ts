@@ -222,7 +222,7 @@ export function createHallPanel(o: {
     pop.hidden = !on;
     draw();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   pop.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;

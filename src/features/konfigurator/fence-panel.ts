@@ -279,7 +279,7 @@ export function createFencePanel(o: {
     if (!on && layer?.isDrawing()) layer.stopDraw(true);
     draw();
   }
-  o.button.addEventListener('click', () => show(pop.hidden));
+  o.button.addEventListener('click', () => show(!!pop.hidden));
 
   // ---------- Bedienung im Fenster ----------
   const curIns = (): { f: Fence; i: FenceInsert } | null => {
