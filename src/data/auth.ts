@@ -43,6 +43,11 @@ export function isAdmin(user: User | null = az ? currentAzureUser() : getFirebas
   return !!user && !!adminEmail && user.email === adminEmail;
 }
 
+/** 0.457: Rolle „Leser“ (nur Azure/Entra): darf alles ansehen, aber nichts ändern. Firebase kennt diese Rolle nicht. */
+export function isReader(user: User | null = az ? currentAzureUser() : null): boolean {
+  return az && user?.role === 'reader';
+}
+
 export async function logout(): Promise<void> {
   if (az) return azureLogout();
   await signOut(getFirebase().auth);
