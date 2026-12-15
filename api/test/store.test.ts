@@ -131,3 +131,37 @@ describe('Microsoft-Anmeldung', () => {
     expect(await call(null)).toBeNull();
   });
 });
+
+describe('Store mit Blob-Lager', () => {
+  it('legt Chunks im Blob-Lager ab, liest sie zurück, löscht sie und migriert Altbestand', async () => {
+    const { MemoryBlobStore } = await import('../src/blob.js');
+    const db = await freshDb();
+    const blobs = new MemoryBlobStore();
+    const plain = new Store(db);            // wie vorher: alles in der Datenbank
+    await plain.apply([{ op: 'set', col: 'modelFiles/m1/chunks', id: '0', data: { data: { __bytes: 'AAAA' } } }]);
+    const st = new Store(db, blobs);
+    // Altbestand wird weiter gelesen
+    expect((await st.get('modelFiles/m1/chunks', '0'))?.data).toEqual({ data: { __bytes: 'AAAA' } });
+    // Neuer Chunk landet im Blob-Lager, Datenbank hält nur die Marke
+    await st.apply([{ op: 'set', col: 'modelFiles/m1/chunks', id: '1', data: { data: { __bytes: 'BBBB' } } }]);
+    expect([...blobs.items.keys()]).toEqual(['modelFiles/m1/chunks/1']);
+    const raw = await db.selectFrom('docs').select('data').where('id', '=', '1').executeTakeFirstOrThrow();
+    expect(raw.data).toBe('{"__blob":1}');
+    expect((await st.get('modelFiles/m1/chunks', '1'))?.data).toEqual({ data: { __bytes: 'BBBB' } });
+    expect((await st.list('modelFiles/m1/chunks')).map((d) => d.data)).toHaveLength(2);
+    const ch = await st.changes(0);
+    expect(ch.changes.find((c) => c.id === '1')?.data).toEqual({ data: { __bytes: 'BBBB' } });
+    // normale Dokumente bleiben in der Datenbank
+    await st.apply([{ op: 'set', col: 'projects', id: 'p', data: { n: 1 } }]);
+    expect(blobs.items.size).toBe(1);
+    // Migration
+    expect(await st.migrateBlobs()).toEqual({ moved: 1, remaining: 0 });
+    expect([...blobs.items.keys()].sort()).toEqual(['modelFiles/m1/chunks/0', 'modelFiles/m1/chunks/1']);
+    expect((await st.get('modelFiles/m1/chunks', '0'))?.data).toEqual({ data: { __bytes: 'AAAA' } });
+    expect(await st.migrateBlobs()).toEqual({ moved: 0, remaining: 0 });
+    // Löschen räumt das Blob auf
+    await st.apply([{ op: 'delete', col: 'modelFiles/m1/chunks', id: '0' }]);
+    expect(blobs.items.has('modelFiles/m1/chunks/0')).toBe(false);
+    expect(await st.get('modelFiles/m1/chunks', '0')).toBeNull();
+  });
+});
