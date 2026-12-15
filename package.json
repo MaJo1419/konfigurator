@@ -24,13 +24,13 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "pdfmake": "^0.3.16",
-    "three": "^0.181.2",
-    "three-bvh-csg": "^0.0.18",
-    "three-mesh-bvh": "^0.9.18",
+    "three": "^0.187.0",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1",
     "web-ifc": "^0.0.81"
   },
   "devDependencies": {
-    "@types/three": "^0.181.0",
+    "@types/three": "^0.187.0",
     "typescript": "~5.9.3",
     "vite": "^7.3.8",
     "vite-plugin-pwa": "^2.0.0",
