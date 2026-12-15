@@ -1,9 +1,8 @@
 name: Deploy to Firebase
 
-# Läuft nicht mehr bei jedem Merge, sondern nur über „Freigabe Produktiv“ (release-prod.yml)
-# oder von Hand (Actions → Deploy to Firebase → Run workflow).
+# Seit 2026-12-15 nur noch von Hand (Actions → Deploy to Firebase → Run workflow), als Notfall-Rückfall.
+# „Freigabe Produktiv“ (release-prod.yml) pflegt Firebase nicht mehr mit.
 on:
-  workflow_call:
   workflow_dispatch:
 
 # Der Ablauf braucht nur Leserechte aufs Repo (Code auschecken). Deploy läuft über das Dienstkonto.
