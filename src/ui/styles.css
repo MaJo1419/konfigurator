@@ -4510,3 +4510,10 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .drw-bomoff span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .drw-bomoff svg { width: 16px; height: 16px; }
 .drw-bomoff button { min-height: 28px; padding: 0 12px; border-radius: var(--r-pill); border: 0; background: var(--accent); color: var(--accent-fg); font-weight: 600; cursor: pointer; }
+
+/* 0.456: Test-Umgebung klar kennzeichnen (nur wenn VITE_ENV_LABEL gesetzt ist) */
+.env-badge {
+  position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 100000;
+  background: #ea580c; color: #fff; font: 600 12px/1 system-ui, sans-serif; letter-spacing: .04em;
+  padding: 3px 14px 4px; border-radius: 0 0 8px 8px; pointer-events: none; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+}
