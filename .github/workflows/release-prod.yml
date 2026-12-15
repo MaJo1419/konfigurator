@@ -1,20 +1,57 @@
 name: Freigabe Produktiv
+# Der Kommentar (falls eingegeben) steht in der Liste der Läufe hinter dem Namen.
+run-name: Freigabe Produktiv${{ inputs.notiz && format(' – {0}', inputs.notiz) || '' }}
 
 # Von Hand per Knopf (Actions → Freigabe Produktiv → Run workflow), nachdem der Stand in Azure Test geprüft ist.
 # Bringt den aktuellen Stand von main nach Azure Produktiv.
 on:
   workflow_dispatch:
+    inputs:
+      notiz:
+        description: 'Kommentar (optional), z. B. „0.463 Firebase raus“ – erscheint in der Liste der Läufe'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   id-token: write
   contents: read
   packages: write
+  actions: read
 
 concurrency:
   group: release-prod
   cancel-in-progress: false
 
 jobs:
+  # Schreibt eine Übersicht „was geht jetzt live“ auf die Seite des Laufs (Zusammenfassung). Hält nichts auf.
+  uebersicht:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Übersicht schreiben
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIZ: ${{ inputs.notiz }}
+        run: |
+          VERSION=$(node -p "require('./package.json').appVersion")
+          PREV=$(gh api "repos/${{ github.repository }}/actions/workflows/release-prod.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          {
+            echo "## Freigabe Produktiv – Version $VERSION"
+            [ -n "$NOTIZ" ] && echo "**Kommentar:** $NOTIZ"
+            echo
+            if [ -n "$PREV" ] && git merge-base --is-ancestor "$PREV" HEAD 2>/dev/null; then
+              echo "### Neu seit der letzten Produktiv-Freigabe"
+              LIST=$(git log --pretty='- %s' "$PREV..HEAD")
+            else
+              echo "### Letzte Änderungen"
+              LIST=$(git log --pretty='- %s' -15)
+            fi
+            echo "${LIST:-- (keine neuen Änderungen)}"
+          } >> "$GITHUB_STEP_SUMMARY"
   api:
     uses: ./.github/workflows/azure-api.yml
     with:
