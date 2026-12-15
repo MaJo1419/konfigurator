@@ -5,6 +5,7 @@ import { cloneDocument, dedup, flatten, join, meshopt, prune, simplify, weld } f
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import wasmUrl from 'occt-import-js/dist/occt-import-js.wasm?url';
 import { readStepFrames } from './step-frames';
+import { dedupAccessorsFast } from './import-parse';
 import { readGlbFrames } from './glb-frames';
 
 /**
@@ -125,7 +126,9 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
     progress('Modell wird optimiert …');
     dropNonTriangles(doc);
     // gleiche Materialien zusammenfassen und Teile zusammenlegen: deutlich kleiner und schneller in der Ansicht
-    await doc.transform(dedup(), flatten(), join({ keepNamed: false }), weld(), prune());
+    // 0.462: gleiche Datenblöcke linear zusammenlegen (dedup() von glTF-Transform vergleicht sie paarweise – bei vielen Teilen Minuten)
+    dedupAccessorsFast(doc);
+    await doc.transform(dedup({ propertyTypes: ['Material', 'Mesh', 'Texture'] }), flatten(), join({ keepNamed: false }), weld(), prune());
     const before = triangles(doc);
     if (!before) {
       throw new Error(kind === 'step'

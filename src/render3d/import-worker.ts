@@ -1,11 +1,11 @@
 /// <reference lib="webworker" />
 import { Logger, WebIO, type Document } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { cloneDocument, dedup, meshopt, prune, simplify, weld } from '@gltf-transform/functions';
+import { cloneDocument, meshopt, prune, simplify, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import occtWasm from 'occt-import-js/dist/occt-import-js.wasm?url';
 import ifcWasm from 'web-ifc/web-ifc.wasm?url';
-import { partsToDocument, readIfc, readStep, type IfcApiLike, type OcctLike, type RawPart } from './import-parse';
+import { dedupAccessorsFast, partsToDocument, readIfc, readStep, type IfcApiLike, type OcctLike, type RawPart } from './import-parse';
 import type { Import3dKind, Import3dPart } from '@/domain/import3d';
 
 /**
@@ -107,7 +107,9 @@ self.onmessage = async (e: MessageEvent<ImportIn>) => {
     doc.setLogger(quiet);
     const parts: Import3dPart[] = raw.map((p) => ({ name: p.name, type: p.type }));
     raw.length = 0;
-    await doc.transform(dedup({ propertyTypes: ['Material', 'Accessor'] }), weld(), prune({ keepLeaves: true, keepExtras: true }));
+    // 0.462: kein dedup() von glTF-Transform – vergleicht tausende gleich große Schrauben paarweise (Minuten).
+    // Farben sind in partsToDocument schon zusammengelegt, gleiche Datenblöcke legt dedupAccessorsFast linear zusammen.
+    await doc.transform(weld(), prune({ keepLeaves: true, keepExtras: true }));
     const before = triangles(doc);
     const start = Math.min(1, MAX_TRIANGLES / Math.max(1, before));
     const steps = [0, 1, 2, 3, 4, 5].map((i) => start / 2 ** i).filter((r) => r > 0.005);
@@ -116,7 +118,9 @@ self.onmessage = async (e: MessageEvent<ImportIn>) => {
       if (ratio < 1) progress(`Modell wird vereinfacht (auf ${Math.max(1, Math.round(ratio * 100))} % der Dreiecke) …`);
       const d = cloneDocument(doc);
       if (ratio < 1) await d.transform(simplify({ simplifier: MeshoptSimplifier, ratio, error }), prune({ keepLeaves: true, keepExtras: true }));
-      await d.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16 }));
+      await d.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, cleanup: false }));
+      dedupAccessorsFast(d);
+      await d.transform(prune({ propertyTypes: ['Accessor'], keepLeaves: true, keepExtras: true, keepAttributes: true, keepIndices: true }));
       const glb = await io.writeBinary(d);
       const stored = await gzipSize(glb);
       if (stored <= maxBytes) {

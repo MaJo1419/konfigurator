@@ -107,10 +107,13 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   holder.matrixAutoUpdate = false;
   scene.add(holder);
 
+  /** 0.461: Bildfläche wurde geleert (Größe geändert) → im nächsten Bild sofort neu zeichnen */
+  let forceDraw = true;
   const resize = () => {
     const w = container.clientWidth || 300;
     const h = container.clientHeight || 220;
     renderer.setSize(w, h, false);
+    forceDraw = true;
     setFrustum(w / h);
   };
   function setFrustum(aspect: number) {
@@ -381,10 +384,23 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   // 0.081: 3D-Maus – Taste = alles zeigen
   const shown = () => container.isConnected && container.getClientRects().length > 0;
   const offSpaceBtn = spaceMouse.onButton(() => { if (shown()) fit(true); });
+  // 0.461 Leistung: ohne Bedienung nur ~4 Bilder/s, jede Eingabe weckt die volle Bildrate für gut 1 s
+  const IDLE_MS = 250;
+  let busyUntil = performance.now() + 2000;
+  let lastDraw = 0;
+  const wake = () => { busyUntil = performance.now() + 1200; };
+  const wakeMove = (e: PointerEvent) => { if (e.buttons || container.contains(e.target as Node)) wake(); };
+  const WAKE_EVENTS = ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'resize', 'focus'] as const;
+  for (const ev of WAKE_EVENTS) window.addEventListener(ev, wake, { capture: true, passive: true });
+  window.addEventListener('pointermove', wakeMove, { capture: true, passive: true });
+  controls.addEventListener('change', wake);
   const loop = () => {
     const now = performance.now();
-    if (shown() && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize)) anim = null;
+    if (shown() && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize)) { anim = null; wake(); }
     lastT = now;
+    if (!(now < busyUntil || anim || forceDraw) && now - lastDraw < IDLE_MS) { raf = requestAnimationFrame(loop); return; }
+    lastDraw = now;
+    forceDraw = false;
     if (anim) {
       const t = Math.min(1, (performance.now() - anim.t0) / 350);
       const k = t * t * (3 - 2 * t);
@@ -582,6 +598,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     },
     dispose() {
       cancelAnimationFrame(raf);
+      for (const ev of WAKE_EVENTS) window.removeEventListener(ev, wake, { capture: true });
+      window.removeEventListener('pointermove', wakeMove, { capture: true });
+      controls.removeEventListener('change', wake);
       offSpaceBtn();
       ro.disconnect();
       controls.dispose();

@@ -43,6 +43,30 @@ rep("\nwindow.__hm = ", "\n" + open(os.path.join(here, 'glbks.js'), encoding='ut
 # Teil-KS schon) – dann wird es mit seiner Lage in der Baugruppe übernommen; übrige KS weiter nur von der obersten Ebene
 rep("    if (!opts.all && up.has(find(owner))) continue;", "    if (!opts.all && up.has(find(owner)) && !(opts.zero && opts.zero(name))) continue;", 1)
 rep("for (const c of stepCoordSystems(txt)) state.frames.push(", "for (const c of pickZeroKs(stepCoordSystems(txt, { zero: isZeroKs }))) state.frames.push(", 1)
+# 0.429: schneller laden – Zwischenspeicher im Browser + mehr Kerne, gleichmäßige Pakete
+rep("\nwindow.__hm = ", "\n" + open(os.path.join(here, 'speed.js'), encoding='utf-8').read() + "\nwindow.__hm = ", 1)
+rep("({ buf: new Uint8Array(await f.arrayBuffer()), name: f.name })", "({ buf: new Uint8Array(await f.arrayBuffer()), name: f.name, mtime: f.lastModified })", 1)
+rep("const SPLIT_MIN = 12e6, SPLIT_BUDGET = 8e6;", "const SPLIT_MIN = 4e6;", 1)
+rep("  const maxPar = Math.max(1, Math.min(cores >= 8 ? 4 : 3, cores - 1));", "  const maxPar = hmParallel(cores);\n  const budget = hmBudget(total, maxPar);\n  const fromCache = new Set();", 1)
+rep("""      const params = tessParams(buf.byteLength);
+      const isStep""", """      const params = tessParams(buf.byteLength);
+      const hit = await hmCacheGet(hmCacheKey(list[fi], params));
+      if (hit) { fromCache.add(fi); hit.forEach((res) => jobs.push({ fi, name, params, res })); continue; }
+      const isStep""", 1)
+rep("budget: SPLIT_BUDGET }", "budget }", 1)
+rep("""    const runOne = async (i) => {
+      const j = jobs[i];
+""", """    const runOne = async (i) => {
+      const j = jobs[i];
+      if (j.res) { results[i] = j.res; done++; upd(); return; }
+""", 1)
+rep("""    const firstSize = jobs[0].buf.byteLength;""", """    const firstSize = jobs[0].buf ? jobs[0].buf.byteLength : 0;""", 1)
+rep("""    var readResults = results;""", """    var readResults = results;
+    // frisch gelesene Dateien für das nächste Öffnen merken (vor buildParts, das die Daten weiterverwendet)
+    list.forEach((f, fi) => {
+      if (fromCache.has(fi)) return;
+      hmCachePut(hmCacheKey(f, jobs.find((j) => j.fi === fi).params), results.filter((_, i) => jobs[i].fi === fi));
+    });""", 1)
 assert 'cdn.jsdelivr.net/npm/three' not in s and 'meshoptimizer@' not in s and 'fflate@' not in s
 open(dst, 'w', encoding='utf-8').write(s)
 print('ok', s.count('cdn.jsdelivr'))
