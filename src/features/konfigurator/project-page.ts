@@ -207,16 +207,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
     <div class="plant">
       <div class="plant-host" data-host><span class="plant-loading muted">3D wird geladen …</span></div>
       <header class="plant-top">
+        <div class="tb-head">
         <a class="pill-btn round" href="#/konfigurator" data-back aria-label="Zurück zu allen Anlagen" title="Alle Anlagen">${UI_ICONS.back}</a>
+        <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
+        <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
+        <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
+          <span class="spacer"></span>
+          <div class="tb-sys"><div class="tb-row">
+        <button type="button" class="pill-btn round hide-sm" data-action="hub" aria-pressed="false" title="Funktionszentrale: alle Fenster in einem eigenen Fenster (zweiter Bildschirm, Vollbild) – oben zwischen den Fenstern umschalten, das 3D hier ändert sich live" aria-label="Funktionszentrale">${UI_ICONS.hub}</button>
+        <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
+        ${helpButtonHtml('pill-btn round')}
+        <span class="pill-btn round theme">${sizeButtonHtml()}</span>
+        <span class="pill-btn round theme">${themeButtonHtml()}</span>
+        ${versionHtml()}
+          </div></div>
+        </div>
+        <div class="tb-tools">
+        <div class="tb-grp" data-grp="docs"><div class="tb-row">
         <button type="button" class="pill-btn round" data-action="line-info" title="Verkaufs-Infos: WW-Seite, Layoutnummer, Kunde, Geschwindigkeit, Linienart, Höhe" aria-label="Verkaufs-Infos">${UI_ICONS.info}</button>
         <button type="button" class="pill-btn round" data-action="offer" title="Angebot (PDF) herunterladen" aria-label="Angebot als PDF herunterladen">${UI_ICONS.offer}</button>
         <button type="button" class="pill-btn round" data-action="drawing" title="Zeichnung: Blatt mit Rahmen, Schriftkopf und Draufsicht – als PDF" aria-label="Zeichnung">${UI_ICONS.drawing}</button>
         <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge), IFC (Tekla) oder GLB – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC/GLB">${UI_ICONS.cadExport}</button>
-        <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
-        <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
-        <button type="button" class="pill-btn save-state" data-save-state data-action="save-now" data-s="ok"><span class="ss-dot" aria-hidden="true"></span><span data-save-text>Gespeichert</span></button>
-        <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
-        <span class="spacer"></span>
+        </div><span class="tb-cap">Dokumente</span></div>
+        <div class="tb-grp" data-grp="edit"><div class="tb-row">
         <div class="pill-group">
           <button type="button" class="pill-btn round" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>${UI_ICONS.undo}</button>
           <button type="button" class="pill-btn round" data-action="redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>${UI_ICONS.redo}</button>
@@ -225,6 +238,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <div class="view-pop undo-pop" data-undo-pop hidden role="dialog" aria-label="Verlauf"></div>
           </div>
         </div>
+        <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
+        <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
+        </div><span class="tb-cap">Bearbeiten</span></div>
+        <div class="tb-grp" data-grp="view"><div class="tb-row">
         <div class="pill seg2" role="group" aria-label="Ansicht">
           <button type="button" data-view="3d" aria-pressed="true">3D</button>
           <button type="button" data-view="plan" aria-pressed="false">Grundriss</button>
@@ -265,27 +282,27 @@ export function renderProjectPage(root: HTMLElement): () => void {
             <p class="note">Gilt für die ganze Anlage und wird in diesem Browser gemerkt. Ausgeblendete Punkte bekommen kein ⊕, beim Ziehen rastet die Maschine trotzdem dort ein.</p>
           </div>
         </div>
-        <button type="button" class="pill-btn round" data-action="boxsel" aria-pressed="false" title="Rahmenauswahl (Taste B) – wie AutoCAD: von links nach rechts aufziehen = nur was ganz drin liegt, von rechts nach links = alles, was der Rahmen berührt. Ohne Knopf: Umschalt + Ziehen" aria-label="Rahmenauswahl">${UI_ICONS.boxsel}</button>
-        <button type="button" class="pill-btn round" data-action="measure" aria-pressed="false" title="Messen: zwei Punkte an Maschinen oder Hintergründen anklicken (Ecken, Kanten, Mitten rasten ein) – Abstand und ΔX/ΔY/ΔZ" aria-label="Messen">${UI_ICONS.measure}</button>
-        <button type="button" class="pill-btn round" data-action="fn-pos" aria-expanded="false" title="Positionen: Liste aller Maschinen der Anlage mit Bereichen und Preisen" aria-label="Positionen">${UI_ICONS.list}</button>
-        <button type="button" class="pill-btn round" data-action="fn-anim" aria-expanded="false" title="Kapa / Animation: Stamm läuft durch die Linie, Kapazität, Schnittbilder" aria-label="Kapa / Animation">${UI_ICONS.capa}</button>
+        <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
+        </div><span class="tb-cap">Ansicht</span></div>
+        <div class="tb-grp" data-grp="build"><div class="tb-row">
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
         <button type="button" class="pill-btn round" data-hall aria-expanded="false" title="Halle: Stützenraster und Sägeboden um die Linie (kein Dach) – Maße eintragen, die Halle baut sich sofort" aria-label="Halle">${UI_ICONS.hall}</button>
         <button type="button" class="pill-btn round" data-walk aria-expanded="false" title="Übergänge und Laufwege: Laufsteg oder Übergang im 3D zeichnen, Treppen mit Zwischenpodesten und Geländer anhängen" aria-label="Übergänge und Laufwege">${UI_ICONS.walk}</button>
         <button type="button" class="pill-btn round" data-sub aria-expanded="false" title="Fundament &amp; Stahlunterbau: Linienzug in der Draufsicht zeichnen – je Abschnitt Fundament (Wandscheiben) oder Stahlträger mit Stützen, Querlage obendrauf" aria-label="Fundament und Stahlunterbau">${UI_ICONS.sub}</button>
         <button type="button" class="pill-btn round" data-mirror aria-expanded="false" title="Linie spiegeln: ganze Linie über die Y-Achse (Kopie daneben, verschiebbar in X) oder über die X-Achse (verschiebbar in Y) – mit Namen, in der Zeichnung je Ansicht wählbar" aria-label="Linie spiegeln">${UI_ICONS.mirror}</button>
-        <button type="button" class="pill-btn round" data-clouds aria-expanded="false" title="Punktwolken: 3D-Scan (E57, LAS, PLY, XYZ) z. B. der Bestandshalle als Referenz in die Anlage legen" aria-label="Punktwolken">${UI_ICONS.cloud}</button>
+        </div><span class="tb-cap">Aufbauen</span></div>
+        <div class="tb-grp" data-grp="refs"><div class="tb-row">
         <button type="button" class="pill-btn round" data-backdrops aria-expanded="false" title="Hintergründe: DWG/DXF (z. B. Hallen-Grundriss, Lageplan) unter die Anlage legen" aria-label="Hintergründe">${UI_ICONS.backdrop}</button>
+        <button type="button" class="pill-btn round" data-clouds aria-expanded="false" title="Punktwolken: 3D-Scan (E57, LAS, PLY, XYZ) z. B. der Bestandshalle als Referenz in die Anlage legen" aria-label="Punktwolken">${UI_ICONS.cloud}</button>
         <button type="button" class="pill-btn round" data-imp aria-expanded="false" title="3D-Import: fremde 3D-Daten in die Anlage holen – IFC (z. B. Kundenhalle aus Tekla) oder STEP (z. B. Bestandsanlage aus Solid Edge), mehrere nacheinander" aria-label="3D-Import">${UI_ICONS.import3d}</button>
-        <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
-        <button type="button" class="pill-btn round hide-sm" data-action="hub" aria-pressed="false" title="Funktionszentrale: alle Fenster in einem eigenen Fenster (zweiter Bildschirm, Vollbild) – oben zwischen den Fenstern umschalten, das 3D hier ändert sich live" aria-label="Funktionszentrale">${UI_ICONS.hub}</button>
-        <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
-        ${helpButtonHtml('pill-btn round')}
-        <span class="pill-btn round theme">${sizeButtonHtml()}</span>
-        <span class="pill-btn round theme">${themeButtonHtml()}</span>
-        ${versionHtml()}
+        </div><span class="tb-cap">Referenzen</span></div>
+        <div class="tb-grp" data-grp="eval"><div class="tb-row">
+        <button type="button" class="pill-btn round" data-action="fn-pos" aria-expanded="false" title="Positionen: Liste aller Maschinen der Anlage mit Bereichen und Preisen" aria-label="Positionen">${UI_ICONS.list}</button>
+        <button type="button" class="pill-btn round" data-action="fn-anim" aria-expanded="false" title="Kapa / Animation: Stamm läuft durch die Linie, Kapazität, Schnittbilder" aria-label="Kapa / Animation">${UI_ICONS.capa}</button>
+        </div><span class="tb-cap">Auswerten</span></div>
+        </div>
       </header>
-      ${statusBarHtml()}
+      ${statusBarHtml(`<button type="button" class="pill-btn save-state" data-save-state data-action="save-now" data-s="ok"><span class="ss-dot" aria-hidden="true"></span><span data-save-text>Gespeichert</span></button><span class="pill-btn save-state db-state" data-db-state data-s="ok" role="status"><span class="ss-dot" aria-hidden="true"></span><span data-db-text>Datenbank</span></span>`)}
 
       <div class="plant-empty" data-empty hidden>
         <p><strong>Die Anlage ist noch leer.</strong><br />Tippe auf das <b>＋</b> am Nullpunkt und wähle die erste Maschine. Danach geht es an den ⊕ der Maschinen weiter.</p>
@@ -504,10 +521,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
   window.addEventListener('resize', syncStripSpace);
   // 0.326: bricht die Knopfleiste oben auf schmalen Bildschirmen in eine zweite Zeile um, rücken die Fenster darunter mit (--tb-x)
   const topEl = $('.plant-top');
+  // 0.470: Knopfleiste = Kopfzeile + Block-Zeile; jede Höhe über der alten Einzelzeile (52 px) schiebt die Fenster darunter mit
   new ResizeObserver(() => {
-    const tops = [...topEl.children].filter((c) => (c as HTMLElement).offsetParent !== null).map((c) => c.getBoundingClientRect().top);
-    const x = tops.length ? Math.max(...tops) - Math.min(...tops) : 0;
-    plant.style.setProperty('--tb-x', `${x > 20 ? Math.round(x) : 0}px`);
+    const x = Math.max(0, Math.round(topEl.offsetHeight - 52));
+    plant.style.setProperty('--tb-x', `${x}px`);
   }).observe(topEl);
 
   // ---------- 0.297 (Basti): Fenster schweben als Karten über dem 3D (ersetzt 0.049 Positionsfenster); 0.464 ohne Seitenleiste ----------
@@ -2508,7 +2525,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.302: Statusleiste
     const selIt = selected ? project.items.find((x) => x.uid === selected) : undefined;
     const selA = selIt ? byId.get(selIt.assetId) : undefined;
-    status.set('sel', selIt ? `${labels.get(selIt.uid) ?? ''} ${selA?.name ?? ''}`.trim() : 'nichts ausgewählt');
+    status.set('sel', selIt ? [labels.get(selIt.uid), selA?.id ? `ID ${selA.id}` : '', selA?.name].filter(Boolean).join(' · ') : 'nichts ausgewählt', selA ? `${selA.name} – Asset-ID ${selA.id}` : '');
     status.set('count', String(project.items.length));
     status.set('mode', readOnly ? 'Nur lesen' : '');
     // 0.101: oben steht die Layoutnummer (Verkaufs-Infos); fehlt sie, der Name der Anlage
@@ -3288,11 +3305,26 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!pending) pending = project;
     try { await writeNow(true); toast('Gespeichert', 'ok'); } catch { toast(`Nicht gespeichert: ${saveErr} – wird automatisch wiederholt.`, 'err'); }
   }
+  /** 0.470 (Basti): Status der Datenbank-Verbindung eigene Anzeige – grün verbunden, rot getrennt (Änderungen warten dann) */
+  function drawDbState() {
+    const el = root.querySelector<HTMLElement>('[data-db-state]');
+    if (!el) return;
+    const c = connectionOk();
+    const [st, text, title] = c === false
+      ? ['err', 'Datenbank getrennt', 'Keine Verbindung zur Datenbank. Änderungen werden vorgemerkt und gespeichert, sobald sie wieder da ist.']
+      : c === true
+        ? ['ok', 'Datenbank verbunden', 'Verbindung zur Datenbank steht. Alle Änderungen werden live gespeichert und mit anderen abgeglichen.']
+        : ['ro', 'Datenbank …', 'Verbindung zur Datenbank wird geprüft.'];
+    el.dataset.s = st; el.title = title; el.setAttribute('aria-label', text);
+    el.querySelector('[data-db-text]')!.textContent = text;
+  }
   const offConn = onConnection((ok) => {
+    drawDbState();
     if (ok && saveState === 'error' && pending) void writeNow(true).catch(() => {});
     else drawSaveState();
   });
   drawSaveState();
+  drawDbState();
   /** noch nicht Gespeichertes: beim Schließen des Browsers nachfragen */
   const onBeforeUnload = (e: BeforeUnloadEvent) => { if (saveState === 'error' && pending) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', onBeforeUnload);
