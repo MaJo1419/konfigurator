@@ -4689,3 +4689,7 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
 .cat-swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .cat-swatches button[data-cp]:not(.btn) { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; background: var(--c); cursor: pointer; }
 .cat-swatches button.on { border-color: var(--fg); }
+
+/* 0.475: Chips erklärt */
+.strip-lbl, .strip-hint { align-self: center; white-space: nowrap; }
+.type-chip.cat b:where([style]) { min-width: 30px; }
