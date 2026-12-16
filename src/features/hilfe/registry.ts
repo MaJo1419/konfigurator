@@ -71,6 +71,8 @@ export const FEATURES: HelpFeature[] = [
     target: '[data-help-btn]', keys: ['Strg+K', '?', 'F1'] },
   { id: 'theme', title: 'Hell / Dunkel umschalten', place: 'ueberall', keywords: ['dunkel', 'hell', 'nachtmodus', 'dark', 'farbe', 'design'],
     text: 'Wechselt zwischen heller und dunkler Darstellung.', steps: ['Oben rechts auf den Knopf ☾ / ☀ klicken.'], target: '[data-theme-toggle]' },
+  { id: 'anzeige-groesse', title: 'Anzeigegröße (Klein bis Präsentation)', place: 'ueberall', keywords: ['größe', 'groß', 'klein', 'präsentation', 'beamer', 'tablet', 'touch', 'zoom', 'schrift', 'aa'],
+    text: 'Stellt Schrift und Knopfgrößen ein: Klein (Maus, viel Platz), Normal, Groß (Tablet) und Präsentation (Beamer, 100-Zoll-Touch). Wird im Browser gemerkt.', steps: ['Oben rechts auf „Aa“ tippen – jedes Mal geht es eine Stufe weiter.'], target: '[data-size-toggle]' },
   { id: 'version', title: 'Versionsnummer', place: 'ueberall', keywords: ['version', 'stand', 'nummer', 'aktuell'],
     text: 'Die aktuelle Version steht immer oben rechts (z. B. v0.301).', steps: ['Oben rechts in der Kopfzeile nachsehen.'], target: '.ver-tag' },
 
