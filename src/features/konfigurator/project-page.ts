@@ -213,6 +213,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
           <span class="spacer"></span>
+          <span class="tb-anim-slot" data-anim-slot></span>
           <div class="tb-sys"><div class="tb-row">
         <button type="button" class="pill-btn round hide-sm" data-action="hub" aria-pressed="false" title="Funktionszentrale: alle Fenster in einem eigenen Fenster (zweiter Bildschirm, Vollbild) – oben zwischen den Fenstern umschalten, das 3D hier ändert sich live" aria-label="Funktionszentrale">${UI_ICONS.hub}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>

@@ -3044,7 +3044,7 @@ h3 { color: var(--accent-strong); }
 .radial-btn kbd { display: none; }
 .radial-lbl { opacity: 0; transition: opacity .12s, transform .12s; }
 .radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { opacity: 1; }
-@media (hover: none) { .radial-lbl { opacity: 1; } }
+/* 0.472 (Basti): keine feste Beschriftung – Name nur beim Darüberfahren/Antippen-Halten (auch auf Touch-Geräten) */
 /* sanftes Schweben des ganzen Rings */
 .radial.show .radial-ring { animation: radial-float 3.2s ease-in-out .3s infinite; }
 @keyframes radial-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
@@ -4616,14 +4616,22 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
   .tb-tools .pill-btn.round { width: 40px; }
 }
 
-/* 0.470: Animation = schwebender, aufklappbarer Knopf unten links im 3D; Datenbank-Anzeige in der Kopfzeile */
+/* 0.471: Animation oben in der Kopfzeile, aufgeklappt nach links; Fallback schwebend unten links */
 .plant > .anim-bar.anim-float { position: absolute; top: auto; left: 12px; right: auto; transform: none; bottom: calc(var(--sb, 0px) + var(--bar-h, 26px) + 12px);
   z-index: 6; width: max-content; max-width: calc(100% - 24px); background: var(--nx-bar); border: 1px solid var(--border-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-md); }
-.plant > .anim-bar.anim-float .anim-fold { height: 44px; }
+.tb-anim-slot { display: inline-flex; align-items: center; min-width: 0; }
+.tb-anim-slot:empty { display: none; }
+.tb-head .anim-bar { position: static; transform: none; top: auto; left: auto; width: auto; max-width: none; flex-wrap: nowrap; margin: 0 2px;
+  background: var(--nx-btn); border: 1px solid var(--border-strong); border-radius: var(--r-lg); box-shadow: var(--nx-btn-hi), var(--shadow-sm); }
+.tb-head .anim-bar .anim-main { flex-wrap: nowrap; gap: 6px; width: auto; }
+.tb-head .anim-bar .anim-fold { height: 42px; }
+.tb-head .anim-bar:not(.folded) .anim-stats { display: none; }
+@media (min-width: 1700px) { .tb-head .anim-bar:not(.folded) .anim-stats { display: inline-flex; flex-wrap: nowrap; } }
+@media (max-width: 760px) { .tb-head .anim-bar { order: 2; } }
 .db-state { cursor: default; }
 .db-state:hover { background: transparent; border-color: transparent; }
 .db-state[data-s="ok"] { color: var(--muted); }
-@media (max-width: 760px) { .plant > .anim-bar.anim-float { left: 12px; bottom: calc(var(--sb, 0px) + 44px); } .plant-top .pill-btn.db-state [data-db-text] { display: none; } }
+@media (max-width: 760px) { .plant > .anim-bar.anim-float { left: 12px; bottom: calc(var(--sb, 0px) + 44px); } }
 
 /* 0.470: Speicherstand + Datenbank ganz links in der Fußzeile (Basti) */
 .cad-status { height: auto; min-height: var(--bar-h); }
