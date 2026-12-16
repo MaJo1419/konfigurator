@@ -1,7 +1,7 @@
 /**
  * 0.466 (Basti): Rücksicherungen je Anlage.
  * Beim Schließen einer Anlage (nach Änderungen) wird ihr Stand als Speicherstand abgelegt – je Anlage (= je Version)
- * die letzten drei. Zwischenspeicherungen zählen nicht. In der Anlagenübersicht lässt sich jeder davon zurückholen;
+ * die letzten fünf (Admin stellt es ein). Zwischenspeicherungen zählen nicht. In der Anlagenübersicht lässt sich jeder davon zurückholen;
  * der Stand von davor wandert dabei in denselben Platz, es geht also nichts verloren.
  */
 import { db, doc, getDoc, setDoc, deleteDoc } from './fs';
@@ -9,7 +9,22 @@ import { COLLECTIONS } from './collections';
 import type { Project } from '@/domain/catalog';
 import { stableJson } from '@/domain/project-merge';
 
-export const BACKUP_SLOTS = 3;
+/** Standard-Anzahl Rücksicherungen je Anlage; der Admin stellt sie unter Einstellungen → Sicherung ein (0.468) */
+export const BACKUP_DEFAULT = 5;
+export const BACKUP_MAX = 20;
+/** Plätze, die beim Lesen/Löschen durchsucht werden (so bleibt nach Verkleinern nichts liegen) */
+const SCAN = BACKUP_MAX;
+const settingsRef = () => doc(db, COLLECTIONS.settings, 'backupSettings');
+const clampSlots = (n: unknown) => { const v = Math.round(Number(n)); return Number.isFinite(v) ? Math.min(BACKUP_MAX, Math.max(1, v)) : BACKUP_DEFAULT; };
+
+export async function getBackupSlots(): Promise<number> {
+  try { const sn = await getDoc(settingsRef()); return sn.exists() ? clampSlots((sn.data() as { slots?: number }).slots) : BACKUP_DEFAULT; } catch { return BACKUP_DEFAULT; }
+}
+export async function setBackupSlots(n: number): Promise<number> {
+  const slots = clampSlots(n);
+  await setDoc(settingsRef(), { slots, updatedAt: Date.now() });
+  return slots;
+}
 
 export interface ProjectBackup {
   projectId: string;
@@ -30,7 +45,7 @@ const content = (p: Project) => { const { updatedAt: _u, reprice: _r, ...rest } 
 /** alle Speicherstände einer Anlage, neueste zuerst */
 export async function listBackups(pid: string): Promise<ProjectBackup[]> {
   const out: ProjectBackup[] = [];
-  for (let i = 0; i < BACKUP_SLOTS; i++) {
+  for (let i = 0; i < SCAN; i++) {
     const s = await getDoc(ref(pid, i));
     if (s.exists()) out.push(s.data() as ProjectBackup);
   }
@@ -38,17 +53,20 @@ export async function listBackups(pid: string): Promise<ProjectBackup[]> {
 }
 
 /** freier oder ältester Platz */
-const slotFor = (list: ProjectBackup[]) => {
-  for (let i = 0; i < BACKUP_SLOTS; i++) if (!list.some((b) => b.slot === i)) return i;
+const slotFor = (list: ProjectBackup[], max: number) => {
+  for (let i = 0; i < max; i++) if (!list.some((b) => b.slot === i)) return i;
   return [...list].sort((a, b) => a.at - b.at)[0].slot;
 };
 
 /** Speicherstand beim Schließen ablegen; gleicher Inhalt wie der neueste = nichts tun. true = abgelegt */
 export async function writeBackup(p: Project, by: string): Promise<boolean> {
-  const list = await listBackups(p.id);
+  const [list, max] = await Promise.all([listBackups(p.id), getBackupSlots()]);
   if (list[0] && content(list[0].data) === content(p)) return false;
-  const b: ProjectBackup = { projectId: p.id, slot: slotFor(list), at: Date.now(), by, kind: 'close', data: p };
+  const b: ProjectBackup = { projectId: p.id, slot: slotFor(list, max), at: Date.now(), by, kind: 'close', data: p };
   await setDoc(ref(p.id, b.slot), JSON.parse(JSON.stringify(b)) as ProjectBackup);
+  // Anzahl wurde verkleinert → älteste überzählige weg (der neue Stand zählt mit)
+  const all = [...list.filter((x) => x.slot !== b.slot), b].sort((x, y) => y.at - x.at);
+  for (const old of all.slice(max)) await deleteDoc(ref(p.id, old.slot)).catch(() => {});
   return true;
 }
 
@@ -69,7 +87,7 @@ export async function restoreBackup(pid: string, slot: number, current: Project,
 
 /** beim Löschen der Anlage mit weg */
 export async function deleteBackups(pid: string): Promise<void> {
-  for (let i = 0; i < BACKUP_SLOTS; i++) await deleteDoc(ref(pid, i)).catch(() => {});
+  for (let i = 0; i < SCAN; i++) await deleteDoc(ref(pid, i)).catch(() => {});
 }
 
 /** Datei (Hintergrund, 3D-Import, Punktwolke) steckt noch in einer Rücksicherung der Anlage → nicht löschen */
