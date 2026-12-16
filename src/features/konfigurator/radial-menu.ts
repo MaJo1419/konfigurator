@@ -123,7 +123,7 @@ export function createRadialMenu(items: () => RadialItem[], opts: { onConfigure?
         // Beschriftung außen am Knopf, je nach Lage links/rechts/oben/unten
         const pos = narrow ? (Math.abs(bx) < 20 && by < 0 ? 'top' : 'bottom') : Math.abs(bx) < 20 ? (by < 0 ? 'top' : 'bottom') : bx > 0 ? 'right' : 'left';
         return `<button type="button" role="menuitem" class="radial-btn${it.on?.() ? ' on' : ''}" data-rad="${i}" data-rad-id="${esc(it.id)}" style="--x:${bx.toFixed(1)}px;--y:${by.toFixed(1)}px;--d:${i * 18}ms"
-          ${it.disabled?.() ? 'disabled' : ''} aria-label="${esc(it.label)}">${it.icon}<span class="radial-lbl ${pos}">${esc(it.label)}</span></button>`;
+          ${it.disabled?.() ? 'disabled' : ''} aria-label="${esc(it.label)}" title="${esc(it.label)}">${it.icon}<span class="radial-lbl ${pos}">${esc(it.label)}</span></button>`;
       }).join('')}
     </div>`;
     document.body.append(r);

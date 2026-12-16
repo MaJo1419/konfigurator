@@ -3044,7 +3044,7 @@ h3 { color: var(--accent-strong); }
 .radial-btn kbd { display: none; }
 .radial-lbl { opacity: 0; transition: opacity .12s, transform .12s; }
 .radial-btn.hi .radial-lbl, .radial-btn:focus-visible .radial-lbl { opacity: 1; }
-@media (hover: none) { .radial-lbl { opacity: 1; } }
+/* 0.472 (Basti): keine feste Beschriftung – Name nur beim Darüberfahren/Antippen-Halten (auch auf Touch-Geräten) */
 /* sanftes Schweben des ganzen Rings */
 .radial.show .radial-ring { animation: radial-float 3.2s ease-in-out .3s infinite; }
 @keyframes radial-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
