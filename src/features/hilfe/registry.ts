@@ -114,7 +114,7 @@ export const FEATURES: HelpFeature[] = [
     text: 'Seitenfenster mit allen Positionen der Anlage, Bereichen und Preisen.', steps: ['Oben in der Knopfleiste auf das Listen-Symbol „Positionen“ tippen.', 'Noch einmal antippen, ✕ oder Esc = zu.'],
     target: '[data-action="fn-pos"]', run: 'pos' },
   { id: 'animation', title: 'Kapa / Animation', place: 'anlage', keywords: ['animation', 'kapa', 'kapazität', 'stamm', 'abspielen', 'film', 'simulation'],
-    text: 'Stamm läuft durch die Linie, Kapazität, Schnittbilder.', steps: ['Unten links im 3D auf das Film-Symbol tippen (klappt die Steuerung aus, ▶ startet). Alle Einstellungen: Knopfleiste → Block „Auswerten“ → „Kapa / Animation“.', 'Taste S = Start/Stopp, Taste X = zurück auf Anfang.'],
+    text: 'Stamm läuft durch die Linie, Kapazität, Schnittbilder.', steps: ['Oben in der Kopfzeile (links neben Hilfe und „Aa“) auf das Film-Symbol tippen: klappt die Steuerung nach links aus, ▶ startet. Alle Einstellungen: Knopfleiste → Block „Auswerten“ → „Kapa / Animation“.', 'Taste S = Start/Stopp, Taste X = zurück auf Anfang.'],
     target: '[data-action="fn-anim"]', run: 'anim', keys: ['S', 'X'] },
   { id: 'kapazitaet', title: 'Kapazität berechnen', place: 'anlage', keywords: ['kapazität', 'leistung', 'ausbeute', 'schicht', 'festmeter', 'pro tag'],
     text: 'Leistung und Ausbeute je Schicht, Tag, Woche, Monat, Jahr.', steps: ['Oben in der Knopfleiste → „Kapa / Animation“.', 'Oben im Fenster den Reiter „📊 Kapazität“ antippen.'],

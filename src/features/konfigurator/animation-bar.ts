@@ -209,9 +209,9 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   // 0.183 (Basti): eingeklappt sitzt 🎬 in der oberen Knopfleiste (mittig zwischen links und rechts), ausgeklappt fährt die Leiste darunter aus
   const topGap = document.createElement('span');
   topGap.className = 'spacer';
-  // 0.470 (Basti): Animation als aufklappbarer Knopf unten links im 3D (nicht mehr in der Knopfleiste oben)
-  ctrl.classList.add('anim-float');
-  o.host.append(ctrl);
+  // 0.471 (Basti): Animation sitzt oben in der Kopfzeile (freie Stelle links neben Hilfe/„Aa“); aufgeklappt wächst sie nach links
+  const topSlot = o.host.querySelector<HTMLElement>('.plant-top [data-anim-slot]');
+  if (topSlot) topSlot.append(ctrl); else { ctrl.classList.add('anim-float'); o.host.append(ctrl); }
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 
