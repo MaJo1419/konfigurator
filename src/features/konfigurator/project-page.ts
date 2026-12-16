@@ -10,6 +10,7 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
+import { connectionOk, onConnection } from '@/data/fs';
 import { setPartOverride } from '@/render3d/generators/pa-parts';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
@@ -213,6 +214,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge), IFC (Tekla) oder GLB – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC/GLB">${UI_ICONS.cadExport}</button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
+        <button type="button" class="pill-btn save-state" data-save-state data-action="save-now" data-s="ok"><span class="ss-dot" aria-hidden="true"></span><span data-save-text>Gespeichert</span></button>
         <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -3177,25 +3179,79 @@ export function renderProjectPage(root: HTMLElement): () => void {
     drawProject();
     pending = p;
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(async () => {
-      const q0 = pending;
-      pending = null;
-      if (!q0) return;
-      const q = mergedPending(q0);
-      base = q;
-      try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); }
-    }, o.quiet ? 400 : 60);
+    if (saveState !== 'error') setSave('saving');
+    saveTimer = window.setTimeout(() => { void writeNow(o.quiet).catch(() => {}); }, o.quiet ? 400 : 60);
   };
-  /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
-  async function flushSave() {
+  /**
+   * 0.465 (Basti): Speicherstand oben in der Leiste – gespeichert / speichert / nicht gespeichert. Klappt das Speichern
+   * nicht (kein Netz, Server weg), bleibt der Stand vorgemerkt und wird von selbst wieder versucht (2 s, 4 s, 8 s … höchstens
+   * alle 30 s, sofort sobald die Verbindung wieder da ist). Klick auf die Anzeige = jetzt speichern.
+   */
+  let saveState: 'ok' | 'saving' | 'error' = 'ok';
+  let savedAt = 0, saveErr = '', retryN = 0, retryTimer = 0;
+  function setSave(st: typeof saveState) { saveState = st; drawSaveState(); }
+  function drawSaveState() {
+    const b = root.querySelector<HTMLButtonElement>('[data-save-state]');
+    if (!b) return;
+    const conn = connectionOk();
+    const time = savedAt ? new Date(savedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+    const [st, text, title] = readOnly
+      ? ['ro', 'Lesemodus', 'Lesemodus – jemand anderes bearbeitet diese Anlage. Hier wird nichts gespeichert.']
+      : saveState === 'error'
+        ? ['err', conn === false ? 'Keine Verbindung' : 'Nicht gespeichert', `Letzte Änderungen sind noch NICHT in der Datenbank${saveErr ? ` (${saveErr})` : ''}. Es wird automatisch weiter versucht – Klick = jetzt erneut versuchen.`]
+        : saveState === 'saving'
+          ? ['busy', 'Speichert …', 'Änderungen werden gerade in der Datenbank gespeichert.']
+          : conn === false
+            ? ['warn', 'Keine Verbindung', 'Keine Verbindung zur Datenbank – alles bis hier ist gespeichert, neue Änderungen werden nachgeholt, sobald sie wieder da ist.']
+            : ['ok', 'Gespeichert', `Alles in der Datenbank gespeichert${time ? ` (zuletzt ${time} Uhr)` : ''}. Klick = jetzt speichern.`];
+    b.dataset.s = st;
+    b.title = title;
+    b.setAttribute('aria-label', `Speicherstand: ${text}`);
+    b.querySelector('[data-save-text]')!.textContent = text;
+  }
+  /** alles Vorgemerkte jetzt in die Datenbank; schlägt es fehl, bleibt es vorgemerkt und wird nachgeholt */
+  async function writeNow(quiet = false): Promise<void> {
     clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
     const q0 = pending;
     pending = null;
-    if (!q0) return;
+    if (!q0) { if (saveState === 'saving') setSave('ok'); return; }
+    const before = base;
     const q = mergedPending(q0);
     base = q;
-    await saveProject(q);
+    setSave('saving');
+    try {
+      await saveProject(q);
+      retryN = 0; saveErr = ''; savedAt = Date.now();
+      if (pending) setSave('saving'); else setSave('ok');
+    } catch (e) {
+      base = before;
+      if (!pending) pending = q; // neuere Änderung enthält diese schon
+      retryN++;
+      saveErr = errorText(e);
+      setSave('error');
+      if (!quiet && retryN === 1) toast(`Speichern fehlgeschlagen: ${saveErr} – wird automatisch wiederholt.`, 'err');
+      retryTimer = window.setTimeout(() => { void writeNow(true).catch(() => {}); }, Math.min(30_000, 2000 * 2 ** (retryN - 1)));
+      throw e;
+    }
   }
+  /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
+  const flushSave = () => writeNow(true);
+  /** 0.465 (Basti): Klick auf den Speicherstand = jetzt speichern (auch ohne Änderung – schreibt den Stand neu) */
+  async function saveNow() {
+    if (readOnly) { readOnlyHint(); return; }
+    if (!project) return;
+    if (!pending) pending = project;
+    try { await writeNow(true); toast('Gespeichert', 'ok'); } catch { toast(`Nicht gespeichert: ${saveErr} – wird automatisch wiederholt.`, 'err'); }
+  }
+  const offConn = onConnection((ok) => {
+    if (ok && saveState === 'error' && pending) void writeNow(true).catch(() => {});
+    else drawSaveState();
+  });
+  drawSaveState();
+  /** noch nicht Gespeichertes: beim Schließen des Browsers nachfragen */
+  const onBeforeUnload = (e: BeforeUnloadEvent) => { if (saveState === 'error' && pending) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onBeforeUnload);
   /** 0.328 (Basti): Tab/Fenster verlassen oder Seite schließen → alles sofort speichern (auch die Animation-Karte) */
   const onLeave = (e: Event) => {
     if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
@@ -3410,6 +3466,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     hub: () => dock.hub(true),
     'fn-anim': () => toggleAnim(),
     'radial-config': () => { showMenu(false); configureRadial(); },
+    'save-now': () => { void saveNow(); },
     // 0.251: Aufstellung als Maschinengruppe speichern
     'save-group': () => {
       if (!project || !catalog) return;
@@ -4328,6 +4385,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     onMode: (m: LockMode) => {
       readOnly = m === 'read';
       plant.classList.toggle('ro', readOnly);
+      drawSaveState();
       if (readOnly) {
         undoStack.length = 0; redoStack.length = 0; drawUndo();
         openStrip(null);
@@ -4367,9 +4425,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window.clearInterval(typeTimer);
     document.removeEventListener('keydown', onMenuKey, true);
     clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
+    offConn();
+    window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onLeave);
     window.removeEventListener('pagehide', onLeave);
-    if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q); }
+    if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q).catch(() => toast('Letzte Änderungen konnten nicht gespeichert werden.', 'err')); }
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('pointerdown', onUndoDocDown, true);

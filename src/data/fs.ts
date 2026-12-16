@@ -8,4 +8,5 @@ import './backend';
 export {
   azDb as db, collection, doc, query, orderBy, deleteField, serverTimestamp, Bytes,
   onSnapshot, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction,
+  connectionOk, onConnection,
 } from './azure/compat';
