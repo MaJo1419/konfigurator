@@ -324,7 +324,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         <div class="strip-chips">
           <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
-            title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
+            title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Nur passende</b></button>
+          <span class="strip-hint small muted" data-sug-hint hidden>zeigt, was an den gewählten Punkt passt</span>
+          <span class="strip-lbl small muted">Kategorie</span>
           <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
           <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
         </div>
@@ -1487,7 +1489,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const c = code ? catColor(names.get(code)?.cat) : 'var(--accent)';
       return `<button type="button" class="type-chip${on ? ' on' : ''}" data-type="${esc(code ?? '')}" aria-pressed="${on}"
         title="${esc(code ? `${label} (${n} Maschinen)` : `Alle Maschinenarten (${n} Maschinen)`)}" aria-label="${esc(code ? label : 'Alle Maschinenarten')}">
-        <b style="--c:${c}">${esc(code ?? 'Alle')}</b><i>${n}</i></button>`;
+        <b style="--c:${c}">${esc(code ?? 'Alle Kategorien')}</b><i>${n}</i></button>`;
     };
     el.innerHTML = codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
   }
@@ -1620,6 +1622,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (sugOnly) list = [];
     const sugBtn = $('[data-sug-toggle]');
     sugBtn.hidden = strip.kind !== 'add';
+    $('[data-sug-hint]').hidden = sugBtn.hidden;
     sugBtn.classList.toggle('on', sugOn);
     sugBtn.setAttribute('aria-pressed', String(sugOn));
     // Regelwerk: beim ⊕ die erlaubten hervorheben (oder nur diese zeigen)
