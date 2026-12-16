@@ -207,11 +207,11 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         <div class="anim-stats" data-info aria-live="polite"></div>`;
   o.host.append(bar);
   // 0.183 (Basti): eingeklappt sitzt 🎬 in der oberen Knopfleiste (mittig zwischen links und rechts), ausgeklappt fährt die Leiste darunter aus
-  const topBar = o.host.querySelector<HTMLElement>('.plant-top');
   const topGap = document.createElement('span');
   topGap.className = 'spacer';
-  const topSpacer = topBar?.querySelector<HTMLElement>(':scope > .spacer');
-  if (topBar && topSpacer) topSpacer.after(ctrl, topGap); else o.host.append(ctrl);
+  // 0.470 (Basti): Animation als aufklappbarer Knopf unten links im 3D (nicht mehr in der Knopfleiste oben)
+  ctrl.classList.add('anim-float');
+  o.host.append(ctrl);
   const $ = <T extends HTMLElement>(q: string) => bar.querySelector<T>(q)!;
   const info = ctrl.querySelector<HTMLElement>('[data-info]')!;
 

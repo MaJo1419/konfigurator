@@ -22,8 +22,10 @@ const FIELDS: { key: StatusKey; label: string; grow?: boolean }[] = [
 ];
 
 /** Baut die Leiste (HTML) – wird mit `bindStatusBar` an die Seite gehängt. */
-export function statusBarHtml(): string {
+/** `lead`: Bedien-/Statusfelder ganz links (0.470: Speicherstand + Datenbank) */
+export function statusBarHtml(lead = ''): string {
   return `<footer class="cad-status" data-status aria-label="Statusleiste">
+    ${lead}
     ${FIELDS.map((f) => `<span class="st-f${f.grow ? ' grow' : ''}" data-st="${f.key}">${f.label ? `<i>${esc(f.label)}</i>` : ''}<b></b></span>`).join('')}
     <span class="st-f st-ver" title="Anlagen-Konfigurator · Version ${__APP_VERSION__}">v${__APP_VERSION__}</span>
   </footer>`;

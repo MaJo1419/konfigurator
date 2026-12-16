@@ -4439,7 +4439,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .pt-face { padding: 12px 14px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; border-radius: inherit; outline-offset: -2px; }
 .pt-top { display: flex; align-items: center; gap: 8px; }
 .pt-name { flex: 1; min-width: 0; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pt-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; min-height: 2.2em; }
+.ptile .pt-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; min-height: 2.2em; }
 .pt-kv { display: flex; flex-direction: column; font-size: 0.9rem; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-kv small { color: var(--muted); font-size: 0.72rem; }
 .pt-foot { display: flex; gap: 10px; align-items: center; font-size: 0.78rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 7px; }
@@ -4566,3 +4566,72 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
   .chip-f { padding: 0 14px; }
   .plant-top .pill-btn { min-height: 48px; }
 }
+
+/* ==========================================================================
+   0.470 (Basti): Knopfleiste oben in klaren Blöcken (Ribbon wie NX / Solid Edge)
+   Oben die Kopfzeile: Zurück · Anlage (Nummer, Version, Summe) · Speicherstatus … System (rechts).
+   Darunter die Werkzeug-Blöcke mit Titel: Dokumente · Bearbeiten · Ansicht · Aufbauen · Referenzen · Auswerten.
+   Passt es nicht in eine Zeile, brechen ganze Blöcke um – nie einzelne Knöpfe.
+   ========================================================================== */
+.plant-top { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; padding: 0; min-height: 0;
+  background: var(--nx-bar); border-bottom: 2px solid var(--accent); box-shadow: var(--shadow-md); }
+.plant-top .spacer { flex: 1; }
+.tb-head { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-height: 52px; border-bottom: 1px solid var(--border); }
+.tb-head .plant-title { display: flex; align-items: center; gap: 10px; flex: none; border: 0; background: transparent; padding: 0 6px; margin: 0; font-size: 1.02rem; overflow: visible; white-space: nowrap; }
+.tb-head .plant-title strong[data-name] { font-size: 1.1rem; max-width: none !important; }
+.tb-head .plant-title .pt-sum { display: inline-flex; padding: 3px 12px; font-size: .95rem; min-height: 0; flex-wrap: nowrap; }
+.tb-head .plant-title .pt-sum strong { font-size: 1.02rem; }
+.tb-head .save-state { margin-left: 4px; }
+.tb-sys { display: flex; align-items: center; padding-left: 10px; border-left: 1px solid var(--border); }
+.tb-tools { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; padding: 0 4px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.tb-grp { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 2px; padding: 6px 10px 3px; border-right: 1px solid var(--border); }
+.tb-grp:last-child { border-right: 0; }
+.tb-row { display: flex; align-items: center; gap: 3px; min-height: 40px; }
+.tb-cap { font-size: .64rem; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); line-height: 1; padding: 2px 0 1px; user-select: none; white-space: nowrap; }
+.tb-grp[data-grp="docs"] .tb-cap { color: #0ea5e9; } .tb-grp[data-grp="edit"] .tb-cap { color: #6366f1; } .tb-grp[data-grp="view"] .tb-cap { color: #0891b2; }
+.tb-grp[data-grp="build"] .tb-cap { color: #f97316; } .tb-grp[data-grp="refs"] .tb-cap { color: #16a34a; } .tb-grp[data-grp="eval"] .tb-cap { color: #e11d48; }
+.tb-grp .seg2, .tb-grp .pill-group, .tb-grp .view-menu, .tb-grp .pill { margin: 0; padding-left: 0; border-left: 0; }
+.tb-grp .pill-group { display: flex; align-items: center; gap: 2px; }
+.tb-grp .seg2 { padding: 2px !important; }
+.tb-grp .view-menu { position: relative; }
+.tb-tools .pill.raster { padding: 0 4px; }
+.tb-anim-slot { display: inline-flex; align-items: center; }
+.tb-anim-slot:empty { display: none; }
+.tb-tools .anim-bar.folded { box-shadow: none; }
+/* Symbolknöpfe im Block etwas größer als in der alten Einzelzeile */
+.tb-tools .pill-btn.round { width: 42px; min-height: 40px; }
+.tb-tools .pill-btn .ui-ic { width: 22px; height: 22px; }
+.plant-top .anim-bar:not(.folded) { top: calc(100% + 2px); }
+@media (pointer: coarse) { .tb-tools .pill-btn.round { width: 48px; min-height: 46px; } .tb-row { min-height: 46px; } }
+/* Laptop: Titel + Summe bleiben voll ausgeschrieben, Texte der Knöpfe weg */
+@media (max-width: 1440px) { .tb-grp { padding: 5px 7px 3px; } .tb-head { gap: 6px; padding: 5px 8px; } }
+/* Handy/kleines Tablet: keine Titel unter den Blöcken, Blöcke rücken eng zusammen */
+@media (max-width: 760px) {
+  .plant-top { background: var(--surface); pointer-events: auto; padding: 0; border-bottom: 2px solid var(--accent); }
+  .tb-head { flex-wrap: wrap; row-gap: 4px; }
+  .tb-head .plant-title { order: 1; }
+  .tb-sys { padding-left: 4px; border-left: 0; margin-left: auto; }
+  .tb-cap { display: none; }
+  .tb-grp { padding: 4px 6px; }
+  .tb-tools .pill-btn.round { width: 40px; }
+}
+
+/* 0.470: Animation = schwebender, aufklappbarer Knopf unten links im 3D; Datenbank-Anzeige in der Kopfzeile */
+.plant > .anim-bar.anim-float { position: absolute; top: auto; left: 12px; right: auto; transform: none; bottom: calc(var(--sb, 0px) + var(--bar-h, 26px) + 12px);
+  z-index: 6; width: max-content; max-width: calc(100% - 24px); background: var(--nx-bar); border: 1px solid var(--border-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-md); }
+.plant > .anim-bar.anim-float .anim-fold { height: 44px; }
+.db-state { cursor: default; }
+.db-state:hover { background: transparent; border-color: transparent; }
+.db-state[data-s="ok"] { color: var(--muted); }
+@media (max-width: 760px) { .plant > .anim-bar.anim-float { left: 12px; bottom: calc(var(--sb, 0px) + 44px); } .plant-top .pill-btn.db-state [data-db-text] { display: none; } }
+
+/* 0.470: Speicherstand + Datenbank ganz links in der Fußzeile (Basti) */
+.cad-status { height: auto; min-height: var(--bar-h); }
+.cad-status .pill-btn.save-state { min-height: 0; height: auto; align-self: stretch; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: transparent; padding: 0 12px; gap: 7px;
+  font-size: .78rem; font-weight: 600; color: var(--muted); box-shadow: none; width: auto; }
+.cad-status button.pill-btn.save-state { cursor: pointer; }
+.cad-status button.pill-btn.save-state:hover { background: var(--surface-2); }
+.cad-status .pill-btn.save-state[data-s="err"] { color: #dc2626; background: color-mix(in srgb, #dc2626 10%, var(--surface)); }
+:root[data-theme="dark"] .cad-status .pill-btn.save-state[data-s="err"] { color: #fca5a5; }
+.cad-status .db-state:hover { background: transparent; }
+@media (max-width: 760px) { .cad-status .pill-btn.save-state [data-save-text], .cad-status .pill-btn.save-state [data-db-text] { display: none; } .cad-status .pill-btn.save-state { padding: 0 9px; } }
