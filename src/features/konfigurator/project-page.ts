@@ -2525,7 +2525,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.302: Statusleiste
     const selIt = selected ? project.items.find((x) => x.uid === selected) : undefined;
     const selA = selIt ? byId.get(selIt.assetId) : undefined;
-    status.set('sel', selIt ? `${labels.get(selIt.uid) ?? ''} ${selA?.name ?? ''}`.trim() : 'nichts ausgewählt');
+    status.set('sel', selIt ? [labels.get(selIt.uid), selA?.id ? `ID ${selA.id}` : '', selA?.name].filter(Boolean).join(' · ') : 'nichts ausgewählt', selA ? `${selA.name} – Asset-ID ${selA.id}` : '');
     status.set('count', String(project.items.length));
     status.set('mode', readOnly ? 'Nur lesen' : '');
     // 0.101: oben steht die Layoutnummer (Verkaufs-Infos); fehlt sie, der Name der Anlage

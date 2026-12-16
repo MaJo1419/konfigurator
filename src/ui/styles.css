@@ -4635,3 +4635,12 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
 :root[data-theme="dark"] .cad-status .pill-btn.save-state[data-s="err"] { color: #fca5a5; }
 .cad-status .db-state:hover { background: transparent; }
 @media (max-width: 760px) { .cad-status .pill-btn.save-state [data-save-text], .cad-status .pill-btn.save-state [data-db-text] { display: none; } .cad-status .pill-btn.save-state { padding: 0 9px; } }
+
+/* 0.470: Fußzeile ist bedienbar (Speichern, Datenbank) – Höhe passt zur Eingabe wie die übrigen Knöpfe */
+:root { --bar-h: 32px; }
+@media (pointer: coarse) { :root { --bar-h: 46px; } }
+:root[data-ui-size="gross"] { --bar-h: 40px; }
+:root[data-ui-size="praesentation"] { --bar-h: 54px; }
+.cad-status { font-size: .8rem; }
+.cad-status .st-f { padding: 0 12px; }
+.cad-status [data-st="sel"] i { display: none; }
