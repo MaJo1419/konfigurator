@@ -35,4 +35,8 @@ export const COLLECTIONS = {
   drawings: 'drawings',
   /** 0.219: Hintergründe (DWG/DXF als Linienliste), komprimiert in Stücken wie modelFiles – schreiben Zugang + Admin */
   backdropFiles: 'backdropFiles',
+  /** 0.466 (Basti): Rücksicherungen je Anlage – die letzten 3 Stände beim Schließen (Dokument-ID = <Anlagen-ID>~<0..2>) */
+  projectBackups: 'projectBackups',
+  /** 0.466 (Basti): zuletzt geöffnete Anlagen je Nutzer (Dokument-ID = Anmeldename) */
+  userRecent: 'userRecent',
 } as const;

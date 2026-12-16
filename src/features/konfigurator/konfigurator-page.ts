@@ -1,9 +1,11 @@
-import { copyProject, createFromTemplate, createProject, deleteProject, watchProjects } from '@/data/projects-repo';
+import { copyProject, createFromTemplate, createProject, deleteProject, saveProject, watchProjects } from '@/data/projects-repo';
+import { listBackups, restoreBackup, type ProjectBackup } from '@/data/backups-repo';
+import { getRecent } from '@/data/recent-repo';
 import { watchLineFields, watchLineLayout } from '@/data/catalog-repo';
 import { drawingIds } from '@/data/drawings-repo';
 import { isLockActive, watchLocks, type Lock } from '@/data/locks-repo';
 import { isReader } from '@/data/auth';
-import { clientId } from './soft-lock';
+import { clientId, myName } from './soft-lock';
 import { navigate, routeParam } from '@/core/router';
 import type { LineFieldDef, LineInfo, Project } from '@/domain/catalog';
 import { bumpVersion, versionField } from '@/domain/line-vars';
@@ -25,6 +27,12 @@ interface Col {
 }
 
 const SORT_KEY = 'konfigurator.anlagen-sortierung';
+/** 0.466 (Basti): Kacheln oder Tabelle, Spalten nach Feld (z. B. WWL/WWR/bogenfolgend) */
+const VIEW_KEY = 'konfigurator.anlagen-ansicht';
+const GROUP_KEY = 'konfigurator.anlagen-spalten';
+const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
+const dateTime = (t: number) => new Date(t).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
 const fmtNum = (n: number) => n.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 
 /** Spalten = Verkaufs-Felder in der Reihenfolge des Layouts (0.085) + Positionen + geändert */
@@ -48,7 +56,7 @@ function cellText(c: Col, p: Project): string {
   return typeof v === 'number' ? fmtNum(v) : String(v);
 }
 
-/** Übersicht der Anlagen als Tabelle wie in Excel (0.084) + neue Anlage anlegen. */
+/** Übersicht der Anlagen als Tabelle wie in Excel (0.084) + neue Anlage anlegen. 0.466: Standard = Kacheln (aufklappbar, Rücksicherungen, Spalten nach Feld). */
 export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean } = {}): () => void {
   // 0.413: für Nutzer ist die Anlagenliste die Startseite (ohne Zurück); Admins kommen über die Kachel
   const main = renderLayout(root, opts.home ? { crumbs: [{ label: 'Anlagen' }] } : { back: '#/', crumbs: [{ label: 'Start', href: '#/' }, { label: 'Anlagen' }] });
@@ -57,18 +65,35 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
     <div class="toolbar">
       <h1 class="grow">Anlagen</h1>
       <span class="muted small" data-count></span>
+      <div class="view-seg" role="group" aria-label="Ansicht">
+        <button type="button" data-action="view" data-v="kacheln" title="Kacheln">▦ Kacheln</button>
+        <button type="button" data-action="view" data-v="tabelle" title="Tabelle">☰ Tabelle</button>
+      </div>
       ${isReader() ? '' : '<button type="button" class="btn accent" data-action="new">+ Neue Anlage</button>'}
     </div>
     <div class="sheet-tools">
-      <input type="search" data-search placeholder="🔍 In allen Spalten suchen …" aria-label="Anlagen durchsuchen" autocomplete="off" />
+      <input type="search" data-search placeholder="🔍 In allen Feldern suchen …" aria-label="Anlagen durchsuchen" autocomplete="off" />
+      <label class="group-by" data-group-wrap>Spalten nach <select data-group aria-label="Kacheln in Spalten nach Feld"></select></label>
       <button type="button" class="btn" data-action="clear-all" hidden>✕ Alle Filter löschen</button>
     </div>
-    <div class="sheet-wrap" data-wrap><p class="muted">Wird geladen …</p></div>
-    <p class="muted small">Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Verkaufs-Infos</b> fest.</p>`;
+    <div class="tile-chips" data-chips></div>
+    <div data-wrap><p class="muted">Wird geladen …</p></div>
+    <p class="muted small" data-hint></p>`;
   const wrap = main.querySelector<HTMLElement>('[data-wrap]')!;
   const count = main.querySelector<HTMLElement>('[data-count]')!;
   const search = main.querySelector<HTMLInputElement>('[data-search]')!;
   const clearAll = main.querySelector<HTMLButtonElement>('[data-action="clear-all"]')!;
+  const groupSel = main.querySelector<HTMLSelectElement>('[data-group]')!;
+  const groupWrap = main.querySelector<HTMLElement>('[data-group-wrap]')!;
+  const chips = main.querySelector<HTMLElement>('[data-chips]')!;
+  const hint = main.querySelector<HTMLElement>('[data-hint]')!;
+  let view: 'kacheln' | 'tabelle' = lsGet(VIEW_KEY) === 'tabelle' ? 'tabelle' : 'kacheln';
+  let groupBy = lsGet(GROUP_KEY) ?? '';
+  /** aufgeklappte Kachel: „bereich:id“ (zuletzt geöffnet / alle) */
+  let openTile = '';
+  let recent: string[] = [];
+  /** Rücksicherungen je Anlage (beim Aufklappen geladen) */
+  const backups = new Map<string, ProjectBackup[] | 'loading' | 'err'>();
 
   let all: Project[] = [];
   let fields: LineFieldDef[] = [];
@@ -100,17 +125,30 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
       const id = el.dataset.col!;
       sort = sort.id === id ? { id, dir: (sort.dir * -1) as 1 | -1 } : { id, dir: 1 };
       try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* egal */ }
-      drawHead(); drawBody();
+      redraw();
     },
     filter: (el) => openFilter(el),
+    view: (el) => { view = el.dataset.v === 'tabelle' ? 'tabelle' : 'kacheln'; lsSet(VIEW_KEY, view); closeFilter(); redraw(); },
+    tile: (el) => {
+      const key = el.dataset.key!;
+      openTile = openTile === key ? '' : key;
+      const id = key.slice(key.indexOf(':') + 1);
+      if (openTile && !backups.has(id)) loadBackups(id);
+      drawBody();
+      if (openTile) main.querySelector(`[data-tile="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+    'open-read': (el) => navigate(`/anlage?id=${el.dataset.id}&modus=lesen`),
+    'new-version': (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) newVersion(p); },
+    restore: (el) => { const p = all.find((x) => x.id === el.dataset.id); if (p) void restore(p, Number(el.dataset.slot)); },
     'clear-all': () => {
       for (const k of Object.keys(filters)) delete filters[k];
       query = ''; search.value = '';
-      drawHead(); drawBody();
+      redraw();
     },
   });
 
   search.addEventListener('input', () => { query = search.value; drawBody(); });
+  groupSel.addEventListener('change', () => { groupBy = groupSel.value; lsSet(GROUP_KEY, groupBy); drawBody(); });
 
   const closeFilter = closeSheetFilter;
 
@@ -128,33 +166,54 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
       onSort: (dir) => {
         sort = { id, dir };
         try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* egal */ }
-        drawHead(); drawBody();
+        redraw();
       },
-      onApply: (sel) => { if (sel) filters[id] = sel; else delete filters[id]; drawHead(); drawBody(); },
+      onApply: (sel) => { if (sel) filters[id] = sel; else delete filters[id]; redraw(); },
     });
   };
 
   /** Kopf (Überschriften mit Sortier- und Filterknopf) */
+  const arrow = (c: Col) => (sort.id === c.id ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
   const drawHead = () => {
     if (!gotProjects) return;
-    if (!wrap.querySelector('table')) wrap.innerHTML = '<table class="sheet"><thead></thead><tbody></tbody></table>';
     // Filter für Spalten, die es nicht mehr gibt, verwerfen
     for (const k of Object.keys(filters)) if (!cols.some((c) => c.id === k)) delete filters[k];
-    const arrow = (c: Col) => (sort.id === c.id ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
-    wrap.querySelector('thead')!.innerHTML = `
+    main.querySelectorAll<HTMLElement>('[data-action="view"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === view)));
+    groupWrap.hidden = view !== 'kacheln';
+    chips.hidden = view !== 'kacheln';
+    hint.innerHTML = view === 'kacheln'
+      ? 'Kachel anklicken = aufklappen (alle Infos, Öffnen, Neue Version, Rücksicherungen). <b>Spalten nach</b> = Kacheln nach einem Feld in Spalten ordnen. Die Knöpfe mit <b>▾</b> filtern und sortieren wie in Excel. Das Suchfeld zeigt nur noch Treffer.'
+      : 'Spaltenname anklicken = sortieren (nochmal = umgekehrt). <b>▾</b> neben dem Spaltennamen = filtern wie in Excel (Haken setzen). Das Suchfeld sucht in allen Spalten. Zeile anklicken = Anlage öffnen. Die Spalten und ihre Reihenfolge legt der Admin unter <b>Verkaufs-Infos</b> fest.';
+    if (view === 'kacheln') {
+      groupSel.innerHTML = `<option value="">– keine (alle zusammen) –</option>${cols.map((c) => `<option value="${esc(c.id)}"${c.id === groupBy ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}`;
+      chips.innerHTML = cols.map((c) => `<button type="button" class="chip-f${filters[c.id] ? ' on' : ''}${sort.id === c.id ? ' sorted' : ''}" data-action="filter" data-col="${esc(c.id)}" title="${esc(c.label)} filtern/sortieren">${esc(c.label)}${arrow(c)} ${filters[c.id] ? '⏷' : '▾'}</button>`).join('');
+      if (wrap.querySelector('table')) wrap.innerHTML = '';
+      return;
+    }
+    if (!wrap.querySelector('table')) wrap.innerHTML = '<table class="sheet"><thead></thead><tbody></tbody></table>';
+    wrap.className = 'sheet-wrap';
+        wrap.querySelector('thead')!.innerHTML = `
       <tr><th class="act act-front"></th>${cols.map((c) => `<th class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}${filters[c.id] ? ' filtered' : ''}" aria-sort="${sort.id === c.id ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}">
         <div class="th-in"><button type="button" class="th-sort" data-action="sort" data-col="${esc(c.id)}">${esc(c.label)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}${arrow(c)}</button><button type="button" class="th-filter" data-action="filter" data-col="${esc(c.id)}" aria-label="${esc(c.label)} filtern" title="${filters[c.id] ? 'Filter aktiv – ändern' : 'Filtern'}">${filters[c.id] ? '⏷' : '▾'}</button></div></th>`).join('')}</tr>`;
   };
 
+  const redraw = () => { drawHead(); drawBody(); };
+  const visibleRows = () => {
+    const rows = all.filter((p) => passes(p) && matchesQuery(p));
+    const sc = cols.find((c) => c.id === sort.id) ?? cols[0];
+    rows.sort((a, b) => compareCells(sc.get(a), sc.get(b), sort.dir));
+    return rows;
+  };
+
   const drawBody = () => {
+    if (!gotProjects) return;
+    if (view === 'kacheln') { drawTiles(); return; }
     const body = wrap.querySelector('tbody');
     if (!body) return;
-    const rows = all.filter((p) => passes(p) && matchesQuery(p));
+    const rows = visibleRows();
     clearAll.hidden = !query.trim() && !Object.keys(filters).length;
-    const sc = cols.find((c) => c.id === sort.id) ?? cols[0];
     // 0.136: 📐 bei der Layoutnummer (fehlt die Spalte: bei der ersten)
     const drawCol = cols.some((c) => c.id === 'layout') ? 'layout' : cols[0]?.id;
-    rows.sort((a, b) => compareCells(sc.get(a), sc.get(b), sort.dir));
     count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
     body.innerHTML = rows.map((p) => `
       <tr data-action="open" data-id="${esc(p.id)}" tabindex="0">
@@ -162,6 +221,111 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
         ${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.id === 'name' ? ' first' : ''}">${esc(cellText(c, p))}${c.id === drawCol && drawings.has(p.id) ? ` <button type="button" class="drw-open" data-action="open-drawing" data-id="${esc(p.id)}" title="Zeichnung öffnen" aria-label="Zeichnung öffnen">📐</button>` : ''}</td>`).join('')}
       </tr>`).join('') || `<tr><td class="empty" colspan="${cols.length + 1}">${all.length ? 'Keine Anlage passt zu Suche/Filter.' : 'Noch keine Anlagen. Lege oben eine neue an.'}</td></tr>`;
   };
+
+  // ---------- 0.466 (Basti): Kachel-Ansicht ----------
+  /** Felder für die Kurzinfo auf der Kachel: die ersten drei Verkaufs-Felder mit Wert (ohne Name) */
+  const summary = (p: Project) => cols
+    .filter((c) => c.id !== 'name' && c.id !== '_upd' && c.id !== '_pos' && c.id !== groupBy && cellText(c, p))
+    .slice(0, 3)
+    .map((c) => `<span class="pt-kv"><small>${esc(c.label)}</small>${esc(cellText(c, p))}${c.unit ? ` ${esc(c.unit)}` : ''}</span>`).join('');
+
+  function tile(p: Project, area: string): string {
+    const key = `${area}:${p.id}`;
+    const open = openTile === key;
+    const l = busyLock(p);
+    return `<article class="ptile${open ? ' open' : ''}${l ? ' busy' : ''}" data-tile="${esc(key)}">
+      <div class="pt-face" data-action="tile" data-key="${esc(key)}" role="button" tabindex="0" aria-expanded="${open}">
+        <div class="pt-top"><b class="pt-name">${esc(p.name || 'Ohne Namen')}</b>${lockBtn(p)}</div>
+        <div class="pt-sum">${summary(p)}</div>
+        <div class="pt-foot"><span>${p.items.length} Position(en)</span>${drawings.has(p.id) ? '<span title="Hat eine Zeichnung">📐</span>' : ''}<span class="grow"></span><span title="Zuletzt geändert">${p.updatedAt ? esc(dateTime(p.updatedAt)) : ''}</span></div>
+      </div>
+      ${open ? detail(p) : ''}
+    </article>`;
+  }
+
+  function detail(p: Project): string {
+    const ro = isReader();
+    const l = busyLock(p);
+    const other = l && l.holder !== me;
+    const fieldsHtml = cols.filter((c) => c.id !== '_upd' && c.id !== '_pos').map((c) => {
+      const t = cellText(c, p);
+      return `<div class="pt-f${t ? '' : ' empty'}"><dt>${esc(c.label)}</dt><dd>${t ? `${esc(t)}${c.unit ? ` <span class="unit">${esc(c.unit)}</span>` : ''}` : '–'}</dd></div>`;
+    }).join('');
+    const b = backups.get(p.id);
+    const list = b === 'loading' || b === undefined ? '<p class="muted small">Rücksicherungen werden geladen …</p>'
+      : b === 'err' ? '<p class="muted small">Rücksicherungen konnten nicht geladen werden.</p>'
+        : !b.length ? '<p class="muted small">Noch keine Rücksicherung. Sie entsteht beim Schließen der Anlage, wenn vorher etwas geändert wurde.</p>'
+          : `<ul class="pt-backups">${b.map((x) => `<li>
+              <span class="bk-when"><b>${esc(dateTime(x.at))}</b><small>${x.kind === 'restore' ? 'Stand vor dem Zurückholen' : 'beim Schließen'} · ${esc(x.by || 'Jemand')} · ${x.data.items?.length ?? 0} Position(en)</small></span>
+              ${ro ? '' : `<button type="button" class="btn small" data-action="restore" data-id="${esc(p.id)}" data-slot="${x.slot}"${l ? ' disabled title="Anlage ist gerade geöffnet – erst schließen"' : ''}>↺ Zurückholen</button>`}
+            </li>`).join('')}</ul>`;
+    return `<div class="pt-detail">
+      <div class="pt-actions">
+        ${ro ? `<button type="button" class="btn accent" data-action="open-read" data-id="${esc(p.id)}">👁 Ansehen</button>`
+          : `<button type="button" class="btn accent" data-action="open" data-id="${esc(p.id)}">${other ? '🔓 Öffnen …' : '▶ Öffnen'}</button>
+             <button type="button" class="btn" data-action="new-version" data-id="${esc(p.id)}">⧉ Neue Version</button>`}
+        ${drawings.has(p.id) ? `<button type="button" class="btn" data-action="open-drawing" data-id="${esc(p.id)}">📐 Zeichnung</button>` : ''}
+        <span class="grow"></span>
+        ${ro ? '' : `<button type="button" class="btn danger" data-action="del" data-id="${esc(p.id)}">🗑 Löschen</button>`}
+      </div>
+      <dl class="pt-fields">${fieldsHtml}
+        <div class="pt-f"><dt>Positionen</dt><dd>${p.items.length}</dd></div>
+        <div class="pt-f"><dt>Geändert</dt><dd>${p.updatedAt ? esc(dateTime(p.updatedAt)) : '–'}</dd></div>
+      </dl>
+      <h3 class="pt-h">Rücksicherungen <small class="muted">(die letzten 3 Stände beim Schließen)</small></h3>
+      ${list}
+    </div>`;
+  }
+
+  function drawTiles() {
+    wrap.className = 'tiles-wrap';
+    const rows = visibleRows();
+    const searching = !!query.trim() || !!Object.keys(filters).length;
+    clearAll.hidden = !searching;
+    count.textContent = rows.length === all.length ? `${all.length} Anlage(n)` : `${rows.length} von ${all.length} Anlage(n)`;
+    if (!all.length) { wrap.innerHTML = '<p class="muted tiles-empty">Noch keine Anlagen. Lege oben eine neue an.</p>'; return; }
+    // zuletzt geöffnete (je Nutzer) – nur ohne Suche/Filter, sonst zählen nur die Treffer
+    const rec = searching ? [] : recent.map((id) => all.find((p) => p.id === id)).filter((p): p is Project => !!p);
+    const recHtml = rec.length ? `<section class="tiles-sec"><h2 class="tiles-h">Zuletzt geöffnet</h2><div class="tiles-grid">${rec.map((p) => tile(p, 'r')).join('')}</div></section>` : '';
+    const gc = cols.find((c) => c.id === groupBy);
+    let allHtml: string;
+    if (!rows.length) allHtml = '<p class="muted tiles-empty">Keine Anlage passt zu Suche/Filter.</p>';
+    else if (gc) {
+      const groups = new Map<string, Project[]>();
+      for (const p of rows) { const v = valueOf(gc, p); groups.set(v, [...(groups.get(v) ?? []), p]); }
+      const keys = [...groups.keys()].sort((a, b) => (a === EMPTY ? 1 : b === EMPTY ? -1 : compareCells(gc.get(groups.get(a)![0]), gc.get(groups.get(b)![0]), 1)));
+      allHtml = `<div class="tiles-board">${keys.map((k) => `<div class="tiles-col">
+        <h3 class="tiles-col-h">${esc(k)}${gc.unit && k !== EMPTY ? ` ${esc(gc.unit)}` : ''} <span class="muted">${groups.get(k)!.length}</span></h3>
+        ${groups.get(k)!.map((p) => tile(p, 'a')).join('')}</div>`).join('')}</div>`;
+    } else allHtml = `<div class="tiles-grid">${rows.map((p) => tile(p, 'a')).join('')}</div>`;
+    wrap.innerHTML = `${recHtml}<section class="tiles-sec">${recHtml ? `<h2 class="tiles-h">${searching ? 'Treffer' : 'Alle Anlagen'}</h2>` : ''}${allHtml}</section>`;
+  }
+
+  function loadBackups(id: string) {
+    backups.set(id, 'loading');
+    listBackups(id).then((l) => { backups.set(id, l); }, () => { backups.set(id, 'err'); }).finally(() => { if (view === 'kacheln') drawBody(); });
+  }
+
+  /** Speicherstand zurückholen – der jetzige Stand wandert in denselben Platz (nichts geht verloren) */
+  async function restore(p: Project, slot: number) {
+    const l = busyLock(p);
+    if (l) { toast(`„${p.name}“ ist gerade geöffnet${l.holder === me ? ' (in einem anderen Fenster)' : ` von ${l.user || 'jemandem'}`}. Erst schließen, dann zurückholen.`, 'err'); return; }
+    const b = (backups.get(p.id) as ProjectBackup[] | undefined)?.find((x) => x.slot === slot);
+    if (!b || !confirm(`„${p.name}“ auf den Stand vom ${dateTime(b.at)} zurücksetzen?\n\nDer jetzige Stand bleibt als Rücksicherung erhalten und kann wieder zurückgeholt werden.`)) return;
+    try {
+      await restoreBackup(p.id, slot, p, myName(), saveProject);
+      toast(`Stand vom ${dateTime(b.at)} zurückgeholt`);
+    } catch (e) {
+      toast(`Zurückholen fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`, 'err');
+    }
+    loadBackups(p.id);
+  }
+
+  // Tastatur: Enter/Leertaste auf einer Kachel klappt sie auf
+  wrap.addEventListener('keydown', (e) => {
+    const face = (e.target as HTMLElement).closest<HTMLElement>('.pt-face');
+    if (face && e.target === face && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); face.click(); }
+  });
 
   /** 0.200: Schloss je Anlage; 0.201 (Basti): offen 🔓 = jemand bearbeitet sie gerade (aufgeschlossen), zu 🔒 = frei */
   function busyLock(p: Project): Lock | null {
@@ -295,8 +459,9 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
     else if (p) openChoice(p);
     wantNew = false; wantOpen = null;
   };
-  const stopFields = watchLineFields((f) => { fields = f; gotFields = true; cols = columns(f, layout); drawHead(); drawBody(); kick(); });
-  const stopLayout = watchLineLayout((l) => { layout = l; gotLayout = true; cols = columns(fields, l); drawHead(); drawBody(); kick(); });
+  const stopFields = watchLineFields((f) => { fields = f; gotFields = true; cols = columns(f, layout); redraw(); kick(); });
+  const stopLayout = watchLineLayout((l) => { layout = l; gotLayout = true; cols = columns(fields, l); redraw(); kick(); });
+  void getRecent().then((ids) => { recent = ids; drawBody(); }).catch(() => { /* ohne */ });
   /** 0.136: Anlagen mit Zeichnung (einmal beim Öffnen der Übersicht) */
   let drawings = new Set<string>();
   void drawingIds().then((ids) => { drawings = ids; drawBody(); }).catch(() => { /* ohne Zeichen weiter */ });
@@ -309,6 +474,6 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
   const stopLocks = watchLocks((m) => { locks = m; redrawLocks(); });
   const lockTimer = window.setInterval(redrawLocks, 60_000);
   const stopProjects = watchProjects((projects) => { all = projects.filter((p) => !p.groupDraft); // 0.251: 3D-Räume der Maschinengruppen nicht zeigen
-    const first = !gotProjects; gotProjects = true; if (first || !wrap.querySelector('table')) drawHead(); drawBody(); kick(); });
+    const first = !gotProjects; gotProjects = true; if (first || (view === 'tabelle' && !wrap.querySelector('table'))) drawHead(); drawBody(); kick(); });
   return () => { closeFilter(); stopLocks(); clearInterval(lockTimer); stopFields(); stopLayout(); stopProjects(); };
 }

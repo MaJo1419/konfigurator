@@ -207,6 +207,12 @@ export function adoptCurrent(p: Project, ids: string[], catalogAssets: Asset[], 
     for (const id of todo) for (const pid of assetPartIds(frozen[id], p.items, look)) { const c = look.get(pid); if (c) fp[pid] = JSON.parse(JSON.stringify(c)) as Part; }
     q = { ...q, frozenParts: fp };
   }
+  if (q.reviewed) {
+    const rv = { ...q.reviewed };
+    for (const id of todo) delete rv[id];
+    const { reviewed: _r, ...rest } = q;
+    q = Object.keys(rv).length ? { ...rest, reviewed: rv } : (rest as Project);
+  }
   return withFrozen(q, catalogAssets, catalogParts);
 }
 
@@ -282,4 +288,44 @@ export function refreshPrices(p: Project, catalogAssets: Asset[], ngoSrc?: NgoSo
     return out;
   });
   return { ...base, frozen, items };
+}
+
+
+// ---------- 0.467 (Basti): Katalog-Änderungen als „geprüft“ markieren ----------
+const sig = (v: unknown): string => {
+  const t = stableJson(v);
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return `${t.length.toString(36)}${h.toString(36)}`;
+};
+
+export interface CatalogChange { label: string; sig: string; reviewed: boolean }
+
+/**
+ * Änderungen eines Katalog-Updates je Gruppe (wie changedParts) mit Kennung des AKTUELLEN Katalog-Stands.
+ * „geprüft“ = die Kennung stimmt mit der gemerkten überein. Ändert sich eine Gruppe danach nochmal, passt die Kennung
+ * nicht mehr → wieder neu; die übrigen Gruppen bleiben geprüft.
+ */
+export function catalogChanges(p: Project, u: { id: string; frozen: Asset; current: Asset; parts?: string[] }, catalogParts?: Part[]): CatalogChange[] {
+  const frozen = withParts(u.frozen, u.current);
+  const f = frozen as unknown as Record<string, unknown>, c = u.current as unknown as Record<string, unknown>;
+  const diff = (k: string) => stableJson(f[k]) !== stableJson(c[k]);
+  const known = new Set<string>(GROUPS.flatMap(([, ks]) => ks as string[]));
+  const seen = p.reviewed?.[u.id] ?? {};
+  const mk = (label: string, value: unknown): CatalogChange => { const s = sig(value); return { label, sig: s, reviewed: seen[label] === s }; };
+  const out: CatalogChange[] = GROUPS.filter(([, ks]) => ks.some((k) => diff(k))).map(([label, ks]) => mk(label, ks.map((k) => c[k])));
+  const keys = [...new Set([...Object.keys(f), ...Object.keys(c)])].filter((k) => !known.has(k) && !IGNORE.has(k as keyof Asset) && diff(k));
+  if (keys.length) out.push(mk('Infos / Datenblätter', keys.map((k) => c[k])));
+  if (u.parts?.length) {
+    const look = new Map((catalogParts ?? []).map((x) => [x.id, x]));
+    out.push(mk('Bausteine (3D)', u.parts.map((id) => { const x = look.get(id); return x ? partComparable(x) : id; })));
+  }
+  return out;
+}
+
+/** Alle jetzigen Änderungen dieser Assets als geprüft merken (bleiben als Update sichtbar, aber ohne Hervorhebung) */
+export function markReviewed(p: Project, items: { id: string; changes: CatalogChange[] }[]): Project {
+  const reviewed: Record<string, Record<string, string>> = { ...(p.reviewed ?? {}) };
+  for (const it of items) reviewed[it.id] = Object.fromEntries(it.changes.map((c) => [c.label, c.sig]));
+  return { ...p, reviewed };
 }

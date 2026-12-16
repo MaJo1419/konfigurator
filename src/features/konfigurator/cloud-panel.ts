@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deleteUnlessBackedUp } from '@/data/backups-repo';
 import { errorText } from '@/core/errors';
 import { deleteCloudFile, loadCloudFile, saveCloudFile } from '@/data/cloud-storage';
 import { UNIT_LABEL, UNIT_MM } from '@/domain/backdrop';
@@ -431,7 +432,7 @@ export function createCloudPanel(o: {
     if (!confirm(`Punktwolke „${nameOf(c)}“ entfernen?`)) return;
     if (picking?.id === id) stopPick();
     setList(list.filter((x) => x.id !== id));
-    void deleteCloudFile(c.fileId).catch(() => {});
+    deleteUnlessBackedUp(o.projectId, c.fileId, deleteCloudFile); // 0.466: Rücksicherung braucht sie evtl. noch
   }
 
   // ---------- Bedienung ----------

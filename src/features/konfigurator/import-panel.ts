@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deleteUnlessBackedUp } from '@/data/backups-repo';
 import { errorText } from '@/core/errors';
 import { expandZips } from '@/core/unzip';
 import { deleteImportGlb, loadImportGlb, saveImportGlb } from '@/data/import-storage';
@@ -105,7 +106,7 @@ export function createImportPanel(o: {
     if (selId === id) selId = null;
     if (picking?.id === id) stopPick();
     change(id, null);
-    void deleteImportGlb(it.fileId).catch(() => {});
+    deleteUnlessBackedUp(o.projectId, it.fileId, deleteImportGlb); // 0.466: Rücksicherung braucht sie evtl. noch
   }
 
   // ---------- Einlesen (mehrere Dateien nacheinander) ----------

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Asset, Project } from './catalog';
-import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from './frozen';
+import { adoptCurrent, catalogChanges, changedParts, markReviewed, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from './frozen';
 import { mergeProject } from './project-merge';
 
 const asset = (id: string, extra: Partial<Asset> = {}): Asset => ({
@@ -130,5 +130,25 @@ describe('Neue Version zieht alle Preise (0.465)', () => {
     expect((n[1] as { surcharge: number }).surcharge).toBe(7);
     expect(it.selections).toEqual({ n1: 'b', n2: true });
     expect(it.gen?.values).toEqual({ v1: 1 });
+  });
+});
+
+describe('Katalog-Änderungen als geprüft markieren (0.467)', () => {
+  const asset = (price: number, name = 'A'): Asset => ({ id: 'a1', name, price } as unknown as Asset);
+  const proj = (frozen: Asset): Project => ({ id: 'p', name: 'P', items: [{ uid: 'u', assetId: 'a1' }], frozen: { a1: frozen } } as unknown as Project);
+
+  it('geprüft bleibt geprüft, neue Änderung wird wieder hervorgehoben, alte bleibt geprüft', () => {
+    const f = asset(100);
+    let p = proj(f);
+    let u = { id: 'a1', frozen: f, current: asset(120) };
+    let ch = catalogChanges(p, u);
+    expect(ch.map((c) => [c.label, c.reviewed])).toEqual([['Preis', false]]);
+    p = markReviewed(p, [{ id: 'a1', changes: ch }]);
+    expect(catalogChanges(p, u).every((c) => c.reviewed)).toBe(true);
+    u = { id: 'a1', frozen: f, current: asset(120, 'B') };
+    ch = catalogChanges(p, u);
+    expect(Object.fromEntries(ch.map((c) => [c.label, c.reviewed]))).toEqual({ Preis: true, 'Name / Kurzzeichen': false });
+    u = { id: 'a1', frozen: f, current: asset(130, 'B') };
+    expect(catalogChanges(p, u).find((c) => c.label === 'Preis')!.reviewed).toBe(false);
   });
 });

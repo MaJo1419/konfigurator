@@ -12,7 +12,7 @@ import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
 import { connectionOk, onConnection } from '@/data/fs';
 import { setPartOverride } from '@/render3d/generators/pa-parts';
-import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
+import { adoptCurrent, catalogChanges, changedParts, frozenAssets, markReviewed, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import type { ExtraRates } from '@/domain/offer-extras';
 import { extrasHtml, readExtras, sameExtras } from './offer-extras-ui';
@@ -1915,34 +1915,62 @@ export function renderProjectPage(root: HTMLElement): () => void {
     toast(ids.length === 1 ? 'Neuer Katalog-Stand übernommen' : `${ids.length} neue Katalog-Stände übernommen`, 'ok');
   }
 
+  /** 0.467: Änderungen je Update mit „geprüft“-Stand; Updates mit noch ungeprüften Änderungen zuerst */
+  const updInfo = (only?: string) => {
+    if (!project) return [];
+    const p = project;
+    return updates().filter((u) => !only || u.id === only)
+      .map((u) => ({ u, changes: catalogChanges(p, u, rawCatalog?.parts) }))
+      .map((x) => ({ ...x, fresh: x.changes.some((c) => !c.reviewed) }))
+      .sort((a, b) => Number(b.fresh) - Number(a.fresh));
+  };
+
+  /** 0.467 (Basti): angesehen, aber bewusst nicht übernommen – merkt sich genau diese Änderungen */
+  function reviewUpdates(ids: string[]) {
+    if (!project || !ids.length) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const set = new Set(ids);
+    persist(markReviewed(project, updInfo().filter((x) => set.has(x.u.id)).map((x) => ({ id: x.u.id, changes: x.changes }))), { history: false, quiet: true });
+    drawProject();
+    toast(ids.length === 1 ? 'Als geprüft markiert' : `${ids.length} Updates als geprüft markiert`, 'ok');
+  }
+
   function openUpdates(only?: string) {
-    const list = updates().filter((u) => !only || u.id === only);
+    const list = updInfo(only);
     if (!project || !list.length) { toast('Alle Maschinen sind auf dem aktuellen Katalog-Stand.'); return; }
     const { byId } = maps();
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
-    const row = (u: (typeof list)[number]) => {
+    const row = ({ u, changes, fresh }: (typeof list)[number]) => {
       const tags = project!.items.filter((x) => x.assetId === u.id).map((x) => labels.get(x.uid) ?? '').filter(Boolean);
-      const parts = [...changedParts(u.frozen, u.current), ...(u.parts?.length ? ['Bausteine (3D)'] : [])];
+      const chips = (changes.length ? changes : [{ label: 'Kleinigkeiten', sig: '', reviewed: true }])
+        .map((c) => `<span class="upd-chip ${c.reviewed ? 'seen' : 'new'}">${c.reviewed ? '✓ geprüft' : '● neu'}: ${esc(c.label)}</span>`).join(' ');
       const price = u.frozen.price !== u.current.price
         ? `<br /><span class="muted small">Preis: ${formatEuro(u.frozen.price || 0)} → ${formatEuro(u.current.price || 0)}</span>` : '';
-      return `<li class="upd-row"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
+      return `<li class="upd-row${fresh ? ' fresh' : ' seen'}"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
           <br /><span class="small">${tags.length ? `${tags.length}× in der Linie: ${esc(tags.join(', '))}` : 'nur als Bestandteil'}</span>
-          <br /><span class="small">Geändert: ${esc(parts.join(' · ') || 'Kleinigkeiten')}</span>${price}</div>
-        <button type="button" class="btn small primary" data-adopt="${esc(u.id)}">Übernehmen</button></li>`;
+          <br /><span class="upd-chips">${chips}</span>${price}</div>
+        <div class="upd-btns"><button type="button" class="btn small primary" data-adopt="${esc(u.id)}">Übernehmen</button>${fresh ? `<button type="button" class="btn small" data-review="${esc(u.id)}" title="Angesehen, bleibt beim alten Stand – wird erst wieder hervorgehoben, wenn sich im Katalog noch etwas ändert">✓ Geprüft</button>` : ''}</div></li>`;
     };
+    const fresh = list.filter((x) => x.fresh);
     const dlg = openDialog({
       title: list.length === 1 ? 'Katalog-Update' : `${list.length} Katalog-Updates`,
       body: `<p class="small">Diese Maschinen wurden im Katalog geändert. Die Linie behält den alten Stand, bis du ihn hier übernimmst.
-          Beim Übernehmen bekommen <b>alle</b> Positionen dieser Maschine den neuen Stand (Modell, Anschlusspunkte, Preis …), die Maschinen dahinter rücken nach.</p>
+          Beim Übernehmen bekommen <b>alle</b> Positionen dieser Maschine den neuen Stand (Modell, Anschlusspunkte, Preis …), die Maschinen dahinter rücken nach.
+          Mit <b>✓ Geprüft</b> bleibt der alte Stand, du musst aber nicht nochmal nachsehen – nur <b>neue</b> Änderungen werden wieder hervorgehoben.</p>
+        ${fresh.length > 1 ? '<p><button type="button" class="btn small" data-review-all>✓ Alle neuen als geprüft markieren</button></p>' : ''}
         <ul class="upd-list">${list.map(row).join('')}</ul>`,
       submitLabel: list.length > 1 ? 'Alle übernehmen' : undefined,
       closeLabel: 'Schließen',
-      onSubmit: list.length > 1 ? () => adoptUpdates(list.map((u) => u.id)) : undefined,
+      onSubmit: list.length > 1 ? () => adoptUpdates(list.map((x) => x.u.id)) : undefined,
     });
     dlg.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-adopt]');
-      if (!b) return;
-      adoptUpdates([b.dataset.adopt!]);
+      const t = e.target as HTMLElement;
+      const b = t.closest<HTMLElement>('[data-adopt]');
+      const r = t.closest<HTMLElement>('[data-review]');
+      if (b) adoptUpdates([b.dataset.adopt!]);
+      else if (r) reviewUpdates([r.dataset.review!]);
+      else if (t.closest('[data-review-all]')) reviewUpdates(fresh.map((x) => x.u.id));
+      else return;
       dlg.close();
       dlg.remove();
     });
@@ -2501,10 +2529,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     // 0.326 (Basti): Version aus den Verkaufs-Infos gleich neben der Nummer (immer voll ausgeschrieben)
     // 0.400 (Basti): neuere Katalog-Stände nur anzeigen – übernommen wird aktiv
-    const upd = updates();
+    // 0.467: ungeprüfte Änderungen auffällig, nur geprüfte dezent („✓ n geprüft“)
+    const upd = updInfo();
+    const nFresh = upd.filter((x) => x.fresh).length;
     const updBtn = $<HTMLButtonElement>('[data-action="catalog-updates"]');
     updBtn.hidden = !upd.length;
-    $('[data-upd-n]').textContent = upd.length === 1 ? '1 Katalog-Update' : `${upd.length} Katalog-Updates`;
+    updBtn.classList.toggle('all-seen', !!upd.length && !nFresh);
+    $('[data-upd-n]').textContent = nFresh ? (nFresh === 1 ? '1 Katalog-Update' : `${nFresh} Katalog-Updates`) : `✓ ${upd.length} geprüft`;
     const verEl = $('[data-ver]');
     const ver = lineVersion(project.line, catalog.lineFields, catalog.lineLayout);
     verEl.hidden = !ver;
@@ -3178,6 +3209,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     pending = p;
+    edited = true;
     clearTimeout(saveTimer);
     if (saveState !== 'error') setSave('saving');
     saveTimer = window.setTimeout(() => { void writeNow(o.quiet).catch(() => {}); }, o.quiet ? 400 : 60);
@@ -3188,6 +3220,17 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * alle 30 s, sofort sobald die Verbindung wieder da ist). Klick auf die Anzeige = jetzt speichern.
    */
   let saveState: 'ok' | 'saving' | 'error' = 'ok';
+  /**
+   * 0.466 (Basti): Speicherstand beim Schließen der Anlage (Zurück zur Übersicht, Tab/Browser zu) – nur wenn in dieser
+   * Sitzung etwas geändert wurde, einmal je Sitzung. Je Anlage bleiben die letzten 3 (data/backups-repo.ts).
+   */
+  let edited = false, backedUp = false;
+  function backupOnClose() {
+    if (!edited || backedUp || readOnly || !project || project.groupDraft) return;
+    backedUp = true;
+    const p = project;
+    void import('@/data/backups-repo').then((m) => m.writeBackup(p, myName())).catch((e) => console.warn('Rücksicherung fehlgeschlagen', e));
+  }
   let savedAt = 0, saveErr = '', retryN = 0, retryTimer = 0;
   function setSave(st: typeof saveState) { saveState = st; drawSaveState(); }
   function drawSaveState() {
@@ -3257,6 +3300,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
     animBar?.flush();
     void flushSave().catch(() => {});
+    if (e.type === 'pagehide') backupOnClose();
   };
   document.addEventListener('visibilitychange', onLeave);
   window.addEventListener('pagehide', onLeave);
@@ -4361,8 +4405,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // 0.335: Standardfarben (Admin) für alle Farbauswahlen
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
   const stopCatalog = watchCatalog((c) => { rawCatalog = { ...c, assets: withCodeParts(c.assets, c.codeTemplates) }; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
+  let markedOpen = false;
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
+    // 0.466 (Basti): für „Zuletzt geöffnet“ in der Anlagenübersicht merken (je Nutzer)
+    if (!markedOpen && !p.groupDraft) { markedOpen = true; void import('@/data/recent-repo').then((m) => m.markOpened(p.id)).catch(() => {}); }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
     if (pending) { remoteNew = p; return; }
     project = p;
@@ -4430,7 +4477,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onLeave);
     window.removeEventListener('pagehide', onLeave);
-    if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q).catch(() => toast('Letzte Änderungen konnten nicht gespeichert werden.', 'err')); }
+    if (pending) { const q = mergedPending(pending); pending = null; project = q; void saveProject(q).catch(() => toast('Letzte Änderungen konnten nicht gespeichert werden.', 'err')); }
+    backupOnClose();
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('pointerdown', onUndoDocDown, true);

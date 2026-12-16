@@ -890,6 +890,8 @@ export interface Project {
    * eingefroren – ein neues Baustein-Modell im Admin ändert verbaute Anlagen nicht. Siehe domain/frozen.ts
    */
   frozenParts?: Record<string, Part>;
+  /** 0.467 (Basti): Katalog-Änderungen, die schon angesehen und bewusst NICHT übernommen wurden: Asset-Id → Änderung → Kennung des Katalog-Stands */
+  reviewed?: Record<string, Record<string, string>>;
   /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
   areas?: Area[];
   /** eigene Bereichsfarben dieser Anlage (0.076), z. B. ['#ff00aa'] – kommen zur Farbauswahl dazu */

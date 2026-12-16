@@ -40,13 +40,13 @@ export function mergeProject(base: Project, local: Project, remote: Project): Pr
   const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]);
   const B = base as unknown as Record<string, unknown>, L = local as unknown as Record<string, unknown>, R = remote as unknown as Record<string, unknown>;
   for (const k of keys) {
-    if (k === 'items' || k === 'frozen' || k === 'frozenParts') continue;
+    if (k === 'items' || k === 'frozen' || k === 'frozenParts' || k === 'reviewed') continue;
     const v = same(L[k], B[k]) ? R[k] : L[k];
     if (v !== undefined) out[k] = v;
   }
   // 0.400: eingefrorene Katalog-Stände je Asset zusammenführen
   // 0.465: ebenso die eingefrorenen Bausteine
-  for (const k of ['frozen', 'frozenParts'] as const) {
+  for (const k of ['frozen', 'frozenParts', 'reviewed'] as const) {
     const bm = (base[k] ?? {}) as Record<string, unknown>, lm = (local[k] ?? {}) as Record<string, unknown>, rm = (remote[k] ?? {}) as Record<string, unknown>;
     const fk = new Set([...Object.keys(bm), ...Object.keys(lm), ...Object.keys(rm)]);
     if (!fk.size) continue;

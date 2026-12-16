@@ -320,7 +320,9 @@ export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string
  */
 export async function filesInProjects(): Promise<Set<string>> {
   const snap = await getDocs(collection(db, COLLECTIONS.projects));
-  const ps = snap.docs.map((d) => d.data() as Project);
+  // 0.466: auch Rücksicherungen (Speicherstände beim Schließen) – deren Modelle müssen beim Zurückholen noch da sein
+  const bk = await getDocs(collection(db, COLLECTIONS.projectBackups)).catch(() => null);
+  const ps = [...snap.docs.map((d) => d.data() as Project), ...(bk?.docs ?? []).map((d) => (d.data() as { data: Project }).data).filter(Boolean)];
   const out = modelFilesOf(ps.flatMap((p) => Object.values(p.frozen ?? {})));
   // 0.465: eingefrorene Bausteine (Modell + Vorschau)
   for (const p of ps) for (const x of Object.values(p.frozenParts ?? {})) {
