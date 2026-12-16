@@ -1,4 +1,5 @@
 import { errorText } from '@/core/errors';
+import { deleteUnlessBackedUp } from '@/data/backups-repo';
 import { deleteBackdropLines, loadBackdropLines, saveBackdropLines } from '@/data/backdrop-storage';
 import {
   backdropMatrix, BACKDROP_COLORS, calibrate, mmPerUnit, MAX_BACKDROPS, nearestEnd, offsetToBasis, UNIT_LABEL, UNIT_MM,
@@ -363,7 +364,7 @@ export function createBackdropPanel(o: {
       if (!confirm(`Hintergrund „${b.name}“ entfernen?`)) return;
       if (picking?.id === id) stopPick();
       setList(list.filter((x) => x.id !== id));
-      void deleteBackdropLines(b.fileId).catch(() => {});
+      deleteUnlessBackedUp(o.projectId, b.fileId, deleteBackdropLines); // 0.466: Rücksicherung braucht sie evtl. noch
       return;
     }
     if (act === 'pick' || act === 'measure') {

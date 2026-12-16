@@ -17,14 +17,35 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: unknown) { super(message); }
 }
 
+// ---------- 0.465 (Basti): Verbindung zur Datenbank – für die Anzeige oben (Speicherstand) ----------
+let online: boolean | null = null;
+const connListeners = new Set<(ok: boolean) => void>();
+function setOnline(ok: boolean) {
+  if (online === ok) return;
+  online = ok;
+  for (const f of [...connListeners]) f(ok);
+}
+/** Verbindung zur Datenbank: true = letzte Anfrage kam durch, false = keine Antwort / Server-Fehler, null = noch nichts gefragt */
+export const connectionOk = (): boolean | null => online;
+/** bei jeder Änderung der Verbindung benachrichtigen; Rückgabe = abmelden */
+export function onConnection(f: (ok: boolean) => void): () => void { connListeners.add(f); return () => connListeners.delete(f); }
+if (typeof window !== 'undefined') {
+  window.addEventListener('offline', () => setOnline(false));
+  window.addEventListener('online', () => hub.pollSoon());
+}
+
 async function api<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   if (!setup) throw new Error('Azure-Anbindung ist nicht eingerichtet');
   const token = await setup.getToken();
-  const res = await fetch(setup.apiUrl.replace(/\/$/, '') + path, {
-    method,
-    headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
+  let res: Response;
+  try {
+    res = await fetch(setup.apiUrl.replace(/\/$/, '') + path, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (e) { setOnline(false); throw e; }
+  setOnline(res.status < 500);
   if (!res.ok) {
     let b: unknown; try { b = await res.json(); } catch { /* egal */ }
     const bb = b as { error?: string; detail?: string } | undefined;

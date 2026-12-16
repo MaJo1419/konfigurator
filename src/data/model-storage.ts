@@ -169,7 +169,8 @@ export async function uploadPartModel(part: Part, files: { glb: Blob; preview: B
   const old = part.model;
   const updated: Part = { ...part, model, updatedAt: Date.now() };
   await savePart(updated);
-  if (old) for (const f of filesOf(old)) await deleteFile(f).catch(() => {});
+  // 0.465: Dateien, die eine Anlage eingefroren hat (Project.frozenParts), bleiben liegen
+  if (old) { const keep = await filesInProjects(); for (const f of filesOf(old)) if (!keep.has(f)) await deleteFile(f).catch(() => {}); }
   return updated;
 }
 
@@ -189,15 +190,17 @@ export async function savePartBuild(part: Part, build: { def: PartBuild['def']; 
   const updated: Part = { ...part, build: { def: build.def, measured: build.measured, ...(previewPath ? { previewPath } : {}) }, updatedAt: Date.now() };
   delete updated.model;
   await savePart(updated);
-  if (oldModel) for (const f of filesOf(oldModel)) await deleteFile(f).catch(() => {});
-  if (oldPreview && oldPreview !== previewPath) await deleteFile(oldPreview).catch(() => {});
+  const keep = oldModel || oldPreview ? await filesInProjects() : new Set<string>();
+  if (oldModel) for (const f of filesOf(oldModel)) if (!keep.has(f)) await deleteFile(f).catch(() => {});
+  if (oldPreview && oldPreview !== previewPath && !keep.has(oldPreview)) await deleteFile(oldPreview).catch(() => {});
   return updated;
 }
 
 /** 0.113: Baustein samt Modell-Dateien löschen */
 export async function deletePart(part: Part): Promise<void> {
-  if (part.model) for (const f of filesOf(part.model)) await deleteFile(f).catch(() => {});
-  if (part.build?.previewPath) await deleteFile(part.build.previewPath).catch(() => {});
+  const keep = await filesInProjects();
+  if (part.model) for (const f of filesOf(part.model)) if (!keep.has(f)) await deleteFile(f).catch(() => {});
+  if (part.build?.previewPath && !keep.has(part.build.previewPath)) await deleteFile(part.build.previewPath).catch(() => {});
   await deletePartDoc(part.id);
 }
 
@@ -317,7 +320,16 @@ export async function filesUsedByOthers(exceptIds: string[]): Promise<Set<string
  */
 export async function filesInProjects(): Promise<Set<string>> {
   const snap = await getDocs(collection(db, COLLECTIONS.projects));
-  return modelFilesOf(snap.docs.flatMap((d) => Object.values((d.data() as Project).frozen ?? {})));
+  // 0.466: auch Rücksicherungen (Speicherstände beim Schließen) – deren Modelle müssen beim Zurückholen noch da sein
+  const bk = await getDocs(collection(db, COLLECTIONS.projectBackups)).catch(() => null);
+  const ps = [...snap.docs.map((d) => d.data() as Project), ...(bk?.docs ?? []).map((d) => (d.data() as { data: Project }).data).filter(Boolean)];
+  const out = modelFilesOf(ps.flatMap((p) => Object.values(p.frozen ?? {})));
+  // 0.465: eingefrorene Bausteine (Modell + Vorschau)
+  for (const p of ps) for (const x of Object.values(p.frozenParts ?? {})) {
+    if (x.model) for (const f of filesOf(x.model)) out.add(f);
+    if (x.build?.previewPath) out.add(x.build.previewPath);
+  }
+  return out;
 }
 
 /** Eine frühere Version endgültig löschen (Dateien und Eintrag; von anderen Assets genutzte Dateien bleiben). */

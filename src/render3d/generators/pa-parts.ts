@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { paBounds, type PaDef } from '@/domain/generators/pa';
+import type { Part } from '@/domain/catalog';
 
 /**
  * 0.113: 3D-Modelle der Bausteine (Bibliothek) für eigene PA.
@@ -12,6 +13,12 @@ const byPath = new Map<string, Promise<THREE.Object3D | null>>();
 const ready = new Map<string, THREE.Object3D>();
 /** Baustein → aktuelle GLB-Datei (vom letzten Laden) */
 const pathOf = new Map<string, string>();
+/**
+ * 0.465 (Basti): Anlage mit eingefrorenen Bausteinen (Project.frozenParts) – deren Stand gilt statt des Katalogs.
+ * Die Anlagen-Seite setzt beim Öffnen einen Getter und beim Verlassen wieder null.
+ */
+let override: (() => Record<string, Part> | undefined) | null = null;
+export function setPartOverride(get: (() => Record<string, Part> | undefined) | null): void { override = get; }
 
 export async function preloadPaParts(def: PaDef | undefined, depth = 0): Promise<void> {
   const ids = [...new Set((def?.elements ?? []).filter((e) => e.shape === 'baustein' && e.part?.id).map((e) => e.part!.id))];
@@ -21,7 +28,7 @@ export async function preloadPaParts(def: PaDef | undefined, depth = 0): Promise
   ]);
   await Promise.all(ids.map(async (id) => {
     try {
-      const part = await getPart(id);
+      const part = override?.()?.[id] ?? await getPart(id);
       if (part?.build) {
         await preloadPaParts(part.build.def, depth + 1);
         const key = `build:${id}:${part.updatedAt}`;

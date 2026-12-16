@@ -10,7 +10,9 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
-import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
+import { connectionOk, onConnection } from '@/data/fs';
+import { setPartOverride } from '@/render3d/generators/pa-parts';
+import { adoptCurrent, catalogChanges, changedParts, frozenAssets, markReviewed, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import type { ExtraRates } from '@/domain/offer-extras';
 import { extrasHtml, readExtras, sameExtras } from './offer-extras-ui';
@@ -212,6 +214,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round" data-action="cad-export" title="3D-Export der ganzen Linie: STEP (Solid Edge), IFC (Tekla) oder GLB – mm, Nullpunkt Basis, Y = Förderrichtung, Z oben" aria-label="3D-Export STEP/IFC/GLB">${UI_ICONS.cadExport}</button>
         <button type="button" class="pill-btn save-group" data-action="save-group" hidden title="Diese Aufstellung mit allen Optionen als Maschinengruppe in den Katalog speichern">${UI_ICONS.offer}<span>Als Maschinengruppe abspeichern</span></button>
         <div class="pill plant-title"><strong data-name>…</strong><span class="pt-ver" data-ver hidden></span><span class="pt-sum"><span class="muted hide-sm">Summe</span><strong data-sum>–</strong></span></div>
+        <button type="button" class="pill-btn save-state" data-save-state data-action="save-now" data-s="ok"><span class="ss-dot" aria-hidden="true"></span><span data-save-text>Gespeichert</span></button>
         <button type="button" class="pill-btn cat-upd" data-action="catalog-updates" hidden title="Im Katalog gibt es neuere Stände von Maschinen dieser Linie – ansehen und übernehmen">${UI_ICONS.redo}<span data-upd-n></span></button>
         <span class="spacer"></span>
         <div class="pill-group">
@@ -1882,7 +1885,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.400 (Basti): Katalog-Stand neuer Positionen (und älterer Anlagen) einfrieren – die Linie ändert sich nicht von selbst */
   function freezeMissing(): boolean {
     if (!project || !rawCatalog || project.groupDraft) return false;
-    const p = withFrozen(project, rawCatalog.assets);
+    const p = withFrozen(project, rawCatalog.assets, rawCatalog.parts);
     if (p === project) return false;
     persist(p, { history: false, quiet: true });
     return true;
@@ -1891,7 +1894,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.400 (Basti): neue Version einer Anlage – einmal die aktuellen Katalogpreise ziehen */
   function repriceOnce(): boolean {
     if (!project?.reprice || !rawCatalog) return false;
-    const { reprice: _r, ...rest } = refreshPrices(project, rawCatalog.assets);
+    const { reprice: _r, ...rest } = refreshPrices(project, rawCatalog.assets, rawCatalog);
     persist(rest as Project, { history: false, quiet: true });
     drawCards();
     toast('Neue Version: aktuelle Katalogpreise übernommen', 'ok');
@@ -1899,7 +1902,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.400: Katalog-Updates dieser Anlage (Asset im Admin geändert, hier noch der alte Stand) */
-  const updates = () => (project && rawCatalog && !project.groupDraft ? outdatedAssets(project, rawCatalog.assets) : []);
+  const updates = () => (project && rawCatalog && !project.groupDraft ? outdatedAssets(project, rawCatalog.assets, rawCatalog.parts) : []);
 
   /** 0.400 (Basti): neuen Katalog-Stand aktiv übernehmen – alle Positionen dieses Assets, Nachfolger rücken nach */
   function adoptUpdates(ids: string[]) {
@@ -1907,39 +1910,67 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (readOnly) { readOnlyHint(); return; }
     const set = new Set(ids);
     for (const x of project.items) if (set.has(x.assetId)) scene?.resizing(x.uid);
-    persist(adoptCurrent(project, ids, rawCatalog.assets));
+    persist(adoptCurrent(project, ids, rawCatalog.assets, rawCatalog.parts));
     drawCards();
     toast(ids.length === 1 ? 'Neuer Katalog-Stand übernommen' : `${ids.length} neue Katalog-Stände übernommen`, 'ok');
   }
 
+  /** 0.467: Änderungen je Update mit „geprüft“-Stand; Updates mit noch ungeprüften Änderungen zuerst */
+  const updInfo = (only?: string) => {
+    if (!project) return [];
+    const p = project;
+    return updates().filter((u) => !only || u.id === only)
+      .map((u) => ({ u, changes: catalogChanges(p, u, rawCatalog?.parts) }))
+      .map((x) => ({ ...x, fresh: x.changes.some((c) => !c.reviewed) }))
+      .sort((a, b) => Number(b.fresh) - Number(a.fresh));
+  };
+
+  /** 0.467 (Basti): angesehen, aber bewusst nicht übernommen – merkt sich genau diese Änderungen */
+  function reviewUpdates(ids: string[]) {
+    if (!project || !ids.length) return;
+    if (readOnly) { readOnlyHint(); return; }
+    const set = new Set(ids);
+    persist(markReviewed(project, updInfo().filter((x) => set.has(x.u.id)).map((x) => ({ id: x.u.id, changes: x.changes }))), { history: false, quiet: true });
+    drawProject();
+    toast(ids.length === 1 ? 'Als geprüft markiert' : `${ids.length} Updates als geprüft markiert`, 'ok');
+  }
+
   function openUpdates(only?: string) {
-    const list = updates().filter((u) => !only || u.id === only);
+    const list = updInfo(only);
     if (!project || !list.length) { toast('Alle Maschinen sind auf dem aktuellen Katalog-Stand.'); return; }
     const { byId } = maps();
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
-    const row = (u: (typeof list)[number]) => {
+    const row = ({ u, changes, fresh }: (typeof list)[number]) => {
       const tags = project!.items.filter((x) => x.assetId === u.id).map((x) => labels.get(x.uid) ?? '').filter(Boolean);
-      const parts = changedParts(u.frozen, u.current);
+      const chips = (changes.length ? changes : [{ label: 'Kleinigkeiten', sig: '', reviewed: true }])
+        .map((c) => `<span class="upd-chip ${c.reviewed ? 'seen' : 'new'}">${c.reviewed ? '✓ geprüft' : '● neu'}: ${esc(c.label)}</span>`).join(' ');
       const price = u.frozen.price !== u.current.price
         ? `<br /><span class="muted small">Preis: ${formatEuro(u.frozen.price || 0)} → ${formatEuro(u.current.price || 0)}</span>` : '';
-      return `<li class="upd-row"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
+      return `<li class="upd-row${fresh ? ' fresh' : ' seen'}"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
           <br /><span class="small">${tags.length ? `${tags.length}× in der Linie: ${esc(tags.join(', '))}` : 'nur als Bestandteil'}</span>
-          <br /><span class="small">Geändert: ${esc(parts.join(' · ') || 'Kleinigkeiten')}</span>${price}</div>
-        <button type="button" class="btn small primary" data-adopt="${esc(u.id)}">Übernehmen</button></li>`;
+          <br /><span class="upd-chips">${chips}</span>${price}</div>
+        <div class="upd-btns"><button type="button" class="btn small primary" data-adopt="${esc(u.id)}">Übernehmen</button>${fresh ? `<button type="button" class="btn small" data-review="${esc(u.id)}" title="Angesehen, bleibt beim alten Stand – wird erst wieder hervorgehoben, wenn sich im Katalog noch etwas ändert">✓ Geprüft</button>` : ''}</div></li>`;
     };
+    const fresh = list.filter((x) => x.fresh);
     const dlg = openDialog({
       title: list.length === 1 ? 'Katalog-Update' : `${list.length} Katalog-Updates`,
       body: `<p class="small">Diese Maschinen wurden im Katalog geändert. Die Linie behält den alten Stand, bis du ihn hier übernimmst.
-          Beim Übernehmen bekommen <b>alle</b> Positionen dieser Maschine den neuen Stand (Modell, Anschlusspunkte, Preis …), die Maschinen dahinter rücken nach.</p>
+          Beim Übernehmen bekommen <b>alle</b> Positionen dieser Maschine den neuen Stand (Modell, Anschlusspunkte, Preis …), die Maschinen dahinter rücken nach.
+          Mit <b>✓ Geprüft</b> bleibt der alte Stand, du musst aber nicht nochmal nachsehen – nur <b>neue</b> Änderungen werden wieder hervorgehoben.</p>
+        ${fresh.length > 1 ? '<p><button type="button" class="btn small" data-review-all>✓ Alle neuen als geprüft markieren</button></p>' : ''}
         <ul class="upd-list">${list.map(row).join('')}</ul>`,
       submitLabel: list.length > 1 ? 'Alle übernehmen' : undefined,
       closeLabel: 'Schließen',
-      onSubmit: list.length > 1 ? () => adoptUpdates(list.map((u) => u.id)) : undefined,
+      onSubmit: list.length > 1 ? () => adoptUpdates(list.map((x) => x.u.id)) : undefined,
     });
     dlg.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-adopt]');
-      if (!b) return;
-      adoptUpdates([b.dataset.adopt!]);
+      const t = e.target as HTMLElement;
+      const b = t.closest<HTMLElement>('[data-adopt]');
+      const r = t.closest<HTMLElement>('[data-review]');
+      if (b) adoptUpdates([b.dataset.adopt!]);
+      else if (r) reviewUpdates([r.dataset.review!]);
+      else if (t.closest('[data-review-all]')) reviewUpdates(fresh.map((x) => x.u.id));
+      else return;
       dlg.close();
       dlg.remove();
     });
@@ -2498,10 +2529,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     nameEl.title = layoutNr ? `Layoutnummer ${layoutNr} · ${project.name}` : `${project.name} (noch keine Layoutnummer – über ℹ eintragen)`;
     // 0.326 (Basti): Version aus den Verkaufs-Infos gleich neben der Nummer (immer voll ausgeschrieben)
     // 0.400 (Basti): neuere Katalog-Stände nur anzeigen – übernommen wird aktiv
-    const upd = updates();
+    // 0.467: ungeprüfte Änderungen auffällig, nur geprüfte dezent („✓ n geprüft“)
+    const upd = updInfo();
+    const nFresh = upd.filter((x) => x.fresh).length;
     const updBtn = $<HTMLButtonElement>('[data-action="catalog-updates"]');
     updBtn.hidden = !upd.length;
-    $('[data-upd-n]').textContent = upd.length === 1 ? '1 Katalog-Update' : `${upd.length} Katalog-Updates`;
+    updBtn.classList.toggle('all-seen', !!upd.length && !nFresh);
+    $('[data-upd-n]').textContent = nFresh ? (nFresh === 1 ? '1 Katalog-Update' : `${nFresh} Katalog-Updates`) : `✓ ${upd.length} geprüft`;
     const verEl = $('[data-ver]');
     const ver = lineVersion(project.line, catalog.lineFields, catalog.lineLayout);
     verEl.hidden = !ver;
@@ -2994,6 +3028,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const parents = chainParents(project.items);
     const twins = twinStates(project.items);
+    const partStamp = Object.entries(project.frozenParts ?? {}).map(([id, x]) => `${id}:${x.updatedAt}`).sort().join(',');
     const items: SceneItem[] = [];
     for (const it of project.items) {
       const a = byId.get(it.assetId);
@@ -3006,7 +3041,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         label: labels.get(it.uid) ?? '',
         // 0.250: Kurzzeichen der eingeschalteten Optionen (GO/NGO) neben dem Schild
         opts: itemOptions(it, a, catalog).map((o) => { const id = optTagId(it.uid, o.key); return { id, label: labels.get(id) ?? o.kurz, name: o.name }; }),
-        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}${it.flip ? '|flip' : ''}`,
+        // 0.465: neuer Baustein-Stand übernommen → PA neu aufbauen
+        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}${it.flip ? '|flip' : ''}${a.gen?.pa && partStamp ? `|${partStamp}` : ''}`,
         asset: a,
         place: it.place,
         params: !!genOf(a, it),
@@ -3101,7 +3137,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       updateOf: (uid) => {
         const id = project?.items.find((x) => x.uid === uid)?.assetId;
         const u = id ? updates().find((x) => x.id === id) : undefined;
-        return u ? `Neuer Katalog-Stand (${changedParts(u.frozen, u.current).join(', ') || 'Kleinigkeiten'}) – ansehen und übernehmen` : null;
+        return u ? `Neuer Katalog-Stand (${[...changedParts(u.frozen, u.current), ...(u.parts?.length ? ['Bausteine (3D)'] : [])].join(', ') || 'Kleinigkeiten'}) – ansehen und übernehmen` : null;
       },
     });
     scene.setGrid(grid);
@@ -3173,34 +3209,103 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (selected && !p.items.some((x) => x.uid === selected)) selected = null;
     drawProject();
     pending = p;
+    edited = true;
     clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(async () => {
-      const q0 = pending;
-      pending = null;
-      if (!q0) return;
-      const q = mergedPending(q0);
-      base = q;
-      try { await saveProject(q); } catch (e) { if (!o.quiet) toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); }
-    }, o.quiet ? 400 : 60);
+    if (saveState !== 'error') setSave('saving');
+    saveTimer = window.setTimeout(() => { void writeNow(o.quiet).catch(() => {}); }, o.quiet ? 400 : 60);
   };
-  /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
-  async function flushSave() {
+  /**
+   * 0.465 (Basti): Speicherstand oben in der Leiste – gespeichert / speichert / nicht gespeichert. Klappt das Speichern
+   * nicht (kein Netz, Server weg), bleibt der Stand vorgemerkt und wird von selbst wieder versucht (2 s, 4 s, 8 s … höchstens
+   * alle 30 s, sofort sobald die Verbindung wieder da ist). Klick auf die Anzeige = jetzt speichern.
+   */
+  let saveState: 'ok' | 'saving' | 'error' = 'ok';
+  /**
+   * 0.466 (Basti): Speicherstand beim Schließen der Anlage (Zurück zur Übersicht, Tab/Browser zu) – nur wenn in dieser
+   * Sitzung etwas geändert wurde, einmal je Sitzung. Je Anlage bleiben die letzten 3 (data/backups-repo.ts).
+   */
+  let edited = false, backedUp = false;
+  function backupOnClose() {
+    if (!edited || backedUp || readOnly || !project || project.groupDraft) return;
+    backedUp = true;
+    const p = project;
+    void import('@/data/backups-repo').then((m) => m.writeBackup(p, myName())).catch((e) => console.warn('Rücksicherung fehlgeschlagen', e));
+  }
+  let savedAt = 0, saveErr = '', retryN = 0, retryTimer = 0;
+  function setSave(st: typeof saveState) { saveState = st; drawSaveState(); }
+  function drawSaveState() {
+    const b = root.querySelector<HTMLButtonElement>('[data-save-state]');
+    if (!b) return;
+    const conn = connectionOk();
+    const time = savedAt ? new Date(savedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+    const [st, text, title] = readOnly
+      ? ['ro', 'Lesemodus', 'Lesemodus – jemand anderes bearbeitet diese Anlage. Hier wird nichts gespeichert.']
+      : saveState === 'error'
+        ? ['err', conn === false ? 'Keine Verbindung' : 'Nicht gespeichert', `Letzte Änderungen sind noch NICHT in der Datenbank${saveErr ? ` (${saveErr})` : ''}. Es wird automatisch weiter versucht – Klick = jetzt erneut versuchen.`]
+        : saveState === 'saving'
+          ? ['busy', 'Speichert …', 'Änderungen werden gerade in der Datenbank gespeichert.']
+          : conn === false
+            ? ['warn', 'Keine Verbindung', 'Keine Verbindung zur Datenbank – alles bis hier ist gespeichert, neue Änderungen werden nachgeholt, sobald sie wieder da ist.']
+            : ['ok', 'Gespeichert', `Alles in der Datenbank gespeichert${time ? ` (zuletzt ${time} Uhr)` : ''}. Klick = jetzt speichern.`];
+    b.dataset.s = st;
+    b.title = title;
+    b.setAttribute('aria-label', `Speicherstand: ${text}`);
+    b.querySelector('[data-save-text]')!.textContent = text;
+  }
+  /** alles Vorgemerkte jetzt in die Datenbank; schlägt es fehl, bleibt es vorgemerkt und wird nachgeholt */
+  async function writeNow(quiet = false): Promise<void> {
     clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
     const q0 = pending;
     pending = null;
-    if (!q0) return;
+    if (!q0) { if (saveState === 'saving') setSave('ok'); return; }
+    const before = base;
     const q = mergedPending(q0);
     base = q;
-    await saveProject(q);
+    setSave('saving');
+    try {
+      await saveProject(q);
+      retryN = 0; saveErr = ''; savedAt = Date.now();
+      if (pending) setSave('saving'); else setSave('ok');
+    } catch (e) {
+      base = before;
+      if (!pending) pending = q; // neuere Änderung enthält diese schon
+      retryN++;
+      saveErr = errorText(e);
+      setSave('error');
+      if (!quiet && retryN === 1) toast(`Speichern fehlgeschlagen: ${saveErr} – wird automatisch wiederholt.`, 'err');
+      retryTimer = window.setTimeout(() => { void writeNow(true).catch(() => {}); }, Math.min(30_000, 2000 * 2 ** (retryN - 1)));
+      throw e;
+    }
   }
+  /** 0.128: alles noch nicht Gespeicherte jetzt speichern (vor dem Übergeben an jemand anderen) */
+  const flushSave = () => writeNow(true);
+  /** 0.465 (Basti): Klick auf den Speicherstand = jetzt speichern (auch ohne Änderung – schreibt den Stand neu) */
+  async function saveNow() {
+    if (readOnly) { readOnlyHint(); return; }
+    if (!project) return;
+    if (!pending) pending = project;
+    try { await writeNow(true); toast('Gespeichert', 'ok'); } catch { toast(`Nicht gespeichert: ${saveErr} – wird automatisch wiederholt.`, 'err'); }
+  }
+  const offConn = onConnection((ok) => {
+    if (ok && saveState === 'error' && pending) void writeNow(true).catch(() => {});
+    else drawSaveState();
+  });
+  drawSaveState();
+  /** noch nicht Gespeichertes: beim Schließen des Browsers nachfragen */
+  const onBeforeUnload = (e: BeforeUnloadEvent) => { if (saveState === 'error' && pending) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onBeforeUnload);
   /** 0.328 (Basti): Tab/Fenster verlassen oder Seite schließen → alles sofort speichern (auch die Animation-Karte) */
   const onLeave = (e: Event) => {
     if (e.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
     animBar?.flush();
     void flushSave().catch(() => {});
+    if (e.type === 'pagehide') backupOnClose();
   };
   document.addEventListener('visibilitychange', onLeave);
   window.addEventListener('pagehide', onLeave);
+  // 0.465 (Basti): PA bauen ihre Bausteine aus dem eingefrorenen Stand dieser Anlage
+  setPartOverride(() => project?.frozenParts);
   let roToldAt = 0;
   function readOnlyHint() {
     if (Date.now() - roToldAt < 3000) return;
@@ -3405,6 +3510,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     hub: () => dock.hub(true),
     'fn-anim': () => toggleAnim(),
     'radial-config': () => { showMenu(false); configureRadial(); },
+    'save-now': () => { void saveNow(); },
     // 0.251: Aufstellung als Maschinengruppe speichern
     'save-group': () => {
       if (!project || !catalog) return;
@@ -4299,8 +4405,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   // 0.335: Standardfarben (Admin) für alle Farbauswahlen
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
   const stopCatalog = watchCatalog((c) => { rawCatalog = { ...c, assets: withCodeParts(c.assets, c.codeTemplates) }; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
+  let markedOpen = false;
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
+    // 0.466 (Basti): für „Zuletzt geöffnet“ in der Anlagenübersicht merken (je Nutzer)
+    if (!markedOpen && !p.groupDraft) { markedOpen = true; void import('@/data/recent-repo').then((m) => m.markOpened(p.id)).catch(() => {}); }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
     if (pending) { remoteNew = p; return; }
     project = p;
@@ -4323,6 +4432,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     onMode: (m: LockMode) => {
       readOnly = m === 'read';
       plant.classList.toggle('ro', readOnly);
+      drawSaveState();
       if (readOnly) {
         undoStack.length = 0; redoStack.length = 0; drawUndo();
         openStrip(null);
@@ -4362,9 +4472,13 @@ export function renderProjectPage(root: HTMLElement): () => void {
     window.clearInterval(typeTimer);
     document.removeEventListener('keydown', onMenuKey, true);
     clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
+    offConn();
+    window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onLeave);
     window.removeEventListener('pagehide', onLeave);
-    if (pending) { const q = mergedPending(pending); pending = null; void saveProject(q); }
+    if (pending) { const q = mergedPending(pending); pending = null; project = q; void saveProject(q).catch(() => toast('Letzte Änderungen konnten nicht gespeichert werden.', 'err')); }
+    backupOnClose();
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('pointerdown', onDocDown, true);
     document.removeEventListener('pointerdown', onUndoDocDown, true);
@@ -4377,6 +4491,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fnObs.disconnect();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
+    setPartOverride(null);
     stopCatalog(); stopColors(); setProjectColors([], null); stopProject(); stopOthers(); setLineVars(null);
     scene?.dispose();
   };

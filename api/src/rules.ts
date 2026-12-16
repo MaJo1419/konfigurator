@@ -6,7 +6,7 @@
 export type Role = 'reader' | 'editor' | 'admin';
 
 const CATALOG = ['categories', 'assetTypes', 'fieldDefs', 'ngos', 'ngoTemplates', 'assets', 'counters', 'templates', 'lineFields', 'settings', 'parts', 'machineGroups', 'drawSymbols'];
-const WORK = ['projects', 'locks', 'drawings', 'backdropFiles', 'system'];
+const WORK = ['projects', 'locks', 'drawings', 'backdropFiles', 'system', 'projectBackups', 'userRecent'];
 
 const rank: Record<Role, number> = { reader: 1, editor: 2, admin: 3 };
 const atLeast = (r: Role, min: Role) => rank[r] >= rank[min];

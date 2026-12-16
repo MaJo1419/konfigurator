@@ -12,6 +12,7 @@ import { copyImports, deleteImportGlb } from './import-storage';
 import { copyClouds, deleteCloudFile } from './cloud-storage';
 import { copyProjectPhoto, deleteProjectPhoto } from './model-storage';
 import { adoptFromTemplate } from '@/domain/plant-match';
+import { deleteBackups } from './backups-repo';
 
 export function watchProjects(cb: (p: Project[]) => void): () => void {
   const q = query(collection(db, COLLECTIONS.projects), orderBy('updatedAt', 'desc'));
@@ -61,6 +62,7 @@ export async function deleteProject(id: string, p?: Project): Promise<void> {
   if (p?.fencePhoto) await deleteProjectPhoto(p.fencePhoto); // 0.293
   // 0.131: Zeichnung der Anlage mit weg
   await deleteDoc(doc(db, COLLECTIONS.drawings, id)).catch(() => {});
+  await deleteBackups(id); // 0.466 Rücksicherungen
 }
 
 /**
