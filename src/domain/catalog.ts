@@ -885,6 +885,11 @@ export interface Project {
    * ein neuerer Katalog-Stand wird nur aktiv übernommen. Siehe domain/frozen.ts
    */
   frozen?: Record<string, Asset>;
+  /**
+   * 0.465 (Basti): auch die Bausteine (Bibliothek, z. B. Motor-Modell), die in den PA dieser Anlage stecken, sind
+   * eingefroren – ein neues Baustein-Modell im Admin ändert verbaute Anlagen nicht. Siehe domain/frozen.ts
+   */
+  frozenParts?: Record<string, Part>;
   /** Bereiche (0.046), z. B. „Zuführung“; fehlt/leer = keine Einteilung */
   areas?: Area[];
   /** eigene Bereichsfarben dieser Anlage (0.076), z. B. ['#ff00aa'] – kommen zur Farbauswahl dazu */

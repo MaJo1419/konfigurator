@@ -7,13 +7,17 @@
  * „Katalog-Update“ – übernommen wird er nur, wenn man es aktiv anstößt („Neuen Stand übernehmen“).
  *
  * Ausnahme Preis: Beim Anlegen einer neuen Version der Anlage kommen die aktuellen Katalogpreise (refreshPrices).
+ *
+ * 0.465 (Basti): ebenso die Bausteine der Bibliothek, die in den PA der Anlage stecken (`Project.frozenParts`).
+ * Ein geänderter Baustein zählt als Katalog-Update jedes Assets, das ihn nutzt („Bausteine (3D)“).
  */
-import type { Asset, Project } from './catalog';
+import { assetNgos, choiceKey, type Asset, type ItemNgo, type Ngo, type NgoSource, type Part, type Project } from './catalog';
 import type { AssetGen } from './generators/types';
 import { stableJson } from './project-merge';
 import { normCodeParts } from './machine-code';
 
 export type FrozenAssets = Record<string, Asset>;
+export type FrozenParts = Record<string, Part>;
 
 /** Felder, die nichts am Stand ändern (Verwaltung im Katalog) */
 const IGNORE = new Set<keyof Asset>(['updatedAt', 'createdAt', 'modelHistory', 'inactive', 'logX', 'logZ']);
@@ -41,7 +45,7 @@ export function usedAssetIds(items: Pick<Project['items'][number], 'assetId'>[],
  * Fehlende Stände einfrieren (neu platzierte Maschinen, ältere Anlagen) und nicht mehr gebrauchte entfernen.
  * Gibt `p` unverändert zurück, wenn nichts zu tun ist.
  */
-export function withFrozen(p: Project, catalogAssets: Asset[]): Project {
+export function withFrozen(p: Project, catalogAssets: Asset[], catalogParts?: Part[]): Project {
   const raw = new Map(catalogAssets.map((a) => [a.id, a]));
   const frozen = p.frozen ?? {};
   // Bestandteile alter Gruppen: erst aus dem eingefrorenen Stand, sonst aus dem Katalog
@@ -57,8 +61,65 @@ export function withFrozen(p: Project, catalogAssets: Asset[]): Project {
     else if (raw.has(id)) { next[id] = freezeAsset(raw.get(id)!); changed = true; }
   }
   for (const id of Object.keys(frozen)) if (!used.has(id)) changed = true;
+  const q = changed ? { ...p, frozen: next } : p;
+  return catalogParts ? withFrozenParts(q, catalogParts) : q;
+}
+
+/** Bausteine, die in einer PA-Beschreibung stecken (auch in selbst gebauten Bausteinen, höchstens 5 Ebenen) */
+function partIdsOf(elements: { shape: string; part?: { id: string } }[] | undefined, look: Map<string, Part>, out: Set<string>, depth = 0): void {
+  if (!elements || depth > 5) return;
+  for (const e of elements) {
+    const id = e.shape === 'baustein' ? e.part?.id : undefined;
+    if (!id || out.has(id)) continue;
+    out.add(id);
+    partIdsOf(look.get(id)?.build?.def.elements, look, out, depth + 1);
+  }
+}
+/** alle Bausteine, die ein Asset (samt Kopie seiner PA in den Positionen) braucht */
+function assetPartIds(a: Asset | undefined, items: Project['items'], look: Map<string, Part>): Set<string> {
+  const out = new Set<string>();
+  if (!a) return out;
+  partIdsOf(a.gen?.pa?.elements, look, out);
+  for (const it of items) if (it.assetId === a.id) partIdsOf(it.gen?.cfg?.pa?.elements, look, out);
+  return out;
+}
+/** Baustein-Look-up: eingefrorene Stände zuerst, sonst Katalog */
+const partLook = (p: Project, catalogParts: Part[]) => {
+  const look = new Map(catalogParts.map((x) => [x.id, x]));
+  for (const [id, x] of Object.entries(p.frozenParts ?? {})) look.set(id, x);
+  return look;
+};
+
+/** 0.465: fehlende Bausteine einfrieren, nicht mehr gebrauchte entfernen; unverändert = gleiches Objekt */
+export function withFrozenParts(p: Project, catalogParts: Part[]): Project {
+  const look = partLook(p, catalogParts);
+  const raw = new Map(catalogParts.map((x) => [x.id, x]));
+  const used = new Set<string>();
+  for (const a of Object.values(p.frozen ?? {})) for (const id of assetPartIds(a, p.items, look)) used.add(id);
+  const have = p.frozenParts ?? {};
+  const next: FrozenParts = {};
+  let changed = false;
+  for (const id of used) {
+    if (have[id]) next[id] = have[id];
+    else if (raw.has(id)) { next[id] = JSON.parse(JSON.stringify(raw.get(id))) as Part; changed = true; }
+  }
+  for (const id of Object.keys(have)) if (!used.has(id)) changed = true;
   if (!changed) return p;
-  return { ...p, frozen: next };
+  const { frozenParts: _old, ...rest } = p;
+  return Object.keys(next).length ? { ...rest, frozenParts: next } : rest;
+}
+
+/** Was an einem Baustein zählt (Verwaltung wie Zeitstempel nicht) */
+const partComparable = (x: Part) => stableJson({ name: x.name, model: x.model, build: x.build });
+/** Bausteine dieses Assets, die im Katalog einen neueren Stand haben */
+function outdatedPartIds(p: Project, assetId: string, catalogParts: Part[]): string[] {
+  const raw = new Map(catalogParts.map((x) => [x.id, x]));
+  const f = p.frozen?.[assetId];
+  if (!f || !p.frozenParts) return [];
+  return [...assetPartIds(f, p.items, partLook(p, catalogParts))].filter((id) => {
+    const a = p.frozenParts?.[id], c = raw.get(id);
+    return !!a && !!c && partComparable(a) !== partComparable(c);
+  });
 }
 
 /**
@@ -115,44 +176,93 @@ export function changedParts(frozen: Asset, current: Asset): string[] {
 }
 
 /** Assets dieser Anlage, deren Katalog-Stand neuer ist (Reihenfolge wie in der Positionsliste) */
-export function outdatedAssets(p: Project, catalogAssets: Asset[]): { id: string; frozen: Asset; current: Asset }[] {
+export function outdatedAssets(p: Project, catalogAssets: Asset[], catalogParts?: Part[]): { id: string; frozen: Asset; current: Asset; parts?: string[] }[] {
   const raw = new Map(catalogAssets.map((a) => [a.id, a]));
-  const out: { id: string; frozen: Asset; current: Asset }[] = [];
+  const out: { id: string; frozen: Asset; current: Asset; parts?: string[] }[] = [];
   const seen = new Set<string>();
   const ids = [...p.items.map((x) => x.assetId), ...Object.keys(p.frozen ?? {})];
   for (const id of ids) {
     if (seen.has(id)) continue;
     seen.add(id);
     const f = p.frozen?.[id], c = raw.get(id);
-    if (f && c && isOutdated(f, c)) out.push({ id, frozen: f, current: c });
+    const parts = catalogParts ? outdatedPartIds(p, id, catalogParts) : [];
+    if (f && c && (isOutdated(f, c) || parts.length)) out.push({ id, frozen: f, current: c, ...(parts.length ? { parts } : {}) });
   }
   return out;
 }
 
 /** Neuen Katalog-Stand übernehmen (für die genannten Assets, samt Bestandteilen alter Gruppen) */
-export function adoptCurrent(p: Project, ids: string[], catalogAssets: Asset[]): Project {
+export function adoptCurrent(p: Project, ids: string[], catalogAssets: Asset[], catalogParts?: Part[]): Project {
   const raw = new Map(catalogAssets.map((a) => [a.id, a]));
   const frozen: FrozenAssets = { ...(p.frozen ?? {}) };
   const todo = new Set<string>();
   const add = (id: string) => { if (todo.has(id)) return; todo.add(id); for (const c of raw.get(id)?.components ?? []) add(c.assetId); };
   ids.forEach(add);
   for (const id of todo) { const c = raw.get(id); if (c) frozen[id] = freezeAsset(c); }
-  return withFrozen({ ...p, frozen }, catalogAssets);
+  // 0.465: Bausteine dieser Assets ebenfalls auf den Katalog-Stand (gilt für die ganze Anlage – je Baustein ein Stand)
+  let q: Project = { ...p, frozen };
+  if (catalogParts) {
+    const look = new Map(catalogParts.map((x) => [x.id, x]));
+    const fp: FrozenParts = { ...(p.frozenParts ?? {}) };
+    for (const id of todo) for (const pid of assetPartIds(frozen[id], p.items, look)) { const c = look.get(pid); if (c) fp[pid] = JSON.parse(JSON.stringify(c)) as Part; }
+    q = { ...q, frozenParts: fp };
+  }
+  return withFrozen(q, catalogAssets, catalogParts);
 }
 
-const priceOf = (g: AssetGen | undefined) => (g ? { prices: g.prices, priceF: g.pa?.priceF } : null);
+const priceOf = (g: AssetGen | undefined) => (g ? { prices: g.prices, priceF: g.pa?.priceF, go: (g.pa?.vars ?? []).filter((v) => v.toggle).map((v) => [v.id, v.price]) } : null);
 function withGenPrices(g: AssetGen, from: AssetGen | undefined): AssetGen {
   if (!from || from.family !== g.family) return g;
   const out: AssetGen = { ...g, prices: { ...(from.prices ?? {}) } };
-  if (g.pa) out.pa = { ...g.pa, priceF: from.pa?.priceF };
+  if (g.pa) {
+    // 0.465 (Basti): auch der Aufpreis der GO (Schalter) kommt neu – gleiche Variable, Preis aus dem Katalog
+    const goPrice = new Map((from.pa?.vars ?? []).filter((v) => v.toggle).map((v) => [v.id, v.price]));
+    const vars = g.pa.vars.map((v) => (v.toggle && goPrice.has(v.id) ? { ...v, price: goPrice.get(v.id) } : v));
+    out.pa = { ...g.pa, vars, priceF: from.pa?.priceF };
+  }
   return out;
+}
+
+/**
+ * 0.465 (Basti): NGO-Kopie einer Position mit den Preisen von jetzt – gewählte Einträge, Texte und Haken bleiben,
+ * nur Aufpreise und Preisformeln kommen aus dem Katalog (gleiche Überschrift / gleicher Eintrag).
+ */
+export function refreshNgoPrices(ngo: ItemNgo, current: Ngo[]): ItemNgo {
+  const byId = new Map(current.map((n) => [n.id, n]));
+  let changed = false;
+  const ngos = ngo.ngos.map((n): Ngo => {
+    const c = byId.get(n.id);
+    if (!c || c.kind !== n.kind) return n;
+    if (n.kind === 'choice' && c.kind === 'choice') {
+      const cc = new Map(c.choices.map((x) => [choiceKey(x), x]));
+      const choices = n.choices.map((x) => {
+        const y = cc.get(choiceKey(x));
+        if (!y || (y.surcharge === x.surcharge && (y.surchargeF ?? '') === (x.surchargeF ?? ''))) return x;
+        changed = true;
+        const { surchargeF: _f, ...rest } = x;
+        return { ...rest, surcharge: y.surcharge, ...(y.surchargeF ? { surchargeF: y.surchargeF } : {}) };
+      });
+      return { ...n, choices };
+    }
+    if (n.kind === 'bool' && c.kind === 'bool') {
+      if (c.surcharge === n.surcharge && (c.surchargeF ?? '') === (n.surchargeF ?? '')) return n;
+      changed = true;
+      const { surchargeF: _f, ...rest } = n;
+      return { ...rest, surcharge: c.surcharge, ...(c.surchargeF ? { surchargeF: c.surchargeF } : {}) };
+    }
+    if (n.kind === 'number' && c.kind === 'number' && c.unitPrice !== n.unitPrice) { changed = true; return { ...n, unitPrice: c.unitPrice }; }
+    return n;
+  });
+  return changed ? { ...ngo, ngos } : ngo;
 }
 
 /**
  * Basti: neue Version einer Anlage → die aktuellen Katalogpreise ziehen (Grundpreis und Preisbausteine).
  * Form, Anschlusspunkte usw. bleiben eingefroren, bis man den neuen Stand aktiv übernimmt.
+ * 0.465 (Basti): alle Preise – auch GO-Aufpreise und die Preise der NGO je Position (`ngoSrc`). Alle Einstellungen
+ * (gewählte Optionen, Variablen, Texte) bleiben wie in der Version davor.
  */
-export function refreshPrices(p: Project, catalogAssets: Asset[]): Project {
+export function refreshPrices(p: Project, catalogAssets: Asset[], ngoSrc?: NgoSource): Project {
   const base = withFrozen(p, catalogAssets);
   const raw = new Map(catalogAssets.map((a) => [a.id, a]));
   const frozen: FrozenAssets = {};
@@ -163,8 +273,13 @@ export function refreshPrices(p: Project, catalogAssets: Asset[]): Project {
   }
   const items = base.items.map((it) => {
     const c = raw.get(it.assetId);
-    if (!it.gen || !c?.gen || stableJson(priceOf(it.gen.cfg)) === stableJson(priceOf(c.gen))) return it;
-    return { ...it, gen: { ...it.gen, cfg: withGenPrices(it.gen.cfg, c.gen) } };
+    let out = it;
+    if (it.gen && c?.gen && stableJson(priceOf(it.gen.cfg)) !== stableJson(priceOf(c.gen))) out = { ...out, gen: { ...it.gen, cfg: withGenPrices(it.gen.cfg, c.gen) } };
+    if (it.ngo && c && ngoSrc) {
+      const ngo = refreshNgoPrices(it.ngo, assetNgos(c, ngoSrc));
+      if (ngo !== it.ngo) out = { ...out, ngo };
+    }
+    return out;
   });
   return { ...base, frozen, items };
 }

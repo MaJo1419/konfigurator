@@ -74,3 +74,61 @@ describe('Katalog-Stand einfrieren (0.400)', () => {
     expect(m.frozen?.['2'].price).toBe(7);
   });
 });
+
+describe('Bausteine einfrieren (0.465)', () => {
+  const part = (id: string, glb: string, extra: Record<string, unknown> = {}) =>
+    ({ id, name: id, createdAt: 1, updatedAt: 1, model: { glbPath: glb, version: glb }, ...extra }) as never;
+  const pa = (...ids: string[]) => ({ family: 'pa', params: {}, pa: { elements: ids.map((id) => ({ shape: 'baustein', part: { id, dims: [1, 1, 1] } })) } }) as never;
+
+  it('friert Bausteine der PA ein und meldet einen neuen Baustein-Stand als Update', () => {
+    const a = asset('1', { gen: pa('BS-1') });
+    const p = withFrozen(proj([item('m1', '1')]), [a], [part('BS-1', 'alt.glb')]);
+    expect(p.frozenParts?.['BS-1']).toBeTruthy();
+    // gleicher Stand → nichts zu tun
+    expect(withFrozen(p, [a], [part('BS-1', 'alt.glb')])).toBe(p);
+    // neues Modell im Admin: Anlage bleibt beim alten, zeigt aber ein Update
+    const neu = [part('BS-1', 'neu.glb', { updatedAt: 2 })];
+    const q = withFrozen(p, [a], neu);
+    expect(q.frozenParts?.['BS-1'].model?.glbPath).toBe('alt.glb');
+    const u = outdatedAssets(q, [a], neu);
+    expect(u.map((x) => [x.id, x.parts])).toEqual([['1', ['BS-1']]]);
+    // übernehmen → neuer Stand, kein Update mehr
+    const r = adoptCurrent(q, ['1'], [a], neu);
+    expect(r.frozenParts?.['BS-1'].model?.glbPath).toBe('neu.glb');
+    expect(outdatedAssets(r, [a], neu)).toEqual([]);
+  });
+
+  it('nimmt auch Bausteine in selbst gebauten Bausteinen mit und entfernt nicht mehr gebrauchte', () => {
+    const inner = part('BS-2', 'innen.glb');
+    const outer = { id: 'BS-1', name: 'BS-1', createdAt: 1, updatedAt: 1, build: { def: { elements: [{ shape: 'baustein', part: { id: 'BS-2', dims: [1, 1, 1] } }] }, measured: {} } } as never;
+    const a = asset('1', { gen: pa('BS-1') });
+    const p = withFrozen(proj([item('m1', '1')]), [a], [outer, inner]);
+    expect(Object.keys(p.frozenParts ?? {}).sort()).toEqual(['BS-1', 'BS-2']);
+    const leer = withFrozen({ ...p, items: [] }, [a], [outer, inner]);
+    expect(leer.frozenParts).toBeUndefined();
+  });
+});
+
+describe('Neue Version zieht alle Preise (0.465)', () => {
+  it('holt GO-Aufpreise und NGO-Preise, Auswahl und Texte bleiben', () => {
+    const go = (price: number) => ({ family: 'pa', params: {}, prices: {}, pa: { vars: [{ id: 'v1', name: 'Haube', toggle: true, default: 0, price }], elements: [] } }) as never;
+    const ngo = (s1: number, s2: number) => [
+      { id: 'n1', name: 'Motor', kind: 'choice', choices: [{ id: 'a', label: 'Motor A', surcharge: s1 }, { id: 'b', label: 'Motor B', surcharge: 20 }] },
+      { id: 'n2', name: 'Lack', kind: 'bool', surcharge: s2 },
+    ] as never;
+    const alt = asset('1', { gen: go(100) });
+    const itNgo = { ngos: ngo(10, 5), defaults: { n1: 'a' }, at: 1 };
+    const p = withFrozen(proj([item('m1', '1', { gen: { cfg: go(100), values: { v1: 1 }, at: 1 }, ngo: itNgo, selections: { n1: 'b', n2: true } })]), [alt]);
+    const neu = asset('1', { gen: go(150), ngoTemplate: 't' });
+    const src = { types: [], ngoTemplates: [{ id: 't', name: 'T', ngos: ngo(12, 7) }] } as never;
+    const q = refreshPrices(p, [neu], src);
+    const it = q.items[0];
+    expect(it.gen?.cfg.pa?.vars[0].price).toBe(150);
+    expect(q.frozen?.['1'].gen?.pa?.vars[0].price).toBe(150);
+    const n = it.ngo!.ngos;
+    expect((n[0] as { choices: { surcharge: number }[] }).choices.map((c) => c.surcharge)).toEqual([12, 20]);
+    expect((n[1] as { surcharge: number }).surcharge).toBe(7);
+    expect(it.selections).toEqual({ n1: 'b', n2: true });
+    expect(it.gen?.values).toEqual({ v1: 1 });
+  });
+});

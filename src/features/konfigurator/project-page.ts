@@ -10,6 +10,7 @@ import { fileUrl } from '@/data/model-storage';
 import { saveProject, watchProject, watchProjects } from '@/data/projects-repo';
 import { mergeProject } from '@/domain/project-merge';
 import { itemCode, withCodeParts } from '@/domain/machine-code';
+import { setPartOverride } from '@/render3d/generators/pa-parts';
 import { adoptCurrent, changedParts, frozenAssets, outdatedAssets, refreshPrices, withFrozen } from '@/domain/frozen';
 import type { OfferLayout, OfferTemplate, OfferTemplates } from '@/domain/offer-layout';
 import type { ExtraRates } from '@/domain/offer-extras';
@@ -1882,7 +1883,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.400 (Basti): Katalog-Stand neuer Positionen (und älterer Anlagen) einfrieren – die Linie ändert sich nicht von selbst */
   function freezeMissing(): boolean {
     if (!project || !rawCatalog || project.groupDraft) return false;
-    const p = withFrozen(project, rawCatalog.assets);
+    const p = withFrozen(project, rawCatalog.assets, rawCatalog.parts);
     if (p === project) return false;
     persist(p, { history: false, quiet: true });
     return true;
@@ -1891,7 +1892,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.400 (Basti): neue Version einer Anlage – einmal die aktuellen Katalogpreise ziehen */
   function repriceOnce(): boolean {
     if (!project?.reprice || !rawCatalog) return false;
-    const { reprice: _r, ...rest } = refreshPrices(project, rawCatalog.assets);
+    const { reprice: _r, ...rest } = refreshPrices(project, rawCatalog.assets, rawCatalog);
     persist(rest as Project, { history: false, quiet: true });
     drawCards();
     toast('Neue Version: aktuelle Katalogpreise übernommen', 'ok');
@@ -1899,7 +1900,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   }
 
   /** 0.400: Katalog-Updates dieser Anlage (Asset im Admin geändert, hier noch der alte Stand) */
-  const updates = () => (project && rawCatalog && !project.groupDraft ? outdatedAssets(project, rawCatalog.assets) : []);
+  const updates = () => (project && rawCatalog && !project.groupDraft ? outdatedAssets(project, rawCatalog.assets, rawCatalog.parts) : []);
 
   /** 0.400 (Basti): neuen Katalog-Stand aktiv übernehmen – alle Positionen dieses Assets, Nachfolger rücken nach */
   function adoptUpdates(ids: string[]) {
@@ -1907,7 +1908,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (readOnly) { readOnlyHint(); return; }
     const set = new Set(ids);
     for (const x of project.items) if (set.has(x.assetId)) scene?.resizing(x.uid);
-    persist(adoptCurrent(project, ids, rawCatalog.assets));
+    persist(adoptCurrent(project, ids, rawCatalog.assets, rawCatalog.parts));
     drawCards();
     toast(ids.length === 1 ? 'Neuer Katalog-Stand übernommen' : `${ids.length} neue Katalog-Stände übernommen`, 'ok');
   }
@@ -1919,7 +1920,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const row = (u: (typeof list)[number]) => {
       const tags = project!.items.filter((x) => x.assetId === u.id).map((x) => labels.get(x.uid) ?? '').filter(Boolean);
-      const parts = changedParts(u.frozen, u.current);
+      const parts = [...changedParts(u.frozen, u.current), ...(u.parts?.length ? ['Bausteine (3D)'] : [])];
       const price = u.frozen.price !== u.current.price
         ? `<br /><span class="muted small">Preis: ${formatEuro(u.frozen.price || 0)} → ${formatEuro(u.current.price || 0)}</span>` : '';
       return `<li class="upd-row"><div class="grow"><b>${esc(kennung(u.current))}</b> <span class="muted small">${esc(u.current.name)}</span>
@@ -2994,6 +2995,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const labels = itemLabels(project.items, byId, catalog ?? undefined);
     const parents = chainParents(project.items);
     const twins = twinStates(project.items);
+    const partStamp = Object.entries(project.frozenParts ?? {}).map(([id, x]) => `${id}:${x.updatedAt}`).sort().join(',');
     const items: SceneItem[] = [];
     for (const it of project.items) {
       const a = byId.get(it.assetId);
@@ -3006,7 +3008,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         label: labels.get(it.uid) ?? '',
         // 0.250: Kurzzeichen der eingeschalteten Optionen (GO/NGO) neben dem Schild
         opts: itemOptions(it, a, catalog).map((o) => { const id = optTagId(it.uid, o.key); return { id, label: labels.get(id) ?? o.kurz, name: o.name }; }),
-        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}${it.flip ? '|flip' : ''}`,
+        // 0.465: neuer Baustein-Stand übernommen → PA neu aufbauen
+        key: `${a.id}|${a.updatedAt}|${genKey(genOf(a, it))}${it.flip ? '|flip' : ''}${a.gen?.pa && partStamp ? `|${partStamp}` : ''}`,
         asset: a,
         place: it.place,
         params: !!genOf(a, it),
@@ -3101,7 +3104,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       updateOf: (uid) => {
         const id = project?.items.find((x) => x.uid === uid)?.assetId;
         const u = id ? updates().find((x) => x.id === id) : undefined;
-        return u ? `Neuer Katalog-Stand (${changedParts(u.frozen, u.current).join(', ') || 'Kleinigkeiten'}) – ansehen und übernehmen` : null;
+        return u ? `Neuer Katalog-Stand (${[...changedParts(u.frozen, u.current), ...(u.parts?.length ? ['Bausteine (3D)'] : [])].join(', ') || 'Kleinigkeiten'}) – ansehen und übernehmen` : null;
       },
     });
     scene.setGrid(grid);
@@ -3201,6 +3204,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   };
   document.addEventListener('visibilitychange', onLeave);
   window.addEventListener('pagehide', onLeave);
+  // 0.465 (Basti): PA bauen ihre Bausteine aus dem eingefrorenen Stand dieser Anlage
+  setPartOverride(() => project?.frozenParts);
   let roToldAt = 0;
   function readOnlyHint() {
     if (Date.now() - roToldAt < 3000) return;
@@ -4377,6 +4382,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     fnObs.disconnect();
     softLock.stop();
     nameIn.removeEventListener('change', onNameChange);
+    setPartOverride(null);
     stopCatalog(); stopColors(); setProjectColors([], null); stopProject(); stopOthers(); setLineVars(null);
     scene?.dispose();
   };
