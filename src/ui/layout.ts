@@ -1,6 +1,6 @@
 import { isAdmin, isReader, logout } from '@/data/auth';
 import { esc } from './dom';
-import { bindThemeButton, themeButtonHtml } from './theme';
+import { bindThemeButton, sizeButtonHtml, themeButtonHtml } from './theme';
 import { helpButtonHtml } from '@/features/hilfe/help';
 
 /** 0.085: Versionsnummer – immer oben rechts in der Kopfzeile, auf jeder Seite. */
@@ -33,7 +33,7 @@ export function renderLayout(root: HTMLElement, opts: { title?: string; back?: b
         <span class="spacer"></span>
         ${isAdmin() ? '<span class="badge">Admin</span>' : isReader() ? '<span class="badge">Leser</span>' : '<a class="btn ghost" href="#/admin" data-admin-login title="Als Admin anmelden">Admin</a>'}
         ${helpButtonHtml()}
-        ${themeButtonHtml()}
+        ${sizeButtonHtml()}${themeButtonHtml()}
         <button type="button" class="btn" data-logout>Abmelden</button>
         ${versionHtml()}
       </header>
@@ -48,7 +48,7 @@ export function renderLayout(root: HTMLElement, opts: { title?: string; back?: b
 export function renderPublicLayout(root: HTMLElement): HTMLElement {
   root.innerHTML = `
     <div class="app">
-      <header class="topbar plain"><span class="spacer"></span>${themeButtonHtml()}${versionHtml()}</header>
+      <header class="topbar plain"><span class="spacer"></span>${sizeButtonHtml()}${themeButtonHtml()}${versionHtml()}</header>
       <main class="content center"></main>
     </div>`;
   bindThemeButton(root);

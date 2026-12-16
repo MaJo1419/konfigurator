@@ -33,7 +33,7 @@ import { esc, holdWhileEditing, onAction, toast } from '@/ui/dom';
 import { applyUndoData, describeChange, sameData, undoData, type UndoStep } from '@/domain/undo-history';
 import { bindStatusBar, statusBarHtml } from '@/ui/status-bar';
 import { openDialog } from '@/ui/dialog';
-import { bindThemeButton, themeButtonHtml } from '@/ui/theme';
+import { bindThemeButton, sizeButtonHtml, themeButtonHtml } from '@/ui/theme';
 import { versionHtml } from '@/ui/layout';
 import { lineVersion } from '@/domain/line-vars';
 import { openSettingsPopup } from './settings-popup';
@@ -281,6 +281,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         <button type="button" class="pill-btn round hide-sm" data-action="hub" aria-pressed="false" title="Funktionszentrale: alle Fenster in einem eigenen Fenster (zweiter Bildschirm, Vollbild) – oben zwischen den Fenstern umschalten, das 3D hier ändert sich live" aria-label="Funktionszentrale">${UI_ICONS.hub}</button>
         <button type="button" class="pill-btn round hide-sm" data-action="window" title="In neuem Fenster öffnen (zweiter Bildschirm)" aria-label="In neuem Fenster öffnen">${UI_ICONS.window}</button>
         ${helpButtonHtml('pill-btn round')}
+        <span class="pill-btn round theme">${sizeButtonHtml()}</span>
         <span class="pill-btn round theme">${themeButtonHtml()}</span>
         ${versionHtml()}
       </header>

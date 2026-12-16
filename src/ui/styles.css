@@ -4431,7 +4431,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .tiles-sec + .tiles-sec { margin-top: 18px; }
 .tiles-h { font-size: 0.95rem; font-weight: 600; color: var(--muted); margin: 0 0 8px; text-transform: none; }
 .tiles-empty { padding: 24px 4px; }
-.tiles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; grid-auto-flow: row dense; }
+.tiles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(250px, 17rem), 1fr)); gap: 12px; grid-auto-flow: row dense; }
 .ptile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md, 12px); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); transition: box-shadow 0.15s, border-color 0.15s; min-width: 0; }
 .ptile:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08); }
 .ptile.busy { border-left: 4px solid #f59e0b; }
@@ -4466,7 +4466,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .pt-backups .bk-when small { color: var(--muted); }
 .pt-backups .btn { margin: 0; min-height: 34px; }
 .tiles-board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
-.tiles-col { flex: 0 0 290px; display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md, 12px); padding: 10px; }
+.tiles-col { flex: 0 0 max(290px, 19rem); display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md, 12px); padding: 10px; }
 .tiles-col-h { margin: 0 2px 2px; font-size: 0.92rem; display: flex; justify-content: space-between; gap: 8px; }
 .tiles-col .ptile.open { flex-basis: auto; }
 .tiles-col:has(.ptile.open) { flex-basis: 460px; }
@@ -4483,3 +4483,86 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; paddin
 .upd-btns { display: flex; flex-direction: column; gap: 6px; }
 .upd-btns .btn { margin: 0; white-space: nowrap; }
 .pill-btn.cat-upd.all-seen { opacity: 0.65; }
+
+/* ==========================================================================
+   0.469 (Basti): NX-Look – kräftiger, mit Tiefe. Dunkel ist der Standard, Hell/Dunkel bleibt umschaltbar.
+   Alles hängt an den Variablen; Funktionen ändern sich nicht. Gruppenfarben (Grün/Rot/Gelb, Magenta) bleiben.
+   ========================================================================== */
+:root {
+  --bg: #dde3ec; --surface: #f4f6fa; --surface-2: #e8ecf3; --surface-3: #d6dce7;
+  --border: #b3bece; --border-strong: #8e9cb2;
+  --fg: #0f1b2d; --muted: #4a5870;
+  --accent: #0b5cd6; --accent-2: #0b5cd6; --accent-strong: #084aa8; --accent-fg: #ffffff;
+  --sel: #f08c00;
+  --grad: linear-gradient(180deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent));
+  --shadow-sm: 0 1px 2px rgba(15, 27, 45, .22);
+  --shadow-md: 0 3px 10px rgba(15, 27, 45, .26);
+  --r-xs: 2px; --r-sm: 4px; --r-lg: 6px; --r-pill: 4px;
+  --scene-top: #b6c4d6; --scene-bottom: #eef2f7; --scene-floor: #dfe6ef; --scene-grid: #bcc7d6; --scene-grid-major: #7d8da3;
+  --nx-bar: linear-gradient(180deg, #fafbfd, #e3e8f0);
+  --nx-btn: linear-gradient(180deg, #ffffff, #e6ebf3);
+  --nx-btn-hi: inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+:root[data-theme="dark"] {
+  --bg: #1b1f27; --surface: #262c37; --surface-2: #2f3744; --surface-3: #38414f;
+  --border: #435063; --border-strong: #5a6a82;
+  --fg: #e9eef6; --muted: #9db0c8;
+  --accent: #3da5ff; --accent-2: #3da5ff; --accent-strong: #8fcdff; --accent-fg: #04101c;
+  --sel: #ffb020;
+  --grad: linear-gradient(180deg, #5cb6ff, #2b8fe8);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .5);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, .55);
+  --scene-top: #3a4556; --scene-bottom: #161a21; --scene-floor: #222934; --scene-grid: #333e4e; --scene-grid-major: #627590;
+  --nx-bar: linear-gradient(180deg, #343d4c, #242b36);
+  --nx-btn: linear-gradient(180deg, #3b4555, #2d3541);
+  --nx-btn-hi: inset 0 1px 0 rgba(255, 255, 255, .09);
+  --err: #ff8080; --ok: #5fe08a;
+}
+body, .app { background: radial-gradient(1400px 700px at 15% -10%, color-mix(in srgb, var(--accent) 9%, var(--bg)), var(--bg)); background-attachment: fixed; }
+.topbar:not(.plain) { background: var(--nx-bar); border-bottom: 2px solid var(--accent); box-shadow: var(--shadow-sm); }
+.topbar .title::before { background: var(--grad); }
+.btn:not(.ghost):not(.accent):not(.primary), .view-seg, .chip-f { background: var(--nx-btn); box-shadow: var(--nx-btn-hi), var(--shadow-sm); border-color: var(--border-strong); }
+.btn:not(.ghost):not(.accent):not(.primary):hover { border-color: var(--accent); }
+.btn.accent, button.primary { background: var(--grad); border-color: var(--accent-strong); color: var(--accent-fg); font-weight: 600; box-shadow: var(--nx-btn-hi), var(--shadow-sm); }
+.btn.accent:hover, button.primary:hover { filter: brightness(1.08); }
+.view-seg button[aria-pressed="true"] { background: var(--grad); color: var(--accent-fg); }
+.view-seg button { background: transparent; }
+.card, .tile, .ptile, .dock-card, dialog { box-shadow: var(--shadow-md); }
+.ptile { border-color: var(--border-strong); border-left: 5px solid var(--tc, var(--accent)); background: linear-gradient(180deg, color-mix(in srgb, #fff 6%, var(--surface)), var(--surface)); }
+.ptile:nth-child(3n+2) { --tc: #1fb5a5; } .ptile:nth-child(3n) { --tc: var(--sel); }
+.ptile.open { box-shadow: 0 0 0 1px var(--accent), var(--shadow-md); }
+.tiles-col { background: color-mix(in srgb, var(--surface-3) 70%, var(--bg)); border-color: var(--border-strong); }
+.tiles-h, .pt-h { color: var(--accent-strong); letter-spacing: .05em; text-transform: uppercase; font-size: .78rem; }
+:root:not([data-theme="dark"]) .tiles-h, :root:not([data-theme="dark"]) .pt-h { color: var(--accent); }
+.chip-f.on, .chip-f.sorted { border-color: var(--accent); color: var(--accent-strong); }
+input[type=search], select, input[type=text], input[type=number] { border-color: var(--border-strong); }
+.plant-top .pill-btn { box-shadow: var(--nx-btn-hi), var(--shadow-sm); }
+.size-btn .size-aa { font-weight: 700; font-size: 1.05rem; line-height: 1; letter-spacing: -.04em; }
+.size-btn .size-aa small { font-size: .75em; }
+.pill-btn.theme .size-btn { border: 0; background: transparent; min-height: 0; width: 46px; height: 46px; }
+
+/* ---------- Anzeigegröße (Anzeige „Aa“ oben): Klein / Normal / Groß / Präsentation ---------- */
+:root[data-ui-size="klein"] { font-size: 13.5px; }
+:root[data-ui-size="gross"] { font-size: 17px; }
+:root[data-ui-size="praesentation"] { font-size: 21px; }
+@media (pointer: fine) {
+  :root[data-ui-size="klein"] { --touch: 30px; }
+  :root[data-ui-size="gross"] { --touch: 44px; }
+  :root[data-ui-size="praesentation"] { --touch: 56px; }
+}
+@media (pointer: coarse) {
+  :root { --touch: 48px; }
+  :root[data-ui-size="klein"] { --touch: 44px; }
+  :root[data-ui-size="gross"] { --touch: 54px; }
+  :root[data-ui-size="praesentation"] { --touch: 64px; }
+}
+/* Präsentation (Beamer, 100-Zoll-Touch): kräftigere Linien und Kontraste */
+:root[data-ui-size="praesentation"] { --border: color-mix(in srgb, var(--border-strong) 85%, var(--fg)); }
+:root[data-ui-size="praesentation"] .btn, :root[data-ui-size="praesentation"] button, :root[data-ui-size="praesentation"] input, :root[data-ui-size="praesentation"] select { border-width: 2px; }
+:root[data-ui-size="praesentation"] .ptile { border-width: 2px; border-left-width: 8px; }
+/* Touch: Treffer mindestens 44 px, auch bei kleinen Knöpfen */
+@media (pointer: coarse) {
+  .btn.small, .pt-backups .btn, .chip-f, .view-seg button, .upd-btns .btn { min-height: 44px; }
+  .chip-f { padding: 0 14px; }
+  .plant-top .pill-btn { min-height: 48px; }
+}

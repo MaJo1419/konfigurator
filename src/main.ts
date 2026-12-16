@@ -1,6 +1,6 @@
 import './ui/styles.css';
 import { registerSW } from 'virtual:pwa-register';
-import { applyTheme } from '@/ui/theme';
+import { applySize, applyTheme } from '@/ui/theme';
 import { startLabelFit } from '@/ui/label-fit';
 import { isConfigured } from '@/core/config';
 import { startRouter } from '@/core/router';
@@ -13,6 +13,7 @@ import { installHelp, setHelpEnabled } from '@/features/hilfe/help';
 import { installEnvBadge } from '@/ui/env-badge';
 
 applyTheme();
+applySize();
 installEnvBadge();
 startLabelFit();
 registerSW({ immediate: true });

@@ -12,19 +12,46 @@ function stored(): Theme | null {
   } catch { return null; }
 }
 
+/** 0.469 (Basti): NX-Look – ohne gespeicherte Wahl startet die App dunkel (nicht nach Geräteeinstellung) */
 export function currentTheme(): Theme {
-  return stored() ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  return stored() ?? 'dark';
 }
 
 export function applyTheme(theme: Theme = currentTheme()): void {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#18181b' : '#ffffff');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#1d2128' : '#dfe4ec');
 }
 
 export function toggleTheme(): void {
   const next: Theme = currentTheme() === 'dark' ? 'light' : 'dark';
   try { localStorage.setItem(KEY, next); } catch { /* privater Modus: nur für diese Sitzung */ }
   applyTheme(next);
+}
+
+// ---------- 0.469 (Basti): Anzeigegröße für Maus, Tablet, Beamer und 100-Zoll-Touch ----------
+export type UiSize = 'klein' | 'normal' | 'gross' | 'praesentation';
+export const UI_SIZES: { id: UiSize; label: string }[] = [
+  { id: 'klein', label: 'Klein' }, { id: 'normal', label: 'Normal' }, { id: 'gross', label: 'Groß' }, { id: 'praesentation', label: 'Präsentation' },
+];
+const SIZE_KEY = 'konfigurator.anzeige-groesse';
+export function currentSize(): UiSize {
+  try { const v = localStorage.getItem(SIZE_KEY); if (UI_SIZES.some((x) => x.id === v)) return v as UiSize; } catch { /* egal */ }
+  return 'normal';
+}
+export function applySize(size: UiSize = currentSize()): void {
+  document.documentElement.dataset.uiSize = size;
+}
+/** nächste Größe: Klein → Normal → Groß → Präsentation → Klein */
+export function cycleSize(): UiSize {
+  const i = UI_SIZES.findIndex((x) => x.id === currentSize());
+  const next = UI_SIZES[(i + 1) % UI_SIZES.length].id;
+  try { localStorage.setItem(SIZE_KEY, next); } catch { /* nur diese Sitzung */ }
+  applySize(next);
+  return next;
+}
+const sizeLabel = () => UI_SIZES.find((x) => x.id === currentSize())!.label;
+export function sizeButtonHtml(): string {
+  return `<button type="button" class="icon-btn size-btn" data-size-toggle aria-label="Anzeigegröße wechseln" title="Anzeigegröße: ${sizeLabel()} – antippen = nächste (Klein, Normal, Groß, Präsentation)"><span class="size-aa" aria-hidden="true">A<small>A</small></span></button>`;
 }
 
 /** Knopf für die Kopfzeile. */
@@ -37,4 +64,10 @@ export function themeButtonHtml(): string {
 
 export function bindThemeButton(scope: ParentNode): void {
   scope.querySelector('[data-theme-toggle]')?.addEventListener('click', toggleTheme);
+  scope.querySelectorAll<HTMLElement>('[data-size-toggle]').forEach((b) => b.addEventListener('click', () => {
+    const s = cycleSize();
+    const l = UI_SIZES.find((x) => x.id === s)!.label;
+    document.querySelectorAll<HTMLElement>('[data-size-toggle]').forEach((x) => { x.title = `Anzeigegröße: ${l} – antippen = nächste (Klein, Normal, Groß, Präsentation)`; });
+    import('./dom').then((m) => m.toast(`Anzeigegröße: ${l}`));
+  }));
 }
