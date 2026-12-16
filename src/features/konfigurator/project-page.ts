@@ -80,7 +80,6 @@ import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem
 const GRID_KEY = 'konfigurator.raster';
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
-const WWS_KEY = 'konfigurator.wws';
 /** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
 const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
@@ -139,6 +138,9 @@ const saveJson = (key: string, v: unknown) => { try { localStorage.setItem(key, 
 /** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 const CAT_COLORS: Record<string, string> = { HM: '#ef4444', ZV: '#22c55e', MA: '#ef4444', FT: '#eab308' };
+/** 0.474: Kategorie-Farben aus dem Admin (Category.color), sonst eingebaute, sonst grau */
+let catColorMap = new Map<string, string>();
+const catColor = (code: string | undefined): string => (code && (catColorMap.get(code) ?? CAT_COLORS[code])) || '#94a3b8';
 
 /** Was die Kartenleiste gerade zeigt */
 type Strip =
@@ -170,6 +172,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       catMemo = { raw: rawCatalog, frozen, c: frozen ? { ...rawCatalog, assets: frozenAssets(rawCatalog.assets, frozen) } : rawCatalog };
     }
     catalog = catMemo.c;
+    catColorMap = new Map(catalog.categories.filter((x) => x.color).map((x) => [x.code, x.color!]));
   }
   let project: Project | null = null;
   /** alle gespeicherten Anlagen (Verkaufs-Infos, 0.232 Nutzung je Anschlusspunkt) */
@@ -188,7 +191,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.060: Kategorie-Filter in der Leiste (gilt für Hinzufügen, ⊕ und Tauschen) */
   let catFilter: string | null = null;
   let wws: '' | 'WWR' | 'WWL' = '';
-  try { const v = localStorage.getItem(WWS_KEY); if (v === 'WWR' || v === 'WWL') wws = v; } catch { /* egal */ }
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
@@ -311,24 +313,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
         <div class="strip-head">
-          <div class="strip-chips">
-            <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
-              title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
-            <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
-            <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
-          </div>
-          <div class="pill seg2 wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite: passende Maschinen bekommen ein grünes Häkchen" hidden>
-            <button type="button" data-wws-v="">WW egal</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="WWL">WWL</button>
+          <label class="strip-search" title="Maschine suchen: Name, Kürzel, ID …"><span aria-hidden="true">🔍</span>
+            <input type="search" placeholder="Maschine suchen – Name, Kürzel oder ID" aria-label="Maschinen durchsuchen" data-search /></label>
+          <div class="wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite – aus den Verkaufs-Infos vorbelegt. Passende Maschinen bekommen ein grünes Häkchen" hidden>
+            <span class="wws-l">WW-Seite</span><button type="button" data-wws-v="WWL">WWL</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="">alle</button>
           </div>
           <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
             <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
-          <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Leiste einklappen" title="Leiste einklappen">▾</button>
+        </div>
+        <div class="strip-chips">
+          <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
+            title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
+          <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
+          <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
         </div>
         <div class="strip-title"><strong data-strip-title></strong><span class="muted small hide-sm" data-strip-hint></span></div>
         <div class="strip-cards" data-cards></div>
       </section>
-      <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
+      <div class="strip-mini" data-strip-mini hidden>
+        <button type="button" class="strip-expand" data-action="expand-strip" title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
+        <label class="strip-search" title="Maschine suchen – öffnet die Auswahl"><span aria-hidden="true">🔍</span>
+          <input type="search" placeholder="Maschine suchen …" aria-label="Maschine suchen" data-mini-search autocomplete="off" /></label>
+      </div>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
       <div class="quick-add type-pick pts-pick" data-type-pick="points" hidden role="dialog" aria-label="An Anschlusspunkt ansetzen">
         <div class="quick-head">Anschlusspunkte</div>
@@ -842,6 +849,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
     query = (e.target as HTMLInputElement).value.trim().toLowerCase();
     drawCards();
   });
+  // 0.473 (Basti): Suche ist immer da – auch bei eingeklappter Leiste: tippen klappt die Auswahl auf und sucht gleich
+  const miniSearch = $<HTMLInputElement>('[data-mini-search]');
+  miniSearch.addEventListener('input', () => {
+    const q = miniSearch.value;
+    if (!q.trim()) return;
+    miniSearch.value = '';
+    setCollapsed(false);
+    openStrip(null);
+    drawProject();
+    const main = $<HTMLInputElement>('[data-search]');
+    main.value = q;
+    query = q.trim().toLowerCase();
+    drawCards();
+    main.focus();
+  });
 
   /** 0.251: Maschinengruppen stehen als Pseudo-Assets („grp:…“) mit in byId – nur für Leiste, Suche und Ansetzen */
   let mapsMemo: { c: Catalog; byId: Map<string, Asset>; groups: Map<string, GroupOffer> } | null = null;
@@ -1121,7 +1143,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         `<span class="q-tag${a.wwSeite ? ' ww' : ''}" title="Werkzeugwechselseite"><em>WW-Seite</em>${esc(a.wwSeite ?? '–')}</span>`,
       ].join('');
       return `<button type="button" class="quick-item${i === quick!.idx ? ' on' : ''}" data-quick-pick="${i}" role="option" aria-selected="${i === quick!.idx}">
-        <span class="q-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <span class="q-thumb" style="--c:${catColor(a.category)}"><i></i></span>
         <span class="q-txt">
           <span class="q-row"><strong title="${esc(a.name)}">${esc(a.name)}</strong><span class="q-price small">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span></span>
           <span class="q-meta">${meta}</span>
@@ -1462,10 +1484,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (el.hidden) return;
     const chip = (code: string | null, label: string, n: number) => {
       const on = typeFilter === code;
-      const c = code ? CAT_COLORS[names.get(code)?.cat ?? ''] ?? '#94a3b8' : 'var(--accent)';
+      const c = code ? catColor(names.get(code)?.cat) : 'var(--accent)';
       return `<button type="button" class="type-chip${on ? ' on' : ''}" data-type="${esc(code ?? '')}" aria-pressed="${on}"
         title="${esc(code ? `${label} (${n} Maschinen)` : `Alle Maschinenarten (${n} Maschinen)`)}" aria-label="${esc(code ? label : 'Alle Maschinenarten')}">
-        <b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
+        <b style="--c:${c}">${esc(code ?? 'Alle')}</b><i>${n}</i></button>`;
     };
     el.innerHTML = codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
   }
@@ -1489,7 +1511,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!b) return;
     const v = b.dataset.wwsV;
     wws = v === 'WWR' || v === 'WWL' ? v : '';
-    try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
     drawCards();
   });
 
@@ -1503,8 +1524,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const cats = catalog.categories.filter((c) => count.has(c.code) || c.code === catFilter);
     const chip = (code: string | null, name: string, n: number) => {
       const on = catFilter === code;
-      const c = code ? CAT_COLORS[code] ?? '#94a3b8' : 'var(--accent)';
-      return `<button type="button" class="type-chip cat${on ? ' on' : ''}" data-cat-f="${esc(code ?? '')}" aria-pressed="${on}"
+      const c = code ? catColor(code) : 'var(--accent)';
+      return `<button type="button" class="type-chip cat${code ? ' colored' : ''}${on ? ' on' : ''}" data-cat-f="${esc(code ?? '')}" aria-pressed="${on}"
         title="${esc(`${name} (${n} Maschinen)`)}" aria-label="${esc(name)}"><b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
     };
     el.innerHTML = chip(null, 'Alle Kategorien', list.length) + cats.map((c) => chip(c.code, c.name, count.get(c.code) ?? 0)).join('');
@@ -1574,7 +1595,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
     plant.classList.toggle('strip-open', !!strip && !readOnly);
-    $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
+    $('[data-strip-mini]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
     let list = offered(); // 0.236: inaktive gar nicht anbieten; 0.251: mit Maschinengruppen
@@ -1667,7 +1688,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           title="${esc(`${kenn(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
           <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
           <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
-          <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+          <span class="pcard-thumb" style="--c:${catColor(a.category)}"><i></i></span>
           <strong class="one-line">${esc(displayName(a))}</strong>
           ${a.description?.trim() ? `<span class="pcard-info small one-line">${esc(a.description.trim())}</span>` : ''}
           <span class="muted small one-line">${esc(r.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}` : `erlaubt${r.reverse ? ' · rückwärts' : ''}`)}</span>
@@ -1686,10 +1707,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.062: Info aus dem Admin immer zeigen (falls vorhanden), abgeschnitten – ganz beim Darüberfahren
       const desc = a.description?.trim() ?? '';
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
+      <button type="button" class="pcard${cls}" style="--cc:${catColor(a.category)}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
         ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
-        <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <span class="pcard-thumb" style="--c:${catColor(a.category)}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
         ${desc ? `<span class="pcard-info small one-line">${esc(desc)}</span>` : ''}
         <span class="muted small one-line">${esc(info)}</span>
@@ -4421,7 +4442,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
         // WW-Seite der Linie gleich als Filter in der Auswahlleiste
         if (line.ww && line.ww !== wws) {
           wws = line.ww;
-          try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
           drawCards();
         }
       },
@@ -4440,8 +4460,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
   const stopCatalog = watchCatalog((c) => { rawCatalog = { ...c, assets: withCodeParts(c.assets, c.codeTemplates) }; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   let markedOpen = false;
+  let wwInit = false;
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
+    // 0.473 (Basti): WW-Seite der Auswahl kommt aus den Verkaufs-Infos der Anlage (einmal beim Öffnen; danach frei umschaltbar)
+    if (!wwInit) { wwInit = true; wws = p.line?.ww === 'WWR' || p.line?.ww === 'WWL' ? p.line.ww : ''; drawCards(); }
     // 0.466 (Basti): für „Zuletzt geöffnet“ in der Anlagenübersicht merken (je Nutzer)
     if (!markedOpen && !p.groupDraft) { markedOpen = true; void import('@/data/recent-repo').then((m) => m.markOpened(p.id)).catch(() => {}); }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
