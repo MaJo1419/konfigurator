@@ -22,6 +22,8 @@ export interface Category {
   code: string;        // 2–4 Großbuchstaben, Teil der Asset-ID
   name: string;
   sort: number;
+  /** 0.474: Farbe der Kategorie in der Maschinen-Auswahl (#rrggbb), leer = Standard */
+  color?: string;
 }
 
 /** Maschinenart innerhalb einer Kategorie, z. B. HM/PS = Profilspaner (im Code „Typ“). */

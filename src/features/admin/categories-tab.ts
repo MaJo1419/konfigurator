@@ -4,6 +4,7 @@ import { deleteCategory, deleteType, renameCategory, renameType, saveCategory, s
 import { CODE_PATTERN, GROUP_CATEGORY, normalizeCode, sameCode, type AssetType, type Category } from '@/domain/catalog';
 import { fail, openDialog } from '@/ui/dialog';
 import { esc, num, onAction, toast } from '@/ui/dom';
+import { getGlobalColors } from '@/ui/color-picker';
 import { dragHandleHtml, makeSortable } from '@/ui/sortable';
 
 /** Kategorien (erster Teil der ID) und Typen (zweiter Teil der ID). */
@@ -21,7 +22,7 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
           <div class="row">
             ${dragHandleHtml(`Kategorie ${esc(cat.name)} verschieben`)}
             <span class="code">${esc(cat.code)}</span>
-            <strong class="grow">${esc(cat.name)}</strong>
+            ${cat.color ? `<span class="cat-dot" style="background:${esc(cat.color)}"></span>` : ''}<strong class="grow">${esc(cat.name)}</strong>
             <button type="button" class="btn" data-action="edit-cat" data-id="${esc(cat.code)}">Bearbeiten</button>
           </div>
           <div class="chips">
@@ -60,13 +61,18 @@ export function renderCategoriesTab(panel: HTMLElement, c: Catalog): void {
 
 function categoryDialog(c: Catalog, cat: Category | null): void {
   const isMg = cat?.code === GROUP_CATEGORY;
-  openDialog({
+  const dlg = openDialog({
     title: cat ? `Kategorie ${cat.code}` : 'Neue Kategorie',
     body: `
       <label>Kürzel (1–6 Zeichen, Teil der ID)
         <input name="code" value="${esc(cat?.code ?? '')}" ${isMg ? 'readonly' : ''} maxlength="6" placeholder="z. B. MT" required />
       </label>
       <label>Bezeichnung <input name="name" value="${esc(cat?.name ?? '')}" required /></label>
+      <label>Farbe in der Maschinen-Auswahl <input type="hidden" name="color" value="${esc(cat?.color ?? '')}" /></label>
+      <div class="swatches cat-swatches" data-cat-sw>
+        ${getGlobalColors().map(({ c, name }) => `<button type="button" class="${c === cat?.color ? 'on' : ''}" data-cp="${c}" style="--c:${c}" title="${esc(name || c)}" aria-label="${esc(name || c)}"></button>`).join('')}
+        <button type="button" class="btn" data-cp="">Standard</button>
+      </div>
       <label>Reihenfolge <input name="sort" type="number" inputmode="numeric" value="${cat?.sort ?? (c.categories.length + 1) * 10}" /></label>
       ${isMg ? '<p class="muted small">Das Kürzel MG der Maschinengruppen ist fest.</p>' : cat ? '<p class="muted small">Wird das Kürzel geändert, werden alle Maschinenarten und Maschinen dieser Kategorie automatisch mit umgestellt.</p>' : ''}`,
     danger: cat && !isMg ? {
@@ -83,12 +89,19 @@ function categoryDialog(c: Catalog, cat: Category | null): void {
       if (!CODE_PATTERN.test(code)) fail('Kürzel: 1–6 Buchstaben oder Ziffern.');
       if (!name) fail('Bitte eine Bezeichnung eingeben.');
       if (code !== cat?.code && (sameCode(code, GROUP_CATEGORY) || c.categories.some((x) => x.code !== cat?.code && sameCode(x.code, code)))) fail(`Kürzel ${code} gibt es schon.`);
-      const next = { code, name, sort: num(d.get('sort')) };
+      const color = String(d.get('color') ?? '').trim();
+      const next: Category = { code, name, sort: num(d.get('sort')), ...(color ? { color } : {}) };
       if (cat && code !== cat.code) {
         await renameCategory(cat.code, next, c);
         toast(`Kürzel ${cat.code} → ${code} geändert`);
       } else await saveCategory(next);
     },
+  });
+  dlg.querySelector('[data-cat-sw]')?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cp]');
+    if (!b) return;
+    dlg.querySelector<HTMLInputElement>('input[name="color"]')!.value = b.dataset.cp ?? '';
+    dlg.querySelectorAll('[data-cat-sw] [data-cp]').forEach((x) => x.classList.toggle('on', x === b && !!b.dataset.cp));
   });
 }
 

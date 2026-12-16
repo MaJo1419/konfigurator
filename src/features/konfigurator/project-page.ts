@@ -138,6 +138,9 @@ const saveJson = (key: string, v: unknown) => { try { localStorage.setItem(key, 
 /** Farben wie in der 3D-Ansicht: Maschinen rot, Fördertechnik gelb, sonst grau */
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 const CAT_COLORS: Record<string, string> = { HM: '#ef4444', ZV: '#22c55e', MA: '#ef4444', FT: '#eab308' };
+/** 0.474: Kategorie-Farben aus dem Admin (Category.color), sonst eingebaute, sonst grau */
+let catColorMap = new Map<string, string>();
+const catColor = (code: string | undefined): string => (code && (catColorMap.get(code) ?? CAT_COLORS[code])) || '#94a3b8';
 
 /** Was die Kartenleiste gerade zeigt */
 type Strip =
@@ -169,6 +172,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       catMemo = { raw: rawCatalog, frozen, c: frozen ? { ...rawCatalog, assets: frozenAssets(rawCatalog.assets, frozen) } : rawCatalog };
     }
     catalog = catMemo.c;
+    catColorMap = new Map(catalog.categories.filter((x) => x.color).map((x) => [x.code, x.color!]));
   }
   let project: Project | null = null;
   /** alle gespeicherten Anlagen (Verkaufs-Infos, 0.232 Nutzung je Anschlusspunkt) */
@@ -1139,7 +1143,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         `<span class="q-tag${a.wwSeite ? ' ww' : ''}" title="Werkzeugwechselseite"><em>WW-Seite</em>${esc(a.wwSeite ?? '–')}</span>`,
       ].join('');
       return `<button type="button" class="quick-item${i === quick!.idx ? ' on' : ''}" data-quick-pick="${i}" role="option" aria-selected="${i === quick!.idx}">
-        <span class="q-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <span class="q-thumb" style="--c:${catColor(a.category)}"><i></i></span>
         <span class="q-txt">
           <span class="q-row"><strong title="${esc(a.name)}">${esc(a.name)}</strong><span class="q-price small">${formatEuro(itemPrice(a, {}, byId, ngoSetOf(a)))}</span></span>
           <span class="q-meta">${meta}</span>
@@ -1480,10 +1484,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (el.hidden) return;
     const chip = (code: string | null, label: string, n: number) => {
       const on = typeFilter === code;
-      const c = code ? CAT_COLORS[names.get(code)?.cat ?? ''] ?? '#94a3b8' : 'var(--accent)';
+      const c = code ? catColor(names.get(code)?.cat) : 'var(--accent)';
       return `<button type="button" class="type-chip${on ? ' on' : ''}" data-type="${esc(code ?? '')}" aria-pressed="${on}"
         title="${esc(code ? `${label} (${n} Maschinen)` : `Alle Maschinenarten (${n} Maschinen)`)}" aria-label="${esc(code ? label : 'Alle Maschinenarten')}">
-        <b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
+        <b style="--c:${c}">${esc(code ?? 'Alle')}</b><i>${n}</i></button>`;
     };
     el.innerHTML = codes.map((c) => chip(c, names.get(c)?.name ?? c, count.get(c)!)).join('');
   }
@@ -1520,8 +1524,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const cats = catalog.categories.filter((c) => count.has(c.code) || c.code === catFilter);
     const chip = (code: string | null, name: string, n: number) => {
       const on = catFilter === code;
-      const c = code ? CAT_COLORS[code] ?? '#94a3b8' : 'var(--accent)';
-      return `<button type="button" class="type-chip cat${on ? ' on' : ''}" data-cat-f="${esc(code ?? '')}" aria-pressed="${on}"
+      const c = code ? catColor(code) : 'var(--accent)';
+      return `<button type="button" class="type-chip cat${code ? ' colored' : ''}${on ? ' on' : ''}" data-cat-f="${esc(code ?? '')}" aria-pressed="${on}"
         title="${esc(`${name} (${n} Maschinen)`)}" aria-label="${esc(name)}"><b style="--c:${c}">${esc(code ?? 'Alle')}</b></button>`;
     };
     el.innerHTML = chip(null, 'Alle Kategorien', list.length) + cats.map((c) => chip(c.code, c.name, count.get(c.code) ?? 0)).join('');
@@ -1684,7 +1688,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           title="${esc(`${kenn(a)}\nAntippen setzt an ${g.title}${a.description?.trim() ? `\n${a.description.trim()}` : ''}`)}">
           <span class="pcard-ok" title="passt" aria-label="passt">✓</span>
           <span class="pcard-tag">→ ${esc(rest.join(' · ') || g.title)}</span>
-          <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+          <span class="pcard-thumb" style="--c:${catColor(a.category)}"><i></i></span>
           <strong class="one-line">${esc(displayName(a))}</strong>
           ${a.description?.trim() ? `<span class="pcard-info small one-line">${esc(a.description.trim())}</span>` : ''}
           <span class="muted small one-line">${esc(r.byName ? `passt per Name „${r.byName}“${r.reverse ? ' · rückwärts' : ''}` : `erlaubt${r.reverse ? ' · rückwärts' : ''}`)}</span>
@@ -1703,10 +1707,10 @@ export function renderProjectPage(root: HTMLElement): () => void {
       // 0.062: Info aus dem Admin immer zeigen (falls vorhanden), abgeschnitten – ganz beim Darüberfahren
       const desc = a.description?.trim() ?? '';
       return `${sep}
-      <button type="button" class="pcard${cls}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
+      <button type="button" class="pcard${cls}" style="--cc:${catColor(a.category)}" data-card="${esc(a.id)}" title="${esc(kenn(a) + (desc ? `\n${desc}` : ''))}">
         ${ok ? '<span class="pcard-ok" title="passt" aria-label="passt">✓</span>' : ''}
         ${r ? `<span class="pcard-tag">${r.byName ? esc(r.byName) : 'erlaubt'}</span>` : goTag(goes.get(a.id))}
-        <span class="pcard-thumb" style="--c:${CAT_COLORS[a.category] ?? '#94a3b8'}"><i></i></span>
+        <span class="pcard-thumb" style="--c:${catColor(a.category)}"><i></i></span>
         <strong class="one-line">${esc(displayName(a))}</strong>
         ${desc ? `<span class="pcard-info small one-line">${esc(desc)}</span>` : ''}
         <span class="muted small one-line">${esc(info)}</span>
