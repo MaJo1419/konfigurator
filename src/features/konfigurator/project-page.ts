@@ -80,7 +80,6 @@ import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem
 const GRID_KEY = 'konfigurator.raster';
 const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
-const WWS_KEY = 'konfigurator.wws';
 /** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
 const STRIP_KEY = 'konfigurator.leiste-zu';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
@@ -188,7 +187,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.060: Kategorie-Filter in der Leiste (gilt für Hinzufügen, ⊕ und Tauschen) */
   let catFilter: string | null = null;
   let wws: '' | 'WWR' | 'WWL' = '';
-  try { const v = localStorage.getItem(WWS_KEY); if (v === 'WWR' || v === 'WWL') wws = v; } catch { /* egal */ }
   let grid = 100;
   try { grid = Number(localStorage.getItem(GRID_KEY)) || 100; } catch { /* egal */ }
   if (!GRID_STEPS.includes(grid as never)) grid = 100;
@@ -311,24 +309,29 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
         <div class="strip-head">
-          <div class="strip-chips">
-            <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
-              title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
-            <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
-            <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
-          </div>
-          <div class="pill seg2 wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite: passende Maschinen bekommen ein grünes Häkchen" hidden>
-            <button type="button" data-wws-v="">WW egal</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="WWL">WWL</button>
+          <label class="strip-search" title="Maschine suchen: Name, Kürzel, ID …"><span aria-hidden="true">🔍</span>
+            <input type="search" placeholder="Maschine suchen – Name, Kürzel oder ID" aria-label="Maschinen durchsuchen" data-search /></label>
+          <div class="wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite – aus den Verkaufs-Infos vorbelegt. Passende Maschinen bekommen ein grünes Häkchen" hidden>
+            <span class="wws-l">WW-Seite</span><button type="button" data-wws-v="WWL">WWL</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="">alle</button>
           </div>
           <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
             <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
-          <input type="search" placeholder="Suchen" aria-label="Maschinen durchsuchen" data-search />
           <button type="button" class="icon-btn" data-action="close-strip" aria-label="Leiste einklappen" title="Leiste einklappen">▾</button>
+        </div>
+        <div class="strip-chips">
+          <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
+            title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Passend</b></button>
+          <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
+          <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
         </div>
         <div class="strip-title"><strong data-strip-title></strong><span class="muted small hide-sm" data-strip-hint></span></div>
         <div class="strip-cards" data-cards></div>
       </section>
-      <button type="button" class="strip-expand" data-action="expand-strip" hidden title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
+      <div class="strip-mini" data-strip-mini hidden>
+        <button type="button" class="strip-expand" data-action="expand-strip" title="Maschinen-Auswahl ausklappen" aria-label="Maschinen-Auswahl ausklappen">+</button>
+        <label class="strip-search" title="Maschine suchen – öffnet die Auswahl"><span aria-hidden="true">🔍</span>
+          <input type="search" placeholder="Maschine suchen …" aria-label="Maschine suchen" data-mini-search autocomplete="off" /></label>
+      </div>
       <div class="port-menu" data-port-menu role="menu" hidden></div>
       <div class="quick-add type-pick pts-pick" data-type-pick="points" hidden role="dialog" aria-label="An Anschlusspunkt ansetzen">
         <div class="quick-head">Anschlusspunkte</div>
@@ -841,6 +844,21 @@ export function renderProjectPage(root: HTMLElement): () => void {
   $<HTMLInputElement>('[data-search]').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value.trim().toLowerCase();
     drawCards();
+  });
+  // 0.473 (Basti): Suche ist immer da – auch bei eingeklappter Leiste: tippen klappt die Auswahl auf und sucht gleich
+  const miniSearch = $<HTMLInputElement>('[data-mini-search]');
+  miniSearch.addEventListener('input', () => {
+    const q = miniSearch.value;
+    if (!q.trim()) return;
+    miniSearch.value = '';
+    setCollapsed(false);
+    openStrip(null);
+    drawProject();
+    const main = $<HTMLInputElement>('[data-search]');
+    main.value = q;
+    query = q.trim().toLowerCase();
+    drawCards();
+    main.focus();
   });
 
   /** 0.251: Maschinengruppen stehen als Pseudo-Assets („grp:…“) mit in byId – nur für Leiste, Suche und Ansetzen */
@@ -1489,7 +1507,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!b) return;
     const v = b.dataset.wwsV;
     wws = v === 'WWR' || v === 'WWL' ? v : '';
-    try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
     drawCards();
   });
 
@@ -1574,7 +1591,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.128 Lesemodus: keine Maschinen-Auswahl
     stripEl.hidden = !strip || readOnly;
     plant.classList.toggle('strip-open', !!strip && !readOnly);
-    $('[data-action="expand-strip"]').hidden = !!strip || readOnly;
+    $('[data-strip-mini]').hidden = !!strip || readOnly;
     if (!strip || !catalog || readOnly) return;
     const { byId } = maps();
     let list = offered(); // 0.236: inaktive gar nicht anbieten; 0.251: mit Maschinengruppen
@@ -4421,7 +4438,6 @@ export function renderProjectPage(root: HTMLElement): () => void {
         // WW-Seite der Linie gleich als Filter in der Auswahlleiste
         if (line.ww && line.ww !== wws) {
           wws = line.ww;
-          try { localStorage.setItem(WWS_KEY, wws); } catch { /* egal */ }
           drawCards();
         }
       },
@@ -4440,8 +4456,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
   const stopColors = watchColors((l) => { setGlobalColors(l); }, () => setGlobalColors(null));
   const stopCatalog = watchCatalog((c) => { rawCatalog = { ...c, assets: withCodeParts(c.assets, c.codeTemplates) }; syncCatalog(); if (!strip && !collapsed) strip = { kind: 'add', cat: null }; drawCards(); drawProject(); });
   let markedOpen = false;
+  let wwInit = false;
   const stopProject = watchProject(id, (p) => {
     if (!p) { $('[data-name]').textContent = 'Anlage nicht gefunden'; return; }
+    // 0.473 (Basti): WW-Seite der Auswahl kommt aus den Verkaufs-Infos der Anlage (einmal beim Öffnen; danach frei umschaltbar)
+    if (!wwInit) { wwInit = true; wws = p.line?.ww === 'WWR' || p.line?.ww === 'WWL' ? p.line.ww : ''; drawCards(); }
     // 0.466 (Basti): für „Zuletzt geöffnet“ in der Anlagenübersicht merken (je Nutzer)
     if (!markedOpen && !p.groupDraft) { markedOpen = true; void import('@/data/recent-repo').then((m) => m.markOpened(p.id)).catch(() => {}); }
     // eigene Änderung ist noch nicht gespeichert – 0.328: neueren Stand merken und beim Speichern zusammenführen
