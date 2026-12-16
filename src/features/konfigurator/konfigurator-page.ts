@@ -272,7 +272,7 @@ export function renderKonfiguratorPage(root: HTMLElement, opts: { home?: boolean
         <div class="pt-f"><dt>Positionen</dt><dd>${p.items.length}</dd></div>
         <div class="pt-f"><dt>Geändert</dt><dd>${p.updatedAt ? esc(dateTime(p.updatedAt)) : '–'}</dd></div>
       </dl>
-      <h3 class="pt-h">Rücksicherungen <small class="muted">(die letzten 3 Stände beim Schließen)</small></h3>
+      <h3 class="pt-h">Rücksicherungen <small class="muted">(die letzten Stände beim Schließen)</small></h3>
       ${list}
     </div>`;
   }

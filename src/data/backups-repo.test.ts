@@ -11,17 +11,27 @@ vi.mock('./fs', () => ({
   deleteDoc: async (k: string) => { store.delete(k); },
 }));
 
-const { listBackups, writeBackup, restoreBackup, deleteBackups, fileInBackups } = await import('./backups-repo');
+const { getBackupSlots, setBackupSlots, listBackups, writeBackup, restoreBackup, deleteBackups, fileInBackups } = await import('./backups-repo');
 
 const proj = (name: string, extra: Partial<Project> = {}): Project => ({ id: 'p1', name, items: [], updatedAt: 1, ...extra } as unknown as Project);
 
 describe('Rücksicherungen (0.466)', () => {
   beforeEach(() => store.clear());
 
-  it('legt je Anlage höchstens 3 an, der älteste wird ersetzt', async () => {
-    for (const n of ['a', 'b', 'c', 'd']) { await writeBackup(proj(n), 'Basti'); await new Promise((r) => setTimeout(r, 2)); }
+  it('legt je Anlage höchstens so viele an wie eingestellt (Standard 5), der älteste wird ersetzt', async () => {
+    for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) { await writeBackup(proj(n), 'Basti'); await new Promise((r) => setTimeout(r, 2)); }
     const l = await listBackups('p1');
-    expect(l.map((b) => b.data.name)).toEqual(['d', 'c', 'b']);
+    expect(l.map((b) => b.data.name)).toEqual(['f', 'e', 'd', 'c', 'b']);
+  });
+
+  it('Anzahl einstellbar; Verkleinern entfernt überzählige alte Stände', async () => {
+    expect(await getBackupSlots()).toBe(5);
+    for (const n of ['a', 'b', 'c', 'd']) { await writeBackup(proj(n), 'Basti'); await new Promise((r) => setTimeout(r, 2)); }
+    expect(await setBackupSlots(2)).toBe(2);
+    await writeBackup(proj('e'), 'Basti');
+    expect((await listBackups('p1')).map((b) => b.data.name)).toEqual(['e', 'd']);
+    expect(await setBackupSlots(99)).toBe(20);
+    expect(await setBackupSlots(0)).toBe(1);
   });
 
   it('gleicher Inhalt wie der neueste = keine neue Sicherung', async () => {

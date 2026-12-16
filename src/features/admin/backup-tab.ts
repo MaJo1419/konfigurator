@@ -1,6 +1,7 @@
 import { errorText } from '@/core/errors';
 import { collection, db, getDocs } from '@/data/fs';
 import { toast } from '@/ui/dom';
+import { BACKUP_MAX, getBackupSlots, setBackupSlots } from '@/data/backups-repo';
 
 /**
  * Sicherung: alle Daten (Katalog, Einstellungen, Anlagen, Zeichnungen, 3D-Modelle, Hintergründe)
@@ -94,6 +95,9 @@ export function renderBackupTab(host: HTMLElement): void {
       <h2>Sicherung einspielen</h2>
       <p class="muted">Liest eine zuvor heruntergeladene Sicherung. Gleiche Einträge werden überschrieben, nichts wird gelöscht.</p>
       <p><input type="file" data-act="file" /> <button data-act="import">Einspielen</button></p>
+      <h2>Rücksicherungen je Anlage</h2>
+      <p class="muted">Beim Schließen einer geänderten Anlage wird ihr Stand abgelegt. So viele der letzten Stände bleiben je Anlage zurückholbar (1 bis ${BACKUP_MAX}). Wird die Zahl verkleinert, werden überzählige alte Stände beim nächsten Schließen der jeweiligen Anlage entfernt.</p>
+      <p><label>Anzahl <input type="number" min="1" max="${BACKUP_MAX}" step="1" data-act="slots" style="width:5em" /></label> <button data-act="slots-save">Speichern</button></p>
       <h2>3D-Dateien ins Blob-Lager verschieben</h2>
       <p class="muted">Verlegt große Modell- und Hintergrund-Teile aus der Datenbank ins Blob-Lager (spart Datenbank-Platz). Gefahrlos, kann beliebig oft gestartet werden; neue Uploads landen automatisch dort.</p>
       <p><button data-act="blob">Verschieben</button></p>
@@ -116,6 +120,12 @@ export function renderBackupTab(host: HTMLElement): void {
     exportBtn.disabled = false;
   });
   wireBlobButton(host, say);
+  const slotsIn = host.querySelector<HTMLInputElement>('[data-act=slots]')!;
+  void getBackupSlots().then((n) => { slotsIn.value = String(n); });
+  host.querySelector<HTMLButtonElement>('[data-act=slots-save]')!.addEventListener('click', async () => {
+    try { const n = await setBackupSlots(Number(slotsIn.value)); slotsIn.value = String(n); say(`Gespeichert: ${n} Rücksicherungen je Anlage.`); }
+    catch (e) { say(''); toast(`Speichern fehlgeschlagen: ${errorText(e)}`, 'err'); }
+  });
   const imp = host.querySelector<HTMLButtonElement>('[data-act=import]');
   imp?.addEventListener('click', async () => {
     const f = host.querySelector<HTMLInputElement>('[data-act=file]')!.files?.[0];
