@@ -1593,15 +1593,15 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
     const used = new Map(pg().views.filter((v) => v.kind !== 'section').map((v) => [v.kind, v]));
     const one = picked.length === 1 ? picked[0] : null;
     const sv = one?.type === 'view' ? pg().views.find((v) => v.id === one.id) : undefined;
-    const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean; cls?: string } = {}) =>
-      `<button type="button" class="drw-rb${opt.on ? ' on' : ''}${opt.cls ? ` ${opt.cls}` : ''}" ${attrs} title="${esc(title)}" aria-label="${esc(label)}"${opt.on ? ' aria-pressed="true"' : ''}${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}><span class="drw-ic">${ICONS[icon] ?? ''}</span><span class="drw-lb">${esc(label)}</span></button>`;
+    const btn = (attrs: string, icon: string, label: string, title: string, opt: { on?: boolean; off?: boolean; edit?: boolean; cls?: string; ic?: string } = {}) =>
+      `<button type="button" class="drw-rb${opt.on ? ' on' : ''}${opt.cls ? ` ${opt.cls}` : ''}"${opt.ic ? ` style="--tone0:${opt.ic}"` : ''} ${attrs} title="${esc(title)}" aria-label="${esc(label)}"${opt.on ? ' aria-pressed="true"' : ''}${opt.off || (opt.edit !== false && o.readOnly) ? ' disabled' : ''}><span class="drw-ic">${ICONS[icon] ?? ''}</span><span class="drw-lb">${esc(label)}</span></button>`;
     // 0.295 (Basti): jede Gruppe der Menüleiste hat ihre eigene Farbe (siehe CSS-Block 0.295)
-    const tone = (label: string) => ({ Datei: 'blue', Blatt: 'teal', Ansichten: 'violet', Einfügen: 'orange', Bemaßen: 'cyan', Zeichnen: 'indigo', Ändern: 'sky', Bearbeiten: 'slate' } as Record<string, string>)[label] ?? 'accent';
+    const tone = (label: string) => ({ Datei: 'docs', Blatt: 'fit', Ansichten: 'view', Einfügen: 'refs', Bemaßen: 'measure', Zeichnen: 'build', Ändern: 'edit', Bearbeiten: 'undo' } as Record<string, string>)[label] ?? 'accent';
     const group = (label: string, inner: string) => `<div class="drw-grp" data-tone="${tone(label)}" role="group" aria-label="${esc(label)}"><div class="drw-grp-body">${inner}</div><div class="drw-grp-label">${esc(label)}</div></div>`;
     ribbon.innerHTML = [
-      group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false, cls: 'drw-primary' })
-        + btn('data-drw="print"', 'print', 'Drucken', 'Zeichnung drucken (Strg + P)', { edit: false, on: !!printPop })
-        + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false })),
+      group('Datei', btn('data-drw="pdf"', 'pdf', 'PDF', 'Alle Blätter als PDF herunterladen', { edit: false, cls: 'drw-primary', ic: '#7c3aed' })
+        + btn('data-drw="print"', 'print', 'Drucken', 'Zeichnung drucken (Strg + P)', { edit: false, on: !!printPop, ic: '#7c3aed' })
+        + btn('data-drw="fit"', 'fit', 'Ganzes Blatt', 'Ganzes Blatt zeigen', { edit: false, ic: '#4f46e5' })),
       group('Blatt', `<div class="drw-grp-col">
           <div class="drw-pages" role="tablist" aria-label="Blätter">${doc.pages.map((_, i) => `<button type="button" data-drw-page="${i}" aria-pressed="${i === pageIdx}" title="Blatt ${i + 1} zeigen">${i + 1}</button>`).join('')}
             <button type="button" data-drw="page-add" title="Weiteres Blatt anlegen"${dis()}>＋</button>
@@ -1622,12 +1622,12 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         + btn(pg().bom ? 'data-drw="bom-pick"' : 'data-drw="bom-add"', 'bom', 'Stückliste', pg().bom ? (pg().bom!.on ? 'Stückliste einstellen' : 'Stückliste ist ausgeblendet – antippen = wieder aufs Blatt') : 'Stückliste aufs Blatt', { on: one?.type === 'bom', off: !o.bom.rows.length, edit: !!pg().bom ? false : undefined })
         + btn('data-drw="lib-panel"', 'lib', 'Bibliothek', 'Symbol-Bibliothek: Symbole aufs Blatt ziehen', { on: panel === 'lib' })
         + btn('data-drw="psym-panel"', 'psym', 'Prozess\u00adsymbole', 'Prozesssymbole: so kommt der Stamm aus der Maschine (aus dem Schnittbild der Animation)', { on: panel === 'psym', edit: false })
-        + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false })),
+        + btn('data-drw="title-panel"', 'title', 'Schriftkopf', 'Schriftkopf bearbeiten', { on: panel === 'title', edit: false, ic: '#0ea5e9' })),
       // 0.227 Bemaßung
-      group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto' })
-        + btn('data-drw="dim-a"', 'dim-a', 'Schräg', 'Schräges Maß: direkter Abstand zweier Punkte', { on: dimTool?.mode === 'a' })
-        + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv })
-        + btn('data-drw="dimfmt-panel"', 'dim-unit', `Einheit ${doc.dimFmt?.unit ?? 'mm'}`, 'Einheit und Nachkommastellen für alle Maße einstellen', { on: panel === 'dimfmt', edit: false })),
+      group('Bemaßen', btn('data-drw="dim-auto"', 'dim', 'Maß', 'Maß setzen: 2 Punkte anklicken (rastet an Linienenden, Mitten und Linien ein), dann Maßlinie hinziehen – waagrecht oder senkrecht, je nachdem wohin du ziehst', { on: dimTool?.mode === 'auto', ic: '#ca8a04' })
+        + btn('data-drw="dim-a"', 'dim-a', 'Schräg', 'Schräges Maß: direkter Abstand zweier Punkte', { on: dimTool?.mode === 'a', ic: '#ca8a04' })
+        + btn('data-drw="dim-overall"', 'dim-all', 'Gesamtmaße', sv ? `Länge und Breite der Maschinen in „${titleOf(sv)}“ bemaßen (ohne Hintergründe)` : 'Erst eine Ansicht antippen – dann Länge und Breite bemaßen', { off: !sv, ic: '#ca8a04' })
+        + btn('data-drw="dimfmt-panel"', 'dim-unit', `Einheit ${doc.dimFmt?.unit ?? 'mm'}`, 'Einheit und Nachkommastellen für alle Maße einstellen', { on: panel === 'dimfmt', edit: false, ic: '#ca8a04' })),
       // 0.263 (Basti): eigene Formen zeichnen und ändern
       // kleine Knöpfe in drei Zeilen (spart Breite in der Leiste)
       group('Zeichnen', DRAW_TOOLS.map((t) => btn(`data-drw-shp="${t}"`, `sh-${t}`, shapeTool.label(t), SHP_TIPS[t], { on: shapeTool.active() === t, cls: 'drw-rb-sm' })).join('')).replace('class="drw-grp"', 'class="drw-grp drw-grp-sm"'),
@@ -1714,10 +1714,9 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
         <p class="muted small drw-pad">Leer lassen = automatisch aus den Verkaufs-Infos (grau angezeigt).</p>
         <div class="drw-pad">${TITLE_FIELDS.map(field).join('')}</div>`;
     }
-    const wasHidden = side.hidden;
     side.hidden = !html;
-    side.innerHTML = html;
-    if (wasHidden !== side.hidden) raf(applyCam);
+    side.innerHTML = html ? `<button type="button" class="drw-side-x" data-drw="side-close" title="Leiste schließen (Esc)" aria-label="Leiste schließen">✕</button>${html}` : '';
+    // 0.476: die Leiste liegt über dem Blatt – das Blatt springt nicht mehr, wenn sie auf- oder zugeht
   }
 
   // ---------- 0.263 Rückgängig / Wiederholen (ganze Zeichnung, je Änderung ein Stand) ----------
@@ -2146,6 +2145,7 @@ export function openDrawingEditor(o: DrawingEditorOptions): DrawingEditorApi {
       case 'pick-all': pick(items().map((x) => x.it)); break;
       case 'box-mode': setBoxMode(!boxMode); break;
       case 'pick-none': pick([]); break;
+      case 'side-close': panel = null; sel = null; picked = []; markSel(); drawSide(); break;
       case 'pick-marks': case 'pick-psyms': {
         const type = d.drw === 'pick-marks' ? 'mark' : 'psym';
         const list = items().map((x) => x.it).filter((x) => x.type === type);

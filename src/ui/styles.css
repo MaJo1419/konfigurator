@@ -4693,3 +4693,56 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
 /* 0.475: Chips erklärt */
 .strip-lbl, .strip-hint { align-self: center; white-space: nowrap; }
 .type-chip.cat b:where([style]) { min-width: 30px; }
+
+/* ==========================================================================
+   0.476 (Basti): Zeichnung – Kopf und Menüleiste wie in der Anlage, Funktionsfarben wie im 3D,
+   Eigenschaften-Leiste liegt über dem Blatt (kein Springen mehr)
+   ========================================================================== */
+.drw-top { height: auto; min-height: 52px; padding: 6px 12px; gap: 10px; border-bottom: 1px solid var(--border); background: var(--nx-bar); }
+.drw-title { gap: 10px; font-size: 1.05rem; }
+.drw-title-plant { color: var(--fg); font-weight: 600; max-width: 50vw; }
+.drw-title-ic { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+/* Menüleiste: Blöcke mit Beschriftung, umbrechen statt seitlich zu verschwinden */
+.drw-ribbon, :root[data-theme="dark"] .drw-ribbon { flex-wrap: wrap; overflow: visible; gap: 0; padding: 0 4px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); box-shadow: none; }
+.drw-grp { background: transparent; border: 0; border-right: 1px solid var(--border); border-radius: 0; padding: 6px 10px 3px; }
+.drw-grp:last-child { border-right: 0; }
+.drw-grp.drw-ctx { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.drw-grp-label { font-size: .64rem; letter-spacing: .09em; }
+/* gleiche Farben wie im 3D: Dokumente, Bearbeiten, Ansicht, Aufbauen, Referenzen, Messen */
+.drw [data-tone="docs"] { --tone0: #0ea5e9; } .drw [data-tone="fit"] { --tone0: #4f46e5; } .drw [data-tone="view"] { --tone0: #0891b2; }
+.drw [data-tone="refs"] { --tone0: #16a34a; } .drw [data-tone="measure"] { --tone0: #ca8a04; } .drw [data-tone="build"] { --tone0: #f97316; }
+.drw [data-tone="edit"] { --tone0: #6366f1; } .drw [data-tone="undo"] { --tone0: #64748b; }
+.drw :is([data-tone="docs"], [data-tone="fit"], [data-tone="view"], [data-tone="refs"], [data-tone="measure"], [data-tone="build"], [data-tone="edit"], [data-tone="undo"], .drw-rb[style*="--tone0"]) { --tone: var(--tone0); }
+:root[data-theme="dark"] .drw :is([data-tone="docs"], [data-tone="fit"], [data-tone="view"], [data-tone="refs"], [data-tone="measure"], [data-tone="build"], [data-tone="edit"], [data-tone="undo"], .drw-rb[style*="--tone0"]) { --tone: color-mix(in srgb, var(--tone0) 72%, #fff); }
+/* Eigenschaften-Leiste: schwebt rechts über dem Blatt */
+.drw-main { position: relative; }
+.drw-side { position: absolute; top: 10px; right: 10px; bottom: 10px; width: 330px; z-index: 5; border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md); background: var(--surface); }
+.drw-side[hidden] { display: none; }
+.drw-side-x { position: sticky; top: 6px; float: right; z-index: 3; width: 30px; height: 30px; min-height: 0; margin: 6px 8px -36px 0; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.drw-side-x:hover { color: var(--fg); background: var(--border); }
+@media (max-width: 900px) { .drw-side { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 45vh; } }
+@media (pointer: coarse) { .drw-side-x { width: 40px; height: 40px; } }
+
+/* 0.477 (Basti): EIN einheitliches Menü – Bereiche nur durch Trennlinie und farbige Beschriftung getrennt, Knöpfe heben sich beim Darüberfahren leicht */
+.drw-ribbon, :root[data-theme="dark"] .drw-ribbon { gap: 0; padding: 4px 6px 2px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border-strong); }
+.drw-grp, .drw-grp:last-child { background: transparent; border: 0; border-right: 1px solid var(--border-strong); border-radius: 0; box-shadow: none; padding: 6px 12px 3px; }
+.drw-grp:last-child { border-right: 0; }
+.drw-grp.drw-ctx { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.drw-grp-label { color: var(--tone); font-weight: 700; margin: 0; padding: 3px 0 2px; border: 0; }
+.drw-grp-body { gap: 3px; }
+.drw-rb { border: 1px solid transparent; border-radius: var(--r-md, var(--r-sm)); background: transparent; box-shadow: none; transition: transform .15s var(--ease, ease), box-shadow .15s, border-color .15s, background .15s; }
+.drw-rb:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--border-strong); background: var(--surface); box-shadow: 0 6px 10px -6px rgba(0, 0, 0, .45); }
+.drw-rb:active:not(:disabled) { transform: none; box-shadow: none; }
+.drw-rb.on { border-color: color-mix(in srgb, var(--tone, var(--accent)) 60%, transparent); background: color-mix(in srgb, var(--tone, var(--accent)) 14%, var(--surface)); box-shadow: none; }
+.drw-rb.drw-new { border: 1px dashed transparent; background: transparent; }
+@media (prefers-reduced-motion: reduce) { .drw-rb { transition: none; } .drw-rb:hover:not(:disabled) { transform: none; } }
+
+/* 0.480 (Basti): Menü als Raster – 4 Spalten, zweite Zeile genau unter der ersten, durchgehende Trennlinien */
+@media (min-width: 1300px) {
+  .drw-ribbon, :root[data-theme="dark"] .drw-ribbon { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 0; padding: 0; overflow-x: auto; }
+  .drw-ribbon > .drw-grp { border-right: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); justify-content: space-between; }
+  .drw-ribbon > .drw-grp:nth-child(n+5) { border-bottom: 0; }
+  .drw-ribbon > .drw-grp.drw-ctx { grid-column: 1 / -1; border-top: 1px solid var(--border-strong); border-right: 0; flex-direction: column; }
+  .drw-ribbon > .drw-grp:nth-child(4), .drw-ribbon > .drw-grp:nth-child(8) { border-right: 1px solid var(--border-strong); }
+}
