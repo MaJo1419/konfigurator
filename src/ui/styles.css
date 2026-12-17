@@ -4737,3 +4737,12 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
 .drw-rb.on { border-color: color-mix(in srgb, var(--tone, var(--accent)) 60%, transparent); background: color-mix(in srgb, var(--tone, var(--accent)) 14%, var(--surface)); box-shadow: none; }
 .drw-rb.drw-new { border: 1px dashed transparent; background: transparent; }
 @media (prefers-reduced-motion: reduce) { .drw-rb { transition: none; } .drw-rb:hover:not(:disabled) { transform: none; } }
+
+/* 0.480 (Basti): Menü als Raster – 4 Spalten, zweite Zeile genau unter der ersten, durchgehende Trennlinien */
+@media (min-width: 1300px) {
+  .drw-ribbon, :root[data-theme="dark"] .drw-ribbon { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 0; padding: 0; overflow-x: auto; }
+  .drw-ribbon > .drw-grp { border-right: 1px solid var(--border-strong); border-bottom: 1px solid var(--border-strong); justify-content: space-between; }
+  .drw-ribbon > .drw-grp:nth-child(n+5) { border-bottom: 0; }
+  .drw-ribbon > .drw-grp.drw-ctx { grid-column: 1 / -1; border-top: 1px solid var(--border-strong); border-right: 0; flex-direction: column; }
+  .drw-ribbon > .drw-grp:nth-child(4), .drw-ribbon > .drw-grp:nth-child(8) { border-right: 1px solid var(--border-strong); }
+}
