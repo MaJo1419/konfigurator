@@ -4723,3 +4723,16 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
 .drw-side-x:hover { color: var(--fg); background: var(--border); }
 @media (max-width: 900px) { .drw-side { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 45vh; } }
 @media (pointer: coarse) { .drw-side-x { width: 40px; height: 40px; } }
+
+/* 0.477 (Basti): Bereiche der Zeichnungs-Menüleiste deutlicher getrennt (eigene Karten), Funktionen als sichtbare Knöpfe */
+.drw-ribbon, :root[data-theme="dark"] .drw-ribbon { gap: 8px; padding: 8px 10px; background: var(--bg); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border-strong); }
+.drw-grp, .drw-grp:last-child { background: var(--surface); border: 1px solid var(--border-strong); border-top: 3px solid var(--tone, var(--border-strong)); border-radius: var(--r-lg);
+  padding: 6px 8px 4px; box-shadow: var(--shadow-sm); }
+.drw-grp.drw-ctx { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.drw-grp-label { margin-top: 2px; padding-top: 3px; border-top: 1px solid var(--border); }
+.drw-grp-body { gap: 4px; }
+.drw-rb { border: 1px solid var(--border); border-radius: var(--r-md, var(--r-sm)); background: var(--surface-2); box-shadow: 0 1px 0 color-mix(in srgb, #000 12%, transparent); padding-top: 5px; padding-bottom: 4px; }
+.drw-rb:hover:not(:disabled) { border-color: var(--tone, var(--accent)); background: color-mix(in srgb, var(--tone, var(--accent)) 10%, var(--surface-2)); }
+.drw-rb.on { border-color: var(--tone, var(--accent)); background: color-mix(in srgb, var(--tone, var(--accent)) 16%, var(--surface-2)); }
+.drw-rb.drw-new { border-style: dashed; background: transparent; }
+@media (pointer: coarse) { .drw-rb { min-width: 62px; padding-top: 7px; padding-bottom: 6px; } }
