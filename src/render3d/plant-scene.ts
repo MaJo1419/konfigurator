@@ -134,6 +134,8 @@ export interface ScenePanels { tools: boolean; dims: boolean }
 
 export interface PlantSceneOptions {
   onSelect(uid: string | null): void;
+  /** 0.481: dieselbe, schon aktive Maschine wurde nochmals angeklickt (onSelect kommt dann nicht) */
+  onReselect?(uid: string): void;
   /** Element wurde verschoben, gedreht oder angedockt; `moves` enthält auch die mitgewanderten Nachfolger (zuerst das Element selbst) */
   onMove(moves: SceneMove[], link?: SceneLink): void;
   /** 0.251: Name der Maschinengruppe, mit der das Element eingefügt wurde (null = keine) – Werkzeug „Gruppe“ */
@@ -2048,7 +2050,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
 
   function setSelected(uid: string | null, silent = false) {
     if (uid && multi.length) setMulti([]);
-    if (uid === selected) return;
+    if (uid === selected) { if (uid && !silent) opts.onReselect?.(uid); return; }
     selected = uid;
     updateSelection();
     if (!silent) opts.onSelect(uid);

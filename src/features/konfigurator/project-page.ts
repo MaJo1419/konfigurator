@@ -448,7 +448,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const tag = project ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
       return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || 'Maschine';
     },
-    selectMachine: (uid) => { selected = uid; fences.deselect(); scene?.select(uid); drawProject(); },
+    selectMachine: (uid) => { selected = uid; fences.deselect(); scene?.select(uid); reshowTypePick(false); drawProject(); },
   });
   // 0.314 (Basti): Übergänge und Laufwege – Steg, Treppen, Podeste, Geländer; wandern mit dem ersten Element
   const walkOrigin = () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : { x: 0, y: 0 }; };
@@ -1072,6 +1072,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quick = null;
     quickEl.hidden = true;
     scene?.previewAt(null);
+    // 0.481: Suche zu (ohne Setzen oder nach dem Setzen) → Fenster der dann aktiven Maschine wieder zeigen
+    requestAnimationFrame(() => { if (!quick && selected && !typePick) reshowTypePick(); });
   }
   function quickMatches(t: PortRef, q: string): { list: Asset[]; total: number; fitting: boolean } {
     const p = scene?.portOf(t);
@@ -1341,6 +1343,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Nach jedem Zeichnen: hat sich die aktive Maschine geändert (Klick im 3D, in der Positionsliste, gerade eingefügt …),
    * die Fenster für sie öffnen – sobald sie im 3D steht (eine neu eingefügte wird erst noch geladen).
    */
+  /**
+   * 0.481 (Basti: „die Fenster kommen nicht immer“): die aktive Maschine erneut zeigen lassen – nach Esc,
+   * nach geschlossener Suche, beim nochmaligen Antippen derselben Maschine oder Klick in der Positionsliste.
+   * draw = false: der Aufrufer zeichnet gleich selbst (dort läuft syncTypePick mit).
+   */
+  function reshowTypePick(draw = true) {
+    if (!selected || typePick?.uid === selected) return;
+    typeShownFor = null;
+    if (draw) syncTypePick();
+  }
   function syncTypePick() {
     if (!selected) { typeShownFor = null; closeTypePick(); return; }
     if (selected === typeShownFor) return;
@@ -1348,8 +1360,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     closeTypePick();
     const uid = selected, wait = ++typeWait;
     const tryOpen = (n: number) => {
-      if (wait !== typeWait || selected !== uid || quick || !scene) return;
-      if (!scene.freeTargets(uid).length && !scene.openPoints(uid)) { if (n < 20) setTimeout(() => tryOpen(n + 1), 250); return; }
+      if (wait !== typeWait || selected !== uid || !scene) return;
+      // Suche noch offen: nicht aufgeben – beim Schließen der Suche wird neu versucht
+      if (quick) { typeShownFor = null; return; }
+      // große Modelle laden länger: bis zu 20 s warten (vorher 5 s – danach kam das Fenster nie mehr)
+      if (!scene.freeTargets(uid).length && !scene.openPoints(uid)) { if (n < 80) setTimeout(() => tryOpen(n + 1), 250); return; }
       openTypePick(uid);
     };
     requestAnimationFrame(() => tryOpen(0));
@@ -3122,6 +3137,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         if (routeTap && uid) { routeTap(uid); scene?.select(null); return; }
         selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject();
       },
+      // 0.481 (Basti): dieselbe Maschine nochmals antippen öffnet Anschlusspunkte/Typ-Regel wieder (z. B. nach Esc)
+      onReselect: () => { if (!routeTap) reshowTypePick(); },
       onCanvasClick: () => closeFloating(),
       // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
       onMirrorMove: (id, offset) => { if (project && !readOnly) persist({ ...project, mirrors: (project.mirrors ?? []).map((m) => (m.id === id ? { ...m, offset } : m)) }); },
@@ -3561,7 +3578,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const it = project?.items.find((x) => x.uid === el.dataset.uid);
       if (it) setFixed(it.uid, !isLocked(it));
     },
-    select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
+    select: (el) => { selected = el.dataset.uid!; scene?.select(selected); reshowTypePick(false); drawProject(); },
     'view-menu': () => showMenu(!!viewPop.hidden),
     // 0.383 (Basti): Positionen und Kapa auch oben in der Knopfleiste
     'fn-pos': () => dock.toggle('pos'),
