@@ -1224,8 +1224,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Typ antippen → die Maschinen dieses Typs zum Auswählen (mit Suche); gibt es nur eine, wird sie gleich gesetzt.
    * Nur wo die Stelle frei ist. Ein ⊕ (grüner Punkt) antippen = Anschlusspunkt-Logik wie bisher.
    */
-  type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[] };
-  type PointOffer = { ref: PortRef; port: Port; x: number; y: number };
+  /** by (0.482): Punkt ist belegt – uid der Maschine, die dort steht (Klick = diese tauschen) */
+  type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[]; by?: string };
+  type PointOffer = { ref: PortRef; port: Port; x: number; y: number; by?: string };
   /**
    * 0.394 (Basti): zwei kleine Fenster neben der aktiven Maschine, ohne sie zu verdecken –
    * links „Anschlusspunkte“ (alle freien Punkte, grün und grau; antippen = Suche wie am ⊕),
@@ -1251,39 +1252,60 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const gaps = catalog?.typeGaps;
     if (!scene || !host || !gaps?.length) return [];
     const fam = family(host.name);
-    const pts = scene.freeTargets(uid);
-    // „frei“ heißt auch: nichts hängt schon an diesem Punkt – bei einem Abstand berührt die Nachbarmaschine den Punkt ja nicht
-    const items = project?.items ?? [];
-    const self = items.find((x) => x.uid === uid);
-    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
-    // hängt die Maschine selbst vorwärts an etwas, ist ihr YE belegt; rückwärts (am YE eines anderen) ihr Vorne
-    const usedYe = !!self?.parent && self.parentPort !== INSERT_NAME;
-    const usedFront = !!self?.parent && self.parentPort === INSERT_NAME;
-    const front = usedFront || hangsAt(FRONT_NAME) ? undefined : pts.find((p) => p.port.source === 'auto' && p.port.name === FRONT_NAME);
-    const ye = usedYe || hangsAt(INSERT_NAME) ? undefined : pts.find((p) => p.port.source === 'ins');
+    // „belegt“ heißt auch: etwas hängt an diesem Punkt (mit Abstand) oder die Maschine selbst hängt daran – siehe pointOffersOf.
+    // 0.482 (Basti): belegte Stellen trotzdem zeigen – ausgegraut mit „belegt · …“, Klick tauscht die Maschine dort
+    const all = pointOffersOf(uid);
+    const front = all.find((p) => p.port.source === 'auto' && p.port.name === FRONT_NAME);
+    const ye = all.find((p) => p.port.source === 'ins');
     const machines = offered().filter((a) => hasPorts(a) && !maps().groups.has(a.id) && (!wws || !a.wwSeite || a.wwSeite === wws));
     const membersOf = (type: string) => machines.filter((a) => family(a.name) === type)
       .sort((x, y) => collator.compare(x.name, y.name) || x.id.localeCompare(y.id));
     const out: TypeOffer[] = [];
     if (front) for (const g of gaps.filter((x) => x.from === fam)) {
       const members = membersOf(g.to);
-      if (members.length) out.push({ type: g.to, gap: g.gap, back: false, target: front.ref, x: front.x, y: front.y, members });
+      if (members.length) out.push({ type: g.to, gap: g.gap, back: false, target: front.ref, x: front.x, y: front.y, members, by: front.by });
     }
     if (ye) for (const g of gaps.filter((x) => x.to === fam)) {
       const members = membersOf(g.from);
-      if (members.length) out.push({ type: g.from, gap: g.gap, back: true, target: ye.ref, x: ye.x, y: ye.y, members });
+      if (members.length) out.push({ type: g.from, gap: g.gap, back: true, target: ye.ref, x: ye.x, y: ye.y, members, by: ye.by });
     }
     return out;
   }
-  /** alle freien Punkte der Maschine: grüne/eigene zuerst, dann YE, dann die grauen automatischen */
+  /**
+   * alle Punkte der Maschine: grüne/eigene zuerst, dann YE, dann die grauen automatischen.
+   * 0.482 (Basti): belegte stehen mit drin (by = Maschine dort), ausgegraut – Klick tauscht diese Maschine.
+   */
   function pointOffersOf(uid: string): PointOffer[] {
     if (!scene) return [];
     const items = project?.items ?? [];
-    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
+    const self = items.find((x) => x.uid === uid);
+    // wer hängt an diesem Punkt? (auch mit Abstand, dann berührt er ihn nicht)
+    const hanging = (p: Port) => {
+      const child = items.find((x) => x.parent === uid && x.parentPort === p.name);
+      if (child) return child.uid;
+      // die Maschine selbst hängt an ihrem Vorgänger: vorwärts mit YE, rückwärts (am YE des anderen) mit Vorne
+      if (self?.parent && (p.source === 'ins' ? self.parentPort !== INSERT_NAME : p.source === 'auto' && p.name === FRONT_NAME && self.parentPort === INSERT_NAME)) return self.parent;
+      return undefined;
+    };
     const rank = (p: Port) => (p.source === 'auto' ? 2 : p.source === 'ins' ? 1 : 0);
-    return scene.freeTargets(uid).filter((p) => !hangsAt(p.port.name))
+    const out: PointOffer[] = scene.freeTargets(uid).map((p) => ({ ...p, by: hanging(p.port) }));
+    const have = new Set(out.map((p) => p.ref.port));
+    for (const u of scene.usedTargets(uid)) {
+      if (have.has(u.ref.port)) continue;
+      out.push({ ref: u.ref, port: u.port, x: 0, y: 0, by: hanging(u.port) ?? u.by });
+    }
+    return out.filter((p) => !p.by || items.some((x) => x.uid === p.by))
       .sort((a, b) => rank(a.port) - rank(b.port) || a.ref.port - b.ref.port);
   }
+  /** 0.482: belegte Stelle angeklickt → die Maschine dort tauschen (wie Werkzeug ⇄ Tauschen) */
+  function swapAt(by: string) {
+    if (!project) return;
+    closeTypePick();
+    const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
+    openStrip({ kind: 'swap', uid: by, label: labels.get(by) ?? '' });
+    drawProject();
+  }
+  const usedTag = (by: string, labels: Map<string, string>) => `<span class="used-tag">belegt · ${esc(labels.get(by) ?? '?')}</span>`;
   const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
   function openTypePick(uid: string) {
     if (readOnly || !scene) return;
@@ -1291,9 +1313,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!offers.length && !points.length) { closeTypePick(); return; }
     typePick = { uid, offers, points };
     typeEls.points.hidden = !points.length;
+    const labels = itemLabels(project?.items ?? [], maps().byId, catalog ?? undefined);
     typeEls.points.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = points.map((p, i) => {
       const kind = p.port.source === 'auto' ? 'auto' : p.port.source === 'ins' ? 'ins' : 'own';
       const name = scene!.portTitle(p.ref).split(' · ').slice(1).join(' · ') || p.port.name;
+      if (p.by) {
+        const who = labels.get(p.by) ?? '';
+        return `<button type="button" class="type-pick-item pt-item used" data-type-point="${i}" title="${esc(name)} ist belegt – hier steht ${esc(who)}. Antippen: ${esc(who)} tauschen">
+          <i class="pt-dot ${kind}"></i><strong>${esc(name)}</strong>${usedTag(p.by, labels)}
+        </button>`;
+      }
       return `<button type="button" class="type-pick-item pt-item" data-type-point="${i}" title="An ${esc(name)} ansetzen – Maschine suchen">
           <i class="pt-dot ${kind}"></i><strong>${esc(name)}</strong>
           <span class="muted small">${kind === 'auto' ? 'automatisch' : kind === 'ins' ? 'Einfügepunkt' : 'Anschluss'}</span>
@@ -1303,11 +1332,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const section = (back: boolean) => {
       const list = offers.map((o, i) => ({ o, i })).filter((x) => x.o.back === back);
       if (!list.length) return '';
-      return `<div class="tp-sec muted small">${back ? 'Davor setzen (an YE)' : 'Dahinter setzen (an Vorne)'}</div>` + list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
-          title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
+      return `<div class="tp-sec muted small">${back ? 'Davor setzen (an YE)' : 'Dahinter setzen (an Vorne)'}</div>` + list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}${o.by ? ' used' : ''}" data-type-offer="${i}"
+          title="${esc(o.by ? `${o.back ? 'YE' : 'Vorne'} ist belegt – hier steht ${labels.get(o.by) ?? ''}. Antippen: ${labels.get(o.by) ?? ''} tauschen`
+            : o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
           <strong>${esc(o.type)}</strong>
           <span class="small">${o.back ? '◂' : '▸'} ${esc(fmtGap(o.gap))}</span>
-          <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
+          ${o.by ? usedTag(o.by, labels) : `<span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>`}
         </button>`).join('');
     };
     typeEls.types.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = section(false) + section(true);
@@ -1372,6 +1402,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function chooseTypeOffer(i: number) {
     const o = typePick?.offers[i];
     if (!o || !scene) return;
+    if (o.by) { swapAt(o.by); return; }
     // das andere Fenster verschwindet, die Suche geht genau dort auf, wo das angeklickte stand
     const box = typeEls.types.getBoundingClientRect();
     closeTypePick();
@@ -1386,6 +1417,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function choosePoint(i: number) {
     const p = typePick?.points[i];
     if (!p || !scene) return;
+    if (p.by) { swapAt(p.by); return; }
     const now = scene.freeTargets(p.ref.uid).find((t) => t.ref.port === p.ref.port) ?? p;
     const box = typeEls.points.getBoundingClientRect();
     closeTypePick();
@@ -1401,7 +1433,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
     const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
     // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
-    if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
+    if (o && scene) scene.previewAt(o.by ? null : o.target, o.by ? undefined : sourceOf(o.members[0]));
   });
   typeEls.types.addEventListener('pointerleave', () => scene?.previewAt(null));
   typeEls.points.addEventListener('click', (e) => {

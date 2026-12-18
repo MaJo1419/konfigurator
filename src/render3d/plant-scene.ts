@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { applySpaceMouse, spaceMouse } from './space-mouse';
 import type { Asset, ModelFrame, Placement } from '@/domain/catalog';
-import { dockPlace, isPortFree, matchingPorts, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
+import { dockPlace, isPortFree, matchingPorts, portBlocker, rotZ, toWorld, withGap, type WBox, type WorldPort } from '@/domain/docking';
 import { snapTo, normRot } from '@/domain/placement';
 import { snapIndex, snapPlace, type SnapIndex } from '@/domain/backdrop-snap';
 import { createPlantMeasure } from './plant-measure';
@@ -244,6 +244,8 @@ export interface PlantScene {
    * (Fenster-Koordinaten) – für „Nach Typ ansetzen“. Leer = Maschine noch nicht geladen oder ausgeblendet.
    */
   freeTargets(uid: string): { ref: PortRef; port: Port; x: number; y: number }[];
+  /** 0.482: belegte Punkte von `uid` mit der Maschine, die davor steht (by = deren uid) – für „belegt · …“ */
+  usedTargets(uid: string): { ref: PortRef; port: Port; by: string }[];
   /** 0.394: Umriss der Maschine auf dem Bildschirm (Fenster-Koordinaten), null = nicht geladen */
   screenRect(uid: string): DOMRect | null;
   /**
@@ -3294,6 +3296,18 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
         const q = toScreen(t.show);
         return { ref: { uid: t.uid, port: t.port }, port: n.ports[t.port], x: r.left + q.x, y: r.top + q.y };
       });
+    },
+    usedTargets(uid) {
+      const n = nodes.get(uid);
+      if (!n?.obj || !n.place) return [];
+      const others = [...nodes.values()].filter((o) => o.uid !== uid && o.obj && o.place);
+      const boxes = others.map((o) => wbox(o)!);
+      const out: { ref: PortRef; port: Port; by: string }[] = [];
+      n.ports.forEach((p, i) => {
+        const k = portBlocker(toWorld(p, n.place!), boxes);
+        if (k >= 0) out.push({ ref: { uid, port: i }, port: p, by: others[k].uid });
+      });
+      return out;
     },
     screenRect(uid) {
       const n = nodes.get(uid);
