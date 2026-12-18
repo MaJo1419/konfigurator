@@ -448,7 +448,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const tag = project ? itemLabels(project.items, maps().byId, catalog ?? undefined).get(uid) : '';
       return [tag, a ? displayName(a) : ''].filter(Boolean).join(' · ') || 'Maschine';
     },
-    selectMachine: (uid) => { selected = uid; fences.deselect(); scene?.select(uid); drawProject(); },
+    selectMachine: (uid) => { selected = uid; fences.deselect(); scene?.select(uid); reshowTypePick(false); drawProject(); },
   });
   // 0.314 (Basti): Übergänge und Laufwege – Steg, Treppen, Podeste, Geländer; wandern mit dem ersten Element
   const walkOrigin = () => { const r = chainRoot(); return r ? { x: r.place.x, y: r.place.y } : { x: 0, y: 0 }; };
@@ -1072,6 +1072,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     quick = null;
     quickEl.hidden = true;
     scene?.previewAt(null);
+    // 0.481: Suche zu (ohne Setzen oder nach dem Setzen) → Fenster der dann aktiven Maschine wieder zeigen
+    requestAnimationFrame(() => { if (!quick && selected && !typePick) reshowTypePick(); });
   }
   function quickMatches(t: PortRef, q: string): { list: Asset[]; total: number; fitting: boolean } {
     const p = scene?.portOf(t);
@@ -1222,8 +1224,9 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Typ antippen → die Maschinen dieses Typs zum Auswählen (mit Suche); gibt es nur eine, wird sie gleich gesetzt.
    * Nur wo die Stelle frei ist. Ein ⊕ (grüner Punkt) antippen = Anschlusspunkt-Logik wie bisher.
    */
-  type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[] };
-  type PointOffer = { ref: PortRef; port: Port; x: number; y: number };
+  /** by (0.482): Punkt ist belegt – uid der Maschine, die dort steht (Klick = diese tauschen) */
+  type TypeOffer = { type: string; gap: number; back: boolean; target: PortRef; x: number; y: number; members: Asset[]; by?: string };
+  type PointOffer = { ref: PortRef; port: Port; x: number; y: number; by?: string };
   /**
    * 0.394 (Basti): zwei kleine Fenster neben der aktiven Maschine, ohne sie zu verdecken –
    * links „Anschlusspunkte“ (alle freien Punkte, grün und grau; antippen = Suche wie am ⊕),
@@ -1249,39 +1252,60 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const gaps = catalog?.typeGaps;
     if (!scene || !host || !gaps?.length) return [];
     const fam = family(host.name);
-    const pts = scene.freeTargets(uid);
-    // „frei“ heißt auch: nichts hängt schon an diesem Punkt – bei einem Abstand berührt die Nachbarmaschine den Punkt ja nicht
-    const items = project?.items ?? [];
-    const self = items.find((x) => x.uid === uid);
-    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
-    // hängt die Maschine selbst vorwärts an etwas, ist ihr YE belegt; rückwärts (am YE eines anderen) ihr Vorne
-    const usedYe = !!self?.parent && self.parentPort !== INSERT_NAME;
-    const usedFront = !!self?.parent && self.parentPort === INSERT_NAME;
-    const front = usedFront || hangsAt(FRONT_NAME) ? undefined : pts.find((p) => p.port.source === 'auto' && p.port.name === FRONT_NAME);
-    const ye = usedYe || hangsAt(INSERT_NAME) ? undefined : pts.find((p) => p.port.source === 'ins');
+    // „belegt“ heißt auch: etwas hängt an diesem Punkt (mit Abstand) oder die Maschine selbst hängt daran – siehe pointOffersOf.
+    // 0.482 (Basti): belegte Stellen trotzdem zeigen – ausgegraut mit „belegt · …“, Klick tauscht die Maschine dort
+    const all = pointOffersOf(uid);
+    const front = all.find((p) => p.port.source === 'auto' && p.port.name === FRONT_NAME);
+    const ye = all.find((p) => p.port.source === 'ins');
     const machines = offered().filter((a) => hasPorts(a) && !maps().groups.has(a.id) && (!wws || !a.wwSeite || a.wwSeite === wws));
     const membersOf = (type: string) => machines.filter((a) => family(a.name) === type)
       .sort((x, y) => collator.compare(x.name, y.name) || x.id.localeCompare(y.id));
     const out: TypeOffer[] = [];
     if (front) for (const g of gaps.filter((x) => x.from === fam)) {
       const members = membersOf(g.to);
-      if (members.length) out.push({ type: g.to, gap: g.gap, back: false, target: front.ref, x: front.x, y: front.y, members });
+      if (members.length) out.push({ type: g.to, gap: g.gap, back: false, target: front.ref, x: front.x, y: front.y, members, by: front.by });
     }
     if (ye) for (const g of gaps.filter((x) => x.to === fam)) {
       const members = membersOf(g.from);
-      if (members.length) out.push({ type: g.from, gap: g.gap, back: true, target: ye.ref, x: ye.x, y: ye.y, members });
+      if (members.length) out.push({ type: g.from, gap: g.gap, back: true, target: ye.ref, x: ye.x, y: ye.y, members, by: ye.by });
     }
     return out;
   }
-  /** alle freien Punkte der Maschine: grüne/eigene zuerst, dann YE, dann die grauen automatischen */
+  /**
+   * alle Punkte der Maschine: grüne/eigene zuerst, dann YE, dann die grauen automatischen.
+   * 0.482 (Basti): belegte stehen mit drin (by = Maschine dort), ausgegraut – Klick tauscht diese Maschine.
+   */
   function pointOffersOf(uid: string): PointOffer[] {
     if (!scene) return [];
     const items = project?.items ?? [];
-    const hangsAt = (name: string) => items.some((x) => x.parent === uid && x.parentPort === name);
+    const self = items.find((x) => x.uid === uid);
+    // wer hängt an diesem Punkt? (auch mit Abstand, dann berührt er ihn nicht)
+    const hanging = (p: Port) => {
+      const child = items.find((x) => x.parent === uid && x.parentPort === p.name);
+      if (child) return child.uid;
+      // die Maschine selbst hängt an ihrem Vorgänger: vorwärts mit YE, rückwärts (am YE des anderen) mit Vorne
+      if (self?.parent && (p.source === 'ins' ? self.parentPort !== INSERT_NAME : p.source === 'auto' && p.name === FRONT_NAME && self.parentPort === INSERT_NAME)) return self.parent;
+      return undefined;
+    };
     const rank = (p: Port) => (p.source === 'auto' ? 2 : p.source === 'ins' ? 1 : 0);
-    return scene.freeTargets(uid).filter((p) => !hangsAt(p.port.name))
+    const out: PointOffer[] = scene.freeTargets(uid).map((p) => ({ ...p, by: hanging(p.port) }));
+    const have = new Set(out.map((p) => p.ref.port));
+    for (const u of scene.usedTargets(uid)) {
+      if (have.has(u.ref.port)) continue;
+      out.push({ ref: u.ref, port: u.port, x: 0, y: 0, by: hanging(u.port) ?? u.by });
+    }
+    return out.filter((p) => !p.by || items.some((x) => x.uid === p.by))
       .sort((a, b) => rank(a.port) - rank(b.port) || a.ref.port - b.ref.port);
   }
+  /** 0.482: belegte Stelle angeklickt → die Maschine dort tauschen (wie Werkzeug ⇄ Tauschen) */
+  function swapAt(by: string) {
+    if (!project) return;
+    closeTypePick();
+    const labels = itemLabels(project.items, maps().byId, catalog ?? undefined);
+    openStrip({ kind: 'swap', uid: by, label: labels.get(by) ?? '' });
+    drawProject();
+  }
+  const usedTag = (by: string, labels: Map<string, string>) => `<span class="used-tag">belegt · ${esc(labels.get(by) ?? '?')}</span>`;
   const fmtGap = (n: number) => `${n.toLocaleString('de-DE')} mm`;
   function openTypePick(uid: string) {
     if (readOnly || !scene) return;
@@ -1289,9 +1313,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
     if (!offers.length && !points.length) { closeTypePick(); return; }
     typePick = { uid, offers, points };
     typeEls.points.hidden = !points.length;
+    const labels = itemLabels(project?.items ?? [], maps().byId, catalog ?? undefined);
     typeEls.points.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = points.map((p, i) => {
       const kind = p.port.source === 'auto' ? 'auto' : p.port.source === 'ins' ? 'ins' : 'own';
       const name = scene!.portTitle(p.ref).split(' · ').slice(1).join(' · ') || p.port.name;
+      if (p.by) {
+        const who = labels.get(p.by) ?? '';
+        return `<button type="button" class="type-pick-item pt-item used" data-type-point="${i}" title="${esc(name)} ist belegt – hier steht ${esc(who)}. Antippen: ${esc(who)} tauschen">
+          <i class="pt-dot ${kind}"></i><strong>${esc(name)}</strong>${usedTag(p.by, labels)}
+        </button>`;
+      }
       return `<button type="button" class="type-pick-item pt-item" data-type-point="${i}" title="An ${esc(name)} ansetzen – Maschine suchen">
           <i class="pt-dot ${kind}"></i><strong>${esc(name)}</strong>
           <span class="muted small">${kind === 'auto' ? 'automatisch' : kind === 'ins' ? 'Einfügepunkt' : 'Anschluss'}</span>
@@ -1301,11 +1332,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const section = (back: boolean) => {
       const list = offers.map((o, i) => ({ o, i })).filter((x) => x.o.back === back);
       if (!list.length) return '';
-      return `<div class="tp-sec muted small">${back ? 'Davor setzen (an YE)' : 'Dahinter setzen (an Vorne)'}</div>` + list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}" data-type-offer="${i}"
-          title="${esc(o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
+      return `<div class="tp-sec muted small">${back ? 'Davor setzen (an YE)' : 'Dahinter setzen (an Vorne)'}</div>` + list.map(({ o, i }) => `<button type="button" class="type-pick-item${o.back ? ' back' : ''}${o.by ? ' used' : ''}" data-type-offer="${i}"
+          title="${esc(o.by ? `${o.back ? 'YE' : 'Vorne'} ist belegt – hier steht ${labels.get(o.by) ?? ''}. Antippen: ${labels.get(o.by) ?? ''} tauschen`
+            : o.back ? `${o.type} davor setzen – sein Vorne ${fmtGap(o.gap)} vor YE` : `${o.type} dahinter setzen – YE ${fmtGap(o.gap)} hinter Vorne`)}">
           <strong>${esc(o.type)}</strong>
           <span class="small">${o.back ? '◂' : '▸'} ${esc(fmtGap(o.gap))}</span>
-          <span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>
+          ${o.by ? usedTag(o.by, labels) : `<span class="muted small">${o.members.length} Maschine${o.members.length === 1 ? '' : 'n'}</span>`}
         </button>`).join('');
     };
     typeEls.types.querySelector<HTMLElement>('[data-type-pick-list]')!.innerHTML = section(false) + section(true);
@@ -1341,6 +1373,16 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * Nach jedem Zeichnen: hat sich die aktive Maschine geändert (Klick im 3D, in der Positionsliste, gerade eingefügt …),
    * die Fenster für sie öffnen – sobald sie im 3D steht (eine neu eingefügte wird erst noch geladen).
    */
+  /**
+   * 0.481 (Basti: „die Fenster kommen nicht immer“): die aktive Maschine erneut zeigen lassen – nach Esc,
+   * nach geschlossener Suche, beim nochmaligen Antippen derselben Maschine oder Klick in der Positionsliste.
+   * draw = false: der Aufrufer zeichnet gleich selbst (dort läuft syncTypePick mit).
+   */
+  function reshowTypePick(draw = true) {
+    if (!selected || typePick?.uid === selected) return;
+    typeShownFor = null;
+    if (draw) syncTypePick();
+  }
   function syncTypePick() {
     if (!selected) { typeShownFor = null; closeTypePick(); return; }
     if (selected === typeShownFor) return;
@@ -1348,8 +1390,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
     closeTypePick();
     const uid = selected, wait = ++typeWait;
     const tryOpen = (n: number) => {
-      if (wait !== typeWait || selected !== uid || quick || !scene) return;
-      if (!scene.freeTargets(uid).length && !scene.openPoints(uid)) { if (n < 20) setTimeout(() => tryOpen(n + 1), 250); return; }
+      if (wait !== typeWait || selected !== uid || !scene) return;
+      // Suche noch offen: nicht aufgeben – beim Schließen der Suche wird neu versucht
+      if (quick) { typeShownFor = null; return; }
+      // große Modelle laden länger: bis zu 20 s warten (vorher 5 s – danach kam das Fenster nie mehr)
+      if (!scene.freeTargets(uid).length && !scene.openPoints(uid)) { if (n < 80) setTimeout(() => tryOpen(n + 1), 250); return; }
       openTypePick(uid);
     };
     requestAnimationFrame(() => tryOpen(0));
@@ -1357,6 +1402,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function chooseTypeOffer(i: number) {
     const o = typePick?.offers[i];
     if (!o || !scene) return;
+    if (o.by) { swapAt(o.by); return; }
     // das andere Fenster verschwindet, die Suche geht genau dort auf, wo das angeklickte stand
     const box = typeEls.types.getBoundingClientRect();
     closeTypePick();
@@ -1371,6 +1417,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
   function choosePoint(i: number) {
     const p = typePick?.points[i];
     if (!p || !scene) return;
+    if (p.by) { swapAt(p.by); return; }
     const now = scene.freeTargets(p.ref.uid).find((t) => t.ref.port === p.ref.port) ?? p;
     const box = typeEls.points.getBoundingClientRect();
     closeTypePick();
@@ -1386,7 +1433,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const b = (e.target as HTMLElement).closest<HTMLElement>('[data-type-offer]');
     const o = b ? typePick?.offers[Number(b.dataset.typeOffer)] : undefined;
     // Maus drüber: erste Maschine dieses Typs als Ghost an der Stelle
-    if (o && scene) scene.previewAt(o.target, sourceOf(o.members[0]));
+    if (o && scene) scene.previewAt(o.by ? null : o.target, o.by ? undefined : sourceOf(o.members[0]));
   });
   typeEls.types.addEventListener('pointerleave', () => scene?.previewAt(null));
   typeEls.points.addEventListener('click', (e) => {
@@ -3122,6 +3169,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
         if (routeTap && uid) { routeTap(uid); scene?.select(null); return; }
         selected = uid; if (uid) fences.deselect(); if (strip && strip.kind !== 'add') openStrip(null); drawProject();
       },
+      // 0.481 (Basti): dieselbe Maschine nochmals antippen öffnet Anschlusspunkte/Typ-Regel wieder (z. B. nach Esc)
+      onReselect: () => { if (!routeTap) reshowTypePick(); },
       onCanvasClick: () => closeFloating(),
       // 0.338 (Basti): Spiegelung im 3D gezogen / angetippt
       onMirrorMove: (id, offset) => { if (project && !readOnly) persist({ ...project, mirrors: (project.mirrors ?? []).map((m) => (m.id === id ? { ...m, offset } : m)) }); },
@@ -3561,7 +3610,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
       const it = project?.items.find((x) => x.uid === el.dataset.uid);
       if (it) setFixed(it.uid, !isLocked(it));
     },
-    select: (el) => { selected = el.dataset.uid!; scene?.select(selected); drawProject(); },
+    select: (el) => { selected = el.dataset.uid!; scene?.select(selected); reshowTypePick(false); drawProject(); },
     'view-menu': () => showMenu(!!viewPop.hidden),
     // 0.383 (Basti): Positionen und Kapa auch oben in der Knopfleiste
     'fn-pos': () => dock.toggle('pos'),

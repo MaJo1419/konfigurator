@@ -90,9 +90,16 @@ export interface WBox { min: V3; max: V3 }
  */
 export function isPortFree(p: WorldPort, others: WBox[], probe = 30): boolean {
   if (p.dir[2] < -0.7 && p.pos[2] <= 1) return false;
+  return portBlocker(p, others, probe) < 0;
+}
+/**
+ * 0.482: welcher Nachbar (Index in `others`) einen Punkt belegt – -1 = keiner.
+ * Der Boden (Punkt „Unten“ am Boden) zählt hier nicht: dort steht keine Maschine.
+ */
+export function portBlocker(p: WorldPort, others: WBox[], probe = 30): number {
   const q: V3 = [p.pos[0] + p.dir[0] * probe, p.pos[1] + p.dir[1] * probe, p.pos[2] + p.dir[2] * probe];
   // waagerechte Punkte liegen auf dem Boden: etwas anheben, sonst zählt der Boden des Nachbarn nicht
   if (!isVertical(p.dir)) q[2] += probe;
-  return !others.some((b) => q[0] > b.min[0] + 1 && q[0] < b.max[0] - 1 && q[1] > b.min[1] + 1 && q[1] < b.max[1] - 1
+  return others.findIndex((b) => q[0] > b.min[0] + 1 && q[0] < b.max[0] - 1 && q[1] > b.min[1] + 1 && q[1] < b.max[1] - 1
     && q[2] > b.min[2] + 1 && q[2] < b.max[2] - 1);
 }

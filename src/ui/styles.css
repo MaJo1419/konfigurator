@@ -4746,3 +4746,12 @@ input[type=search], select, input[type=text], input[type=number] { border-color:
   .drw-ribbon > .drw-grp.drw-ctx { grid-column: 1 / -1; border-top: 1px solid var(--border-strong); border-right: 0; flex-direction: column; }
   .drw-ribbon > .drw-grp:nth-child(4), .drw-ribbon > .drw-grp:nth-child(8) { border-right: 1px solid var(--border-strong); }
 }
+/* 0.482 (Basti): belegte Punkte/Typ-Regeln trotzdem zeigen – ausgegraut, Schild „belegt · …“, Antippen tauscht die Maschine dort */
+.type-pick-item.used { border-style: dashed; background: color-mix(in srgb, var(--surface) 70%, transparent); }
+.type-pick-item.used strong { color: var(--muted); font-weight: 500; }
+.type-pick-item.used .pt-dot { background: transparent; box-shadow: inset 0 0 0 2px #94a3b8; }
+.type-pick-item.used .pt-dot.own { box-shadow: inset 0 0 0 2px #22c55e; }
+.type-pick-item.used .pt-dot.ins { box-shadow: inset 0 0 0 2px #f59e0b; }
+.used-tag { font-size: 11px; padding: 1px 7px; border-radius: 9px; white-space: nowrap;
+  background: color-mix(in srgb, var(--muted) 18%, var(--surface)); color: var(--muted); }
+.type-pick-item.used:hover .used-tag, .type-pick-item.used:focus-visible .used-tag { background: var(--accent); color: #fff; }

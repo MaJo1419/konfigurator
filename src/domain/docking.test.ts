@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dockPlace, dockRotation, isPortFree, matchingPorts, rotZ, toWorld } from './docking';
+import { dockPlace, dockRotation, isPortFree, matchingPorts, portBlocker, rotZ, toWorld, type WBox } from './docking';
 import { autoPorts, type Port } from './ports';
 
 // Rollengang 800 breit (X), 3000 lang (Y), 850 hoch, Nullpunkt unten Mitte
@@ -55,5 +55,18 @@ describe('isPortFree', () => {
   });
   it('unten auf dem Boden ist nie frei', () => {
     expect(isPortFree(toWorld(by('Unten'), { x: 0, y: 0, z: 0, rot: 0 }), [])).toBe(false);
+  });
+});
+
+describe('portBlocker (0.482)', () => {
+  it('nennt den Nachbarn, der den Punkt belegt', () => {
+    const t = toWorld(by('Vorne'), { x: 0, y: 0, z: 0, rot: 0 });
+    const far: WBox = { min: [5000, 5000, 0], max: [6000, 6000, 850] };
+    const near: WBox = { min: [-400, 1500, 0], max: [400, 4500, 850] };
+    expect(portBlocker(t, [])).toBe(-1);
+    expect(portBlocker(t, [far, near])).toBe(1);
+  });
+  it('Boden zählt nicht als Maschine', () => {
+    expect(portBlocker(toWorld(by('Unten'), { x: 0, y: 0, z: 0, rot: 0 }), [])).toBe(-1);
   });
 });
