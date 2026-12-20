@@ -13,6 +13,7 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { swapLR } from '@/domain/twin';
 import { createViewCube } from './view-cube';
+import { startVrWalk } from './vr-walk';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { boxHits, isCrossing, rectFrom } from './box-select';
 
@@ -370,6 +371,12 @@ export interface PlantScene {
    * `content` = 3D-Inhalt darin; `key` = gleiche 3D-Form (gleiches Asset/Maße) → nur einmal exportieren.
    */
   exportObjects(): Promise<{ uid: string; key: string; frame: THREE.Object3D; content: THREE.Object3D }[]>;
+  /**
+   * 0.483 VR-Begehung: Anlage per WebXR in der Brille zeigen. Direkt aus dem Klick aufrufen (Browser verlangt
+   * eine Nutzeraktion). Das 3D am Bildschirm ruht, solange die Brille läuft. `onEnd` = Brille wieder aus.
+   */
+  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void): Promise<void>;
+  vrActive(): boolean;
   dispose(): void;
 }
 
@@ -3107,6 +3114,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   const pxPerM = () => (container.clientHeight * camera.zoom * 1000) / Math.max(1, camera.top - camera.bottom);
   const zoomScale = (ppm: number, min: number) => Math.min(1, Math.max(min, Math.pow(ppm / 170, 0.6)));
   let raf = 0;
+  /** 0.483 VR-Begehung läuft */
+  let vrOn = false;
   let lastT = performance.now();
   // 0.081: Taste an der 3D-Maus = alles zeigen
   const offSpaceBtn = spaceMouse.onButton(() => { if (container.isConnected) fitAll(); });
@@ -3150,6 +3159,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
   // Bedienung in abgedockten Fenstern (Funktionszentrale, Positionen …) weckt das 3D ebenfalls
   const offInput = onInput((e) => { if (e.type !== 'pointermove' || (e as PointerEvent).buttons) wake(); });
   const loop = () => {
+    // 0.483: in der VR-Brille zeichnet vr-walk.ts – hier nichts tun (gleicher Renderer)
+    if (vrOn) { raf = requestAnimationFrame(loop); return; }
     const now = performance.now();
     // 0.081: 3D-Maus bewegt die Kamera (im Grundriss nur Schieben/Zoomen)
     if (!drag?.active && applySpaceMouse(camera, controls, (now - lastT) / 1000, viewSize, view === '3d')) { anim = null; wake(); }
@@ -3351,6 +3362,35 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     drawing,
     projectView: viewOf,
     exportObjects,
+    vrActive: () => vrOn,
+    async enterVr(onEnd, onStatus) {
+      if (vrOn) return;
+      // Standpunkt: 4 m vor dem Punkt, auf den die Kamera gerade schaut, Blick in dieselbe Richtung
+      const d = new THREE.Vector2(controls.target.x - camera.position.x, controls.target.y - camera.position.y);
+      if (d.lengthSq() < 1) d.set(0, 1);
+      d.normalize();
+      const at = new THREE.Vector3(controls.target.x - d.x * 4000, controls.target.y - d.y * 4000, 0);
+      if (drag) endDrag(true);
+      vrOn = true;
+      const finish = () => {
+        vrOn = false;
+        forceDraw = true;
+        wake();
+        onEnd?.();
+      };
+      try {
+        await startVrWalk({
+          renderer,
+          roots: [world, fenceRoot, hallRoot, walkRoot, subRoot, impRoot, mirRoot],
+          start: { at, dir: d },
+          onEnd: finish,
+          onStatus,
+        });
+      } catch (e) {
+        finish();
+        throw e;
+      }
+    },
     async whenBuilt() {
       for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) await new Promise((r) => setTimeout(r, 250));
     },

@@ -42,6 +42,8 @@ export const UI_ICONS = {
   capa: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="M16 9l3-3 3 3" opacity=".6"/>'),
   /** 0.305 3D-Export (STEP/IFC): Würfel mit Pfeil nach unten */
   cadExport: svg('<path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M4 6.5l8 4.5 8-4.5M12 11v9"/>'),
+  /** 0.483 VR-Begehung: VR-Brille */
+  vr: svg('<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h15A1.5 1.5 0 0 1 21 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-4l-2-2.5h-3l-2 2.5h-4A1.5 1.5 0 0 1 3 14.5z"/><circle cx="8" cy="11.5" r="1.6"/><circle cx="16" cy="11.5" r="1.6"/>'),
   /** 0.324: Vollbild an/aus */
   fullscreen: svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
   fullscreenExit: svg('<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'),

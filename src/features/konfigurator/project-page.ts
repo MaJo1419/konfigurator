@@ -286,6 +286,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
           </div>
         </div>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
+        <button type="button" class="pill-btn round" data-action="vr" title="In VR ansehen: Anlage in der VR-Brille begehen (Meta Quest 3/3S – diese Seite im Quest-Browser öffnen). Pinch halten + loslassen = springen, Hand wischen = 45° drehen" aria-label="In VR ansehen">${UI_ICONS.vr}</button>
         </div><span class="tb-cap">Ansicht</span></div>
         <div class="tb-grp" data-grp="build"><div class="tb-row">
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
@@ -633,6 +634,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     { id: 'plan', label: 'Grundriss / 3D umschalten', icon: UI_ICONS.plan, group: 'werkzeug', on: () => isOn('[data-view="plan"]', 'aria-pressed'),
       run: () => pressBtn(isOn('[data-view="plan"]', 'aria-pressed') ? '[data-view="3d"]' : '[data-view="plan"]') },
     topFn('fit', 'Alles zeigen', UI_ICONS.fit, 'werkzeug', '[data-action="fit"]'),
+    // 0.483 (Basti): VR-Begehung in der Brille (WebXR)
+    topFn('vr', 'In VR ansehen', UI_ICONS.vr, 'werkzeug', '[data-action="vr"]'),
     topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
     topFn('redo', 'Wiederholen', UI_ICONS.redo, 'werkzeug', '[data-action="redo"]'),
     topFn('window', 'In neuem Fenster öffnen', UI_ICONS.window, 'werkzeug', '[data-action="window"]'),
@@ -3634,6 +3637,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     undo: () => undo(),
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
+    vr: () => enterVr(),
     measure: () => { if (scene) scene.setMeasure(!scene.measuring()); },
     boxsel: () => { if (scene) scene.setBoxMode(!scene.boxMode()); },
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
@@ -3876,6 +3880,30 @@ export function renderProjectPage(root: HTMLElement): () => void {
     }
     toast('Den Katalog darf nur der Admin ändern.', 'err');
     return false;
+  }
+
+  /**
+   * 0.483 (Basti): VR-Begehung – Anlage in der Brille (Meta Quest 3/3S) per WebXR. Die Anfrage an die Brille
+   * muss direkt aus dem Klick kommen, darum ohne Warten davor.
+   */
+  function enterVr() {
+    if (!scene) return;
+    if (!project?.items.length) { toast('In VR ansehen: erst Maschinen in die Anlage setzen'); return; }
+    const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
+    if (!xr || !window.isSecureContext) {
+      toast('In VR ansehen geht nur in einer VR-Brille: diese Seite im Browser der Meta Quest öffnen und dort den Knopf drücken', 'err');
+      return;
+    }
+    const btn = root.querySelector<HTMLButtonElement>('[data-action="vr"]');
+    if (btn) btn.disabled = true;
+    toast('VR startet – Brille aufsetzen …');
+    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k)).catch((e: unknown) => {
+      if (btn) btn.disabled = false;
+      const msg = e instanceof Error ? e.message : String(e);
+      toast(/NotSupported|not supported|kein WebXR/i.test(msg)
+        ? 'In VR ansehen: dieser Browser kann kein VR – bitte im Browser der Meta Quest öffnen'
+        : `VR konnte nicht starten: ${msg}`, 'err');
+    });
   }
 
   /** 0.305 (Basti): ganze Linie als STEP (Solid Edge) oder IFC (Tekla) */
