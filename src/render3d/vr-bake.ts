@@ -21,6 +21,10 @@ export interface BakeResult {
   draws: number;
   /** 0.485: Netze je Maschine (uid) – einzeln ausblendbar/aufschneidbar */
   owners: Map<string, THREE.Mesh[]>;
+  /** 0.502: Netze/Linien je Ebene (`layers` der Optionen) – ein-/ausblendbar, gläsern */
+  layers: Map<string, THREE.Object3D[]>;
+  /** 0.502: Ebenen, deren Wurzel beim Start ausgeblendet war (trotzdem eingebacken, startet unsichtbar) */
+  layersHidden: Set<string>;
 }
 
 export interface BakeOptions {
@@ -31,10 +35,16 @@ export interface BakeOptions {
    * je Maschine), damit eine Maschine allein aufgeschnitten werden kann. null = in die gemeinsamen Sammelnetze je Farbe.
    */
   owner?: (o: THREE.Object3D) => string | null;
+  /**
+   * 0.502: Ebene je Wurzel (gleiche Reihenfolge wie `roots`, '' = keine). Teile einer Ebene kommen in eigene
+   * Sammelnetze, damit man sie in der Brille ein-/ausblenden oder gläsern schalten kann. Ausgeblendete Wurzeln
+   * mit Ebene werden trotzdem eingebacken.
+   */
+  layers?: string[];
 }
 
-interface Bucket { mat: THREE.Material; parts: THREE.BufferGeometry[]; tris: number; owner?: string; uv: boolean }
-interface Job { geo: THREE.BufferGeometry; mx: THREE.Matrix4; gr?: { start: number; count: number }; mat: THREE.Material; owner: string | null; tris: number }
+interface Bucket { mat: THREE.Material; parts: THREE.BufferGeometry[]; tris: number; owner?: string; uv: boolean; layer: string }
+interface Job { geo: THREE.BufferGeometry; mx: THREE.Matrix4; gr?: { start: number; count: number }; mat: THREE.Material; owner: string | null; tris: number; layer: string }
 
 const _inst = new THREE.Matrix4();
 
@@ -157,8 +167,9 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
 
   // 1. einsammeln: Flächen-Teile und Kanten-Linien
   const jobs: Job[] = [];
-  const lines = new Map<string, { mat: THREE.LineBasicMaterial; parts: Float32Array[]; n: number }>();
+  const lines = new Map<string, { mat: THREE.LineBasicMaterial; parts: Float32Array[]; n: number; layer: string }>();
   let segments = 0;
+  let layer = '';
   const addLine = (l: THREE.LineSegments) => {
     const mat = (Array.isArray(l.material) ? l.material[0] : l.material) as THREE.LineBasicMaterial;
     if (!mat || !mat.visible || !(mat as THREE.LineBasicMaterial).isLineBasicMaterial) return;
@@ -176,17 +187,22 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
       arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z;
     }
     segments += arr.length / 6;
-    const key = `${mat.color.getHexString()}|${Math.round(op * 20)}`;
+    const key = `${layer}|${mat.color.getHexString()}|${Math.round(op * 20)}`;
     let b = lines.get(key);
     if (!b) {
-      b = { mat: new THREE.LineBasicMaterial({ color: mat.color.clone(), transparent: op < 1, opacity: op }), parts: [], n: 0 };
+      b = { mat: new THREE.LineBasicMaterial({ color: mat.color.clone(), transparent: op < 1, opacity: op }), parts: [], n: 0, layer };
       lines.set(key, b);
     }
     b.parts.push(arr);
     b.n += arr.length;
   };
-  for (const r of roots) {
-    if (!r || !r.visible) continue;
+  const layersHidden = new Set<string>();
+  for (let ri = 0; ri < roots.length; ri++) {
+    const r = roots[ri];
+    layer = opts.layers?.[ri] ?? '';
+    if (!r || (!r.visible && !layer)) continue;
+    const wasHidden = !r.visible;
+    if (wasHidden) { layersHidden.add(layer); r.visible = true; }
     r.updateWorldMatrix(true, true);
     r.traverseVisible((o) => {
       if (o.userData.glow) return;
@@ -209,11 +225,12 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
         if (Array.isArray(m.material) && geo.groups.length) {
           for (const gr of geo.groups) {
             const mat = mats[gr.materialIndex ?? 0];
-            if (mat && keyOf(mat)) jobs.push({ geo, mx, gr, mat, owner: own, tris: Math.floor(Math.min(gr.count, idxCount - gr.start) / 3) });
+            if (mat && keyOf(mat)) jobs.push({ geo, mx, gr, mat, owner: own, tris: Math.floor(Math.min(gr.count, idxCount - gr.start) / 3), layer });
           }
-        } else if (mats[0] && keyOf(mats[0])) jobs.push({ geo, mx, mat: mats[0], owner: own, tris: Math.floor(idxCount / 3) });
+        } else if (mats[0] && keyOf(mats[0])) jobs.push({ geo, mx, mat: mats[0], owner: own, tris: Math.floor(idxCount / 3), layer });
       }
     });
+    if (wasHidden) r.visible = false;
   }
 
   // 2. Budget: nur schwere Teile (mit verbundenen Ecken) verkleinern, leichte bleiben exakt
@@ -245,7 +262,7 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
     // Maschine: undurchsichtige Teile in EIN Netz mit Farbe je Ecke, durchsichtige je Farbe
     const opaque = opacityOf(j.mat) >= 1;
     const vc = !!j.owner && opaque;
-    const k = j.owner ? (vc ? `o:${j.owner}` : `o:${j.owner}|${k0}`) : k0;
+    const k = j.owner ? (vc ? `o:${j.owner}` : `o:${j.owner}|${k0}`) : `${j.layer}|${k0}`;
     const uv = !vc && !!(j.mat as Std).map;
     const g = slim(j.geo, j.mx, index, uv);
     if (!g) continue;
@@ -258,7 +275,7 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
     }
     let b = buckets.get(k);
     if (!b) {
-      b = { mat: vrMaterial(j.mat, { vertexColors: vc }), parts: [], tris: 0, owner: j.owner ?? undefined, uv };
+      b = { mat: vrMaterial(j.mat, { vertexColors: vc }), parts: [], tris: 0, owner: j.owner ?? undefined, uv, layer: j.owner ? '' : j.layer };
       buckets.set(k, b);
     }
     b.parts.push(g);
@@ -270,6 +287,8 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
   group.name = 'vr-baked';
   let tris = 0;
   const owners = new Map<string, THREE.Mesh[]>();
+  const layers = new Map<string, THREE.Object3D[]>();
+  const inLayer = (key: string, o: THREE.Object3D) => { if (!key) return; o.userData.vrLayer = key; const l = layers.get(key) ?? []; l.push(o); layers.set(key, l); };
   for (const b of buckets.values()) {
     const merged = b.parts.length === 1 ? b.parts[0] : mergeGeometries(b.parts, false);
     if (b.parts.length > 1) for (const p of b.parts) p.dispose();
@@ -285,6 +304,7 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
       l.push(mesh);
       owners.set(b.owner, l);
     }
+    inLayer(b.layer, mesh);
     group.add(mesh);
     tris += triCount(merged);
   }
@@ -299,8 +319,9 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
     seg.matrixAutoUpdate = false;
     seg.userData.vrEdges = true;
     if (l.mat.transparent) seg.renderOrder = 1;
+    inLayer(l.layer, seg);
     group.add(seg);
   }
   group.updateMatrixWorld(true);
-  return { group, tris, trisIn, draws: group.children.length, owners };
+  return { group, tris, trisIn, draws: group.children.length, owners, layers, layersHidden };
 }

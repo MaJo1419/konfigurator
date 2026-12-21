@@ -36,6 +36,8 @@ export function firstHit(objs: THREE.Object3D[], origin: THREE.Vector3, dir: THR
   rc.far = far;
   let best: THREE.Intersection | null = null;
   for (const o of objs) {
+    // 0.502: ausgeblendete Teile (Positionsmanager) nicht treffen – außer dem Boden (Mixed Reality: unsichtbar)
+    if (!o.visible && !o.userData.vrAlwaysHit) continue;
     const h = rc.intersectObject(o, false)[0];
     if (h && (!best || h.distance < best.distance)) best = h;
   }

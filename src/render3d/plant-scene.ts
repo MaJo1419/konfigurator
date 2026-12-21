@@ -3381,8 +3381,12 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       });
       // 0.484: Maschinen als Hüllquader – darauf zeigen = Infotafel
       const machines: { uid: string; box: THREE.Box3 }[] = [];
+      // 0.502: am PC ausgeblendete Maschinen kommen mit (in der Brille einschaltbar), gläserne werden normal
+      // eingebacken und erst in der Brille gläsern geschaltet (sonst ginge „wieder normal“ nicht)
+      const offNodes = [...nodes.values()].filter((n) => n.obj && n.place && n.off && n.uid !== '__new');
+      const glassNodes = [...nodes.values()].filter((n) => n.obj && n.place && n.glass && n.uid !== '__new');
       for (const n of nodes.values()) {
-        if (!n.obj || n.off || !n.group.visible || n.uid === '__new') continue;
+        if (!n.obj || !n.place || (!n.off && !n.group.visible) || n.uid === '__new') continue;
         const box = new THREE.Box3().setFromObject(n.group);
         if (!box.isEmpty()) machines.push({ uid: n.uid, box });
       }
@@ -3398,7 +3402,19 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       try {
         await startVrWalk({
           renderer,
-          roots: [world, fenceRoot, hallRoot, walkRoot, subRoot, impRoot, mirRoot],
+          roots: [world, fenceRoot, hallRoot, walkRoot, subRoot, impRoot, mirRoot, backdrop],
+          // 0.502: Ebenen für den Positionsmanager in der Brille (Hintergründe = DWG-Linien)
+          layers: ['', 'fence', 'hall', 'walk', 'sub', 'imp', 'mir', 'bg'],
+          startHidden: offNodes.map((n) => n.uid),
+          startGlass: glassNodes.map((n) => n.uid),
+          prepareBake: () => {
+            for (const n of offNodes) n.group.visible = true;
+            for (const n of glassNodes) setGlassObj(n.obj!, false);
+            return () => {
+              for (const n of offNodes) n.group.visible = !!n.place && !!n.obj && !n.off;
+              for (const n of glassNodes) if (n.glass && n.obj) setGlassObj(n.obj, true);
+            };
+          },
           start: { at, dir: d },
           machines,
           hooks,

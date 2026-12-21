@@ -3952,6 +3952,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.485: VR-Menü – Animation steuern, Kapa der Anlage */
   const vrHooks: VrHooks = {
     info: vrInfo,
+    // 0.502 (Basti): Positionsmanager in der Brille – Bereiche + Maschinen mit Positionsnummer, Kurzzeichen, Name
+    positions: () => {
+      const p = project;
+      if (!p) return { areas: [], items: [] };
+      const { byId } = maps();
+      const labels = itemLabels(p.items, byId, catalog ?? undefined);
+      const nums = positionNumbers(p.items, (x) => byId.has(x.assetId));
+      const areas = areaGroups(p.items, p.areas ?? []);
+      const areaBy = new Map<string, string>();
+      for (const g of areas) for (const u of g.uids) areaBy.set(u, g.area.id);
+      return {
+        areas: areas.map((g) => ({ id: g.area.id, name: g.title, color: g.area.color })),
+        items: p.items.filter((it) => byId.has(it.assetId)).map((it) => {
+          const a = byId.get(it.assetId)!;
+          return { uid: it.uid, label: `${nums.get(it.uid)?.pos ?? ''} ${labels.get(it.uid) ?? ''} ${displayName(a)}`.replace(/\s+/g, ' ').trim(), area: areaBy.get(it.uid) };
+        }),
+      };
+    },
     anim: () => {
       const b = animBar;
       if (!b) return null;
