@@ -77,6 +77,7 @@ import { openRadialConfig } from './radial-config';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import { clipPlay } from '@/domain/clip-link';
 import type { VrHooks, VrInfo, VrMedia, VrNote, VrNoteTag, VrStation } from '@/render3d/vr-walk';
+import type { VrMeasureRec } from '@/domain/vr-measures';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -642,7 +643,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     // 0.497 (Basti): Mixed Reality – Anlage über der echten Umgebung (Tisch-Miniatur oder 1:1 in der Halle)
     topFn('mr', 'Mixed Reality (Brille)', UI_ICONS.mr, 'werkzeug', '[data-action="mr"]'),
     // 0.494 (Basti): Notizen/Fotos, die in der VR angeheftet wurden
-    { id: 'vr-notes', label: 'VR-Notizen', icon: UI_ICONS.vrNote, group: 'fenster', run: () => openVrNotes() },
+    { id: 'vr-notes', label: 'VR-Notizen & Maße', icon: UI_ICONS.vrNote, group: 'fenster', run: () => openVrNotes() },
     topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
     topFn('redo', 'Wiederholen', UI_ICONS.redo, 'werkzeug', '[data-action="redo"]'),
     topFn('window', 'In neuem Fenster öffnen', UI_ICONS.window, 'werkzeug', '[data-action="window"]'),
@@ -3951,6 +3952,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.485: VR-Menü – Animation steuern, Kapa der Anlage */
   const vrHooks: VrHooks = {
     info: vrInfo,
+    // 0.502 (Basti): Positionsmanager in der Brille – Bereiche + Maschinen mit Positionsnummer, Kurzzeichen, Name
+    positions: () => {
+      const p = project;
+      if (!p) return { areas: [], items: [] };
+      const { byId } = maps();
+      const labels = itemLabels(p.items, byId, catalog ?? undefined);
+      const nums = positionNumbers(p.items, (x) => byId.has(x.assetId));
+      const areas = areaGroups(p.items, p.areas ?? []);
+      const areaBy = new Map<string, string>();
+      for (const g of areas) for (const u of g.uids) areaBy.set(u, g.area.id);
+      return {
+        areas: areas.map((g) => ({ id: g.area.id, name: g.title, color: g.area.color })),
+        items: p.items.filter((it) => byId.has(it.assetId)).map((it) => {
+          const a = byId.get(it.assetId)!;
+          return { uid: it.uid, label: `${nums.get(it.uid)?.pos ?? ''} ${labels.get(it.uid) ?? ''} ${displayName(a)}`.replace(/\s+/g, ' ').trim(), area: areaBy.get(it.uid) };
+        }),
+      };
+    },
     anim: () => {
       const b = animBar;
       if (!b) return null;
@@ -3980,6 +3999,39 @@ export function renderProjectPage(root: HTMLElement): () => void {
         const note: VrNote = { id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, at: n.at, tag: n.tag, createdAt: Date.now(), ...(n.text ? { text: n.text } : {}), ...(photo ? { photo } : {}) };
         persist({ ...project, vrNotes: [...(project.vrNotes ?? []), note] }, { quiet: true, history: false });
       };
+    },
+    // 0.501 (Basti): Notizen in der VR bearbeiten, aus-/einblenden, löschen
+    get updateNote() {
+      return readOnly ? undefined : async (id: string, patch: { tag?: VrNoteTag; text?: string; hidden?: boolean; photo?: Blob | null }) => {
+        if (!project) return;
+        const pid = project.id;
+        const { uploadProjectPhoto, deleteProjectPhoto } = await import('@/data/model-storage');
+        const photo = patch.photo ? await uploadProjectPhoto(pid, patch.photo, `VR-Notiz ${new Date().toLocaleString('de-DE')}.jpg`) : undefined;
+        if (!project || project.id !== pid) return;
+        const old = project.vrNotes?.find((x) => x.id === id);
+        if (!old) return;
+        const { photo: _p, ...rest } = patch;
+        const n: VrNote = { ...old, ...rest, ...(photo ? { photo } : {}) };
+        if (patch.text !== undefined && !patch.text) delete n.text;
+        if (!n.hidden) delete n.hidden;
+        if (photo && old.photo) void deleteProjectPhoto(old.photo);
+        persist({ ...project, vrNotes: (project.vrNotes ?? []).map((x) => (x.id === id ? n : x)) }, { quiet: true, history: false });
+      };
+    },
+    get deleteNote() {
+      return readOnly ? undefined : async (id: string) => {
+        if (!project) return;
+        const n = project.vrNotes?.find((x) => x.id === id);
+        if (!n) return;
+        if (n.photo) { const { deleteProjectPhoto } = await import('@/data/model-storage'); void deleteProjectPhoto(n.photo); }
+        if (!project) return;
+        persist({ ...project, vrNotes: (project.vrNotes ?? []).filter((x) => x.id !== id) }, { quiet: true, history: false });
+      };
+    },
+    // 0.501 (Basti): Maße aus der VR bleiben gespeichert
+    measures: () => project?.vrMeasures ?? [],
+    get saveMeasures() {
+      return readOnly ? undefined : (list: VrMeasureRec[]) => { if (project) persist({ ...project, vrMeasures: list }, { quiet: true, history: false }); };
     },
     // 0.496 (Basti): Planen in der VR – verschieben/drehen wie am PC (Nachfolger wandern mit), ein Rückgängig-Schritt je Bewegung
     get plan() {
@@ -4036,29 +4088,54 @@ export function renderProjectPage(root: HTMLElement): () => void {
     void import('@/domain/offer').then((m) => { vrOffer.mod = m; });
   }
 
-  /** 0.494 (Basti): VR-Notizen – Liste mit Foto, „Zeigen“ springt im 3D zur Stelle, Löschen */
+  /**
+   * 0.494 (Basti): VR-Notizen – Liste mit Foto, „Zeigen“ springt im 3D zur Stelle, Löschen.
+   * 0.501: Art/Text ändern, aus-/einblenden (in der Brille), dazu die gespeicherten VR-Maße.
+   */
   async function openVrNotes() {
-    const { VR_NOTE_TAGS, noteTitle } = await import('@/domain/vr-notes');
+    const { VR_NOTE_TAGS, VR_NOTE_ORDER, noteTitle } = await import('@/domain/vr-notes');
+    const { measureLength } = await import('@/domain/vr-measures');
     const { projectPhotoUrl, deleteProjectPhoto } = await import('@/data/model-storage');
     const list = () => [...(project?.vrNotes ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+    const mlist = () => project?.vrMeasures ?? [];
     const when = (t: number) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const mm = (v: number) => `${Math.round(v).toLocaleString('de-DE')} mm`;
+    const title = () => `VR-Notizen (${list().length}) & Maße (${mlist().length})`;
     const body = () => {
-      const l = list();
-      if (!l.length) return '<p class="muted">Noch keine Notizen. In der VR-Brille: linke Handfläche nach oben → 📝 → mit der rechten Hand auf eine Stelle zeigen und pinchen.</p>';
-      return `<div class="vrn-list">${l.map((n) => `
-        <div class="vrn-row" data-note="${esc(n.id)}" style="--vrn:${(VR_NOTE_TAGS[n.tag] ?? VR_NOTE_TAGS.info).color}">
+      const l = list(), ms = mlist();
+      const notes = !l.length
+        ? '<p class="muted">Noch keine Notizen. In der VR-Brille: Ring öffnen → 📝 → mit der rechten Hand auf eine Stelle zeigen und pinchen.</p>'
+        : `<div class="vrn-list">${l.map((n) => `
+        <div class="vrn-row${n.hidden ? ' vrn-off' : ''}" data-note="${esc(n.id)}" style="--vrn:${(VR_NOTE_TAGS[n.tag] ?? VR_NOTE_TAGS.info).color}">
           ${n.photo ? `<a class="vrn-img" data-photo="${esc(n.id)}" target="_blank" rel="noopener"><img alt="Foto der Notiz" /></a>` : '<span class="vrn-img vrn-noimg">kein Foto</span>'}
-          <div class="vrn-t"><b>${esc(noteTitle(n))}</b><small class="muted">${esc(when(n.createdAt))} · X ${Math.round(n.at[0])} · Y ${Math.round(n.at[1])} · Z ${Math.round(n.at[2])}</small></div>
-          <button type="button" class="btn" data-show="${esc(n.id)}">Zeigen</button>
-          ${readOnly ? '' : `<button type="button" class="btn danger" data-del="${esc(n.id)}">Löschen</button>`}
+          <div class="vrn-t"><b>${esc(noteTitle(n))}${n.hidden ? ' <small class="muted">(ausgeblendet)</small>' : ''}</b><small class="muted">${esc(when(n.createdAt))} · X ${Math.round(n.at[0])} · Y ${Math.round(n.at[1])} · Z ${Math.round(n.at[2])}</small>
+            ${readOnly ? '' : `<span class="vrn-edit"><select data-tag="${esc(n.id)}" aria-label="Art der Notiz">${VR_NOTE_ORDER.map((t) => `<option value="${t}"${t === n.tag ? ' selected' : ''}>${VR_NOTE_TAGS[t].icon} ${esc(VR_NOTE_TAGS[t].label)}</option>`).join('')}</select>
+            <button type="button" class="btn" data-text="${esc(n.id)}">Text ändern</button></span>`}</div>
+          <div class="vrn-btns">
+            <button type="button" class="btn" data-show="${esc(n.id)}">Zeigen</button>
+            ${readOnly ? '' : `<button type="button" class="btn" data-hide="${esc(n.id)}">${n.hidden ? 'Einblenden' : 'Ausblenden'}</button>
+            <button type="button" class="btn danger" data-del="${esc(n.id)}">Löschen</button>`}
+          </div>
         </div>`).join('')}</div>`;
+      const measures = !ms.length
+        ? '<p class="muted">Noch keine Maße. In der VR-Brille: Ring öffnen → 📏 → zwei Punkte anpeilen und pinchen. Maße bleiben dann gespeichert.</p>'
+        : `<div class="vrn-list">${ms.map((m, i) => `
+        <div class="vrn-row vrm-row${m.hidden ? ' vrn-off' : ''}" style="--vrn:#eab308">
+          <div class="vrn-t"><b>Maß ${i + 1}: ${esc(mm(measureLength(m)))}${m.hidden ? ' <small class="muted">(ausgeblendet)</small>' : ''}</b><small class="muted">${esc(when(m.createdAt))} · ΔX ${esc(mm(Math.abs(m.b[0] - m.a[0])))} · ΔY ${esc(mm(Math.abs(m.b[1] - m.a[1])))} · ΔZ ${esc(mm(Math.abs(m.b[2] - m.a[2])))}</small></div>
+          <div class="vrn-btns">
+            <button type="button" class="btn" data-mshow="${esc(m.id)}">Zeigen</button>
+            ${readOnly ? '' : `<button type="button" class="btn" data-mhide="${esc(m.id)}">${m.hidden ? 'Einblenden' : 'Ausblenden'}</button>
+            <button type="button" class="btn danger" data-mdel="${esc(m.id)}">Löschen</button>`}
+          </div>
+        </div>`).join('')}</div>`;
+      return `<h3 class="vrn-h">📝 Notizen</h3>${notes}<h3 class="vrn-h">📏 Maße</h3>${measures}`;
     };
-    const dlg = openDialog({ title: `VR-Notizen (${list().length})`, body: body(), wide: true });
+    const dlg = openDialog({ title: title(), body: body(), wide: true });
     const fill = () => {
       const b = dlg.querySelector<HTMLElement>('.dlg-body');
       if (!b) return;
       b.innerHTML = body();
-      dlg.querySelector('.dlg-head h2')!.textContent = `VR-Notizen (${list().length})`;
+      dlg.querySelector('.dlg-head h2')!.textContent = title();
       for (const n of list()) {
         if (!n.photo) continue;
         const a = b.querySelector<HTMLAnchorElement>(`[data-photo="${CSS.escape(n.id)}"]`);
@@ -4066,19 +4143,49 @@ export function renderProjectPage(root: HTMLElement): () => void {
       }
     };
     fill();
+    const setNote = (id: string, f: (n: VrNote) => VrNote) => {
+      if (!project || readOnly) return;
+      persist({ ...project, vrNotes: (project.vrNotes ?? []).map((x) => (x.id === id ? f(x) : x)) }, { quiet: true, history: false });
+      fill();
+    };
+    const setMeasures = (f: (l: VrMeasureRec[]) => VrMeasureRec[]) => {
+      if (!project || readOnly) return;
+      persist({ ...project, vrMeasures: f(project.vrMeasures ?? []) }, { quiet: true, history: false });
+      fill();
+    };
+    dlg.addEventListener('change', (e) => {
+      const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('[data-tag]');
+      if (sel?.dataset.tag) setNote(sel.dataset.tag, (n) => ({ ...n, tag: sel.value as VrNoteTag }));
+    });
     dlg.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
-      const show = t.closest<HTMLElement>('[data-show]')?.dataset.show;
-      const del = t.closest<HTMLElement>('[data-del]')?.dataset.del;
+      const d = (k: string) => t.closest<HTMLElement>(`[data-${k}]`)?.getAttribute(`data-${k}`) ?? null;
+      const show = d('show'), del = d('del'), hide = d('hide'), txt = d('text');
+      const mshow = d('mshow'), mhide = d('mhide'), mdel = d('mdel');
       if (show) {
         const n = project?.vrNotes?.find((x) => x.id === show);
         if (n && scene) scene.zoomToPoint(n.at);
+      } else if (hide) setNote(hide, (n) => { const { hidden, ...r } = n; return hidden ? r : { ...r, hidden: true }; });
+      else if (txt) {
+        const n = project?.vrNotes?.find((x) => x.id === txt);
+        if (!n) return;
+        const v = prompt('Text der Notiz', n.text ?? '');
+        if (v === null) return;
+        setNote(txt, (x) => { const { text: _t, ...r } = x; return v.trim() ? { ...r, text: v.trim() } : r; });
       } else if (del && project && !readOnly) {
         const n = project.vrNotes?.find((x) => x.id === del);
         if (!n || !confirm(`Notiz löschen?\n${noteTitle(n)}`)) return;
         if (n.photo) void deleteProjectPhoto(n.photo);
         persist({ ...project, vrNotes: (project.vrNotes ?? []).filter((x) => x.id !== del) }, { quiet: true, history: false });
         fill();
+      } else if (mshow) {
+        const m = mlist().find((x) => x.id === mshow);
+        if (m && scene) scene.zoomToPoint([(m.a[0] + m.b[0]) / 2, (m.a[1] + m.b[1]) / 2, (m.a[2] + m.b[2]) / 2], Math.max(2000, measureLength(m) / 2 + 500));
+      } else if (mhide) setMeasures((l) => l.map((m) => { if (m.id !== mhide) return m; const { hidden, ...r } = m; return hidden ? r : { ...r, hidden: true }; }));
+      else if (mdel) {
+        const i = mlist().findIndex((x) => x.id === mdel);
+        if (i < 0 || !confirm(`Maß ${i + 1} löschen?`)) return;
+        setMeasures((l) => l.filter((m) => m.id !== mdel));
       }
     });
   }

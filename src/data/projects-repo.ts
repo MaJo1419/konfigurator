@@ -97,6 +97,7 @@ export async function createFromTemplate(src: Project, name: string, line: LineI
   // 0.494: VR-Notizen/Rundgang gehören zur Bestandsanlage
   delete p.vrNotes;
   delete p.vrTour;
+  delete p.vrMeasures;
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; }

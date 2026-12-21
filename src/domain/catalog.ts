@@ -922,6 +922,8 @@ export interface Project {
   walkways?: import('./walkway').Walkway[];
   /** 0.494 (Basti): Notizen/Fotos aus der VR, siehe domain/vr-notes.ts */
   vrNotes?: import('./vr-notes').VrNote[];
+  /** 0.501 (Basti): gespeicherte Maße aus der VR, siehe domain/vr-measures.ts */
+  vrMeasures?: import('./vr-measures').VrMeasureRec[];
   /** 0.491 (Basti): VR-Rundgang – Stationen, siehe domain/vr-tour.ts */
   vrTour?: import('./vr-tour').VrStation[];
   /** 0.330 (Basti): Fundament & Stahlunterbau (Scheibenpaare, Stahlträger, Stützen, Querlage), siehe domain/substructure.ts */
