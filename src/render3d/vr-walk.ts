@@ -1027,6 +1027,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     off: (() => void)[];
   }
   const inputs: Input[] = [];
+  if (import.meta.env.DEV) (window as unknown as { __vrDbg?: unknown }).__vrDbg = { rig, inputs, get radialOpen() { return radial.mesh.visible; }, get info() { return !!info; } };
   for (let i = 0; i < 2; i++) {
     const ctrl = renderer.xr.getController(i);
     const grip = renderer.xr.getControllerGrip(i);
@@ -1044,7 +1045,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rig.add(ctrl, grip, hand);
     const inp: Input = { ctrl, grip, hand, source: null, aiming: false, target: null, machine: null, over: null, pressing: null, ray, swipe: new SwipeDetector(), stick: new StickTurn(), menuBtn: false, measured: false, cube: null, off: [] };
     const on = <K extends string>(t: THREE.Object3D, type: K, fn: (e: { data?: XRInputSource }) => void) => {
-      const f = fn as unknown as THREE.EventListener<object, string, THREE.Object3D>;
+      const f = ((e: { data?: XRInputSource }) => safe(`Hand ${type}`, () => fn(e))) as unknown as THREE.EventListener<object, string, THREE.Object3D>;
       (t as unknown as THREE.EventDispatcher).addEventListener(type as never, f as never);
       inp.off.push(() => (t as unknown as THREE.EventDispatcher).removeEventListener(type as never, f as never));
     };
@@ -1082,17 +1083,20 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         return;
       }
       // 0.499 (Basti): links Pinch = Maschinen-Daten ein, nächster Pinch = wieder aus
-      if (inp.aiming && inp.source?.handedness === 'left' && !mini) { if (info) closeInfo(); else if (inp.machine) showInfo(inp.machine); }
-      else if (inp.aiming && inp.machine) showInfo(inp.machine);
-      else if (inp.aiming && inp.target) jumpTo(inp.target.at);
+      // 0.505: erst zurücksetzen, dann handeln – ein Fehler beim Handeln lässt die Hand nicht im Zielen hängen
+      const aiming = inp.aiming, target = inp.target, machine = inp.machine;
       inp.aiming = false;
       inp.target = null;
       inp.machine = null;
+      if (aiming && inp.source?.handedness === 'left' && !mini) { if (info) closeInfo(); else if (machine) showInfo(machine); }
+      else if (aiming && machine) showInfo(machine);
+      else if (aiming && target) jumpTo(target.at);
     });
     inputs.push(inp);
   }
 
   function press(panel: VrPanel, id: string) {
+    if (panel === errPanel) { errPanel.mesh.visible = false; return; }
     if (panel === wristBtn) { toggleRadial(); wristBtn.redraw(); }
     else if (panel === radial) radialAction(id);
     else if (panel === rideBtn) endRide();
@@ -1227,39 +1231,76 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     }
   }
 
+  // 0.505: Fehler in der Brille sichtbar machen (rote Tafel, einmal je Stelle) statt still alles anzuhalten
+  const errSeen = new Set<string>();
+  let errText = '';
+  const errPanel = new VrPanel(900, 260, 0.6, (g, p) => {
+    panelBg(g, p.W, p.H, '#dc2626');
+    text(g, '⚠ Fehler in der VR – bitte Foto an Claude', 30, 70, 38, '#fca5a5', true, p.W - 160);
+    p.button({ id: 'close', x: p.W - 110, y: 20, w: 80, h: 70, label: '✕' });
+    const words = (errText || '').split(' ');
+    let line = '', y = 130;
+    g.font = '28px system-ui, sans-serif';
+    for (const w of words) {
+      const t = line ? `${line} ${w}` : w;
+      if (g.measureText(t).width > p.W - 60 && line) { text(g, line, 30, y, 28, '#fff'); line = w; y += 36; if (y > 240) break; } else line = t;
+    }
+    if (y <= 240) text(g, line, 30, y, 28, '#fff');
+  });
+  errPanel.mesh.visible = false;
+  scene.add(errPanel.mesh);
+  function vrError(where: string, e: unknown) {
+    const msg = e instanceof Error ? `${e.message} @ ${(e.stack ?? '').split('\n')[1]?.trim() ?? ''}` : String(e);
+    const key = `${where}|${msg}`;
+    if (errSeen.has(key)) return;
+    errSeen.add(key);
+    console.error('VR', where, e);
+    errText = `${where}: ${msg}`;
+    errPanel.redraw();
+    const { at, h } = before(1300, -150);
+    faceHead(errPanel.mesh, at, h);
+    errPanel.mesh.visible = true;
+    o.onStatus?.(`VR-Fehler (${where}): ${msg}`, 'err');
+  }
+  function safe(where: string, fn: () => void) { try { fn(); } catch (e) { vrError(where, e); } }
+
   const origin = new THREE.Vector3(), dir = new THREE.Vector3(), right = new THREE.Vector3();
   const wrist = new THREE.Vector3();
   const ray3 = new THREE.Ray(), hitP = new THREE.Vector3();
   let menuTick = 0;
   let curLive: THREE.Object3D | null = null;
   const update = (time: number, dt: number) => {
-    // Animation live: Ebene in die VR-Szene hängen und weiterrechnen
-    const live = o.live?.() ?? null;
-    if (curLive && curLive !== live && curLive.parent === world) world.remove(curLive);
-    curLive = live;
-    if (live && live.parent !== world) world.add(live);
-    o.onFrame?.(dt);
-    rideStep(dt);
-    measureHudStep(dt);
-    dragStep();
-    panelDragStep();
-    if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos());
-    if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? [], { shown: notesShown, editing: noteMode }); measures.sync(hooks.measures?.() ?? []); }
-    measures.group.visible = !mini;
-    if (cube) { if (mini) cube.group.visible = false; cube.step(headPos()); }
-    pins.face(headPos());
-    if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
+    // 0.505: jeder Schritt für sich – ein Fehler in einem Zusatz (Animation, Notizen …) legt nicht die Hände lahm
+    safe('Animation', () => {
+      // Animation live: Ebene in die VR-Szene hängen und weiterrechnen
+      const live = o.live?.() ?? null;
+      if (curLive && curLive !== live && curLive.parent === world) world.remove(curLive);
+      curLive = live;
+      if (live && live.parent !== world) world.add(live);
+      o.onFrame?.(dt);
+      rideStep(dt);
+    });
+    safe('Messen', () => measureHudStep(dt));
+    safe('Planen', () => { dragStep(); panelDragStep(); });
+    safe('Personen', () => { if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos()); });
+    safe('Notizen/Maße', () => {
+      if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? [], { shown: notesShown, editing: noteMode }); measures.sync(hooks.measures?.() ?? []); }
+      measures.group.visible = !mini;
+      pins.face(headPos());
+    });
+    safe('Würfel', () => { if (cube) { if (mini) cube.group.visible = false; cube.step(headPos()); } });
+    safe('Menü', () => { if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); } });
 
     right.set(1, 0, 0).applyQuaternion(cam.quaternion); // Blick-Rechts im Raum der Brille (Y oben)
     const rl = Math.hypot(right.x, right.z) || 1;
     marker.visible = false;
     pickHelper.visible = false;
-    placeWristButton();
-    placeRadial(time / 1000);
+    safe('☰', placeWristButton);
+    safe('Buch-Geste', () => placeRadial(time / 1000));
     const hovers = new Map<VrPanel, string | null>();
     let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
     cubeHover = null;
-    const panels = [wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel, posPanel?.panel, ...(hooks.updateNote && !mini && !planMode && !measure ? pins.boards : [])].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [errPanel, wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel, posPanel?.panel, ...(hooks.updateNote && !mini && !planMode && !measure ? pins.boards : [])].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -1374,8 +1415,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
     else if (!mini && measures.count) measures.aim(null, null, headPos());
-    pokeStep(panels, hovers); // 0.503: Antippen mit dem Finger
-    for (const p of [wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel, posPanel?.panel, ...pins.boards]) if (p) p.setHover(hovers.get(p) ?? null);
+    safe('Antippen', () => pokeStep(panels, hovers)); // 0.503: Antippen mit dem Finger
+    for (const p of [errPanel, wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel, posPanel?.panel, ...pins.boards]) if (p) p.setHover(hovers.get(p) ?? null);
     cube?.setHover(cubeHover);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
@@ -1400,7 +1441,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   renderer.setAnimationLoop((time) => {
     const dt = last ? Math.min(0.1, (time - last) / 1000) : 0;
     last = time;
-    update(time, dt);
+    safe('Bild', () => update(time, dt));
     renderer.render(scene, cam);
   });
 
@@ -1416,6 +1457,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     simPanel.dispose();
     rideBtn.dispose();
     measureHud.dispose();
+    errPanel.dispose();
     posPanel?.dispose();
     cube?.dispose();
     people?.dispose(myPose());
