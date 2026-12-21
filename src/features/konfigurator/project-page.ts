@@ -289,6 +289,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
         </div>
         <button type="button" class="pill-btn round" data-action="fit" title="Alles zeigen" aria-label="Alles zeigen">${UI_ICONS.fit}</button>
         <button type="button" class="pill-btn round" data-action="vr" title="In VR ansehen: Anlage in der VR-Brille begehen (Meta Quest 3/3S – diese Seite im Quest-Browser öffnen). Pinch halten + loslassen = springen, Hand wischen = 45° drehen" aria-label="In VR ansehen">${UI_ICONS.vr}</button>
+        <button type="button" class="pill-btn round" data-action="mr" title="Mixed Reality: Anlage über der echten Umgebung (Passthrough der Meta Quest) – als Miniatur auf dem Tisch oder 1:1 in der Halle" aria-label="Mixed Reality">${UI_ICONS.mr}</button>
         </div><span class="tb-cap">Ansicht</span></div>
         <div class="tb-grp" data-grp="build"><div class="tb-row">
         <button type="button" class="pill-btn round" data-fence aria-expanded="false" title="Sicherheitszaun: Zaun-Verlauf im 3D zeichnen, Türen und Hydraulikelement ins Feld ziehen" aria-label="Sicherheitszaun">${UI_ICONS.fence}</button>
@@ -638,6 +639,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     topFn('fit', 'Alles zeigen', UI_ICONS.fit, 'werkzeug', '[data-action="fit"]'),
     // 0.483 (Basti): VR-Begehung in der Brille (WebXR)
     topFn('vr', 'In VR ansehen', UI_ICONS.vr, 'werkzeug', '[data-action="vr"]'),
+    // 0.497 (Basti): Mixed Reality – Anlage über der echten Umgebung (Tisch-Miniatur oder 1:1 in der Halle)
+    topFn('mr', 'Mixed Reality (Brille)', UI_ICONS.mr, 'werkzeug', '[data-action="mr"]'),
     // 0.494 (Basti): Notizen/Fotos, die in der VR angeheftet wurden
     { id: 'vr-notes', label: 'VR-Notizen', icon: UI_ICONS.vrNote, group: 'fenster', run: () => openVrNotes() },
     topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
@@ -3642,6 +3645,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     redo: () => undo(true),
     fit: () => scene?.fitAll(),
     vr: () => enterVr(),
+    mr: () => enterVr('ar'),
     measure: () => { if (scene) scene.setMeasure(!scene.measuring()); },
     boxsel: () => { if (scene) scene.setBoxMode(!scene.boxMode()); },
     window: () => window.open(location.href, '_blank', 'popup,width=1400,height=900'),
@@ -3955,6 +3959,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     animOpen: () => { void ensureAnimation(); },
     // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)
     tour: () => project?.vrTour ?? [],
+    // 0.498: mehrere Personen in derselben Anlage (Name wie beim Soft Lock)
+    people: {
+      name: myName() || 'Gast',
+      sync: async (me, leave) => {
+        if (!project) return [];
+        const { presenceSync } = await import('@/data/presence');
+        return presenceSync(project.id, me, leave);
+      },
+    },
     // 0.494: Notizen/Fotos aus der VR
     notes: () => project?.vrNotes ?? [],
     get addNote() {
@@ -3966,6 +3979,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
         if (!project || project.id !== pid) return;
         const note: VrNote = { id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, at: n.at, tag: n.tag, createdAt: Date.now(), ...(n.text ? { text: n.text } : {}), ...(photo ? { photo } : {}) };
         persist({ ...project, vrNotes: [...(project.vrNotes ?? []), note] }, { quiet: true, history: false });
+      };
+    },
+    // 0.496 (Basti): Planen in der VR – verschieben/drehen wie am PC (Nachfolger wandern mit), ein Rückgängig-Schritt je Bewegung
+    get plan() {
+      if (readOnly) return undefined;
+      return {
+        followers: (uid: string) => (project ? followers(uid, chainParents(project.items)) : []),
+        place: (uid: string) => project?.items.find((x) => x.uid === uid)?.place ?? null,
+        move: (uid: string, dx: number, dy: number, rot: number) => {
+          const it = project?.items.find((x) => x.uid === uid);
+          if (!project || !it?.place) return;
+          const from = it.place;
+          const to = { x: from.x + dx, y: from.y + dy, z: from.z, rot: normRot(from.rot + rot) };
+          const fol = followers(uid, chainParents(project.items));
+          const moves: SceneMove[] = [{ uid, place: to }];
+          for (const u of fol) { const f = project.items.find((x) => x.uid === u); if (f?.place) moves.push({ uid: u, place: carry(from, to, f.place) }); }
+          applyMoves(moves);
+        },
       };
     },
     get saveTour() {
@@ -3983,7 +4014,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * 0.483 (Basti): VR-Begehung – Anlage in der Brille (Meta Quest 3/3S) per WebXR. Die Anfrage an die Brille
    * muss direkt aus dem Klick kommen, darum ohne Warten davor.
    */
-  function enterVr() {
+  function enterVr(mode: 'vr' | 'ar' = 'vr') {
     if (!scene) return;
     if (!project?.items.length) { toast('In VR ansehen: erst Maschinen in die Anlage setzen'); return; }
     const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
@@ -3991,14 +4022,14 @@ export function renderProjectPage(root: HTMLElement): () => void {
       toast('In VR ansehen geht nur in einer VR-Brille: diese Seite im Browser der Meta Quest öffnen und dort den Knopf drücken', 'err');
       return;
     }
-    const btn = root.querySelector<HTMLButtonElement>('[data-action="vr"]');
+    const btn = root.querySelector<HTMLButtonElement>(`[data-action="${mode === 'ar' ? 'mr' : 'vr'}"]`);
     if (btn) btn.disabled = true;
-    toast('VR startet – Brille aufsetzen …');
-    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k), vrHooks).catch((e: unknown) => {
+    toast(mode === 'ar' ? 'Mixed Reality startet – Brille aufsetzen …' : 'VR startet – Brille aufsetzen …');
+    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k), vrHooks, mode).catch((e: unknown) => {
       if (btn) btn.disabled = false;
       const msg = e instanceof Error ? e.message : String(e);
       toast(/NotSupported|not supported|kein WebXR/i.test(msg)
-        ? 'In VR ansehen: dieser Browser kann kein VR – bitte im Browser der Meta Quest öffnen'
+        ? (mode === 'ar' ? 'Mixed Reality: dieser Browser kann kein Passthrough – bitte im Browser der Meta Quest öffnen' : 'In VR ansehen: dieser Browser kann kein VR – bitte im Browser der Meta Quest öffnen')
         : `VR konnte nicht starten: ${msg}`, 'err');
     });    // nach der Anfrage an die Brille: Angebots-Rechnung für Preis/Optionen auf den Tafeln nachladen
     vrOffer = { mod: null, offer: null };
