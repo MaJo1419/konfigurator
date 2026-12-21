@@ -38,3 +38,36 @@ describe('FoldDetector (0.499)', () => {
     expect(f.push(3, 0.4)).toBeNull();
   });
 });
+
+import { BookDetector } from './vr-radial';
+describe('BookDetector (0.503)', () => {
+  const praying = { dist: 0.04, upA: 0, upB: 0 };
+  const book = { dist: 0.2, upA: 0.8, upB: 0.8 };
+  it('Hände zusammen, dann wie ein Buch aufklappen = auf; wieder zuklappen = zu', () => {
+    const b = new BookDetector();
+    expect(b.push(0, praying)).toBeNull();
+    expect(b.push(0.3, praying)).toBeNull();
+    expect(b.push(0.6, { dist: 0.12, upA: 0.4, upB: 0.4 })).toBeNull(); // halb auf
+    expect(b.push(0.8, book)).toBe('open');
+    expect(b.push(1.5, book)).toBeNull(); // bleibt offen
+    expect(b.push(2.0, praying)).toBe('close');
+    expect(b.push(2.2, book)).toBeNull(); // Pause nach dem Schließen
+  });
+  it('Handflächen nach oben ohne vorher zusammen = nichts', () => {
+    const b = new BookDetector();
+    expect(b.push(0, book)).toBeNull();
+    expect(b.push(1, book)).toBeNull();
+  });
+  it('Hände weit auseinander (kein Buchrücken) = nichts', () => {
+    const b = new BookDetector();
+    b.push(0, praying); b.push(0.3, praying);
+    expect(b.push(0.6, { dist: 0.6, upA: 0.9, upB: 0.9 })).toBeNull();
+  });
+  it('mit ☰ geöffnet: zuklappen schließt erst, wenn die Hände vorher auseinander waren', () => {
+    const b = new BookDetector();
+    b.setOpen(true);
+    expect(b.push(0, praying)).toBeNull();
+    expect(b.push(0.5, book)).toBeNull();
+    expect(b.push(1, praying)).toBe('close');
+  });
+});

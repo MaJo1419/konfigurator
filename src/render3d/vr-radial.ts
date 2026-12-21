@@ -111,3 +111,65 @@ export class FoldDetector {
     return null;
   }
 }
+
+// ---------- 0.503 (Basti): Radialmenü als „Buch“ – Hände zusammen (wie beten), dann aufklappen wie ein Buch ----------
+
+export interface BookConfig {
+  /** Handflächen gelten als „zusammen“ unter diesem Abstand (m) */
+  near: number;
+  /** so lange (s) zusammen, bevor Aufklappen zählt */
+  hold: number;
+  /** so schnell (s) muss das Aufklappen danach gehen */
+  window: number;
+  /** „aufgeklappt“: beide Handflächen zeigen mindestens so weit nach oben (Skalarprodukt mit oben, 0…1) */
+  up: number;
+  /** … und die Hände bleiben dabei beieinander (Buchrücken), höchstens so weit (m) */
+  spine: number;
+  /** Pause nach dem Schließen (s) */
+  rest: number;
+}
+export const BOOK_DEFAULTS: BookConfig = { near: 0.1, hold: 0.15, window: 2.0, up: 0.55, spine: 0.32, rest: 1.0 };
+
+/** Stand beider Hände je Bild: Abstand der Handflächen (m) und wie weit jede Handfläche nach oben zeigt (−1…1) */
+export interface BookInput { dist: number; upA: number; upB: number }
+
+/**
+ * Erkennt die Buch-Geste: Handflächen zusammen → wie ein Buch aufklappen (beide Handflächen nach oben, Hände
+ * bleiben beieinander) = 'open'; Buch wieder zuklappen (Handflächen zusammen) = 'close'.
+ */
+export class BookDetector {
+  private together = -1;
+  private armedUntil = -1;
+  private open = false;
+  private restUntil = -1;
+  /** nach dem Öffnen erst wieder zuklappen, wenn die Hände einmal auseinander waren */
+  private apart = false;
+  constructor(private cfg: BookConfig = BOOK_DEFAULTS) {}
+
+  get isOpen(): boolean { return this.open; }
+  reset(t: number): void { this.open = false; this.apart = false; this.together = -1; this.armedUntil = -1; this.restUntil = t + this.cfg.rest; }
+  setOpen(on: boolean): void { this.open = on; this.apart = false; }
+
+  push(t: number, h: BookInput | null): 'open' | 'close' | null {
+    const c = this.cfg;
+    if (!h) { this.together = -1; return null; }
+    const closed = h.dist < c.near && h.upA < c.up && h.upB < c.up;
+    if (this.open) {
+      if (!closed) this.apart = true;
+      else if (this.apart) { this.reset(t); return 'close'; }
+      return null;
+    }
+    if (t < this.restUntil) return null;
+    if (closed) {
+      if (this.together < 0) this.together = t;
+      if (t - this.together >= c.hold) this.armedUntil = t + c.window;
+      return null;
+    }
+    this.together = -1;
+    if (t <= this.armedUntil && h.upA >= c.up && h.upB >= c.up && h.dist <= c.spine) {
+      this.open = true; this.apart = true; this.armedUntil = -1;
+      return 'open';
+    }
+    return null;
+  }
+}

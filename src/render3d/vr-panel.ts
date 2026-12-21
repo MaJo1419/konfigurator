@@ -75,6 +75,22 @@ export class VrPanel {
     return { dist: wp.distanceTo(origin), id };
   }
 
+  /**
+   * 0.503: Fingerspitze `p` (Welt, mm) an der Tafel? `depth` = Abstand vor der Tafel (mm, + = zum Betrachter hin,
+   * − = durchgedrückt), `id` = Knopf darunter. null = nicht über der Tafel.
+   */
+  touch(p: THREE.Vector3): { depth: number; id: string | null } | null {
+    if (!this.mesh.visible || !this.mesh.parent) return null;
+    this.mesh.updateMatrixWorld();
+    _inv.copy(this.mesh.matrixWorld).invert();
+    _hit.copy(p).applyMatrix4(_inv);
+    const s = this.mmPerPx;
+    const px = _hit.x / s + this.W / 2, py = this.H / 2 - _hit.y / s;
+    if (px < 0 || py < 0 || px > this.W || py > this.H) return null;
+    const id = this.buttons.find((b) => !b.off && px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h)?.id ?? null;
+    return { depth: _hit.z, id };
+  }
+
   setHover(id: string | null): void {
     if (id === this.hover) return;
     this.hover = id;
