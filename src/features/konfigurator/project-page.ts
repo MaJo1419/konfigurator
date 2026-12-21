@@ -3968,6 +3968,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
         persist({ ...project, vrNotes: [...(project.vrNotes ?? []), note] }, { quiet: true, history: false });
       };
     },
+    // 0.496 (Basti): Planen in der VR – verschieben/drehen wie am PC (Nachfolger wandern mit), ein Rückgängig-Schritt je Bewegung
+    get plan() {
+      if (readOnly) return undefined;
+      return {
+        followers: (uid: string) => (project ? followers(uid, chainParents(project.items)) : []),
+        place: (uid: string) => project?.items.find((x) => x.uid === uid)?.place ?? null,
+        move: (uid: string, dx: number, dy: number, rot: number) => {
+          const it = project?.items.find((x) => x.uid === uid);
+          if (!project || !it?.place) return;
+          const from = it.place;
+          const to = { x: from.x + dx, y: from.y + dy, z: from.z, rot: normRot(from.rot + rot) };
+          const fol = followers(uid, chainParents(project.items));
+          const moves: SceneMove[] = [{ uid, place: to }];
+          for (const u of fol) { const f = project.items.find((x) => x.uid === u); if (f?.place) moves.push({ uid: u, place: carry(from, to, f.place) }); }
+          applyMoves(moves);
+        },
+      };
+    },
     get saveTour() {
       return readOnly ? undefined : (list: VrStation[]) => { if (project) persist({ ...project, vrTour: list }, { quiet: true, history: false }); };
     },

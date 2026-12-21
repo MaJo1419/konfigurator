@@ -12,6 +12,7 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.496: ✋ Planen – Maschinen greifen/verschieben/drehen (vr-plan.ts), Nachfolger wandern mit
  * - 0.494: 📝 Notizen/Fotos anheften (vr-note.ts), am PC unter „VR-Notizen“
  * - 0.493: Punktwolken (vr-cloud.ts), bei sehr vielen Punkten ausgedünnt
  * - 0.492: 🪵 mit dem Stamm mitfahren (Ring 🎬 ▸ 🪵), Springen beendet es
@@ -34,6 +35,7 @@ import { disposeVrClouds, vrClouds } from './vr-cloud';
 import { NotePanel, NotePins, vrSnapshot } from './vr-note';
 import type { VrNote, VrNoteTag } from '@/domain/vr-notes';
 import { firstHit } from './vr-target';
+import { planMatrix, snapGrid } from './vr-plan';
 import type { VrStation } from '@/domain/vr-tour';
 
 export type { VrInfo, VrMedia } from './vr-info';
@@ -78,6 +80,15 @@ export interface VrHooks {
   tour?(): VrStation[];
   /** 0.491: Stationen speichern (fehlt = Lesemodus) */
   saveTour?(list: VrStation[]): void;
+  /** 0.496: Planen – Maschinen verschieben/drehen (fehlt = Lesemodus) */
+  plan?: {
+    /** Nachfolger in der Kette (wandern mit) */
+    followers(uid: string): string[];
+    /** aktuelle Lage (mm, Grad) */
+    place(uid: string): { x: number; y: number; z: number; rot: number } | null;
+    /** verschieben um dx/dy (mm) und drehen um rot (Grad) um den eigenen Nullpunkt; Nachfolger wandern mit */
+    move(uid: string, dx: number, dy: number, rot: number): void;
+  };
   /** 0.494: Notizen der Anlage */
   notes?(): VrNote[];
   /** 0.494: Notiz anlegen (Foto als JPEG); fehlt = Lesemodus */
@@ -330,6 +341,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   let measure: VrMeasure | null = null;
   /** 0.494: Notiz-Modus – Pinch (rechts) auf eine Stelle öffnet die Notiz-Tafel */
   let noteMode = false;
+  /** 0.496: Planen – Pinch auf Maschine = greifen */
+  let planMode = false;
   let notePanel: NotePanel | null = null;
   // 0.491 Rundgang – vor der Tafel, die zeichnet sofort
   let tourIdx = -1;
@@ -374,6 +387,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
       ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
       { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, tone: '#0ea5e9' },
+      { id: 'plan', icon: '✋', name: planMode ? 'Planen aus' : 'Planen: Maschinen verschieben/drehen', on: planMode, off: !hooks.plan, tone: '#7c3aed' },
       { id: 'note', icon: '📝', name: noteMode ? 'Notizen aus' : 'Notiz / Foto anheften', on: noteMode, off: !hooks.addNote, tone: '#0ea5e9' },
       { id: 'customer', icon: '👔', name: customer ? 'Kundenmodus aus (Preise zeigen)' : 'Kundenmodus (ohne Preise)', on: customer, tone: '#0d9488' },
       { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
@@ -424,8 +438,9 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'customer') { customer = !customer; if (info) showInfo(info.uid); keep = true; }
     else if (id === 'kapa') toggleMenu(true);
     else if (id === 'human') toggleHuman();
-    else if (id === 'measure') { toggleMeasure(); if (measure) noteMode = false; }
-    else if (id === 'note') { noteMode = !noteMode; if (noteMode && measure) toggleMeasure(); }
+    else if (id === 'measure') { toggleMeasure(); if (measure) { noteMode = false; planMode = false; closePlan(); } }
+    else if (id === 'note') { noteMode = !noteMode; if (noteMode) { planMode = false; if (measure) toggleMeasure(); } }
+    else if (id === 'plan') { planMode = !planMode; if (planMode) { noteMode = false; if (measure) toggleMeasure(); closeInfo(); } else closePlan(); }
     else if (id === 'measure-undo') { measure?.undo(); keep = true; }
     else if (id === 'home') jumpHome();
     else if (id === 'help') { hint.visible = true; faceHead(hint, before(2000, 100).at, headPos()); hintUntil = performance.now() + 25_000; }
@@ -456,6 +471,91 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rig.position.x += rideTo.x * k;
     rig.position.y += rideTo.y * k;
     rig.position.z += rideTo.z * k;
+  }
+
+  // ---------- ✋ Planen (0.496) ----------
+  interface Grab { uid: string; uids: string[]; pivot: { x: number; y: number }; z: number; start: THREE.Vector3; d: THREE.Vector2; inp: Input }
+  let grab: Grab | null = null;
+  /** zuletzt bewegte Maschine (Tafel zum Drehen) */
+  let planUid: string | null = null;
+  const planPanel = new VrPanel(820, 330, 0.7, (g, p) => {
+    const W = p.W, X = 40;
+    panelBg(g, W, p.H, '#7c3aed');
+    text(g, '✋ Maschine drehen', X, 80, 44, '#fff', true, W - 180);
+    p.button({ id: 'close', x: W - 110, y: 24, w: 80, h: 70, label: '✕' });
+    const bw = (W - 2 * X - 3 * 16) / 4;
+    [['rot-l90', '⟲ 90°'], ['rot-l15', '⟲ 15°'], ['rot-r15', '⟳ 15°'], ['rot-r90', '⟳ 90°']].forEach(([id, label], i) =>
+      p.button({ id: id!, x: X + i * (bw + 16), y: 120, w: bw, h: 100, label: label! }));
+    text(g, 'Nachfolger in der Kette drehen mit. Am PC sofort sichtbar.', X, 280, 28, '#94a3b8', false, W - 2 * X);
+  });
+  planPanel.mesh.visible = false;
+  scene.add(planPanel.mesh);
+  function closePlan() { planPanel.mesh.visible = false; planUid = null; }
+  /** Netze und Hüllquader der Maschinen sichtbar mitbewegen (VR-Szene ist eingebacken) */
+  function applyVisual(uids: string[], m: THREE.Matrix4) {
+    for (const u of uids) {
+      for (const me of baked.owners.get(u) ?? []) { me.matrix.premultiply(m); me.matrixWorldNeedsUpdate = true; }
+      const mb = machines.find((x) => x.uid === u);
+      if (mb) mb.box.applyMatrix4(m);
+    }
+    if (info && uids.includes(info.uid)) closeInfo();
+  }
+  function grabAt(inp: Input): boolean {
+    if (!hooks.plan) return false;
+    inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
+    ray3.set(origin, dir);
+    let best = Infinity, uid: string | null = null;
+    const at = new THREE.Vector3();
+    for (const m of machines) {
+      const p = ray3.intersectBox(m.box, hitP);
+      if (!p || m.box.containsPoint(origin)) continue;
+      const d = p.distanceTo(origin);
+      if (d < best) { best = d; uid = m.uid; at.copy(p); }
+    }
+    const pl = uid ? hooks.plan.place(uid) : null;
+    if (!uid || !pl) return false;
+    const uids = [uid, ...hooks.plan.followers(uid)];
+    grab = { uid, uids, pivot: { x: pl.x, y: pl.y }, z: at.z, start: at.clone(), d: new THREE.Vector2(), inp };
+    closePlan();
+    return true;
+  }
+  const planeZ = new THREE.Plane(), onPlane = new THREE.Vector3();
+  function dragStep() {
+    const g = grab;
+    if (!g) return;
+    g.inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(g.inp.ctrl.matrixWorld);
+    planeZ.set(Z, -g.z);
+    ray3.set(origin, dir);
+    if (!ray3.intersectPlane(planeZ, onPlane)) return;
+    // nicht weiter als 40 m auf einmal (flacher Strahl Richtung Horizont)
+    const dx = snapGrid(THREE.MathUtils.clamp(onPlane.x - g.start.x, -40_000, 40_000));
+    const dy = snapGrid(THREE.MathUtils.clamp(onPlane.y - g.start.y, -40_000, 40_000));
+    if (dx === g.d.x && dy === g.d.y) return;
+    applyVisual(g.uids, new THREE.Matrix4().makeTranslation(dx - g.d.x, dy - g.d.y, 0));
+    g.d.set(dx, dy);
+  }
+  function drop() {
+    const g = grab;
+    grab = null;
+    if (!g) return;
+    if (g.d.x || g.d.y) hooks.plan?.move(g.uid, g.d.x, g.d.y, 0);
+    planUid = g.uid;
+    const { at, h, side } = before(1000, 250);
+    at.addScaledVector(side, 450);
+    faceHead(planPanel.mesh, at, h);
+    planPanel.mesh.visible = true;
+    planPanel.redraw();
+  }
+  function planAction(id: string) {
+    if (id === 'close') { closePlan(); return; }
+    const deg = ({ 'rot-l90': 90, 'rot-l15': 15, 'rot-r15': -15, 'rot-r90': -90 } as Record<string, number>)[id];
+    const uid = planUid;
+    const pl = uid ? hooks.plan?.place(uid) : null;
+    if (!deg || !uid || !pl || !hooks.plan) return;
+    applyVisual([uid, ...hooks.plan.followers(uid)], planMatrix(0, 0, deg, pl));
+    hooks.plan.move(uid, 0, 0, deg);
   }
 
   // ---------- ⚙ Animation-Einstellungen (0.495) ----------
@@ -663,6 +763,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       if (inp.over) return; // auf die Tafel, aber kein Knopf
       // 0.490: im Messmodus setzt Pinch einen Messpunkt (kein Springen)
       if (measure) { measure.click(); inp.measured = true; return; }
+      // 0.496: Planen – Maschine greifen
+      if (planMode) { if (grabAt(inp)) inp.measured = true; else inp.measured = true; return; }
       // 0.494: Notiz-Modus – Stelle anpeilen, Tafel öffnet sich
       if (noteMode) {
         inp.ctrl.getWorldPosition(origin);
@@ -675,7 +777,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       inp.aiming = true;
     });
     on(ctrl, 'selectend', () => {
-      if (inp.measured) { inp.measured = false; return; }
+      if (inp.measured) { inp.measured = false; if (grab?.inp === inp) drop(); return; }
       if (inp.pressing) {
         const p = inp.pressing;
         inp.pressing = null;
@@ -696,6 +798,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (panel === radial) radialAction(id);
     else if (panel === menu) menuAction(id);
     else if (panel === simPanel) simAction(id);
+    else if (panel === planPanel) planAction(id);
     else if (info && panel === info.panel) info.press(id);
     else if (notePanel && panel === notePanel.panel) notePanel.press(id);
   }
@@ -775,6 +878,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (live && live.parent !== scene) scene.add(live);
     o.onFrame?.(dt);
     rideStep(dt);
+    dragStep();
     if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? []); }
     pins.face(headPos());
     if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
@@ -787,7 +891,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
     let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
-    const panels = [wristBtn, radial, menu, simPanel, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [wristBtn, radial, menu, simPanel, planPanel, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -815,6 +919,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
       // 0.490: Messmodus – die rechte Hand (sonst die andere) zielt auf Messpunkte
       if (noteMode && !inp.over && !measure) { rayMat.color.setHex(0x0ea5e9); rayMat.opacity = 0.9; }
+      if (planMode && !inp.over) { rayMat.color.setHex(grab?.inp === inp ? 0xa855f7 : 0xc4b5fd); rayMat.opacity = 0.9; }
       if (measure && !inp.over && !(radial.mesh.visible && !radialPinned && wristOwner === inp)) {
         const r = src.handedness === 'right';
         if (!mAim || (r && !mAim.right)) mAim = { o: origin.clone(), d: dir.clone(), right: r };
@@ -851,7 +956,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         } else inp.ray.scale.z = 3;
         rayMat.color.setHex(inp.machine ? 0x22d3ee : inp.target ? (inp.target.up ? 0x3b82f6 : 0x22c55e) : 0xef4444);
         rayMat.opacity = 0.9;
-      } else if (!inp.over && (measure || noteMode)) {
+      } else if (!inp.over && (measure || noteMode || planMode)) {
         inp.ray.scale.z = 3; // Messstrahl (Farbe oben gesetzt)
       } else if (!inp.over) {
         inp.ray.scale.z = 0.6;
@@ -883,7 +988,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
-    for (const p of [wristBtn, radial, menu, simPanel, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
+    for (const p of [wristBtn, radial, menu, simPanel, planPanel, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -921,6 +1026,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     closeNote();
     pins.dispose();
     simPanel.dispose();
+    planPanel.dispose();
     disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();
