@@ -82,6 +82,10 @@ const ONLY_KEY = 'konfigurator.nur-erlaubte';
 /** 0.060: Werkzeugwechselseite, die passen soll ('' = egal), gilt für alle Leisten */
 /** 0.065: Auswahlleiste eingeklappt (sonst immer offen) */
 const STRIP_KEY = 'konfigurator.leiste-zu';
+/** 0.484: Leiste groß (mehrere Reihen) – je Browser gemerkt */
+const STRIP_BIG_KEY = 'konfigurator.leiste-gross';
+const STRIP_ICON_MAX = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-max" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="i-res" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+const STRIP_ICON_MIN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 /** Anzeige-Einstellungen (0.044): gelten für jede Anlage, gemerkt in diesem Browser */
 const DISPLAY_KEY = 'konfigurator.anzeige';
 /** 0.078 (Basti): ob Werkzeuge und Lage-Menü beim Start aufgeklappt sind – Einstellung im 👁-Menü */
@@ -188,6 +192,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
   /** 0.065: Leiste bleibt immer offen, außer der Nutzer klappt sie ein */
   let collapsed = false;
   try { collapsed = localStorage.getItem(STRIP_KEY) === '1'; } catch { /* egal */ }
+  let stripBig = false;
+  try { stripBig = localStorage.getItem(STRIP_BIG_KEY) === '1'; } catch { /* egal */ }
   /** 0.060: Kategorie-Filter in der Leiste (gilt für Hinzufügen, ⊕ und Tauschen) */
   let catFilter: string | null = null;
   let wws: '' | 'WWR' | 'WWL' = '';
@@ -315,21 +321,24 @@ export function renderProjectPage(root: HTMLElement): () => void {
       <section class="plant-strip" data-strip hidden aria-label="Maschinen">
         <div class="strip-head">
           <label class="strip-search" title="Maschine suchen: Name, Kürzel, ID …"><span aria-hidden="true">🔍</span>
-            <input type="search" placeholder="Maschine suchen – Name, Kürzel oder ID" aria-label="Maschinen durchsuchen" data-search /></label>
+            <input type="search" placeholder="Suchen: Name, Kürzel, ID" aria-label="Maschinen durchsuchen" data-search /></label>
           <div class="wws" data-wws role="group" aria-label="Werkzeugwechselseite" title="Werkzeugwechselseite – aus den Verkaufs-Infos vorbelegt. Passende Maschinen bekommen ein grünes Häkchen" hidden>
             <span class="wws-l">WW-Seite</span><button type="button" data-wws-v="WWL">WWL</button><button type="button" data-wws-v="WWR">WWR</button><button type="button" data-wws-v="">alle</button>
           </div>
+          <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
+            title="Nur passende: zeigt, was an den gewählten Punkt der aktiven Maschine passt – nach Anschlusspunkten sortiert"><b>⊕ Nur passende</b></button>
+          <span class="strip-hint small muted" data-sug-hint hidden>zeigt, was an den gewählten Punkt passt</span>
           <label class="only-allowed" data-only hidden title="Nur Maschinen zeigen, die laut Regelwerk oder Punkt-Namen hier passen">
             <input type="checkbox" data-only-input ${onlyAllowed ? 'checked' : ''} /> <span>nur passende</span></label>
-          <button type="button" class="icon-btn" data-action="close-strip" aria-label="Leiste einklappen" title="Leiste einklappen">▾</button>
-        </div>
-        <div class="strip-chips">
-          <button type="button" class="type-chip sug-toggle" data-sug-toggle aria-pressed="true"
-            title="Passende Assets der aktiven Maschine nach Anschlusspunkten sortiert vorne zeigen"><b>⊕ Nur passende</b></button>
-          <span class="strip-hint small muted" data-sug-hint hidden>zeigt, was an den gewählten Punkt passt</span>
-          <span class="strip-lbl small muted">Kategorie</span>
-          <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
-          <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
+          <div class="strip-chips">
+            <span class="strip-lbl small muted">Kategorie</span>
+            <div class="strip-cats" data-cats role="group" aria-label="Kategorie"></div>
+            <div class="strip-types" data-types role="group" aria-label="Maschinenart" hidden></div>
+          </div>
+          <div class="strip-win" role="group" aria-label="Leiste">
+            <button type="button" class="strip-win-btn" data-action="max-strip" data-strip-max aria-pressed="false" title="Leiste vergrößern – Maschinen in mehreren Reihen" aria-label="Leiste vergrößern">${STRIP_ICON_MAX}</button>
+            <button type="button" class="strip-win-btn" data-action="close-strip" aria-label="Leiste einklappen" title="Leiste einklappen">${STRIP_ICON_MIN}</button>
+          </div>
         </div>
         <div class="strip-title"><strong data-strip-title></strong><span class="muted small hide-sm" data-strip-hint></span></div>
         <div class="strip-cards" data-cards></div>
@@ -793,6 +802,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     scene?.setView(b.dataset.view as '3d' | 'plan');
     status.set('view', b.dataset.view === 'plan' ? 'Grundriss' : '3D');
   }));
+  applyStripBig();
   $<HTMLInputElement>('[data-only-input]').addEventListener('change', (e) => {
     const on = (e.target as HTMLInputElement).checked;
     // gilt für diese Leiste; ohne Namens-Treffer wird es auch als Grundeinstellung gemerkt
@@ -1477,6 +1487,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     $<HTMLInputElement>('[data-search]').value = '';
     scene?.setActivePlus(s?.kind === 'plus' ? s.target : null);
     drawCards();
+  }
+  /** 0.484: Leiste groß = Karten in mehreren Reihen (halber Bildschirm), klein = eine Reihe */
+  function setStripBig(on: boolean) {
+    stripBig = on;
+    try { localStorage.setItem(STRIP_BIG_KEY, on ? '1' : '0'); } catch { /* egal */ }
+    applyStripBig();
+  }
+  function applyStripBig() {
+    $('[data-strip]').classList.toggle('big', stripBig);
+    const b = $('[data-strip-max]');
+    b.setAttribute('aria-pressed', String(stripBig));
+    const t = stripBig ? 'Leiste verkleinern – eine Reihe' : 'Leiste vergrößern – Maschinen in mehreren Reihen';
+    b.title = t; b.setAttribute('aria-label', t);
   }
   function setCollapsed(on: boolean) {
     collapsed = on;
@@ -3607,6 +3630,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
 
   const actionHandlers: Record<string, (el: HTMLElement) => void> = {
     'close-strip': () => { setCollapsed(true); openStrip(null); drawProject(); },
+    'max-strip': () => setStripBig(!stripBig),
     'expand-strip': () => { setCollapsed(false); openStrip(null); drawProject(); },
     remove: (el) => tool(el.dataset.uid!, 'delete'),
     lock: (el) => {
