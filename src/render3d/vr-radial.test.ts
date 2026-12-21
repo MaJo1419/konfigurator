@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PalmUpDetector, radialLayout } from './vr-radial';
+import { radialLayout } from './vr-radial';
 
 describe('radialLayout (0.489)', () => {
   it('erster Knopf oben mittig, alle im Bild', () => {
@@ -13,31 +13,28 @@ describe('radialLayout (0.489)', () => {
   });
 });
 
-describe('PalmUpDetector (0.489)', () => {
-  it('öffnet erst nach kurzem Halten, schließt nach dem Wegdrehen mit Verzögerung', () => {
-    const d = new PalmUpDetector();
-    expect(d.push(0, 0.9)).toBe(false);
-    expect(d.push(0.2, 0.9)).toBe(false);
-    expect(d.push(0.4, 0.9)).toBe(true);
-    expect(d.push(0.5, 0.6)).toBe(true); // Abstand gegen Flackern
-    expect(d.push(0.6, -0.5)).toBe(true); // noch kurz offen
-    expect(d.push(2, -0.5)).toBe(false);
+import { FoldDetector } from './vr-radial';
+describe('FoldDetector (0.499)', () => {
+  it('zusammen halten, dann auseinander = auf; wieder zusammen = zu', () => {
+    const f = new FoldDetector();
+    expect(f.push(0, 0.05)).toBeNull();
+    expect(f.push(0.2, 0.05)).toBeNull();
+    expect(f.push(0.5, 0.2)).toBeNull();
+    expect(f.push(0.7, 0.4)).toBe('open');
+    expect(f.push(1.5, 0.5)).toBeNull();
+    expect(f.push(2, 0.08)).toBe('close');
+    // gleich danach nicht wieder auf
+    expect(f.push(2.2, 0.05)).toBeNull();
+    expect(f.push(2.6, 0.4)).toBeNull();
   });
-  it('bleibt offen, solange man darauf zeigt', () => {
-    const d = new PalmUpDetector();
-    d.push(0, 1); d.push(0.5, 1);
-    expect(d.push(1, null, true)).toBe(true);
-    expect(d.push(3, null, true)).toBe(true);
-    expect(d.push(5, null)).toBe(false);
+  it('nur auseinander ohne vorher zusammen = nichts', () => {
+    const f = new FoldDetector();
+    expect(f.push(0, 0.5)).toBeNull();
+    expect(f.push(1, 0.6)).toBeNull();
   });
-  it('nach dem Wählen zu, bis die Hand einmal unten war', () => {
-    const d = new PalmUpDetector();
-    d.push(0, 1); d.push(0.5, 1);
-    d.close();
-    expect(d.push(1, 1)).toBe(false);
-    expect(d.push(2, 1)).toBe(false);
-    d.push(3, -1);
-    d.push(4, 1);
-    expect(d.push(4.5, 1)).toBe(true);
+  it('zu langsam aufgefaltet = nichts', () => {
+    const f = new FoldDetector();
+    f.push(0, 0.05); f.push(0.3, 0.05);
+    expect(f.push(3, 0.4)).toBeNull();
   });
 });

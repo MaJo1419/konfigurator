@@ -1,10 +1,10 @@
 /**
- * 0.489 (Basti): Radialmenü in der VR – ein Ring aus runden Knöpfen über der linken Hand.
+ * 0.489 (Basti): Radialmenü in der VR – ein Ring aus runden Knöpfen (0.499: zwischen den Händen).
  *
- * Öffnen: linke Handfläche nach oben drehen (kurz halten) oder ◎ am linken Handgelenk / Taste X am Controller.
+ * Öffnen: 0.499 beide Hände zusammen und auseinander „auffalten“ (zu: wieder zusammen), oder ☰ am linken Handgelenk / Taste X.
  * Wählen: mit der rechten Hand auf einen Knopf zeigen + Pinch (Controller: Abzug).
  *
- * Hier: Lage der Knöpfe im Ring, Zeichnen des Rings und die Erkennung „Handfläche zeigt nach oben“.
+ * Hier: Lage der Knöpfe im Ring, Zeichnen des Rings und die Falt-Geste.
  */
 import type { VrPanel } from './vr-panel';
 
@@ -30,62 +30,6 @@ export function radialLayout(n: number, W: number, btn: number): { x: number; y:
   return out;
 }
 
-export interface PalmConfig {
-  /** so weit muss die Handfläche nach oben zeigen (Anteil, 1 = genau senkrecht) */
-  up: number;
-  /** darunter gilt sie wieder als „nicht oben“ (Abstand gegen Flackern) */
-  down: number;
-  /** so lange (s) oben halten, bis das Menü aufgeht */
-  hold: number;
-  /** so lange (s) nach dem Wegdrehen bleibt das Menü noch offen */
-  linger: number;
-}
-
-export const PALM_DEFAULTS: PalmConfig = { up: 0.75, down: 0.45, hold: 0.35, linger: 1.2 };
-
-/**
- * Handfläche nach oben? Eingabe je Bild: Zeit (s) und wie weit die Handflächen-Normale nach oben zeigt
- * (−1 … 1, Y oben im Raum der Brille) bzw. null, wenn die Hand gerade nicht erkannt wird.
- * Ergebnis: soll das Menü offen sein?
- */
-export class PalmUpDetector {
-  private since = -1;
-  private lastUp = -Infinity;
-  private open = false;
-  /** nach close(): erst wieder öffnen, wenn die Hand zwischendurch unten war */
-  private blocked = false;
-  constructor(private cfg: PalmConfig = PALM_DEFAULTS) {}
-
-  /** `keep` = man zeigt gerade auf das Menü → nicht schließen */
-  push(t: number, upness: number | null, keep = false): boolean {
-    const c = this.cfg;
-    if (this.blocked) {
-      if (upness === null || upness < c.down) this.blocked = false;
-      return false;
-    }
-    const isUp = upness !== null && upness >= (this.open ? c.down : c.up);
-    if (isUp) {
-      if (this.since < 0) this.since = t;
-      this.lastUp = t;
-      if (!this.open && t - this.since >= c.hold) this.open = true;
-    } else {
-      this.since = -1;
-      if (keep && this.open) this.lastUp = t;
-      if (this.open && t - this.lastUp > c.linger) this.open = false;
-    }
-    return this.open;
-  }
-
-  /** z. B. nach dem Wählen: zu, bis die Hand erneut hochgedreht wird */
-  close(): void {
-    this.open = false;
-    this.since = -1;
-    this.blocked = true;
-  }
-
-  get isOpen(): boolean { return this.open; }
-}
-
 /** Ring zeichnen: runde Knöpfe außen, in der Mitte der Name des Knopfs, auf den man zeigt */
 export function paintRadial(g: CanvasRenderingContext2D, p: VrPanel, items: RadialItem[], size: number): void {
   const W = p.W, c = W / 2;
@@ -109,4 +53,61 @@ export function paintRadial(g: CanvasRenderingContext2D, p: VrPanel, items: Radi
     const it = items[i]!;
     p.button({ id: it.id, x: q.x, y: q.y, w: btn, h: btn, label: it.icon, on: it.on, off: it.off, tone: it.tone, round: true });
   });
+}
+
+// ---------- 0.499 (Basti): Radialmenü mit beiden Händen – zusammen + auseinander = auf, wieder zusammen = zu ----------
+
+export interface FoldConfig {
+  /** Hände gelten als „zusammen“ unter diesem Abstand (m) */
+  near: number;
+  /** „aufgefaltet“ ab diesem Abstand (m) */
+  far: number;
+  /** so lange (s) müssen die Hände zusammen sein, bevor Auffalten zählt */
+  hold: number;
+  /** so schnell (s) muss das Auffalten danach gehen */
+  window: number;
+  /** Pause nach dem Schließen (s), damit es nicht gleich wieder aufgeht */
+  rest: number;
+}
+export const FOLD_DEFAULTS: FoldConfig = { near: 0.12, far: 0.3, hold: 0.15, window: 1.2, rest: 1.0 };
+
+/**
+ * Erkennt die Falt-Geste aus dem Abstand der beiden Handflächen (m, null = nicht beide Hände erkannt).
+ * Ergebnis je Bild: 'open' (eben aufgefaltet), 'close' (eben zusammengefaltet) oder null.
+ */
+export class FoldDetector {
+  private together = -1;
+  private armedUntil = -1;
+  private open = false;
+  private apart = false;
+  private restUntil = -1;
+  constructor(private cfg: FoldConfig = FOLD_DEFAULTS) {}
+
+  get isOpen(): boolean { return this.open; }
+  /** von außen geschlossen (z. B. Knopf gewählt) */
+  reset(t: number): void { this.open = false; this.apart = false; this.together = -1; this.armedUntil = -1; this.restUntil = t + this.cfg.rest; }
+  /** von außen geöffnet (☰ / Taste X) */
+  setOpen(on: boolean): void { this.open = on; this.apart = on; }
+
+  push(t: number, dist: number | null): 'open' | 'close' | null {
+    const c = this.cfg;
+    if (dist === null) { this.together = -1; return null; }
+    if (this.open) {
+      if (dist > c.far) this.apart = true;
+      if (this.apart && dist < c.near) { this.reset(t); return 'close'; }
+      return null;
+    }
+    if (t < this.restUntil) return null;
+    if (dist < c.near) {
+      if (this.together < 0) this.together = t;
+      if (t - this.together >= c.hold) this.armedUntil = t + c.window;
+      return null;
+    }
+    this.together = -1;
+    if (dist > c.far && t <= this.armedUntil) {
+      this.open = true; this.apart = true; this.armedUntil = -1;
+      return 'open';
+    }
+    return null;
+  }
 }
