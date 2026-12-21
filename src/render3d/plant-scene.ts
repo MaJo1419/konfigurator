@@ -377,7 +377,8 @@ export interface PlantScene {
    * 0.483 VR-Begehung: Anlage per WebXR in der Brille zeigen. Direkt aus dem Klick aufrufen (Browser verlangt
    * eine Nutzeraktion). Das 3D am Bildschirm ruht, solange die Brille läuft. `onEnd` = Brille wieder aus.
    */
-  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void, hooks?: VrHooks): Promise<void>;
+  /** 0.497: mode 'ar' = Mixed Reality (Passthrough) */
+  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void, hooks?: VrHooks, mode?: 'vr' | 'ar'): Promise<void>;
   vrActive(): boolean;
   dispose(): void;
 }
@@ -3365,7 +3366,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     projectView: viewOf,
     exportObjects,
     vrActive: () => vrOn,
-    async enterVr(onEnd, onStatus, hooks) {
+    async enterVr(onEnd, onStatus, hooks, mode) {
       if (vrOn) return;
       // Standpunkt: 4 m vor dem Punkt, auf den die Kamera gerade schaut, Blick in dieselbe Richtung
       const d = new THREE.Vector2(controls.target.x - camera.position.x, controls.target.y - camera.position.y);
@@ -3401,6 +3402,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           start: { at, dir: d },
           machines,
           hooks,
+          mode,
           // 0.485: je Maschine ein eigenes Netz (Aufschneiden); Animation läuft live mit
           owner: (obj) => { const u = obj.userData.uid as string | undefined; return u && nodes.has(u) ? u : null; },
           live: () => layer,

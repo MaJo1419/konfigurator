@@ -111,6 +111,8 @@ export interface VrWalkOptions {
   /** 0.485: je Bild (Animation weiterrechnen) */
   onFrame?(dt: number): void;
   hooks?: VrHooks;
+  /** 0.497: 'ar' = Mixed Reality (Passthrough: echte Umgebung sichtbar, Anlage darüber) */
+  mode?: 'vr' | 'ar';
   onEnd(): void;
   onStatus?(text: string, kind?: 'ok' | 'err'): void;
 }
@@ -118,10 +120,10 @@ export interface VrWalkOptions {
 export interface VrWalk { end(): void }
 
 /** Kann dieses Gerät/dieser Browser VR? (nur in der Brille bzw. mit PC-VR + Chrome/Edge) */
-export async function vrSupported(): Promise<boolean> {
+export async function vrSupported(mode: 'vr' | 'ar' = 'vr'): Promise<boolean> {
   const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
   if (!xr || !window.isSecureContext) return false;
-  try { return await xr.isSessionSupported('immersive-vr'); } catch { return false; }
+  try { return await xr.isSessionSupported(mode === 'ar' ? 'immersive-ar' : 'immersive-vr'); } catch { return false; }
 }
 
 const MAX_JUMP = 40_000; // mm – weiter springt man nicht auf einmal
@@ -136,12 +138,21 @@ const Z = new THREE.Vector3(0, 0, 1);
 export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
   if (!xr) throw new Error('kein WebXR');
-  const session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'hand-tracking'] });
+  const ar = o.mode === 'ar';
+  const session = await xr.requestSession(ar ? 'immersive-ar' : 'immersive-vr', { optionalFeatures: ['local-floor', 'hand-tracking'] });
 
   const { renderer } = o;
   const hooks = o.hooks ?? {};
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xdde4ec);
+  // 0.497: Mixed Reality – kein Himmel, kein Boden-Raster: die echte Umgebung ist zu sehen
+  scene.background = ar ? null : new THREE.Color(0xdde4ec);
+  const clearAlpha = renderer.getClearAlpha();
+  if (ar) renderer.setClearAlpha(0);
+  // 0.497: „Welt“ = Anlage samt Animation, Wolken, Notizen – lässt sich als Miniatur verkleinern (Tisch-Modell)
+  const world = new THREE.Group();
+  world.name = 'vr-world';
+  world.matrixAutoUpdate = false;
+  scene.add(world);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.5);
   sun.position.set(1, -2, 3);
@@ -150,6 +161,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // Boden: helle Fläche mit 1-m-Raster (Maßstab fürs Auge)
   const floor = makeFloor(renderer);
   scene.add(floor);
+  floor.visible = !ar;
 
   // Anlage einbacken (Quest = Handy-Leistung)
   let baked: Awaited<ReturnType<typeof bakeForVr>>;
@@ -159,7 +171,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     await session.end().catch(() => undefined);
     throw e;
   }
-  scene.add(baked.group);
+  world.add(baked.group);
   // 0.484: begehbare Flächen (Sägeboden, Stege, Treppen …) für das Teleport-Ziel
   const bakedMeshes = baked.group.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh);
   prepareTargets(bakedMeshes);
@@ -172,7 +184,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // 0.493: Punktwolken (Scan der Halle) – nicht eingebacken, nur zum Ansehen
   const clouds = vrClouds(o.clouds);
   if (clouds.points) {
-    scene.add(clouds.group);
+    world.add(clouds.group);
     if (clouds.stride > 1) o.onStatus?.(`VR: Punktwolke ausgedünnt (jeder ${clouds.stride}. Punkt, ${fmtK(clouds.points)} Punkte)`);
   }
   if (baked.trisIn > baked.tris) o.onStatus?.(`VR: Anlage vereinfacht (${fmtK(baked.trisIn)} → ${fmtK(baked.tris)} Dreiecke)`);
@@ -210,7 +222,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const pickBox = new THREE.Box3();
   const pickHelper = new THREE.Box3Helper(pickBox, 0x22d3ee);
   pickHelper.visible = false;
-  scene.add(pickHelper);
+  world.add(pickHelper);
 
   // ---------- Aufschneiden (0.485) ----------
   const cutPlane = new Map<string, THREE.Plane>();
@@ -343,12 +355,14 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   let noteMode = false;
   /** 0.496: Planen – Pinch auf Maschine = greifen */
   let planMode = false;
+  /** 0.497: Miniatur (Tisch-Modell) – Maßstab 1 : mini, 0 = aus (echte Größe) */
+  let mini = 0;
   let notePanel: NotePanel | null = null;
   // 0.491 Rundgang – vor der Tafel, die zeichnet sofort
   let tourIdx = -1;
   const stations = (): VrStation[] => hooks.tour?.() ?? [];
   /** 0.491: Seiten des Rings – Hauptring und Unter-Ringe (Animation, Rundgang) */
-  let radialPage: 'main' | 'anim' | 'tour' = 'main';
+  let radialPage: 'main' | 'anim' | 'tour' | 'mini' = 'main';
   const BACK: RadialItem = { id: 'back', icon: '⬅', name: 'zurück' };
   /** 0.491: Kundenmodus – Infotafel ohne Preise und Maschinencodes */
   let customer = false;
@@ -369,7 +383,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'anim-slow', icon: '⏪', name: a ? `langsamer (${fmtTempo(a.tempo())})` : 'langsamer', off: !a },
       { id: 'anim-stop', icon: '⏹', name: 'Stop (an den Anfang)', off: !a },
       { id: 'anim-set', icon: '⚙', name: 'Einstellungen (Stamm, Vorschub)', on: simPanel.mesh.visible, off: !a?.settings, tone: '#64748b' },
-      { id: 'anim-ride', icon: '🪵', name: a?.riding?.() ? 'Mitfahren beenden' : 'mit dem Stamm mitfahren', on: !!a?.riding?.(), off: !a?.ride, tone: '#b45309' },
+      { id: 'anim-ride', icon: '🪵', name: a?.riding?.() ? 'Mitfahren beenden' : 'mit dem Stamm mitfahren', on: !!a?.riding?.(), off: !a?.ride || !!mini, tone: '#b45309' },
     ];
     if (radialPage === 'tour') {
       const st = stations();
@@ -382,17 +396,27 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         { id: 'tour-prev', icon: '⏮', name: st.length ? `vorige Station${cur}` : 'noch keine Station', off: !st.length },
       ];
     }
+    if (radialPage === 'mini') return [
+      BACK,
+      { id: 'mini-toggle', icon: mini ? '↔' : '🔍', name: mini ? 'echte Größe (1:1)' : 'als Miniatur auf den Tisch', on: !!mini, tone: '#db2777' },
+      { id: 'mini-here', icon: '📍', name: 'Modell hierhin (vor mich)', off: !mini },
+      { id: 'mini-bigger', icon: '➕', name: `größer${mini ? ` (jetzt 1:${mini})` : ''}`, off: !mini || mini <= MINI_STEPS[0]! },
+      { id: 'mini-smaller', icon: '➖', name: `kleiner${mini ? ` (jetzt 1:${mini})` : ''}`, off: !mini || mini >= MINI_STEPS[MINI_STEPS.length - 1]! },
+      { id: 'mini-rot', icon: '⟳', name: 'Modell drehen 15°', off: !mini },
+    ];
+    const m1 = !!mini; // in der Miniatur geht nur Ansehen, Animation und Infos
     return [
+      { id: 'page-mini', icon: ar ? '🥽' : '🔍', name: ar ? 'Mixed Reality ▸ (Miniatur / 1:1)' : 'Miniatur ▸', on: m1, tone: '#db2777' },
       { id: 'page-anim', icon: '🎬', name: 'Animation ▸', on: !!a?.playing(), tone: '#16a34a' },
-      { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
+      { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, off: m1, tone: '#eab308' },
       ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
-      { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, tone: '#0ea5e9' },
-      { id: 'plan', icon: '✋', name: planMode ? 'Planen aus' : 'Planen: Maschinen verschieben/drehen', on: planMode, off: !hooks.plan, tone: '#7c3aed' },
-      { id: 'note', icon: '📝', name: noteMode ? 'Notizen aus' : 'Notiz / Foto anheften', on: noteMode, off: !hooks.addNote, tone: '#0ea5e9' },
+      { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, off: m1, tone: '#0ea5e9' },
+      { id: 'plan', icon: '✋', name: planMode ? 'Planen aus' : 'Planen: Maschinen verschieben/drehen', on: planMode, off: !hooks.plan || m1, tone: '#7c3aed' },
+      { id: 'note', icon: '📝', name: noteMode ? 'Notizen aus' : 'Notiz / Foto anheften', on: noteMode, off: !hooks.addNote || m1, tone: '#0ea5e9' },
       { id: 'customer', icon: '👔', name: customer ? 'Kundenmodus aus (Preise zeigen)' : 'Kundenmodus (ohne Preise)', on: customer, tone: '#0d9488' },
-      { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
+      { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, off: m1, tone: '#f59e0b' },
       { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
-      { id: 'home', icon: '🏠', name: 'zurück zum Start' },
+      { id: 'home', icon: '🏠', name: 'zurück zum Start', off: m1 },
       { id: 'help', icon: '❓', name: 'Hinweise' },
       { id: 'exit', icon: '✕', name: 'VR beenden', tone: '#dc2626' },
     ];
@@ -419,6 +443,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (id === 'back') { radialPage = 'main'; keep = true; }
     else if (id === 'page-anim') { radialPage = 'anim'; keep = true; }
     else if (id === 'page-tour') { radialPage = 'tour'; keep = true; }
+    else if (id === 'page-mini') { radialPage = 'mini'; keep = true; }
+    else if (id === 'mini-toggle') { setMini(mini ? 0 : 50); keep = true; }
+    else if (id === 'mini-here') { setMini(mini); keep = true; }
+    else if (id === 'mini-bigger') { setMini(MINI_STEPS[Math.max(0, MINI_STEPS.indexOf(mini) - 1)]!, true); keep = true; }
+    else if (id === 'mini-smaller') { setMini(MINI_STEPS[Math.min(MINI_STEPS.length - 1, MINI_STEPS.indexOf(mini) + 1)]!, true); keep = true; }
+    else if (id === 'mini-rot') { miniYaw += Math.PI / 12; placeWorld(); keep = true; }
     else if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
     else if (id === 'anim-stop' && a) { a.reset(); keep = true; }
     else if (id === 'anim-set') { toggleSim(); keep = true; }
@@ -471,6 +501,43 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rig.position.x += rideTo.x * k;
     rig.position.y += rideTo.y * k;
     rig.position.z += rideTo.z * k;
+  }
+
+  // ---------- 🔍 Miniatur / Mixed Reality (0.497) ----------
+  const content = new THREE.Box3().setFromObject(baked.group);
+  if (content.isEmpty()) content.set(new THREE.Vector3(), new THREE.Vector3(1, 1, 1));
+  const MINI_STEPS = [10, 20, 50, 100, 200];
+  let miniAnchor = new THREE.Vector3();
+  let miniYaw = 0;
+  /** Lage der Welt: echte Größe = unverändert; Miniatur = Mitte der Anlage auf Tischhöhe vor einem */
+  function placeWorld() {
+    if (!mini) { world.matrix.identity(); world.matrixWorldNeedsUpdate = true; return; }
+    const c = content.getCenter(new THREE.Vector3()).setZ(content.min.z);
+    world.matrix.makeTranslation(miniAnchor.x, miniAnchor.y, miniAnchor.z)
+      .multiply(new THREE.Matrix4().makeRotationZ(miniYaw))
+      .multiply(new THREE.Matrix4().makeScale(1 / mini, 1 / mini, 1 / mini))
+      .multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+    world.matrixWorldNeedsUpdate = true;
+  }
+  /** `keepAnchor` = nur Maßstab ändern, Modell bleibt stehen */
+  function setMini(k: number, keepAnchor = false) {
+    const was = mini;
+    mini = k;
+    if (k) {
+      if (measure) toggleMeasure();
+      noteMode = false; planMode = false; closePlan(); closeNote();
+      if (rideFrom) { hooks.anim?.()?.ride?.(false); stopRide(false); }
+      if (!keepAnchor || !was) {
+        // Tischhöhe ≈ 85 cm unter den Augen, 70 cm vor einem; Länge der Anlage quer zum Blick
+        const { at, h } = before(700, 850);
+        miniAnchor = at.setZ(Math.max(rig.position.z + 300, h.z - 850));
+        const f = new THREE.Vector2(at.x - h.x, at.y - h.y);
+        const sz = content.getSize(new THREE.Vector3());
+        miniYaw = Math.atan2(f.y, f.x) + (sz.x >= sz.y ? Math.PI / 2 : 0);
+      }
+    }
+    closeInfo();
+    placeWorld();
   }
 
   // ---------- ✋ Planen (0.496) ----------
@@ -598,7 +665,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
 
   // ---------- 📝 Notizen (0.494) ----------
   const pins = new NotePins();
-  scene.add(pins.group);
+  world.add(pins.group);
   let pinTick = 1;
   function closeNote() { notePanel?.dispose(); notePanel = null; }
   function openNote(at: THREE.Vector3) {
@@ -873,9 +940,9 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const update = (time: number, dt: number) => {
     // Animation live: Ebene in die VR-Szene hängen und weiterrechnen
     const live = o.live?.() ?? null;
-    if (curLive && curLive !== live && curLive.parent === scene) scene.remove(curLive);
+    if (curLive && curLive !== live && curLive.parent === world) world.remove(curLive);
     curLive = live;
-    if (live && live.parent !== scene) scene.add(live);
+    if (live && live.parent !== world) world.add(live);
     o.onFrame?.(dt);
     rideStep(dt);
     dragStep();
@@ -931,11 +998,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         const h = headPos();
         // 0.491 (Basti): rechts = nur navigieren (durch Maschinen durch), links = Maschinen-Infos
         const left = src.handedness === 'left';
-        inp.target = findTarget(left ? walkable : walkThrough, origin, dir, h, MAX_JUMP);
+        inp.target = mini ? null : findTarget(left ? walkable : walkThrough, origin, dir, h, MAX_JUMP);
         inp.machine = null;
         const surf = inp.target ? origin.distanceTo(inp.target.at) : Infinity;
-        if (left && hooks.info && machines.length) {
+        if ((left || mini) && hooks.info && machines.length) {
           ray3.set(origin, dir);
+          if (mini) ray3.applyMatrix4(new THREE.Matrix4().copy(world.matrixWorld).invert()); // Strahl ins Modell
           let best = Infinity;
           for (const m of machines) {
             const p = ray3.intersectBox(m.box, hitP);
@@ -948,6 +1016,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         if (inp.machine) {
           pickHelper.visible = true;
           inp.ray.scale.z = (Number.isFinite(surf) ? Math.min(surf, origin.distanceTo(pickBox.getCenter(hitP))) : origin.distanceTo(pickBox.getCenter(hitP))) / RIG_SCALE;
+          if (mini) inp.ray.scale.z = 1.5; // Miniatur: Abstand im Modell passt nicht zum Raum
         } else if (inp.target) {
           marker.position.set(inp.target.at.x, inp.target.at.y, inp.target.at.z + 5);
           (marker.material as THREE.MeshBasicMaterial).color.setHex(inp.target.up ? 0x3b82f6 : 0x22c55e);
@@ -1030,7 +1099,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();
-    if (live && live.parent === scene) scene.remove(live);
+    if (live && live.parent === world) world.remove(live);
+    renderer.setClearAlpha(clearAlpha);
     for (const inp of inputs) {
       for (const f of inp.off) f();
       inp.ctrl.remove(inp.ray);
