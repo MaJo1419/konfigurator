@@ -8,7 +8,7 @@ describe('vrClouds (0.493)', () => {
     expect(cloudStride(9000, 3000)).toBe(3);
     expect(cloudStride(9001, 3000)).toBe(4);
   });
-  it('kopiert sichtbare Wolken mit Lage, teilt die Daten', () => {
+  it('kopiert Wolken mit Lage, teilt die Daten – 0.506 auch ausgeblendete, Kollisionspunkte nicht', () => {
     const root = new THREE.Group();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 1, 1]), 3));
@@ -16,10 +16,13 @@ describe('vrClouds (0.493)', () => {
     p.position.set(100, 0, 0);
     const hidden = new THREE.Points(g, new THREE.PointsMaterial());
     hidden.visible = false;
-    root.add(p, hidden);
+    const clash = new THREE.Group(); clash.name = 'cloud-clash';
+    clash.add(new THREE.Points(g, new THREE.PointsMaterial()));
+    root.add(p, hidden, clash);
     const r = vrClouds(root);
-    expect(r.group.children).toHaveLength(1);
-    expect(r.points).toBe(2);
+    expect(r.group.children).toHaveLength(2);
+    expect(r.points).toBe(4);
+    expect(r.shown).toBe(1);
     const q = r.group.children[0] as THREE.Points;
     expect(q.geometry).toBe(g);
     expect(new THREE.Vector3().setFromMatrixPosition(q.matrix).x).toBe(100);

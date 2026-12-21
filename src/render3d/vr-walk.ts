@@ -212,10 +212,14 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const machines = o.machines ?? [];
   // 0.493: Punktwolken (Scan der Halle) – nicht eingebacken, nur zum Ansehen
   // 0.502: am PC ausgeblendete Punktwolke trotzdem mitnehmen (in der Brille einschaltbar)
-  const cloudsOff = !!o.clouds && !o.clouds.visible;
-  if (cloudsOff) o.clouds!.visible = true;
+  // 0.506: Punktwolken laden nach dem Öffnen der Anlage noch nach – kurz warten (höchstens 20 s)
+  for (let i = 0; i < 80 && (o.clouds?.userData.pending ?? 0) > 0; i++) {
+    if (i === 0) o.onStatus?.('VR: Punktwolke lädt noch …');
+    await new Promise((r) => setTimeout(r, 250));
+  }
   const clouds = vrClouds(o.clouds);
-  if (cloudsOff) o.clouds!.visible = false;
+  // Start wie am PC: Wolken aus, wenn am PC alle bzw. die ganze Ebene aus sind
+  const cloudsOff = !!o.clouds && (!o.clouds.visible || clouds.shown === 0);
   if (clouds.points) {
     world.add(clouds.group);
     if (clouds.stride > 1) o.onStatus?.(`VR: Punktwolke ausgedünnt (jeder ${clouds.stride}. Punkt, ${fmtK(clouds.points)} Punkte)`);

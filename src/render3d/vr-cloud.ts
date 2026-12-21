@@ -14,13 +14,20 @@ export function cloudStride(total: number, budget = VR_CLOUD_BUDGET): number {
 }
 
 /** sichtbare Wolken aus `root` (Gruppe der Punktwolken) für die VR-Szene */
-export function vrClouds(root: THREE.Object3D | null | undefined): { group: THREE.Group; points: number; stride: number } {
+export function vrClouds(root: THREE.Object3D | null | undefined): { group: THREE.Group; points: number; stride: number; shown: number } {
   const group = new THREE.Group();
   group.name = 'vr-clouds';
-  if (!root) return { group, points: 0, stride: 1 };
+  if (!root) return { group, points: 0, stride: 1, shown: 0 };
   root.updateMatrixWorld(true);
   const src: THREE.Points[] = [];
-  root.traverseVisible((o) => { if ((o as THREE.Points).isPoints && o.name !== 'cloud-clash') src.push(o as THREE.Points); });
+  // 0.506 (Basti): auch am PC ausgeblendete Wolken mitnehmen (in der Brille über ☁ einschaltbar); rote Kollisionspunkte nicht
+  let shown = 0;
+  const walk = (o: THREE.Object3D) => {
+    if (o.name === 'cloud-clash') return;
+    if ((o as THREE.Points).isPoints && (o as THREE.Points).geometry?.getAttribute('position')) { src.push(o as THREE.Points); if (o.visible) shown++; }
+    for (const c of o.children) walk(c);
+  };
+  walk(root);
   const total = src.reduce((n, p) => n + (p.geometry.getAttribute('position')?.count ?? 0), 0);
   const stride = cloudStride(total);
   let points = 0;
@@ -54,7 +61,7 @@ export function vrClouds(root: THREE.Object3D | null | undefined): { group: THRE
     group.add(q);
     points += g.getAttribute('position').count;
   }
-  return { group, points, stride };
+  return { group, points, stride, shown };
 }
 
 /** VR-Kopie wieder freigeben (geteilte Daten bleiben) */
