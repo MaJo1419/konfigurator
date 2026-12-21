@@ -48,3 +48,25 @@ describe('bakeForVr (0.483 VR)', () => {
     expect(r.tris).toBeLessThan(3000);
   });
 });
+
+describe('bakeForVr je Maschine (0.485)', () => {
+  it('Maschinen bekommen je ein Netz mit Farben je Ecke, der Rest bleibt je Farbe', async () => {
+    const root = new THREE.Group();
+    const m1 = new THREE.Group(); m1.userData.uid = 'a';
+    m1.add(box(0xff0000, 0), box(0x00ff00, 300));
+    const m2 = new THREE.Group(); m2.userData.uid = 'b';
+    m2.add(box(0xff0000, 1000));
+    const hall = box(0xff0000, 3000);
+    root.add(m1, m2, hall);
+    m1.traverse((c) => { c.userData.uid = 'a'; });
+    m2.traverse((c) => { c.userData.uid = 'b'; });
+    const r = await bakeForVr([root], { owner: (o) => (o.userData.uid as string | undefined) ?? null });
+    expect(r.draws).toBe(3);
+    expect(r.owners.get('a')?.length).toBe(1);
+    const a = r.owners.get('a')![0];
+    expect(a.geometry.getAttribute('color')).toBeTruthy();
+    expect((a.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+    // eigenes Material je Maschine (Schnittebene nur dort)
+    expect(a.material).not.toBe(r.owners.get('b')![0].material);
+  });
+});
