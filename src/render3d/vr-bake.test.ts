@@ -10,10 +10,9 @@ const box = (color: number, x: number, opts: { visible?: boolean } = {}) => {
 };
 
 describe('bakeForVr (0.483 VR)', () => {
-  it('fasst gleiche Farben zu einem Netz zusammen, Unsichtbares und Linien fallen weg', async () => {
+  it('fasst gleiche Farben zu einem Netz zusammen, Unsichtbares fällt weg', async () => {
     const root = new THREE.Group();
     root.add(box(0xff0000, 0), box(0xff0000, 500), box(0x00ff00, 1000), box(0x0000ff, 2000, { visible: false }));
-    root.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(1, 0, 0)])));
     const r = await bakeForVr([root]);
     expect(r.draws).toBe(2);
     expect(r.tris).toBe(36);
@@ -68,5 +67,49 @@ describe('bakeForVr je Maschine (0.485)', () => {
     expect((a.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
     // eigenes Material je Maschine (Schnittebene nur dort)
     expect(a.material).not.toBe(r.owners.get('b')![0].material);
+  });
+});
+
+describe('bakeForVr erzeugte Teile (0.487)', () => {
+  it('leichte Teile bleiben exakt, auch wenn schwere Modelle verkleinert werden', async () => {
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.SphereGeometry(1000, 128, 64), new THREE.MeshStandardMaterial({ color: 0x888888 })));
+    for (let i = 0; i < 50; i++) root.add(box(0x5b7fa6, 3000 + i * 200));
+    const r = await bakeForVr([root], { maxTris: 4000 });
+    const steel = r.group.children.find((c) => ((c as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex() === 0x5b7fa6) as THREE.Mesh;
+    expect(steel.geometry.getIndex()!.count / 3).toBe(50 * 12);
+    const ball = r.group.children.find((c) => c !== steel) as THREE.Mesh;
+    expect(ball.geometry.getIndex()!.count / 3).toBeLessThan(5000);
+  });
+  it('Kanten-Linien werden je Farbe zu einem Liniennetz', async () => {
+    const root = new THREE.Group();
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(100, 0, 0)]);
+    const mat = new THREE.LineBasicMaterial({ color: 0x4b5563 });
+    const a = new THREE.LineSegments(geo, mat);
+    const b = new THREE.LineSegments(geo, mat); b.position.y = 500;
+    root.add(a, b);
+    const r = await bakeForVr([root]);
+    expect(r.draws).toBe(1);
+    const l = r.group.children[0] as THREE.LineSegments;
+    expect(l.isLineSegments).toBe(true);
+    expect(l.geometry.getAttribute('position').count).toBe(4);
+  });
+  it('fast deckende Flächen werden deckend, Metall/Rauheit und Bild bleiben', async () => {
+    const tex = new THREE.Texture();
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshStandardMaterial({ color: 0x8b95a5, transparent: true, opacity: 0.82 })));
+    const grate = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex, metalness: 0.45 }));
+    grate.position.x = 100;
+    root.add(grate);
+    const r = await bakeForVr([root]);
+    const mats = r.group.children.map((c) => (c as THREE.Mesh).material as THREE.MeshStandardMaterial);
+    const floor = mats.find((m) => m.color.getHex() === 0x8b95a5)!;
+    expect(floor.transparent).toBe(false);
+    const g = mats.find((m) => m.map)!;
+    expect(g.map).toBe(tex);
+    expect(g.metalness).toBeCloseTo(0.45);
+    expect(g.userData.sharedMap).toBe(true);
+    const gm = r.group.children.find((c) => (c as THREE.Mesh).material === g) as THREE.Mesh;
+    expect(gm.geometry.getAttribute('uv')).toBeTruthy();
   });
 });
