@@ -59,6 +59,9 @@ export interface VrAnim {
   ride?(on: boolean): void;
   riding?(): boolean;
   rideAt?(): THREE.Vector3 | null;
+  /** 0.495: Einstellungen (Stamm, Förderung) */
+  settings?(): { k: string; label: string; value: string }[];
+  nudge?(k: string, d: 1 | -1): void;
 }
 
 /** 0.485: was die Seite der VR mitgibt */
@@ -311,11 +314,13 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'exit') void session.end().catch(() => undefined);
     menu.redraw();
   }
+  /** 0.489: Ring offen (für ☰ – der Knopf entsteht vor dem Ring) */
+  let radialOpen = false;
   // ☰-Knopf am Handgelenk (Hand oder linker Controller)
   const wristBtn = new VrPanel(140, 140, 0.4, (g, p) => {
     g.fillStyle = 'rgba(17,24,39,0.9)';
     g.beginPath(); g.arc(70, 70, 66, 0, Math.PI * 2); g.fill();
-    p.button({ id: 'menu', x: 12, y: 12, w: 116, h: 116, label: '☰', on: radial.mesh.visible, tone: '#a855f7' });
+    p.button({ id: 'menu', x: 12, y: 12, w: 116, h: 116, label: '☰', on: radialOpen, tone: '#a855f7' });
   });
   wristBtn.mesh.visible = false;
   scene.add(wristBtn.mesh);
@@ -326,6 +331,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   /** 0.494: Notiz-Modus – Pinch (rechts) auf eine Stelle öffnet die Notiz-Tafel */
   let noteMode = false;
   let notePanel: NotePanel | null = null;
+  // 0.491 Rundgang – vor der Tafel, die zeichnet sofort
+  let tourIdx = -1;
+  const stations = (): VrStation[] => hooks.tour?.() ?? [];
+  /** 0.491: Seiten des Rings – Hauptring und Unter-Ringe (Animation, Rundgang) */
+  let radialPage: 'main' | 'anim' | 'tour' = 'main';
+  const BACK: RadialItem = { id: 'back', icon: '⬅', name: 'zurück' };
   /** 0.491: Kundenmodus – Infotafel ohne Preise und Maschinencodes */
   let customer = false;
   const RB = 156;
@@ -335,9 +346,6 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const palm = new PalmUpDetector();
   /** per ☰ / Taste X geöffnet (steht dann still vor einem, statt an der Hand zu hängen) */
   let radialPinned = false;
-  /** 0.491: Seiten des Rings – Hauptring und Unter-Ringe (Animation, Rundgang) */
-  let radialPage: 'main' | 'anim' | 'tour' = 'main';
-  const BACK: RadialItem = { id: 'back', icon: '⬅', name: 'zurück' };
   function radialItems(): RadialItem[] {
     const a = hooks.anim?.() ?? null;
     const can = !!a || !!hooks.animOpen;
@@ -347,6 +355,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'anim-fast', icon: '⏩', name: a ? `schneller (${fmtTempo(a.tempo())})` : 'schneller', off: !a },
       { id: 'anim-slow', icon: '⏪', name: a ? `langsamer (${fmtTempo(a.tempo())})` : 'langsamer', off: !a },
       { id: 'anim-stop', icon: '⏹', name: 'Stop (an den Anfang)', off: !a },
+      { id: 'anim-set', icon: '⚙', name: 'Einstellungen (Stamm, Vorschub)', on: simPanel.mesh.visible, off: !a?.settings, tone: '#64748b' },
       { id: 'anim-ride', icon: '🪵', name: a?.riding?.() ? 'Mitfahren beenden' : 'mit dem Stamm mitfahren', on: !!a?.riding?.(), off: !a?.ride, tone: '#b45309' },
     ];
     if (radialPage === 'tour') {
@@ -378,6 +387,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   function showRadial(on: boolean) {
     if (radial.mesh.visible === on) return;
     radial.mesh.visible = on;
+    radialOpen = on;
+    wristBtn.redraw();
     if (!on) radialPage = 'main';
     if (on) radial.redraw();
   }
@@ -396,6 +407,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'page-tour') { radialPage = 'tour'; keep = true; }
     else if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
     else if (id === 'anim-stop' && a) { a.reset(); keep = true; }
+    else if (id === 'anim-set') { toggleSim(); keep = true; }
     else if (id === 'anim-ride' && a?.ride) {
       const on = !a.riding?.();
       if (on) { rideFrom = { at: rig.position.clone(), q: rig.quaternion.clone() }; if (!a.playing()) a.play(true); }
@@ -446,6 +458,44 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rig.position.z += rideTo.z * k;
   }
 
+  // ---------- ⚙ Animation-Einstellungen (0.495) ----------
+  const simPanel = new VrPanel(820, 760, 0.7, (g, p) => {
+    const a = hooks.anim?.() ?? null;
+    const rows = a?.settings?.() ?? [];
+    const W = p.W, X = 40;
+    panelBg(g, W, p.H, '#64748b');
+    text(g, '⚙ Animation – Einstellungen', X, 84, 46, '#fff', true, W - 180);
+    p.button({ id: 'close', x: W - 110, y: 28, w: 80, h: 70, label: '✕' });
+    if (!rows.length) { text(g, 'Erst die Animation laden (🎬 ▸ ▶)', X, 190, 34, '#94a3b8'); return; }
+    rows.forEach((r, i) => {
+      const y = 140 + i * 118;
+      text(g, r.label, X, y + 60, 36, '#cbd5e1', false, 300);
+      p.button({ id: `dec-${r.k}`, x: 360, y, w: 100, h: 90, label: '−' });
+      text(g, r.value, 480, y + 62, 38, '#fff', true, 210);
+      p.button({ id: `inc-${r.k}`, x: W - X - 100, y, w: 100, h: 90, label: '+' });
+    });
+  });
+  simPanel.mesh.visible = false;
+  scene.add(simPanel.mesh);
+  function toggleSim(force?: boolean) {
+    const on = force ?? !simPanel.mesh.visible;
+    simPanel.mesh.visible = on;
+    if (!on) return;
+    const { at, h, side } = before(1100, 150);
+    at.addScaledVector(side, -500);
+    faceHead(simPanel.mesh, at, h);
+    simPanel.redraw();
+  }
+  function simAction(id: string) {
+    const a = hooks.anim?.() ?? null;
+    if (id === 'close') { toggleSim(false); return; }
+    const m = /^(inc|dec)-(.+)$/.exec(id);
+    if (m && a?.nudge) a.nudge(m[2]!, m[1] === 'inc' ? 1 : -1);
+    simPanel.redraw();
+    // Eingabe läuft über das Feld am Bildschirm – Wert kommt einen Augenblick später
+    setTimeout(() => simPanel.redraw(), 120);
+  }
+
   // ---------- 📝 Notizen (0.494) ----------
   const pins = new NotePins();
   scene.add(pins.group);
@@ -480,8 +530,6 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   }
 
   // ---------- 🚩 Rundgang (0.491): Stationen merken und der Reihe nach anspringen ----------
-  let tourIdx = -1;
-  const stations = (): VrStation[] => hooks.tour?.() ?? [];
   /** Blickrichtung waagrecht (Winkel in der Anlage, 0 = +X) */
   function headYaw(): number {
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
@@ -647,6 +695,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (panel === wristBtn) { toggleRadialPinned(); wristBtn.redraw(); }
     else if (panel === radial) radialAction(id);
     else if (panel === menu) menuAction(id);
+    else if (panel === simPanel) simAction(id);
     else if (info && panel === info.panel) info.press(id);
     else if (notePanel && panel === notePanel.panel) notePanel.press(id);
   }
@@ -738,7 +787,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
     let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
-    const panels = [wristBtn, radial, menu, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [wristBtn, radial, menu, simPanel, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -834,7 +883,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
-    for (const p of [wristBtn, radial, menu, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
+    for (const p of [wristBtn, radial, menu, simPanel, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -843,6 +892,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (hint.visible && performance.now() > hintUntil) hint.visible = false;
   };
 
+  let ended = false; // vor setSession: schlägt das fehl, räumt cleanup() schon auf
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
   try {
@@ -861,7 +911,6 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     renderer.render(scene, cam);
   });
 
-  let ended = false;
   function cleanup() {
     if (ended) return;
     ended = true;
@@ -871,6 +920,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     measure?.dispose();
     closeNote();
     pins.dispose();
+    simPanel.dispose();
     disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();

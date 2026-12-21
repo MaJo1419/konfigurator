@@ -3950,7 +3950,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     anim: () => {
       const b = animBar;
       if (!b) return null;
-      return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step, ride: b.vr.ride, riding: b.vr.riding, rideAt: b.vr.rideAt };
+      return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step, ride: b.vr.ride, riding: b.vr.riding, rideAt: b.vr.rideAt, settings: b.vr.settings, nudge: (k, d) => b.vr.nudge(k as Parameters<typeof b.vr.nudge>[0], d) };
     },
     animOpen: () => { void ensureAnimation(); },
     // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)

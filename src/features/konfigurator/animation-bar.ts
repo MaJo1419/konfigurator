@@ -96,10 +96,24 @@ export interface AnimationBar {
     riding(): boolean;
     /** Mitte des verfolgten Stamms (mm, Anlage), null = gerade keiner */
     rideAt(): THREE.Vector3 | null;
+    /** 0.495: Einstellungen (Stamm, Förderung) aus der VR – Anzeige und ± Schritt */
+    settings(): VrSimField[];
+    nudge(k: VrSimField['k'], d: 1 | -1): void;
   };
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
+
+/** 0.495: Zahlenfeld der Animation-Einstellungen für die VR-Tafel */
+export interface VrSimField { k: 'length' | 'diaButt' | 'diaTop' | 'gap' | 'feed'; label: string; value: string }
+/** Schritt je ± in Anzeige-Einheit, kleinster Wert */
+const VR_SIM: Record<VrSimField['k'], { label: string; unit: string; step: number; min: number; dec: number }> = {
+  length: { label: 'Stammlänge', unit: 'm', step: 0.5, min: 0.5, dec: 1 },
+  diaButt: { label: 'Ø Stockende', unit: 'mm', step: 10, min: 50, dec: 0 },
+  diaTop: { label: 'Ø Zopf', unit: 'mm', step: 10, min: 50, dec: 0 },
+  gap: { label: 'Lücke', unit: 'm', step: 0.5, min: 0, dec: 1 },
+  feed: { label: 'Vorschub', unit: 'm/min', step: 5, min: 1, dec: 0 },
+};
 /** 0.172: Reiter im Seitenfenster */
 type Tab = 'set' | 'capa' | 'list' | 'cut';
 const TAB_KEY = 'konfigurator.animation-reiter';
@@ -1032,5 +1046,19 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
       },
       riding: () => follow,
       rideAt: () => (follow ? followAt : null),
+      settings: () => (Object.keys(VR_SIM) as VrSimField['k'][]).map((k) => {
+        const d = VR_SIM[k], sc = d.unit === 'm' ? 1000 : 1;
+        return { k, label: d.label, value: `${(s[k] / sc).toFixed(d.dec).replace('.', ',')} ${d.unit}` };
+      }),
+      // wie eine Eingabe im Feld: gleiche Prüfung, Speichern und Neuaufbau
+      nudge: (k, d) => {
+        const inp = bar.querySelector<HTMLInputElement>(`[data-k="${k}"]`);
+        if (!inp) return;
+        const f = VR_SIM[k], sc = Number(inp.dataset.scale ?? 1);
+        const cur = s[k] / sc;
+        const next = Math.max(f.min, Math.round((cur + d * f.step) / f.step) * f.step);
+        inp.value = String(Number(next.toFixed(f.dec)));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      },
     } };
 }
