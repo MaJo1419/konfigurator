@@ -10,6 +10,7 @@
  * - 0.485: Menü am linken Handgelenk (☰): Animation Start/Pause/Stop/Tempo, Kapa der Anlage, VR beenden
  * - 0.489: Radialmenü (vr-radial.ts): linke Handfläche nach oben = Ring mit Funktionen über der Hand;
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
+ * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  *
  * Aufbau: eigene, leichte VR-Szene (vr-bake.ts) – die Szene am PC bleibt unverändert. Nur die Animation (Stämme)
  * hängt live darin. Die Anlage ist in mm mit Z oben, WebXR rechnet in m mit Y oben: der „Rig“ (Standort des
@@ -23,6 +24,7 @@ import { findTarget, prepareTargets, type VrTarget } from './vr-target';
 import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
+import { VrMeasure } from './vr-measure';
 
 export type { VrInfo, VrMedia } from './vr-info';
 
@@ -284,6 +286,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
 
   // ---------- Radialmenü (0.489) ----------
   let human: THREE.Group | null = null; // vor der Tafel: die zeichnet sofort
+  let measure: VrMeasure | null = null;
   const RB = 156;
   const radial = new VrPanel(720, 720, 0.42, (g, p) => drawRadial(g, p));
   radial.mesh.visible = false;
@@ -299,6 +302,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'anim-fast', icon: '⏩', name: a ? `schneller (${fmtTempo(a.tempo())})` : 'schneller', off: !a },
       { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
       { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
+      { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
+      ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
       { id: 'exit', icon: '✕', name: 'VR beenden', tone: '#dc2626' },
       { id: 'home', icon: '🏠', name: 'zurück zum Start' },
       { id: 'help', icon: '❓', name: 'Hinweise' },
@@ -328,6 +333,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'anim-slow' && a) { a.step(-1); keep = true; }
     else if (id === 'kapa') toggleMenu(true);
     else if (id === 'human') toggleHuman();
+    else if (id === 'measure') toggleMeasure();
+    else if (id === 'measure-undo') { measure?.undo(); keep = true; }
     else if (id === 'home') jumpHome();
     else if (id === 'help') { hint.visible = true; faceHead(hint, before(2000, 100).at, headPos()); hintUntil = performance.now() + 25_000; }
     else if (id === 'exit') void session.end().catch(() => undefined);
@@ -346,6 +353,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     human.position.copy(at);
     human.rotation.z = Math.atan2(h.x - at.x, -(h.y - at.y)) + Math.PI;
     scene.add(human);
+  }
+  function toggleMeasure() {
+    if (measure) { measure.dispose(); measure = null; return; }
+    measure = new VrMeasure(walkable);
+    scene.add(measure.group);
+    closeInfo();
   }
   function jumpHome() {
     const h = headPos();
@@ -393,6 +406,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     swipe: SwipeDetector;
     stick: StickTurn;
     menuBtn: boolean;
+    /** 0.490: Pinch hat einen Messpunkt gesetzt */
+    measured: boolean;
     off: (() => void)[];
   }
   const inputs: Input[] = [];
@@ -411,7 +426,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     pad.visible = false;
     grip.add(pad);
     rig.add(ctrl, grip, hand);
-    const inp: Input = { ctrl, grip, hand, source: null, aiming: false, target: null, machine: null, over: null, pressing: null, ray, swipe: new SwipeDetector(), stick: new StickTurn(), menuBtn: false, off: [] };
+    const inp: Input = { ctrl, grip, hand, source: null, aiming: false, target: null, machine: null, over: null, pressing: null, ray, swipe: new SwipeDetector(), stick: new StickTurn(), menuBtn: false, measured: false, off: [] };
     const on = <K extends string>(t: THREE.Object3D, type: K, fn: (e: { data?: XRInputSource }) => void) => {
       const f = fn as unknown as THREE.EventListener<object, string, THREE.Object3D>;
       (t as unknown as THREE.EventDispatcher).addEventListener(type as never, f as never);
@@ -423,9 +438,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     on(ctrl, 'selectstart', () => {
       if (inp.over?.id) { inp.pressing = { panel: inp.over.panel, id: inp.over.id }; return; }
       if (inp.over) return; // auf die Tafel, aber kein Knopf
+      // 0.490: im Messmodus setzt Pinch einen Messpunkt (kein Springen)
+      if (measure) { measure.click(); inp.measured = true; return; }
       inp.aiming = true;
     });
     on(ctrl, 'selectend', () => {
+      if (inp.measured) { inp.measured = false; return; }
       if (inp.pressing) {
         const p = inp.pressing;
         inp.pressing = null;
@@ -530,6 +548,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     placeWristButton();
     placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
+    let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
     const panels = [wristBtn, radial, menu, info?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
@@ -555,6 +574,13 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
           rayMat.color.setHex(best.id ? 0xa855f7 : 0xffffff);
           rayMat.opacity = 0.9;
         }
+      }
+      // 0.490: Messmodus – die rechte Hand (sonst die andere) zielt auf Messpunkte
+      if (measure && !inp.over && !(radial.mesh.visible && !radialPinned && wristOwner === inp)) {
+        const r = src.handedness === 'right';
+        if (!mAim || (r && !mAim.right)) mAim = { o: origin.clone(), d: dir.clone(), right: r };
+        rayMat.color.setHex(0xfacc15);
+        rayMat.opacity = 0.9;
       }
       // 2. Ziel suchen: Maschine (→ Infos) oder begehbare Fläche (→ springen)
       if (inp.aiming) {
@@ -584,6 +610,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         } else inp.ray.scale.z = 3;
         rayMat.color.setHex(inp.machine ? 0x22d3ee : inp.target ? (inp.target.up ? 0x3b82f6 : 0x22c55e) : 0xef4444);
         rayMat.opacity = 0.9;
+      } else if (!inp.over && measure) {
+        inp.ray.scale.z = 3; // Messstrahl (Farbe oben gesetzt)
       } else if (!inp.over) {
         inp.ray.scale.z = 0.6;
         rayMat.color.setHex(0xffffff);
@@ -613,6 +641,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         }
       }
     }
+    if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
     for (const p of [wristBtn, radial, menu, info?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
@@ -647,6 +676,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     renderer.setAnimationLoop(null);
     renderer.xr.enabled = false;
     closeInfo();
+    measure?.dispose();
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();
     if (live && live.parent === scene) scene.remove(live);
