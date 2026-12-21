@@ -140,7 +140,9 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     f.z = 0;
     if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
     f.normalize();
-    return { at: h.clone().addScaledVector(f, dist).setZ(h.z - dz), h };
+    // rechts vom Blick (waagrecht)
+    const side = new THREE.Vector3(f.y, -f.x, 0);
+    return { at: h.clone().addScaledVector(f, dist).setZ(h.z - dz), h, side };
   };
 
   // Ziel-Ring für den Teleport
@@ -196,7 +198,10 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     });
     p.cut = cutOf.get(uid) ?? 'none';
     p.panel.redraw();
-    const { at, h } = before(1100, 250);
+    // 0.486 (Basti): nicht mittig, sondern rechts oben im Blickfeld – die Maschine bleibt frei sichtbar
+    const { at, h, side } = before(1200, 0);
+    at.addScaledVector(side, 600);
+    at.z = h.z + 300 - (p.panel.H * p.panel.mmPerPx) / 2; // Oberkante 30 cm über Augenhöhe
     faceHead(p.mesh, at, h);
     scene.add(p.mesh);
     info = p;
