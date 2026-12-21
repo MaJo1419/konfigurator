@@ -6,7 +6,7 @@ import { isConfigured } from '@/core/config';
 import { startRouter } from '@/core/router';
 import { watchUser } from '@/data/auth';
 import { renderLoginPage } from '@/features/anmeldung/login-page';
-import { watchAdminIdle } from '@/features/anmeldung/admin-timeout';
+import { trackActivity } from '@/core/activity';
 import { renderHomePage } from '@/features/start/home-page';
 import { renderKonfiguratorPage } from '@/features/konfigurator/konfigurator-page';
 import { installHelp, setHelpEnabled } from '@/features/hilfe/help';
@@ -59,14 +59,14 @@ const routes = [
 if (!isConfigured) {
   root.innerHTML = '<main class="shell"><p class="err">Die Datenanbindung ist nicht konfiguriert (.env.azure-… fehlt).</p></main>';
 } else {
+  // Bedienung mitzählen (3D weckt dann die volle Bildrate); 0.488: keine automatische Abmeldung mehr (Basti)
+  trackActivity(window);
   let stopRouter: (() => void) | undefined;
   // Angemeldet (Microsoft) → Bereiche, sonst → Anmeldeseite. MSAL merkt sich die Anmeldung.
   watchUser((user) => {
     stopRouter?.();
     stopRouter = undefined;
     setHelpEnabled(!!user);
-    // 0.421: Admin nach 30 Minuten ohne Bedienung abmelden
-    watchAdminIdle(user);
     if (user) stopRouter = startRouter(root, routes);
     else renderLoginPage(root);
   });

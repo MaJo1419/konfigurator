@@ -1,6 +1,5 @@
 import { authErrorText, loginMicrosoft } from '@/data/auth';
 import { renderPublicLayout } from '@/ui/layout';
-import { ADMIN_IDLE_MIN, takeAdminTimedOut } from './admin-timeout';
 
 /** Startseite: Anmeldung mit dem Microsoft-Konto (Entra ID), darüber die Willkommen-Animation. */
 export function renderLoginPage(root: HTMLElement): void {
@@ -25,11 +24,6 @@ export function renderLoginPage(root: HTMLElement): void {
 
   const form = main.querySelector('form')!;
   const msg = form.querySelector<HTMLParagraphElement>('.msg')!;
-  // 0.421: Hinweis nach automatischer Admin-Abmeldung
-  if (takeAdminTimedOut()) {
-    msg.textContent = `Admin wurde nach ${ADMIN_IDLE_MIN} Minuten ohne Bedienung abgemeldet. Bitte neu anmelden.`;
-    msg.className = 'msg';
-  }
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     void loginMicrosoft().catch((e) => { msg.textContent = authErrorText(e); msg.className = 'msg err'; });

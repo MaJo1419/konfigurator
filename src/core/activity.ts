@@ -1,6 +1,6 @@
 /**
  * 0.421 Sicherheit: letzte Bedienung (Maus, Tasten, Touch, Mausrad) merken – gemeinsam für alle Tabs und
- * abgedockten Fenster (localStorage). Grundlage für die automatische Admin-Abmeldung.
+ * abgedockten Fenster (localStorage). 0.488: Admin-Abmeldung entfernt (Basti); bleibt für 3D-Bildrate (onInput).
  */
 const KEY = 'konfigurator.lastActivity';
 const EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'input', 'change'] as const;
