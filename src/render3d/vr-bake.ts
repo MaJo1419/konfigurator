@@ -17,14 +17,21 @@ export interface BakeResult {
   trisIn: number;
   /** Zeichenaufrufe (Sammelnetze) */
   draws: number;
+  /** 0.485: Netze je Maschine (uid) – einzeln ausblendbar/aufschneidbar */
+  owners: Map<string, THREE.Mesh[]>;
 }
 
 export interface BakeOptions {
   /** höchstens so viele Dreiecke insgesamt (Quest 3: ~1 Mio. flüssig) */
   maxTris?: number;
+  /**
+   * 0.485: Netze dieser Besitzer (Maschinen-uid) bekommen ein eigenes Sammelnetz mit Farben je Ecke (ein Zeichenaufruf
+   * je Maschine), damit eine Maschine allein aufgeschnitten werden kann. null = in die gemeinsamen Sammelnetze je Farbe.
+   */
+  owner?: (o: THREE.Object3D) => string | null;
 }
 
-interface Bucket { mat: THREE.MeshStandardMaterial; parts: THREE.BufferGeometry[]; tris: number }
+interface Bucket { mat: THREE.MeshStandardMaterial; parts: THREE.BufferGeometry[]; tris: number; owner?: string }
 
 const _m = new THREE.Matrix4();
 const _inst = new THREE.Matrix4();
@@ -88,12 +95,27 @@ function triCount(g: THREE.BufferGeometry): number {
 export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], opts: BakeOptions = {}): Promise<BakeResult> {
   const maxTris = opts.maxTris ?? 1_000_000;
   const buckets = new Map<string, Bucket>();
-  const add = (mat: THREE.Material, g: THREE.BufferGeometry | null) => {
+  const add = (mat: THREE.Material, g: THREE.BufferGeometry | null, owner: string | null) => {
     if (!g) return;
-    const k = keyOf(mat);
-    if (!k) { g.dispose(); return; }
+    const k0 = keyOf(mat);
+    if (!k0) { g.dispose(); return; }
+    // Maschine: undurchsichtige Teile in EIN Netz mit Farbe je Ecke, durchsichtige je Farbe
+    const opaque = !mat.transparent || mat.opacity >= 1;
+    const k = owner ? (opaque ? `o:${owner}` : `o:${owner}|${k0}`) : k0;
+    if (owner && opaque) {
+      const c = (mat as THREE.MeshStandardMaterial).color ?? new THREE.Color(0xcccccc);
+      const n = g.getAttribute('position').count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    }
     let b = buckets.get(k);
-    if (!b) { b = { mat: vrMaterial(mat), parts: [], tris: 0 }; buckets.set(k, b); }
+    if (!b) {
+      const m = vrMaterial(mat);
+      if (owner && opaque) { m.vertexColors = true; m.color.set(0xffffff); }
+      b = { mat: m, parts: [], tris: 0, owner: owner ?? undefined };
+      buckets.set(k, b);
+    }
     b.parts.push(g);
     b.tris += triCount(g);
   };
@@ -105,6 +127,7 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
       if (!m.isMesh || o.userData.glow || (m as unknown as THREE.SkinnedMesh).isSkinnedMesh) return;
       const geo = m.geometry;
       if (!geo?.getAttribute('position')) return;
+      const own = opts.owner?.(o) ?? null;
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       const im = o as THREE.InstancedMesh;
       const matrices: THREE.Matrix4[] = [];
@@ -113,8 +136,8 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
       } else matrices.push(_m.copy(o.matrixWorld).clone());
       for (const mx of matrices) {
         if (Array.isArray(m.material) && geo.groups.length) {
-          for (const gr of geo.groups) { const mat = mats[gr.materialIndex ?? 0]; if (mat) add(mat, slim(geo, mx, gr)); }
-        } else if (mats[0]) add(mats[0], slim(geo, mx));
+          for (const gr of geo.groups) { const mat = mats[gr.materialIndex ?? 0]; if (mat) add(mat, slim(geo, mx, gr), own); }
+        } else if (mats[0]) add(mats[0], slim(geo, mx), own);
       }
     });
   }
@@ -123,6 +146,7 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
   const group = new THREE.Group();
   group.name = 'vr-baked';
   let tris = 0;
+  const owners = new Map<string, THREE.Mesh[]>();
   const ratio = trisIn > maxTris ? maxTris / trisIn : 1;
   let simp: typeof import('meshoptimizer').MeshoptSimplifier | null = null;
   if (ratio < 1) {
@@ -140,11 +164,17 @@ export async function bakeForVr(roots: (THREE.Object3D | null | undefined)[], op
     const mesh = new THREE.Mesh(merged, b.mat);
     mesh.matrixAutoUpdate = false;
     if (b.mat.transparent) mesh.renderOrder = 1;
+    if (b.owner) {
+      mesh.userData.uid = b.owner;
+      const l = owners.get(b.owner) ?? [];
+      l.push(mesh);
+      owners.set(b.owner, l);
+    }
     group.add(mesh);
     tris += triCount(merged);
   }
   group.updateMatrixWorld(true);
-  return { group, tris, trisIn, draws: group.children.length, };
+  return { group, tris, trisIn, draws: group.children.length, owners };
 }
 
 /** Sammelnetz auf `ratio` der Dreiecke verkleinern – nur der Index wird ersetzt */

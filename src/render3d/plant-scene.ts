@@ -13,7 +13,7 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { swapLR } from '@/domain/twin';
 import { createViewCube } from './view-cube';
-import { startVrWalk, type VrInfo } from './vr-walk';
+import { startVrWalk, type VrHooks } from './vr-walk';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { boxHits, isCrossing, rectFrom } from './box-select';
 
@@ -375,7 +375,7 @@ export interface PlantScene {
    * 0.483 VR-Begehung: Anlage per WebXR in der Brille zeigen. Direkt aus dem Klick aufrufen (Browser verlangt
    * eine Nutzeraktion). Das 3D am Bildschirm ruht, solange die Brille läuft. `onEnd` = Brille wieder aus.
    */
-  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void, info?: (uid: string) => VrInfo | null): Promise<void>;
+  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void, hooks?: VrHooks): Promise<void>;
   vrActive(): boolean;
   dispose(): void;
 }
@@ -3363,7 +3363,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     projectView: viewOf,
     exportObjects,
     vrActive: () => vrOn,
-    async enterVr(onEnd, onStatus, info) {
+    async enterVr(onEnd, onStatus, hooks) {
       if (vrOn) return;
       // Standpunkt: 4 m vor dem Punkt, auf den die Kamera gerade schaut, Blick in dieselbe Richtung
       const d = new THREE.Vector2(controls.target.x - camera.position.x, controls.target.y - camera.position.y);
@@ -3387,6 +3387,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       vrOn = true;
       const finish = () => {
         vrOn = false;
+        if (layer && !layer.parent) scene.add(layer);
         forceDraw = true;
         wake();
         onEnd?.();
@@ -3397,7 +3398,11 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           roots: [world, fenceRoot, hallRoot, walkRoot, subRoot, impRoot, mirRoot],
           start: { at, dir: d },
           machines,
-          info,
+          hooks,
+          // 0.485: je Maschine ein eigenes Netz (Aufschneiden); Animation läuft live mit
+          owner: (obj) => { const u = obj.userData.uid as string | undefined; return u && nodes.has(u) ? u : null; },
+          live: () => layer,
+          onFrame: (dt) => frameCb?.(dt),
           onEnd: finish,
           onStatus,
         });

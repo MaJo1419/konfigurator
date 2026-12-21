@@ -1,27 +1,54 @@
 /**
- * 0.483 (Basti): VR-Begehung der Anlage – Stufe 1.
+ * 0.483 (Basti): VR-Begehung der Anlage.
  *
  * Knopf „In VR ansehen“ öffnet die Anlage per WebXR in der Brille (Meta Quest 3/3S im Quest-Browser).
  * - frei herumlaufen (6DoF, echte Kopf-/Körperbewegung)
- * - Teleport: mit der Hand auf den Boden zeigen, Daumen+Zeigefinger zusammen (Pinch) halten → Ziel-Ring,
- *   loslassen = hinspringen. Mit Controller: Abzug halten/loslassen.
- * - 45°-Drehung: offene Hand schnell nach rechts/links wischen. Mit Controller: Stick kurz nach rechts/links.
+ * - Teleport: auf Boden/Sägeboden/Steg zeigen, Pinch halten → Ziel-Ring, loslassen = hin (0.484: alle begehbaren
+ *   Flächen, aus dem Keller an die Unterseite zeigen = hoch). Mit Controller: Abzug.
+ * - 45°-Drehung: offene Hand schnell nach rechts/links wischen. Mit Controller: Stick.
+ * - 0.484: auf eine Maschine zeigen + Pinch = Infotafel; 0.485: mit Preis, NGO/GO, Datenblättern, Videos, Aufschneiden
+ * - 0.485: Menü am linken Handgelenk (☰): Animation Start/Pause/Stop/Tempo, Kapa der Anlage, VR beenden
  *
- * Aufbau: eigene, leichte VR-Szene (vr-bake.ts: Sammelnetze je Farbe) – die Szene am PC bleibt unverändert.
- * Die Anlage ist in mm mit Z oben, WebXR rechnet in m mit Y oben: der „Rig“ (Standort des Betrachters) ist darum
- * um 1000 vergrößert und um X gekippt. Teleport/Drehen verschieben nur den Rig.
+ * Aufbau: eigene, leichte VR-Szene (vr-bake.ts) – die Szene am PC bleibt unverändert. Nur die Animation (Stämme)
+ * hängt live darin. Die Anlage ist in mm mit Z oben, WebXR rechnet in m mit Y oben: der „Rig“ (Standort des
+ * Betrachters) ist darum um 1000 vergrößert und um X gekippt. Teleport/Drehen verschieben nur den Rig.
  */
 import * as THREE from 'three';
 import { XRHandModelFactory } from 'three/examples/jsm/webxr/XRHandModelFactory.js';
 import { bakeForVr } from './vr-bake';
 import { StickTurn, SwipeDetector } from './vr-gestures';
 import { findTarget, prepareTargets, type VrTarget } from './vr-target';
+import { VrPanel, faceHead, panelBg, text } from './vr-panel';
+import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
+
+export type { VrInfo, VrMedia } from './vr-info';
 
 export interface VrStart {
-  /** Standpunkt auf dem Boden (mm, Anlagen-Koordinaten) */
+  /** Standpunkt (mm, Anlagen-Koordinaten; Z = Standhöhe) */
   at: THREE.Vector3;
   /** Blickrichtung waagrecht (Anlagen-Koordinaten, X/Y) */
   dir: THREE.Vector2;
+}
+
+/** 0.485: Animation aus der VR steuern */
+export interface VrAnim {
+  playing(): boolean;
+  play(on: boolean): void;
+  /** Stop = anhalten und zurück auf Anfang */
+  reset(): void;
+  tempo(): number;
+  step(d: 1 | -1): void;
+}
+
+/** 0.485: was die Seite der VR mitgibt */
+export interface VrHooks {
+  info?(uid: string): VrInfo | null;
+  /** Animation, falls geladen */
+  anim?(): VrAnim | null;
+  /** Animation laden (wie Knopf Kapa/Animation) */
+  animOpen?(): void;
+  /** Kapa der Anlage – Kennzahlen (wie Reiter 📊) */
+  capa?(): { label: string; value: string }[] | null;
 }
 
 export interface VrWalkOptions {
@@ -29,24 +56,20 @@ export interface VrWalkOptions {
   /** was in VR zu sehen ist (wird eingebacken) */
   roots: (THREE.Object3D | null | undefined)[];
   start: VrStart;
-  /** 0.484: Maschinen zum Anzeigen (Hüllquader in Weltkoordinaten) – darauf zeigen + Pinch = Infotafel */
+  /** Maschinen (Hüllquader in Weltkoordinaten) – darauf zeigen + Pinch = Infotafel */
   machines?: { uid: string; box: THREE.Box3 }[];
-  /** 0.484: Inhalt der Infotafel einer Maschine */
-  info?(uid: string): VrInfo | null;
+  /** 0.485: Besitzer eines Netzes (Maschinen-uid) – eigene Netze je Maschine (Aufschneiden) */
+  owner?(o: THREE.Object3D): string | null;
+  /** 0.485: lebende Ebene (Animation) – wird nicht eingebacken, sondern in die VR-Szene gehängt */
+  live?(): THREE.Object3D | null;
+  /** 0.485: je Bild (Animation weiterrechnen) */
+  onFrame?(dt: number): void;
+  hooks?: VrHooks;
   onEnd(): void;
   onStatus?(text: string, kind?: 'ok' | 'err'): void;
 }
 
 export interface VrWalk { end(): void }
-
-/** 0.484 Infotafel in VR (wie ⓘ am Bildschirm) */
-export interface VrInfo {
-  title: string;
-  sub?: string;
-  lines: string[];
-  /** Bild (z. B. Datenblatt als Bild) – URL wird erst bei Bedarf geholt */
-  image?(): Promise<string | null>;
-}
 
 /** Kann dieses Gerät/dieser Browser VR? (nur in der Brille bzw. mit PC-VR + Chrome/Edge) */
 export async function vrSupported(): Promise<boolean> {
@@ -70,6 +93,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'hand-tracking'] });
 
   const { renderer } = o;
+  const hooks = o.hooks ?? {};
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xdde4ec);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 2));
@@ -84,7 +108,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // Anlage einbacken (Quest = Handy-Leistung)
   let baked: Awaited<ReturnType<typeof bakeForVr>>;
   try {
-    baked = await bakeForVr(o.roots, { maxTris: 1_000_000 });
+    baked = await bakeForVr(o.roots, { maxTris: 1_000_000, owner: o.owner });
   } catch (e) {
     await session.end().catch(() => undefined);
     throw e;
@@ -107,44 +131,147 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   setYaw(rig, Math.atan2(-o.start.dir.x, o.start.dir.y));
   rig.position.set(o.start.at.x, o.start.at.y, o.start.at.z);
 
+  const head = new THREE.Vector3();
+  const headPos = () => cam.getWorldPosition(head);
+  /** Punkt `dist` mm vor dem Kopf (waagrecht), `dz` unter Augenhöhe */
+  const before = (dist: number, dz: number) => {
+    const h = headPos().clone();
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+    f.z = 0;
+    if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
+    f.normalize();
+    return { at: h.clone().addScaledVector(f, dist).setZ(h.z - dz), h };
+  };
+
   // Ziel-Ring für den Teleport
   const marker = new THREE.Mesh(new THREE.RingGeometry(180, 260, 40), new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }));
   marker.renderOrder = 10;
   marker.visible = false;
   scene.add(marker);
-  // 0.484: Maschine, auf die man zeigt – Rahmen
+  // Maschine, auf die man zeigt – Rahmen
   const pickBox = new THREE.Box3();
   const pickHelper = new THREE.Box3Helper(pickBox, 0x22d3ee);
   pickHelper.visible = false;
   scene.add(pickHelper);
-  // 0.484: Infotafel
-  let panel: THREE.Mesh | null = null;
-  const closePanel = () => {
-    if (!panel) return;
-    scene.remove(panel);
-    panel.geometry.dispose();
-    const mt = panel.material as THREE.MeshBasicMaterial;
-    mt.map?.dispose();
-    mt.dispose();
-    panel = null;
-  };
-  function showInfo(uid: string) {
-    const info = o.info?.(uid);
-    closePanel();
-    if (!info) return;
-    const p = makeInfoPanel(info);
-    // 1,1 m vor dem Kopf, leicht unter Augenhöhe, zum Betrachter gedreht
+
+  // ---------- Aufschneiden (0.485) ----------
+  const cutPlane = new Map<string, THREE.Plane>();
+  function setCut(uid: string, mode: CutMode) {
+    const meshes = baked.owners.get(uid) ?? [];
+    const m = machines.find((x) => x.uid === uid);
+    if (!m) return;
+    const c = m.box.getCenter(new THREE.Vector3());
     const h = headPos();
-    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
-    f.z = 0;
-    if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
-    f.normalize();
-    p.position.copy(h).addScaledVector(f, 1100);
-    p.position.z = h.z - 150;
-    p.quaternion.setFromAxisAngle(Z, Math.atan2(-f.x, f.y)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
-    scene.add(p);
-    panel = p;
+    let plane: THREE.Plane | null = null;
+    // die Hälfte zum Betrachter hin fällt weg – man schaut ins Innere
+    if (mode === 'long') plane = new THREE.Plane(new THREE.Vector3(h.x > c.x ? -1 : 1, 0, 0), h.x > c.x ? c.x : -c.x);
+    else if (mode === 'cross') plane = new THREE.Plane(new THREE.Vector3(0, h.y > c.y ? -1 : 1, 0), h.y > c.y ? c.y : -c.y);
+    if (plane) cutPlane.set(uid, plane); else cutPlane.delete(uid);
+    for (const me of meshes) {
+      const mt = me.material as THREE.MeshStandardMaterial;
+      mt.clippingPlanes = plane ? [plane] : null;
+      // Hüllen sind innen hohl: Rückseiten zeigen, sonst sieht man durch
+      mt.side = plane ? THREE.DoubleSide : THREE.FrontSide;
+      mt.needsUpdate = true;
+    }
   }
+  renderer.localClippingEnabled = true;
+
+  // ---------- Tafeln ----------
+  let info: InfoPanel | null = null;
+  const closeInfo = () => { info?.dispose(); info = null; };
+  const cutOf = new Map<string, CutMode>();
+  function showInfo(uid: string) {
+    const data = hooks.info?.(uid);
+    closeInfo();
+    if (!data) return;
+    const p = new InfoPanel(uid, data, (id) => {
+      if (id === 'close') closeInfo();
+      else if (id.startsWith('cut-')) {
+        const mode: CutMode = id === 'cut-long' ? 'long' : id === 'cut-cross' ? 'cross' : 'none';
+        p.cut = mode;
+        cutOf.set(uid, mode);
+        setCut(uid, mode);
+      }
+    });
+    p.cut = cutOf.get(uid) ?? 'none';
+    p.panel.redraw();
+    const { at, h } = before(1100, 250);
+    faceHead(p.mesh, at, h);
+    scene.add(p.mesh);
+    info = p;
+  }
+
+  // Menü (☰ am linken Handgelenk): Animation, Kapa, Beenden
+  let menuOpen = false;
+  const menu = new VrPanel(900, 1000, 0.75, (g, p) => drawMenu(g, p));
+  menu.mesh.visible = false;
+  scene.add(menu.mesh);
+  function drawMenu(g: CanvasRenderingContext2D, p: VrPanel) {
+    const W = p.W, X = 40;
+    panelBg(g, W, p.H, '#a855f7');
+    text(g, 'Menü', X, 92, 54, '#fff', true);
+    p.button({ id: 'close', x: W - 110, y: 28, w: 80, h: 70, label: '✕' });
+    let y = 150;
+    text(g, 'Animation', X, y, 38, '#a855f7', true);
+    y += 24;
+    const a = hooks.anim?.() ?? null;
+    if (!a) {
+      p.button({ id: 'anim-open', x: X, y, w: W - 2 * X, h: 90, label: '🪵 Animation laden', off: !hooks.animOpen });
+      y += 110;
+      text(g, 'Lädt die Stämme wie „Kapa / Animation“ am Bildschirm.', X, y + 10, 28, '#94a3b8');
+      y += 40;
+    } else {
+      const bw = (W - 2 * X - 3 * 16) / 4;
+      p.button({ id: 'anim-play', x: X, y, w: bw, h: 90, label: a.playing() ? '⏸ Pause' : '▶ Start', on: a.playing(), tone: '#16a34a' });
+      p.button({ id: 'anim-stop', x: X + (bw + 16), y, w: bw, h: 90, label: '⏹ Stop' });
+      p.button({ id: 'anim-slow', x: X + 2 * (bw + 16), y, w: bw, h: 90, label: '− langsamer' });
+      p.button({ id: 'anim-fast', x: X + 3 * (bw + 16), y, w: bw, h: 90, label: '+ schneller' });
+      y += 130;
+      text(g, `Tempo: ${String(a.tempo()).replace('.', ',')}×`, X, y, 34, '#e5e7eb');
+      y += 30;
+    }
+    y += 40;
+    text(g, 'Kapa der Anlage', X, y, 38, '#a855f7', true);
+    const k = hooks.capa?.() ?? null;
+    if (!k?.length) { y += 50; text(g, a ? 'Noch keine Kapa – Linie prüfen' : 'erst Animation laden', X, y, 30, '#94a3b8'); }
+    else for (const r of k.slice(0, 8)) {
+      y += 50;
+      text(g, r.label, X, y, 30, '#cbd5e1', false, 520);
+      text(g, r.value, X + 540, y, 32, '#fff', true, W - X - 560);
+    }
+    p.button({ id: 'help', x: X, y: p.H - 120, w: 380, h: 84, label: 'Hinweise zeigen' });
+    p.button({ id: 'exit', x: W - X - 380, y: p.H - 120, w: 380, h: 84, label: 'VR beenden', tone: '#dc2626', on: true });
+  }
+  function toggleMenu(force?: boolean) {
+    menuOpen = force ?? !menuOpen;
+    menu.mesh.visible = menuOpen;
+    if (menuOpen) {
+      const { at, h } = before(900, 350);
+      faceHead(menu.mesh, at, h);
+      menu.redraw();
+    }
+  }
+  function menuAction(id: string) {
+    const a = hooks.anim?.() ?? null;
+    if (id === 'close') toggleMenu(false);
+    else if (id === 'anim-open') hooks.animOpen?.();
+    else if (id === 'anim-play' && a) a.play(!a.playing());
+    else if (id === 'anim-stop' && a) a.reset();
+    else if (id === 'anim-slow' && a) a.step(-1);
+    else if (id === 'anim-fast' && a) a.step(1);
+    else if (id === 'help') { hint.visible = true; faceHead(hint, before(2000, 100).at, headPos()); hintUntil = performance.now() + 25_000; }
+    else if (id === 'exit') void session.end().catch(() => undefined);
+    menu.redraw();
+  }
+  // ☰-Knopf am Handgelenk (Hand oder linker Controller)
+  const wristBtn = new VrPanel(140, 140, 0.4, (g, p) => {
+    g.fillStyle = 'rgba(17,24,39,0.9)';
+    g.beginPath(); g.arc(70, 70, 66, 0, Math.PI * 2); g.fill();
+    p.button({ id: 'menu', x: 12, y: 12, w: 116, h: 116, label: '☰', on: menuOpen, tone: '#a855f7' });
+  });
+  wristBtn.mesh.visible = false;
+  scene.add(wristBtn.mesh);
 
   // kurzes Abdunkeln beim Springen/Drehen (angenehmer für den Magen)
   const fade = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false }));
@@ -154,10 +281,14 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   let fadeT = 0;
   const flash = () => { fadeT = 0.22; };
 
-  // Hinweis-Tafel vor dem Startpunkt
+  // Hinweis-Tafel vor dem Startpunkt (2 m vor dem Rig, Augenhöhe)
   const hint = makeHint();
   scene.add(hint);
-  placeHint(hint, rig);
+  {
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rig.quaternion).setZ(0).normalize();
+    const h = rig.position.clone().setZ(rig.position.z + 1600);
+    faceHead(hint, h.clone().addScaledVector(fwd, 2000).setZ(rig.position.z + 1500), h);
+  }
   let hintUntil = performance.now() + 25_000;
 
   // Hände + Controller (beide Wege gleichzeitig – je nachdem, was die Brille gerade erkennt)
@@ -169,11 +300,16 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     source: XRInputSource | null;
     aiming: boolean;
     target: VrTarget | null;
-    /** 0.484: zeigt auf diese Maschine (Pinch loslassen = Infotafel) */
+    /** zeigt auf diese Maschine (Pinch loslassen = Infotafel) */
     machine: string | null;
+    /** zeigt auf diesen Knopf einer Tafel */
+    over: { panel: VrPanel; id: string | null } | null;
+    /** Pinch begann auf diesem Knopf */
+    pressing: { panel: VrPanel; id: string } | null;
     ray: THREE.Line;
     swipe: SwipeDetector;
     stick: StickTurn;
+    menuBtn: boolean;
     off: (() => void)[];
   }
   const inputs: Input[] = [];
@@ -192,17 +328,27 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     pad.visible = false;
     grip.add(pad);
     rig.add(ctrl, grip, hand);
-    const inp: Input = { ctrl, grip, hand, source: null, aiming: false, target: null, machine: null, ray, swipe: new SwipeDetector(), stick: new StickTurn(), off: [] };
+    const inp: Input = { ctrl, grip, hand, source: null, aiming: false, target: null, machine: null, over: null, pressing: null, ray, swipe: new SwipeDetector(), stick: new StickTurn(), menuBtn: false, off: [] };
     const on = <K extends string>(t: THREE.Object3D, type: K, fn: (e: { data?: XRInputSource }) => void) => {
       const f = fn as unknown as THREE.EventListener<object, string, THREE.Object3D>;
       (t as unknown as THREE.EventDispatcher).addEventListener(type as never, f as never);
       inp.off.push(() => (t as unknown as THREE.EventDispatcher).removeEventListener(type as never, f as never));
     };
     on(ctrl, 'connected', (e) => { inp.source = e.data ?? null; ray.visible = true; pad.visible = !e.data?.hand; });
-    on(ctrl, 'disconnected', () => { inp.source = null; inp.aiming = false; ray.visible = false; pad.visible = false; });
-    // Pinch (Hand) bzw. Abzug (Controller): halten = zielen, loslassen = springen
-    on(ctrl, 'selectstart', () => { inp.aiming = true; });
+    on(ctrl, 'disconnected', () => { inp.source = null; inp.aiming = false; inp.pressing = null; ray.visible = false; pad.visible = false; });
+    // Pinch (Hand) bzw. Abzug (Controller): auf Knopf = drücken; sonst halten = zielen, loslassen = springen/Infos
+    on(ctrl, 'selectstart', () => {
+      if (inp.over?.id) { inp.pressing = { panel: inp.over.panel, id: inp.over.id }; return; }
+      if (inp.over) return; // auf die Tafel, aber kein Knopf
+      inp.aiming = true;
+    });
     on(ctrl, 'selectend', () => {
+      if (inp.pressing) {
+        const p = inp.pressing;
+        inp.pressing = null;
+        if (inp.over?.panel === p.panel && inp.over.id === p.id) press(p.panel, p.id);
+        return;
+      }
       if (inp.aiming && inp.machine) showInfo(inp.machine);
       else if (inp.aiming && inp.target) jumpTo(inp.target.at);
       inp.aiming = false;
@@ -212,14 +358,18 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     inputs.push(inp);
   }
 
-  const head = new THREE.Vector3();
-  const headPos = () => cam.getWorldPosition(head);
+  function press(panel: VrPanel, id: string) {
+    if (panel === wristBtn) { toggleMenu(); wristBtn.redraw(); }
+    else if (panel === menu) menuAction(id);
+    else if (info && panel === info.panel) info.press(id);
+  }
+
   function jumpTo(p: THREE.Vector3) {
     const h = headPos();
     rig.position.x += p.x - h.x;
     rig.position.y += p.y - h.y;
     rig.position.z = p.z; // 0.484: auch auf Sägeboden, Stege, Treppen
-    closePanel();
+    closeInfo();
     flash();
     hintUntil = Math.min(hintUntil, performance.now() + 4000);
   }
@@ -233,26 +383,75 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     flash();
   }
 
+  /** ☰ schwebt über dem linken Handgelenk (Hand) bzw. am linken Controller */
+  let wristOwner: Input | null = null;
+  const wp = new THREE.Vector3();
+  function placeWristButton() {
+    wristOwner = inputs.find((i) => i.source?.handedness === 'left') ?? null;
+    const src = wristOwner?.source;
+    let ok = false;
+    if (wristOwner && src) {
+      const j = src.hand ? (wristOwner.hand.joints as Record<string, THREE.Object3D | undefined>)['wrist'] : wristOwner.grip;
+      if (j && j.visible !== false) { j.getWorldPosition(wp); ok = true; }
+    }
+    wristBtn.mesh.visible = ok;
+    if (!ok) return;
+    wp.z += 70; // 7 cm über dem Handgelenk
+    faceHead(wristBtn.mesh, wp, headPos());
+  }
+
   const origin = new THREE.Vector3(), dir = new THREE.Vector3(), right = new THREE.Vector3();
   const wrist = new THREE.Vector3();
   const ray3 = new THREE.Ray(), hitP = new THREE.Vector3();
+  let menuTick = 0;
+  let curLive: THREE.Object3D | null = null;
   const update = (time: number, dt: number) => {
+    // Animation live: Ebene in die VR-Szene hängen und weiterrechnen
+    const live = o.live?.() ?? null;
+    if (curLive && curLive !== live && curLive.parent === scene) scene.remove(curLive);
+    curLive = live;
+    if (live && live.parent !== scene) scene.add(live);
+    o.onFrame?.(dt);
+    if (menuOpen && (menuTick += dt) > 0.5) { menuTick = 0; menu.redraw(); }
+
     right.set(1, 0, 0).applyQuaternion(cam.quaternion); // Blick-Rechts im Raum der Brille (Y oben)
     const rl = Math.hypot(right.x, right.z) || 1;
     marker.visible = false;
     pickHelper.visible = false;
+    placeWristButton();
+    const hovers = new Map<VrPanel, string | null>();
+    const panels = [wristBtn, menu, info?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
+      inp.over = null;
       if (!src) continue;
-      // Ziel suchen: Maschine (→ Infos) oder begehbare Fläche (→ springen)
+      inp.ctrl.getWorldPosition(origin);
+      dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
+      const rayMat = inp.ray.material as THREE.LineBasicMaterial;
+      // 1. Tafeln (Menü, Infotafel, ☰) gehen vor
+      if (!inp.aiming) {
+        let best: { panel: VrPanel; id: string | null; dist: number } | null = null;
+        for (const p of panels) {
+          // die eigene Hand zeigt nicht auf ihren eigenen ☰-Knopf
+          if (p === wristBtn && wristOwner === inp) continue;
+          const h = p.hit(origin, dir);
+          if (h && (!best || h.dist < best.dist)) best = { panel: p, id: h.id, dist: h.dist };
+        }
+        if (best) {
+          inp.over = { panel: best.panel, id: best.id };
+          if (best.id) hovers.set(best.panel, best.id);
+          inp.ray.scale.z = best.dist / RIG_SCALE;
+          rayMat.color.setHex(best.id ? 0xa855f7 : 0xffffff);
+          rayMat.opacity = 0.9;
+        }
+      }
+      // 2. Ziel suchen: Maschine (→ Infos) oder begehbare Fläche (→ springen)
       if (inp.aiming) {
-        inp.ctrl.getWorldPosition(origin);
-        dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
         const h = headPos();
         inp.target = findTarget(walkable, origin, dir, h, MAX_JUMP);
         inp.machine = null;
         const surf = inp.target ? origin.distanceTo(inp.target.at) : Infinity;
-        if (o.info && machines.length) {
+        if (hooks.info && machines.length) {
           ray3.set(origin, dir);
           let best = Infinity;
           for (const m of machines) {
@@ -263,7 +462,6 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
             if (d < best && d < surf + 1 && !m.box.containsPoint(origin)) { best = d; inp.machine = m.uid; pickBox.copy(m.box); }
           }
         }
-        const len = inp.machine ? 0 : inp.target ? surf : 3 * RIG_SCALE;
         if (inp.machine) {
           pickHelper.visible = true;
           inp.ray.scale.z = (Number.isFinite(surf) ? Math.min(surf, origin.distanceTo(pickBox.getCenter(hitP))) : origin.distanceTo(pickBox.getCenter(hitP))) / RIG_SCALE;
@@ -271,33 +469,40 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
           marker.position.set(inp.target.at.x, inp.target.at.y, inp.target.at.z + 5);
           (marker.material as THREE.MeshBasicMaterial).color.setHex(inp.target.up ? 0x3b82f6 : 0x22c55e);
           marker.visible = true;
-          inp.ray.scale.z = len / RIG_SCALE;
+          inp.ray.scale.z = surf / RIG_SCALE;
         } else inp.ray.scale.z = 3;
-        (inp.ray.material as THREE.LineBasicMaterial).color.setHex(inp.machine ? 0x22d3ee : inp.target ? (inp.target.up ? 0x3b82f6 : 0x22c55e) : 0xef4444);
-        (inp.ray.material as THREE.LineBasicMaterial).opacity = 0.9;
-      } else {
+        rayMat.color.setHex(inp.machine ? 0x22d3ee : inp.target ? (inp.target.up ? 0x3b82f6 : 0x22c55e) : 0xef4444);
+        rayMat.opacity = 0.9;
+      } else if (!inp.over) {
         inp.ray.scale.z = 0.6;
-        (inp.ray.material as THREE.LineBasicMaterial).color.setHex(0xffffff);
-        (inp.ray.material as THREE.LineBasicMaterial).opacity = 0.45;
+        rayMat.color.setHex(0xffffff);
+        rayMat.opacity = 0.45;
       }
-      // Controller-Stick: 45° drehen
-      const ax = src.gamepad?.axes;
+      // Controller: Stick = 45° drehen, Taste X (links) = Menü
+      const gp = src.gamepad;
+      const ax = gp?.axes;
       if (ax && ax.length) {
         const x = ax.length >= 4 ? ax[2] : ax[0];
         const s = inp.stick.push(x);
         if (s) turn(s);
       }
-      // Hand: Wischen = 45° drehen
+      if (gp && !src.hand) {
+        const b = !!gp.buttons[4]?.pressed;
+        if (b && !inp.menuBtn && src.handedness === 'left') { toggleMenu(); wristBtn.redraw(); }
+        inp.menuBtn = b;
+      }
+      // Hand: Wischen = 45° drehen (nicht beim Zeigen auf eine Tafel)
       if (src.hand) {
         const j = (inp.hand.joints as Record<string, THREE.Object3D | undefined>)['wrist'];
         if (j?.visible) {
           wrist.copy(j.position);
-          const pinching = inp.aiming || !!(inp.hand as unknown as { inputState?: { pinching: boolean } }).inputState?.pinching;
+          const pinching = inp.aiming || !!inp.pressing || !!(inp.hand as unknown as { inputState?: { pinching: boolean } }).inputState?.pinching;
           const s = inp.swipe.push({ t: time / 1000, x: wrist.x, y: wrist.y, z: wrist.z }, right.x / rl, right.z / rl, pinching);
-          if (s) turn(s);
+          if (s && !inp.over) turn(s);
         }
       }
     }
+    for (const p of [wristBtn, menu, info?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -330,6 +535,10 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     ended = true;
     renderer.setAnimationLoop(null);
     renderer.xr.enabled = false;
+    closeInfo();
+    // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
+    const live = o.live?.();
+    if (live && live.parent === scene) scene.remove(live);
     for (const inp of inputs) {
       for (const f of inp.off) f();
       inp.ctrl.remove(inp.ray);
@@ -377,99 +586,26 @@ function makeFloor(renderer: THREE.WebGLRenderer): THREE.Mesh {
 
 function makeHint(): THREE.Mesh {
   const c = document.createElement('canvas');
-  c.width = 1024; c.height = 460;
+  c.width = 1024; c.height = 520;
   const g = c.getContext('2d')!;
   g.fillStyle = 'rgba(17,24,39,0.86)';
-  g.beginPath(); g.roundRect(0, 0, 1024, 460, 36); g.fill();
+  g.beginPath(); g.roundRect(0, 0, 1024, 520, 36); g.fill();
   g.fillStyle = '#fff';
   g.font = 'bold 50px system-ui, sans-serif';
   g.fillText('VR-Begehung', 48, 82);
-  g.font = '38px system-ui, sans-serif';
+  g.font = '36px system-ui, sans-serif';
   const lines = [
     'Springen: auf Boden/Sägeboden zeigen, Pinch halten,',
     '   loslassen = hin (blau = hoch durch die Decke)',
     'Infos: auf eine Maschine zeigen, Pinch + loslassen',
     'Drehen 45°: offene Hand schnell zur Seite wischen',
-    'Controller: Abzug = springen/Infos, Stick = drehen',
+    'Menü (Animation, Kapa): auf ☰ am linken Handgelenk',
+    'Controller: Abzug, Stick = drehen, Taste X = Menü',
   ];
-  lines.forEach((l, i) => g.fillText(l, 48, 158 + i * 62));
+  lines.forEach((l, i) => g.fillText(l, 48, 152 + i * 58));
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1024 * 1.4, 460 * 1.4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1024 * 1.4, 520 * 1.4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
   m.renderOrder = 15;
   return m;
-}
-
-/** Tafel 2 m vor dem Startpunkt, auf Augenhöhe, zum Betrachter gedreht */
-function placeHint(hint: THREE.Mesh, rig: THREE.Object3D) {
-  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rig.quaternion);
-  fwd.z = 0;
-  fwd.normalize();
-  hint.position.copy(rig.position).addScaledVector(fwd, 2000);
-  hint.position.z = 1500;
-  // Ebene steht senkrecht (XZ) und schaut zum Betrachter
-  hint.quaternion.setFromAxisAngle(Z, Math.atan2(-fwd.x, fwd.y)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
-}
-
-/** 0.484 Infotafel: Leinwand 1024 px breit, ca. 0,9 m in der Brille; Bild wird nachgeladen */
-function makeInfoPanel(info: VrInfo): THREE.Mesh {
-  const W = 1024, PAD = 44;
-  const c = document.createElement('canvas');
-  const lineH = 50;
-  const IMG_H = info.image ? 420 : 0;
-  const H = PAD * 2 + 70 + (info.sub ? 52 : 0) + 20 + info.lines.length * lineH + (IMG_H ? IMG_H + 24 : 0) + 56;
-  c.width = W; c.height = H;
-  const g = c.getContext('2d')!;
-  const draw = (img?: HTMLImageElement) => {
-    g.clearRect(0, 0, W, H);
-    g.fillStyle = 'rgba(17,24,39,0.92)';
-    g.beginPath(); g.roundRect(0, 0, W, H, 32); g.fill();
-    g.fillStyle = '#22d3ee';
-    g.fillRect(0, 0, 14, H);
-    let y = PAD + 52;
-    g.fillStyle = '#fff';
-    g.font = 'bold 54px system-ui, sans-serif';
-    g.fillText(fit(g, info.title, W - PAD * 2), PAD, y);
-    if (info.sub) { y += 52; g.font = '34px system-ui, sans-serif'; g.fillStyle = '#94a3b8'; g.fillText(fit(g, info.sub, W - PAD * 2), PAD, y); }
-    y += 20;
-    g.font = '38px system-ui, sans-serif';
-    g.fillStyle = '#e5e7eb';
-    for (const l of info.lines) { y += lineH; g.fillText(fit(g, l, W - PAD * 2), PAD, y); }
-    if (IMG_H) {
-      y += 24;
-      if (img) {
-        const k = Math.min((W - PAD * 2) / img.width, IMG_H / img.height);
-        const w = img.width * k, h = img.height * k;
-        g.fillStyle = '#fff';
-        g.fillRect(PAD, y, w, h);
-        g.drawImage(img, PAD, y, w, h);
-      } else { g.fillStyle = '#64748b'; g.font = '30px system-ui, sans-serif'; g.fillText('Datenblatt wird geladen …', PAD, y + 40); }
-      y += IMG_H;
-    }
-    g.fillStyle = '#64748b';
-    g.font = '28px system-ui, sans-serif';
-    g.fillText('Schließt beim nächsten Sprung oder mit der nächsten Maschine', PAD, H - PAD + 10);
-  };
-  draw();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const S = 0.9; // mm je Pixel → 1024 px ≈ 0,92 m
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(W * S, H * S), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
-  m.renderOrder = 16;
-  void info.image?.().then((url) => {
-    if (!url) return;
-    const im = new Image();
-    im.crossOrigin = 'anonymous';
-    im.onload = () => { draw(im); tex.needsUpdate = true; };
-    im.onerror = () => { draw(); };
-    im.src = url;
-  }).catch(() => undefined);
-  return m;
-}
-
-function fit(g: CanvasRenderingContext2D, t: string, w: number): string {
-  if (g.measureText(t).width <= w) return t;
-  let s = t;
-  while (s.length > 1 && g.measureText(`${s}…`).width > w) s = s.slice(0, -1);
-  return `${s}…`;
 }

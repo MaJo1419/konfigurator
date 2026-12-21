@@ -83,6 +83,14 @@ export interface AnimationBar {
   syncStored(): void;
   /** 0.328: noch nicht Gespeichertes sofort speichern (Tab/Fenster verlassen) */
   flush(): void;
+  /** 0.485 VR-Menü: Abspielen/Anhalten, Stop, Tempo */
+  vr: {
+    playing(): boolean;
+    play(on: boolean): void;
+    tempo(): number;
+    /** +1 schneller, −1 langsamer (Stufen wie in der Leiste) */
+    step(d: 1 | -1): void;
+  };
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
@@ -998,5 +1006,16 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   return { close, syncStored, flush: () => { if (unsaved) saveNow(); }, capa: () => (path ? capaReport(path.stations, lineProc, s, loopOf) : null),
     ctrlOpen: () => !ctrl.classList.contains('folded'),
     fold: () => { if (!ctrl.classList.contains('folded')) ctrl.querySelector<HTMLElement>('[data-a="fold"]')?.click(); }, togglePlay: () => setPlay(!playing),
-    reset: () => { setPlay(false); t = 0; followN = -1; if (goTimes.length) { goTimes = []; sched = schedNow(); } } };
+    reset: () => { setPlay(false); t = 0; followN = -1; if (goTimes.length) { goTimes = []; sched = schedNow(); } },
+    vr: {
+      playing: () => playing,
+      play: (on) => setPlay(on),
+      tempo: () => tempo,
+      step: (d) => {
+        const i = TEMPOS.indexOf(tempo);
+        const next = TEMPOS[Math.max(0, Math.min(TEMPOS.length - 1, (i < 0 ? TEMPOS.indexOf(1) : i) + d))];
+        tempo = next;
+        ctrl.querySelectorAll<HTMLElement>('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.tempoV) === next)));
+      },
+    } };
 }

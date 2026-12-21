@@ -75,6 +75,8 @@ import { createRadialMenu, type RadialItem } from './radial-menu';
 import { loadRadial, saveRadial, GROUP_ORDER, type PlantFn } from './plant-functions';
 import { openRadialConfig } from './radial-config';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
+import { clipPlay } from '@/domain/clip-link';
+import type { VrHooks, VrInfo, VrMedia } from '@/render3d/vr-walk';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -3882,31 +3884,79 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return false;
   }
 
-  /** 0.484 (Basti): Infotafel in VR – Kurzzeichen, Name, Position, Kennung, Maße, Datenblatt als Bild */
-  function vrInfo(uid: string) {
+  /** 0.485: fürs VR geladen (Preis/Optionen je Position) */
+  let vrOffer: { mod: typeof import('@/domain/offer') | null; offer: import('@/domain/offer').Offer | null } = { mod: null, offer: null };
+  /**
+   * 0.484/0.485 (Basti): Infotafel in VR – Kurzzeichen, Name, Position, Kennung, Maße, Preis, NGO/GO,
+   * Datenblätter (PDF als Bild) und Clips (hochgeladene Videos spielen, Links nur am PC)
+   */
+  function vrInfo(uid: string): VrInfo | null {
     const p = project;
     const it = p?.items.find((x) => x.uid === uid);
     const { byId } = maps();
     const a = it && byId.get(it.assetId);
     if (!p || !it || !a) return null;
     const tag = itemLabels(p.items, byId, catalog ?? undefined).get(uid) ?? '';
-    const pos = positionNumbers(p.items, (x) => byId.has(x.assetId)).get(uid)?.pos;
+    if (vrOffer.mod && !vrOffer.offer && catalog) vrOffer.offer = vrOffer.mod.buildOffer(p.items, catalog);
+    const op = vrOffer.offer?.positions.find((x) => x.uid === uid);
+    const pos = op?.pos ?? positionNumbers(p.items, (x) => byId.has(x.assetId)).get(uid)?.pos;
     const d = a.dims;
     const mm = (v: number) => Math.round(v).toLocaleString('de-DE');
     const lines = [
       pos ? `Position ${pos}` : '',
       `Kennung: ${kennung(a)}`,
-      d ? `Maße L × B × H: ${mm(d.laenge)} × ${mm(d.breite)} × ${mm(d.hoehe)} mm` : '',
-      (a.sheets?.length || a.clips?.length) ? `${a.sheets?.length ?? 0} Datenblatt/-blätter · ${a.clips?.length ?? 0} Clip(s) – am PC über ⓘ` : '',
+      op?.code ? `Maschinencode: ${op.code}` : '',
+      op?.specs ? firstLine(op.specs) : d ? `Maße L × B × H: ${mm(d.laenge)} × ${mm(d.breite)} × ${mm(d.hoehe)} mm` : '',
     ].filter(Boolean);
-    const sheet = a.sheets?.find((x) => x.mime.startsWith('image/'));
+    const options = (op?.accessories ?? []).map((x) => `${x.go ? 'GO' : x.art}: ${firstLine(x.text)}${x.price ? ` · ${formatEuro(x.price)}` : ''}`);
+    const price = op ? `Preis: ${formatEuro(op.total)}` : undefined;
+    if (op?.accessoryPrice) lines.push(`Maschine ${formatEuro(op.machinePrice)} + Optionen ${formatEuro(op.accessoryPrice)}`);
+    const fileUrl = (path: string) => import('@/data/model-storage').then((m) => m.fileUrl(path));
+    const media: VrMedia[] = [
+      ...(a.sheets ?? []).map((sh): VrMedia => ({
+        kind: 'image',
+        name: sh.fileName.replace(/\.(pdf|jpe?g|png|webp)$/i, ''),
+        url: sh.mime === 'application/pdf'
+          ? async () => {
+            const url = await fileUrl(sh.path);
+            const { pdfPageImage } = await import('@/ui/pdf-thumb');
+            return pdfPageImage(`vr:${sh.path}`, () => fetch(url).then((r) => r.blob()), 0, 1400);
+          }
+          : () => fileUrl(sh.path),
+      })),
+      ...(a.clips ?? []).map((c): VrMedia => {
+        if (c.path) return { kind: 'video', name: c.title, url: () => fileUrl(c.path!) };
+        const play = c.url ? clipPlay(c.url) : null;
+        return play?.kind === 'video' ? { kind: 'video', name: c.title, url: async () => play.src } : { kind: 'link', name: c.title, url: async () => null };
+      }),
+    ];
     return {
       title: `${firstLine(tag) ? `${firstLine(tag)} · ` : ''}${firstLine(displayName(a))}`,
-      sub: it.groupRun?.name ? `Gruppe: ${it.groupRun.name}` : undefined,
+      sub: [op?.subtitle, it.groupRun?.name ? `Gruppe: ${it.groupRun.name}` : ''].filter(Boolean).join(' · ') || undefined,
       lines,
-      image: sheet ? () => import('@/data/model-storage').then((m) => m.fileUrl(sheet.path)) : undefined,
+      price,
+      options,
+      media,
     };
   }
+
+  let vrCapa: { at: number; v: { label: string; value: string }[] | null } = { at: 0, v: null };
+  /** 0.485: VR-Menü – Animation steuern, Kapa der Anlage */
+  const vrHooks: VrHooks = {
+    info: vrInfo,
+    anim: () => {
+      const b = animBar;
+      if (!b) return null;
+      return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step };
+    },
+    animOpen: () => { void ensureAnimation(); },
+    // Kapa-Rechnung höchstens alle 3 s (das Menü zeichnet sich zweimal pro Sekunde neu)
+    capa: () => {
+      const now = performance.now();
+      if (now - vrCapa.at > 3000) vrCapa = { at: now, v: animBar?.capa()?.kpis.map((k) => ({ label: k.label, value: k.value })) ?? null };
+      return vrCapa.v;
+    },
+  };
 
   /**
    * 0.483 (Basti): VR-Begehung – Anlage in der Brille (Meta Quest 3/3S) per WebXR. Die Anfrage an die Brille
@@ -3923,13 +3973,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const btn = root.querySelector<HTMLButtonElement>('[data-action="vr"]');
     if (btn) btn.disabled = true;
     toast('VR startet – Brille aufsetzen …');
-    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k), vrInfo).catch((e: unknown) => {
+    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k), vrHooks).catch((e: unknown) => {
       if (btn) btn.disabled = false;
       const msg = e instanceof Error ? e.message : String(e);
       toast(/NotSupported|not supported|kein WebXR/i.test(msg)
         ? 'In VR ansehen: dieser Browser kann kein VR – bitte im Browser der Meta Quest öffnen'
         : `VR konnte nicht starten: ${msg}`, 'err');
-    });
+    });    // nach der Anfrage an die Brille: Angebots-Rechnung für Preis/Optionen auf den Tafeln nachladen
+    vrOffer = { mod: null, offer: null };
+    void import('@/domain/offer').then((m) => { vrOffer.mod = m; });
   }
 
   /** 0.305 (Basti): ganze Linie als STEP (Solid Edge) oder IFC (Tekla) */
