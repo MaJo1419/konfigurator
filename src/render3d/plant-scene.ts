@@ -13,7 +13,7 @@ import { portInfoText, portLabel, type Port, type PortDef, type V3 } from '@/dom
 import { assetPorts, portClass, turnPorts } from './ports';
 import { swapLR } from '@/domain/twin';
 import { createViewCube } from './view-cube';
-import { startVrWalk } from './vr-walk';
+import { startVrWalk, type VrInfo } from './vr-walk';
 import { contextAction, pickByBox, RIGHT_CLICK_PX } from './pick-box';
 import { boxHits, isCrossing, rectFrom } from './box-select';
 
@@ -375,7 +375,7 @@ export interface PlantScene {
    * 0.483 VR-Begehung: Anlage per WebXR in der Brille zeigen. Direkt aus dem Klick aufrufen (Browser verlangt
    * eine Nutzeraktion). Das 3D am Bildschirm ruht, solange die Brille läuft. `onEnd` = Brille wieder aus.
    */
-  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void): Promise<void>;
+  enterVr(onEnd?: () => void, onStatus?: (text: string, kind?: 'ok' | 'err') => void, info?: (uid: string) => VrInfo | null): Promise<void>;
   vrActive(): boolean;
   dispose(): void;
 }
@@ -3363,13 +3363,26 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
     projectView: viewOf,
     exportObjects,
     vrActive: () => vrOn,
-    async enterVr(onEnd, onStatus) {
+    async enterVr(onEnd, onStatus, info) {
       if (vrOn) return;
       // Standpunkt: 4 m vor dem Punkt, auf den die Kamera gerade schaut, Blick in dieselbe Richtung
       const d = new THREE.Vector2(controls.target.x - camera.position.x, controls.target.y - camera.position.y);
       if (d.lengthSq() < 1) d.set(0, 1);
       d.normalize();
       const at = new THREE.Vector3(controls.target.x - d.x * 4000, controls.target.y - d.y * 4000, 0);
+      // 0.484 (Basti): auf dem Sägeboden anfangen, nicht im Keller darunter
+      hallRoot?.traverseVisible((c) => {
+        if (c.name !== 'Sägeboden' || !(c as THREE.Mesh).isMesh) return;
+        const b = new THREE.Box3().setFromObject(c);
+        if (at.x >= b.min.x && at.x <= b.max.x && at.y >= b.min.y && at.y <= b.max.y) at.z = Math.max(at.z, b.max.z);
+      });
+      // 0.484: Maschinen als Hüllquader – darauf zeigen = Infotafel
+      const machines: { uid: string; box: THREE.Box3 }[] = [];
+      for (const n of nodes.values()) {
+        if (!n.obj || n.off || !n.group.visible || n.uid === '__new') continue;
+        const box = new THREE.Box3().setFromObject(n.group);
+        if (!box.isEmpty()) machines.push({ uid: n.uid, box });
+      }
       if (drag) endDrag(true);
       vrOn = true;
       const finish = () => {
@@ -3383,6 +3396,8 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           renderer,
           roots: [world, fenceRoot, hallRoot, walkRoot, subRoot, impRoot, mirRoot],
           start: { at, dir: d },
+          machines,
+          info,
           onEnd: finish,
           onStatus,
         });

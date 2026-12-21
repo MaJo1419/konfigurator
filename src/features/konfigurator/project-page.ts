@@ -3882,6 +3882,32 @@ export function renderProjectPage(root: HTMLElement): () => void {
     return false;
   }
 
+  /** 0.484 (Basti): Infotafel in VR – Kurzzeichen, Name, Position, Kennung, Maße, Datenblatt als Bild */
+  function vrInfo(uid: string) {
+    const p = project;
+    const it = p?.items.find((x) => x.uid === uid);
+    const { byId } = maps();
+    const a = it && byId.get(it.assetId);
+    if (!p || !it || !a) return null;
+    const tag = itemLabels(p.items, byId, catalog ?? undefined).get(uid) ?? '';
+    const pos = positionNumbers(p.items, (x) => byId.has(x.assetId)).get(uid)?.pos;
+    const d = a.dims;
+    const mm = (v: number) => Math.round(v).toLocaleString('de-DE');
+    const lines = [
+      pos ? `Position ${pos}` : '',
+      `Kennung: ${kennung(a)}`,
+      d ? `Maße L × B × H: ${mm(d.laenge)} × ${mm(d.breite)} × ${mm(d.hoehe)} mm` : '',
+      (a.sheets?.length || a.clips?.length) ? `${a.sheets?.length ?? 0} Datenblatt/-blätter · ${a.clips?.length ?? 0} Clip(s) – am PC über ⓘ` : '',
+    ].filter(Boolean);
+    const sheet = a.sheets?.find((x) => x.mime.startsWith('image/'));
+    return {
+      title: `${firstLine(tag) ? `${firstLine(tag)} · ` : ''}${firstLine(displayName(a))}`,
+      sub: it.groupRun?.name ? `Gruppe: ${it.groupRun.name}` : undefined,
+      lines,
+      image: sheet ? () => import('@/data/model-storage').then((m) => m.fileUrl(sheet.path)) : undefined,
+    };
+  }
+
   /**
    * 0.483 (Basti): VR-Begehung – Anlage in der Brille (Meta Quest 3/3S) per WebXR. Die Anfrage an die Brille
    * muss direkt aus dem Klick kommen, darum ohne Warten davor.
@@ -3897,7 +3923,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const btn = root.querySelector<HTMLButtonElement>('[data-action="vr"]');
     if (btn) btn.disabled = true;
     toast('VR startet – Brille aufsetzen …');
-    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k)).catch((e: unknown) => {
+    scene.enterVr(() => { if (btn) btn.disabled = false; }, (t, k) => toast(t, k), vrInfo).catch((e: unknown) => {
       if (btn) btn.disabled = false;
       const msg = e instanceof Error ? e.message : String(e);
       toast(/NotSupported|not supported|kein WebXR/i.test(msg)
