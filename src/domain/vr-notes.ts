@@ -15,6 +15,8 @@ export interface VrNote {
   /** gesprochener/getippter Text (optional) */
   text?: string;
   photo?: PhotoRef;
+  /** 0.501: ausgeblendet (in der Brille nur im Notiz-Modus blass zu sehen) */
+  hidden?: boolean;
   createdAt: number;
 }
 

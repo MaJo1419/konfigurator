@@ -35,3 +35,43 @@ describe('farScale (0.500)', () => {
     expect(farScale(50_000)).toBe(8);
   });
 });
+
+describe('VrMeasure gespeichert (0.501)', () => {
+  it('neues Maß wird gespeichert, ausgeblendet, gelöscht; sync übernimmt fremde Änderungen', async () => {
+    const g = globalThis as unknown as { document?: unknown };
+    const orig = g.document;
+    const noop = () => undefined;
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : noop), set: () => true });
+    g.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+    try {
+      const { VrMeasure } = await import('./vr-measure');
+      // Boden 20 × 20 m bei Z = 0
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(20000, 20000));
+      floor.updateMatrixWorld(true);
+      let saved: import('@/domain/vr-measures').VrMeasureRec[] = [];
+      const m = new VrMeasure([floor], [], (l) => { saved = l; });
+      const head = new THREE.Vector3(0, 0, 1700);
+      const down = (x: number, y: number) => new THREE.Vector3(x, y, -1700).normalize();
+      m.active = true;
+      m.aim(head, down(1000, 0), head); expect(m.click()).toBe(true);
+      m.aim(head, down(3000, 0), head); expect(m.click()).toBe(true);
+      expect(saved).toHaveLength(1);
+      expect(Math.round(Math.hypot(saved[0]!.b[0] - saved[0]!.a[0], saved[0]!.b[1] - saved[0]!.a[1]))).toBe(2000);
+      // Messen aus: Maß bleibt (gespeichert und sichtbar)
+      m.active = false;
+      expect(m.count).toBe(1);
+      // per sync (z. B. am PC ausgeblendet) – bleibt in der Liste
+      m.sync([{ ...saved[0]!, hidden: true }]);
+      expect(m.count).toBe(1);
+      // am PC gelöscht
+      m.sync([]);
+      expect(m.count).toBe(0);
+      // letztes Maß weg (↩) speichert die leere Liste
+      m.sync(saved);
+      m.active = true;
+      m.undo();
+      expect(saved).toHaveLength(0);
+      m.dispose();
+    } finally { g.document = orig; }
+  });
+});

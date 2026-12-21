@@ -16,6 +16,8 @@ export interface PanelButton {
   round?: boolean;
   /** 0.489: kleiner Name unter dem Symbol (nur bei round) */
   sub?: string;
+  /** 0.501: unsichtbar (nur Trefferfläche, z. B. ganzes Notiz-Schild) */
+  ghost?: boolean;
 }
 
 export type PanelDraw = (g: CanvasRenderingContext2D, p: VrPanel) => void;
@@ -51,7 +53,7 @@ export class VrPanel {
     this.buttons = [];
     this.g.clearRect(0, 0, this.W, this.H);
     this.draw(this.g, this);
-    for (const b of this.buttons) drawButton(this.g, b, b.id === this.hover);
+    for (const b of this.buttons) if (!b.ghost) drawButton(this.g, b, b.id === this.hover);
     this.tex.needsUpdate = true;
   }
 

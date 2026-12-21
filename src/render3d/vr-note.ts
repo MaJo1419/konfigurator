@@ -21,16 +21,19 @@ function speechCtor(): SpeechCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** Tafel zum Anlegen einer Notiz */
+/** Tafel zum Anlegen einer Notiz – 0.501 auch zum Bearbeiten (`edit` = vorhandene Notiz) */
 export class NotePanel {
   readonly panel: VrPanel;
   readonly draft: NoteDraft;
   private listening = false;
   private rec: InstanceType<SpeechCtor> | null = null;
   saving = false;
+  /** Löschen braucht einen zweiten Druck */
+  private confirmDel = false;
 
-  constructor(at: THREE.Vector3, private onAction: (id: string) => void) {
-    this.draft = { at: at.clone(), tag: 'problem', text: '', photo: true };
+  constructor(at: THREE.Vector3, private onAction: (id: string) => void, readonly edit: VrNote | null = null) {
+    // beim Bearbeiten: altes Foto bleibt, „neues Foto“ ist aus
+    this.draft = edit ? { at: at.clone(), tag: edit.tag, text: edit.text ?? '', photo: false } : { at: at.clone(), tag: 'problem', text: '', photo: true };
     this.panel = new VrPanel(900, 640, 0.7, (g, p) => this.draw(g, p));
   }
 
@@ -39,7 +42,8 @@ export class NotePanel {
   private draw(g: CanvasRenderingContext2D, p: VrPanel) {
     const W = p.W, X = 40;
     panelBg(g, W, p.H, '#0ea5e9');
-    text(g, '📝 Notiz an dieser Stelle', X, 84, 48, '#fff', true, W - 180);
+    if (!this.draft) return; // erster Aufruf aus dem VrPanel-Konstruktor
+    text(g, this.edit ? `📝 Notiz bearbeiten${this.edit.hidden ? ' (ausgeblendet)' : ''}` : '📝 Notiz an dieser Stelle', X, 84, 48, '#fff', true, W - 180);
     p.button({ id: 'close', x: W - 110, y: 28, w: 80, h: 70, label: '✕' });
     const bw = (W - 2 * X - 4 * 14) / 5;
     VR_NOTE_ORDER.forEach((t, i) => {
@@ -61,11 +65,24 @@ export class NotePanel {
     const sr = !!speechCtor();
     p.button({ id: 'speak', x: X, y: 425, w: 260, h: 90, label: this.listening ? '⏹ fertig' : '🎤 sprechen', on: this.listening, off: !sr, tone: '#dc2626' });
     p.button({ id: 'clear', x: X + 280, y: 425, w: 160, h: 90, label: '⌫ Text', off: !this.draft.text });
-    p.button({ id: 'photo', x: X + 460, y: 425, w: W - 2 * X - 460, h: 90, label: this.draft.photo ? '📷 mit Foto' : '📷 ohne Foto', on: this.draft.photo, tone: '#0891b2' });
-    p.button({ id: 'save', x: X, y: 540, w: W - 2 * X, h: 80, label: this.saving ? 'speichert …' : '✔ Notiz speichern', on: true, off: this.saving, tone: '#16a34a' });
+    const photoLabel = this.edit
+      ? (this.draft.photo ? '📷 neues Foto' : this.edit.photo ? '📷 Foto bleibt' : '📷 ohne Foto')
+      : (this.draft.photo ? '📷 mit Foto' : '📷 ohne Foto');
+    p.button({ id: 'photo', x: X + 460, y: 425, w: W - 2 * X - 460, h: 90, label: photoLabel, on: this.draft.photo, tone: '#0891b2' });
+    if (!this.edit) {
+      p.button({ id: 'save', x: X, y: 540, w: W - 2 * X, h: 80, label: this.saving ? 'speichert …' : '✔ Notiz speichern', on: true, off: this.saving, tone: '#16a34a' });
+      return;
+    }
+    // 0.501: bearbeiten – speichern, aus-/einblenden, löschen (zweimal drücken)
+    const cw = (W - 2 * X - 2 * 14) / 3;
+    p.button({ id: 'save', x: X, y: 540, w: cw, h: 80, label: this.saving ? 'speichert …' : '✔ speichern', on: true, off: this.saving, tone: '#16a34a' });
+    p.button({ id: 'hide', x: X + cw + 14, y: 540, w: cw, h: 80, label: this.edit.hidden ? '👁 einblenden' : '🚫 ausblenden', off: this.saving, tone: '#ca8a04' });
+    p.button({ id: 'del', x: X + 2 * (cw + 14), y: 540, w: cw, h: 80, label: this.confirmDel ? '🗑 wirklich?' : '🗑 löschen', on: this.confirmDel, off: this.saving, tone: '#dc2626' });
   }
 
   press(id: string) {
+    if (id === 'del' && !this.confirmDel) { this.confirmDel = true; this.panel.redraw(); return; }
+    if (id !== 'del') this.confirmDel = false;
     if (id.startsWith('tag-')) this.draft.tag = id.slice(4) as VrNoteTag;
     else if (id === 'photo') this.draft.photo = !this.draft.photo;
     else if (id === 'clear') this.draft.text = '';
@@ -96,30 +113,41 @@ export class NotePanel {
   dispose() { this.rec?.stop(); this.panel.dispose(); }
 }
 
-/** Fähnchen der gespeicherten Notizen */
+/**
+ * Fähnchen der gespeicherten Notizen. 0.501: Schild antippen (Zeigen + Pinch) = bearbeiten; ausgeblendete
+ * Notizen nur im Notiz-Modus (blass), „Notizen ausblenden“ blendet alle aus (außer im Notiz-Modus).
+ */
 export class NotePins {
   readonly group = new THREE.Group();
   private key = '';
-  private boards: VrPanel[] = [];
+  /** Schilder – Knopf-Id `note:<id>` über das ganze Schild */
+  boards: VrPanel[] = [];
 
-  sync(list: VrNote[]): void {
-    const key = list.map((n) => `${n.id}:${n.tag}:${n.text ?? ''}`).join('|');
+  sync(all: VrNote[], o: { shown: boolean; editing: boolean } = { shown: true, editing: false }): void {
+    const list = all.filter((n) => o.editing || (o.shown && !n.hidden));
+    const key = `${o.editing}|${list.map((n) => `${n.id}:${n.tag}:${n.text ?? ''}:${n.hidden ? 1 : 0}:${n.photo ? 1 : 0}`).join('|')}`;
     if (key === this.key) return;
     this.key = key;
     this.clear();
     for (const n of list) {
       const d = VR_NOTE_TAGS[n.tag] ?? VR_NOTE_TAGS.info;
-      const stick = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 600, 8), new THREE.MeshBasicMaterial({ color: d.color }));
+      const dim = !!n.hidden;
+      const mat = () => new THREE.MeshBasicMaterial({ color: d.color, transparent: dim, opacity: dim ? 0.3 : 1 });
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 600, 8), mat());
       stick.rotation.x = Math.PI / 2;
       stick.position.set(n.at[0], n.at[1], n.at[2] + 300);
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(30, 12, 8), new THREE.MeshBasicMaterial({ color: d.color }));
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(30, 12, 8), mat());
       dot.position.set(n.at[0], n.at[1], n.at[2]);
       const b = new VrPanel(520, 110, 0.7, (g, p) => {
         g.fillStyle = 'rgba(17,24,39,0.9)';
         g.beginPath(); g.roundRect(0, 0, p.W, p.H, 20); g.fill();
         g.fillStyle = d.color; g.fillRect(0, 0, 12, p.H);
-        text(g, `${d.icon} ${n.text || d.label}${n.photo ? '  📷' : ''}`, 28, 70, 40, '#fff', true, p.W - 44);
+        text(g, `${dim ? '🚫 ' : ''}${d.icon} ${n.text || d.label}${n.photo ? '  📷' : ''}`, 28, 70, 40, dim ? '#94a3b8' : '#fff', true, p.W - 44);
+        // ganzes Schild = ein unsichtbarer Knopf (antippen = bearbeiten)
+        p.button({ id: `note:${n.id}`, x: 0, y: 0, w: p.W, h: p.H, label: '', ghost: true });
+        if (p.hover) { g.strokeStyle = '#22d3ee'; g.lineWidth = 8; g.beginPath(); g.roundRect(4, 4, p.W - 8, p.H - 8, 18); g.stroke(); }
       });
+      if (dim) (b.mesh.material as THREE.MeshBasicMaterial).opacity = 0.5;
       b.mesh.position.set(n.at[0], n.at[1], n.at[2] + 650);
       this.boards.push(b);
       this.group.add(stick, dot, b.mesh);
