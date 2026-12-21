@@ -12,6 +12,7 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.500: Messen – Anzeige groß vor einem mit „Messen beenden“, Schilder wachsen mit der Entfernung
  * - 0.499: Ring mit beiden Händen auf-/zufalten (FoldDetector), links Pinch = Daten ein/aus (kein Springen), Mitfahren tiefer + Knopf Beenden
  * - 0.498: 👥 mehrere Personen gleichzeitig (vr-people.ts, API /api/presence) – Figuren mit Namen, zu Person springen
  * - 0.497: Mixed Reality (Passthrough, mode 'ar') + 🔍 Miniatur auf dem Tisch (Gruppe `world`)
@@ -33,7 +34,7 @@ import { findTarget, groundBelow, prepareTargets, type VrTarget } from './vr-tar
 import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { FoldDetector, paintRadial, type RadialItem } from './vr-radial';
-import { VrMeasure } from './vr-measure';
+import { VrMeasure, fmtMm } from './vr-measure';
 import { disposeVrClouds, vrClouds } from './vr-cloud';
 import { NotePanel, NotePins, vrSnapshot } from './vr-note';
 import type { VrNote, VrNoteTag } from '@/domain/vr-notes';
@@ -805,6 +806,30 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     human.rotation.z = Math.atan2(h.x - at.x, -(h.y - at.y)) + Math.PI;
     scene.add(human);
   }
+  // 0.500 (Basti): beim Messen schwebt unten im Blick eine Anzeige mit dem Maß (groß) und „Messen beenden“
+  const measureHud = new VrPanel(760, 300, 0.6, (g, p) => {
+    const W = p.W, X = 30;
+    panelBg(g, W, p.H, '#eab308');
+    const c = measure?.current() ?? null;
+    if (c) {
+      text(g, fmtMm(c.a.distanceTo(c.b)), X, 92, 72, '#fff', true, W - 2 * X);
+      const dx = Math.abs(c.b.x - c.a.x), dy = Math.abs(c.b.y - c.a.y), dz = Math.abs(c.b.z - c.a.z);
+      text(g, `X ${Math.round(dx).toLocaleString('de-DE')}   Y ${Math.round(dy).toLocaleString('de-DE')}   Z ${Math.round(dz).toLocaleString('de-DE')}`, X, 146, 36, '#cbd5e1', false, W - 2 * X);
+    } else text(g, measure?.started ? 'Zweiten Punkt anpeilen + Pinch' : 'Ersten Punkt anpeilen + Pinch', X, 100, 40, '#e5e7eb', true, W - 2 * X);
+    p.button({ id: 'm-undo', x: X, y: 186, w: 300, h: 90, label: '↩ letztes Maß weg', off: !measure?.count && !measure?.started });
+    p.button({ id: 'm-end', x: W - X - 380, y: 186, w: 380, h: 90, label: '✕ Messen beenden', on: true, tone: '#dc2626' });
+  });
+  measureHud.mesh.visible = false;
+  scene.add(measureHud.mesh);
+  let hudTick = 0;
+  function measureHudStep(dt: number) {
+    measureHud.mesh.visible = !!measure;
+    if (!measure) return;
+    // 70 cm vor einem, 40 cm unter den Augen – bleibt beim Umsehen mit
+    const { at, h } = before(700, 400);
+    faceHead(measureHud.mesh, at, h);
+    if ((hudTick += dt) > 0.1) { hudTick = 0; measureHud.redraw(); }
+  }
   function toggleMeasure() {
     if (measure) { measure.dispose(); measure = null; return; }
     measure = new VrMeasure(walkable);
@@ -927,6 +952,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (panel === wristBtn) { toggleRadial(); wristBtn.redraw(); }
     else if (panel === radial) radialAction(id);
     else if (panel === rideBtn) endRide();
+    else if (panel === measureHud) { if (id === 'm-end') toggleMeasure(); else if (id === 'm-undo') measure?.undo(); measureHud.redraw(); }
     else if (panel === menu) menuAction(id);
     else if (panel === simPanel) simAction(id);
     else if (panel === planPanel) planAction(id);
@@ -1005,6 +1031,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (live && live.parent !== world) world.add(live);
     o.onFrame?.(dt);
     rideStep(dt);
+    measureHudStep(dt);
     dragStep();
     if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos());
     if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? []); }
@@ -1019,7 +1046,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
     let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
-    const panels = [wristBtn, radial, rideBtn, menu, simPanel, planPanel, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -1119,7 +1146,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
-    for (const p of [wristBtn, radial, rideBtn, menu, simPanel, planPanel, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
+    for (const p of [wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -1158,6 +1185,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     pins.dispose();
     simPanel.dispose();
     rideBtn.dispose();
+    measureHud.dispose();
     people?.dispose(myPose());
     planPanel.dispose();
     disposeVrClouds(clouds.group);

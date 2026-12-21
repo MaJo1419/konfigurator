@@ -26,3 +26,12 @@ describe('snapOnTriangle (0.490)', () => {
 describe('fmtMm', () => {
   it('Tausenderpunkt, gerundet', () => { expect(fmtMm(12345.6)).toMatch(/^12.346 mm$/); });
 });
+
+import { farScale } from './vr-measure';
+describe('farScale (0.500)', () => {
+  it('nah normal, weit größer, gedeckelt', () => {
+    expect(farScale(800)).toBe(1);
+    expect(farScale(6000)).toBe(4);
+    expect(farScale(50_000)).toBe(8);
+  });
+});

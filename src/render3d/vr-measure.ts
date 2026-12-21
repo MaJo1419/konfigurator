@@ -79,7 +79,7 @@ export class VrMeasure {
     if (this.hover) {
       this.cursor.position.copy(this.hover.at);
       (this.cursor.material as THREE.MeshBasicMaterial).color.setHex(COLORS[this.hover.kind]);
-      this.cursor.scale.setScalar(this.hover.kind === 'face' ? 0.7 : 1.2);
+      this.cursor.scale.setScalar((this.hover.kind === 'face' ? 0.7 : 1.2) * farScale(this.hover.at.distanceTo(head)));
     }
     const s = this.start;
     const show = !!(s && this.hover);
@@ -90,8 +90,21 @@ export class VrMeasure {
       this.rubberLabel.set(s, this.hover.at);
       placeLabel(this.rubberLabel, s, this.hover.at, head);
     }
-    for (const m of this.list) placeLabel(m.label, m.a, m.b, head);
+    for (const m of this.list) {
+      placeLabel(m.label, m.a, m.b, head);
+      for (const d of m.dots) d.scale.setScalar(farScale(d.position.distanceTo(head)));
+    }
+    if (this.startDot) this.startDot.scale.setScalar(farScale(this.startDot.position.distanceTo(head)));
   }
+
+  /** 0.500: Maß für die Anzeige vor einem – die laufende Messung, sonst die letzte; null = noch keins */
+  current(): { a: THREE.Vector3; b: THREE.Vector3; live: boolean } | null {
+    if (this.start && this.hover) return { a: this.start, b: this.hover.at, live: true };
+    const m = this.list[this.list.length - 1];
+    return m ? { a: m.a, b: m.b, live: false } : null;
+  }
+  /** erster Punkt gesetzt, zweiter fehlt noch */
+  get started(): boolean { return !!this.start; }
 
   /** Pinch: ersten bzw. zweiten Punkt setzen. true = etwas getroffen */
   click(): boolean {
@@ -170,8 +183,12 @@ class MeasureLabel extends VrPanel {
   set(a: THREE.Vector3, b: THREE.Vector3) { this.a.copy(a); this.b.copy(b); this.redraw(); }
 }
 const mid = new THREE.Vector3();
+/** 0.500 (Basti): weiter weg = größer, damit man das Maß auch von Weitem lesen kann (ab 1,5 m, höchstens 8×) */
+export const farScale = (dist: number): number => Math.min(8, Math.max(1, dist / 1500));
 function placeLabel(p: VrPanel, a: THREE.Vector3, b: THREE.Vector3, head: THREE.Vector3) {
   mid.copy(a).add(b).multiplyScalar(0.5);
-  mid.z += 90;
+  const k = farScale(mid.distanceTo(head));
+  p.mesh.scale.setScalar(k);
+  mid.z += 90 * k;
   faceHead(p.mesh, mid, head);
 }
