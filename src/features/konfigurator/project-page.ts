@@ -76,7 +76,7 @@ import { loadRadial, saveRadial, GROUP_ORDER, type PlantFn } from './plant-funct
 import { openRadialConfig } from './radial-config';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import { clipPlay } from '@/domain/clip-link';
-import type { VrHooks, VrInfo, VrMedia, VrStation } from '@/render3d/vr-walk';
+import type { VrHooks, VrInfo, VrMedia, VrNote, VrNoteTag, VrStation } from '@/render3d/vr-walk';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -638,6 +638,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
     topFn('fit', 'Alles zeigen', UI_ICONS.fit, 'werkzeug', '[data-action="fit"]'),
     // 0.483 (Basti): VR-Begehung in der Brille (WebXR)
     topFn('vr', 'In VR ansehen', UI_ICONS.vr, 'werkzeug', '[data-action="vr"]'),
+    // 0.494 (Basti): Notizen/Fotos, die in der VR angeheftet wurden
+    { id: 'vr-notes', label: 'VR-Notizen', icon: UI_ICONS.vrNote, group: 'fenster', run: () => openVrNotes() },
     topFn('undo', 'Rückgängig', UI_ICONS.undo, 'werkzeug', '[data-action="undo"]'),
     topFn('redo', 'Wiederholen', UI_ICONS.redo, 'werkzeug', '[data-action="redo"]'),
     topFn('window', 'In neuem Fenster öffnen', UI_ICONS.window, 'werkzeug', '[data-action="window"]'),
@@ -3953,6 +3955,19 @@ export function renderProjectPage(root: HTMLElement): () => void {
     animOpen: () => { void ensureAnimation(); },
     // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)
     tour: () => project?.vrTour ?? [],
+    // 0.494: Notizen/Fotos aus der VR
+    notes: () => project?.vrNotes ?? [],
+    get addNote() {
+      return readOnly ? undefined : async (n: { at: [number, number, number]; tag: VrNoteTag; text: string; photo: Blob | null }) => {
+        if (!project) return;
+        const pid = project.id;
+        const { uploadProjectPhoto } = await import('@/data/model-storage');
+        const photo = n.photo ? await uploadProjectPhoto(pid, n.photo, `VR-Notiz ${new Date().toLocaleString('de-DE')}.jpg`) : undefined;
+        if (!project || project.id !== pid) return;
+        const note: VrNote = { id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, at: n.at, tag: n.tag, createdAt: Date.now(), ...(n.text ? { text: n.text } : {}), ...(photo ? { photo } : {}) };
+        persist({ ...project, vrNotes: [...(project.vrNotes ?? []), note] }, { quiet: true, history: false });
+      };
+    },
     get saveTour() {
       return readOnly ? undefined : (list: VrStation[]) => { if (project) persist({ ...project, vrTour: list }, { quiet: true, history: false }); };
     },
@@ -3988,6 +4003,53 @@ export function renderProjectPage(root: HTMLElement): () => void {
     });    // nach der Anfrage an die Brille: Angebots-Rechnung für Preis/Optionen auf den Tafeln nachladen
     vrOffer = { mod: null, offer: null };
     void import('@/domain/offer').then((m) => { vrOffer.mod = m; });
+  }
+
+  /** 0.494 (Basti): VR-Notizen – Liste mit Foto, „Zeigen“ springt im 3D zur Stelle, Löschen */
+  async function openVrNotes() {
+    const { VR_NOTE_TAGS, noteTitle } = await import('@/domain/vr-notes');
+    const { projectPhotoUrl, deleteProjectPhoto } = await import('@/data/model-storage');
+    const list = () => [...(project?.vrNotes ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+    const when = (t: number) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const body = () => {
+      const l = list();
+      if (!l.length) return '<p class="muted">Noch keine Notizen. In der VR-Brille: linke Handfläche nach oben → 📝 → mit der rechten Hand auf eine Stelle zeigen und pinchen.</p>';
+      return `<div class="vrn-list">${l.map((n) => `
+        <div class="vrn-row" data-note="${esc(n.id)}" style="--vrn:${(VR_NOTE_TAGS[n.tag] ?? VR_NOTE_TAGS.info).color}">
+          ${n.photo ? `<a class="vrn-img" data-photo="${esc(n.id)}" target="_blank" rel="noopener"><img alt="Foto der Notiz" /></a>` : '<span class="vrn-img vrn-noimg">kein Foto</span>'}
+          <div class="vrn-t"><b>${esc(noteTitle(n))}</b><small class="muted">${esc(when(n.createdAt))} · X ${Math.round(n.at[0])} · Y ${Math.round(n.at[1])} · Z ${Math.round(n.at[2])}</small></div>
+          <button type="button" class="btn" data-show="${esc(n.id)}">Zeigen</button>
+          ${readOnly ? '' : `<button type="button" class="btn danger" data-del="${esc(n.id)}">Löschen</button>`}
+        </div>`).join('')}</div>`;
+    };
+    const dlg = openDialog({ title: `VR-Notizen (${list().length})`, body: body(), wide: true });
+    const fill = () => {
+      const b = dlg.querySelector<HTMLElement>('.dlg-body');
+      if (!b) return;
+      b.innerHTML = body();
+      dlg.querySelector('.dlg-head h2')!.textContent = `VR-Notizen (${list().length})`;
+      for (const n of list()) {
+        if (!n.photo) continue;
+        const a = b.querySelector<HTMLAnchorElement>(`[data-photo="${CSS.escape(n.id)}"]`);
+        void projectPhotoUrl(n.photo).then((u) => { if (a) { a.href = u; a.querySelector('img')!.src = u; } }).catch(() => {});
+      }
+    };
+    fill();
+    dlg.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const show = t.closest<HTMLElement>('[data-show]')?.dataset.show;
+      const del = t.closest<HTMLElement>('[data-del]')?.dataset.del;
+      if (show) {
+        const n = project?.vrNotes?.find((x) => x.id === show);
+        if (n && scene) scene.zoomToPoint(n.at);
+      } else if (del && project && !readOnly) {
+        const n = project.vrNotes?.find((x) => x.id === del);
+        if (!n || !confirm(`Notiz löschen?\n${noteTitle(n)}`)) return;
+        if (n.photo) void deleteProjectPhoto(n.photo);
+        persist({ ...project, vrNotes: (project.vrNotes ?? []).filter((x) => x.id !== del) }, { quiet: true, history: false });
+        fill();
+      }
+    });
   }
 
   /** 0.305 (Basti): ganze Linie als STEP (Solid Edge) oder IFC (Tekla) */

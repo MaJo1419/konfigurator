@@ -60,6 +60,7 @@ export async function deleteProject(id: string, p?: Project): Promise<void> {
   for (const it of p?.imports3d ?? []) await deleteImportGlb(it.fileId).catch(() => {}); // 0.378
   for (const c of p?.clouds ?? []) await deleteCloudFile(c.fileId).catch(() => {});
   if (p?.fencePhoto) await deleteProjectPhoto(p.fencePhoto); // 0.293
+  for (const n of p?.vrNotes ?? []) if (n.photo) await deleteProjectPhoto(n.photo); // 0.494
   // 0.131: Zeichnung der Anlage mit weg
   await deleteDoc(doc(db, COLLECTIONS.drawings, id)).catch(() => {});
   await deleteBackups(id); // 0.466 Rücksicherungen
@@ -77,6 +78,7 @@ export async function copyProject(src: Project, name: string, line: LineInfo): P
   if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.clouds?.length) p.clouds = await copyClouds(p.clouds, p.id);
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; } // 0.293
+  if (p.vrNotes?.length) p.vrNotes = await copyNotes(p.vrNotes, p.id); // 0.494
   await setDoc(doc(db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);
   return p;
@@ -92,10 +94,25 @@ export async function createFromTemplate(src: Project, name: string, line: LineI
   const p: Project = { ...base, ...adoptFromTemplate(src, line, fields), id: newId('anl'), name, reprice: true, createdAt: now, updatedAt: now };
   // Punktwolken sind Scans der Kundenhalle – gehören nicht zur neuen Anlage (und sind groß)
   delete p.clouds;
+  // 0.494: VR-Notizen/Rundgang gehören zur Bestandsanlage
+  delete p.vrNotes;
+  delete p.vrTour;
   if (p.backdrops?.length) p.backdrops = await copyBackdrops(p.backdrops, p.id);
   if (p.imports3d?.length) p.imports3d = await copyImports(p.imports3d, p.id); // 0.378
   if (p.fencePhoto) { const ph = await copyProjectPhoto(p.fencePhoto, p.id); if (ph) p.fencePhoto = ph; else delete p.fencePhoto; }
   await setDoc(doc(db, COLLECTIONS.projects, p.id), p);
   await copyDrawing(src.id, p.id);
   return p;
+}
+
+/** 0.494: VR-Notizen mit eigenen Foto-Dateien kopieren (jede Anlage hat ihre eigenen) */
+async function copyNotes(list: NonNullable<Project['vrNotes']>, projectId: string): Promise<NonNullable<Project['vrNotes']>> {
+  const out: NonNullable<Project['vrNotes']> = [];
+  for (const n of list) {
+    if (!n.photo) { out.push(n); continue; }
+    const ph = await copyProjectPhoto(n.photo, projectId);
+    const { photo: _old, ...rest } = n;
+    out.push(ph ? { ...rest, photo: ph } : rest);
+  }
+  return out;
 }

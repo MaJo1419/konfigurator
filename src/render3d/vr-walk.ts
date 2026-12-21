@@ -12,6 +12,7 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.494: 📝 Notizen/Fotos anheften (vr-note.ts), am PC unter „VR-Notizen“
  * - 0.493: Punktwolken (vr-cloud.ts), bei sehr vielen Punkten ausgedünnt
  * - 0.492: 🪵 mit dem Stamm mitfahren (Ring 🎬 ▸ 🪵), Springen beendet es
  * - 0.491: Ring mit Unter-Ringen; 🚩 Rundgang (Stationen merken/anspringen, in der Anlage gespeichert); 👔 Kundenmodus
@@ -30,10 +31,14 @@ import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
 import { VrMeasure } from './vr-measure';
 import { disposeVrClouds, vrClouds } from './vr-cloud';
+import { NotePanel, NotePins, vrSnapshot } from './vr-note';
+import type { VrNote, VrNoteTag } from '@/domain/vr-notes';
+import { firstHit } from './vr-target';
 import type { VrStation } from '@/domain/vr-tour';
 
 export type { VrInfo, VrMedia } from './vr-info';
 export type { VrStation } from '@/domain/vr-tour';
+export type { VrNote, VrNoteTag } from '@/domain/vr-notes';
 
 export interface VrStart {
   /** Standpunkt (mm, Anlagen-Koordinaten; Z = Standhöhe) */
@@ -70,6 +75,10 @@ export interface VrHooks {
   tour?(): VrStation[];
   /** 0.491: Stationen speichern (fehlt = Lesemodus) */
   saveTour?(list: VrStation[]): void;
+  /** 0.494: Notizen der Anlage */
+  notes?(): VrNote[];
+  /** 0.494: Notiz anlegen (Foto als JPEG); fehlt = Lesemodus */
+  addNote?(n: { at: [number, number, number]; tag: VrNoteTag; text: string; photo: Blob | null }): Promise<void>;
 }
 
 export interface VrWalkOptions {
@@ -314,6 +323,9 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // ---------- Radialmenü (0.489) ----------
   let human: THREE.Group | null = null; // vor der Tafel: die zeichnet sofort
   let measure: VrMeasure | null = null;
+  /** 0.494: Notiz-Modus – Pinch (rechts) auf eine Stelle öffnet die Notiz-Tafel */
+  let noteMode = false;
+  let notePanel: NotePanel | null = null;
   /** 0.491: Kundenmodus – Infotafel ohne Preise und Maschinencodes */
   let customer = false;
   const RB = 156;
@@ -353,6 +365,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
       ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
       { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, tone: '#0ea5e9' },
+      { id: 'note', icon: '📝', name: noteMode ? 'Notizen aus' : 'Notiz / Foto anheften', on: noteMode, off: !hooks.addNote, tone: '#0ea5e9' },
       { id: 'customer', icon: '👔', name: customer ? 'Kundenmodus aus (Preise zeigen)' : 'Kundenmodus (ohne Preise)', on: customer, tone: '#0d9488' },
       { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
       { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
@@ -399,7 +412,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'customer') { customer = !customer; if (info) showInfo(info.uid); keep = true; }
     else if (id === 'kapa') toggleMenu(true);
     else if (id === 'human') toggleHuman();
-    else if (id === 'measure') toggleMeasure();
+    else if (id === 'measure') { toggleMeasure(); if (measure) noteMode = false; }
+    else if (id === 'note') { noteMode = !noteMode; if (noteMode && measure) toggleMeasure(); }
     else if (id === 'measure-undo') { measure?.undo(); keep = true; }
     else if (id === 'home') jumpHome();
     else if (id === 'help') { hint.visible = true; faceHead(hint, before(2000, 100).at, headPos()); hintUntil = performance.now() + 25_000; }
@@ -430,6 +444,39 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rig.position.x += rideTo.x * k;
     rig.position.y += rideTo.y * k;
     rig.position.z += rideTo.z * k;
+  }
+
+  // ---------- 📝 Notizen (0.494) ----------
+  const pins = new NotePins();
+  scene.add(pins.group);
+  let pinTick = 1;
+  function closeNote() { notePanel?.dispose(); notePanel = null; }
+  function openNote(at: THREE.Vector3) {
+    closeNote();
+    const np = new NotePanel(at, (id) => {
+      if (id === 'close') closeNote();
+      else if (id === 'save') void saveNote(np);
+    });
+    const { at: p, h } = before(1100, 150);
+    faceHead(np.mesh, p, h);
+    scene.add(np.mesh);
+    notePanel = np;
+  }
+  async function saveNote(np: NotePanel) {
+    if (!hooks.addNote || np.saving) return;
+    np.saving = true;
+    np.panel.redraw();
+    const d = np.draft;
+    try {
+      const photo = d.photo ? await vrSnapshot(renderer, scene, cam, [np.mesh, radial.mesh, menu.mesh, wristBtn.mesh, marker, hint, ...(info ? [info.mesh] : [])]) : null;
+      await hooks.addNote({ at: [Math.round(d.at.x), Math.round(d.at.y), Math.round(d.at.z)], tag: d.tag, text: d.text.trim(), photo });
+      o.onStatus?.('VR: Notiz gespeichert', 'ok');
+      if (notePanel === np) closeNote();
+    } catch (e) {
+      np.saving = false;
+      np.panel.redraw();
+      o.onStatus?.(`VR: Notiz nicht gespeichert – ${e instanceof Error ? e.message : String(e)}`, 'err');
+    }
   }
 
   // ---------- 🚩 Rundgang (0.491): Stationen merken und der Reihe nach anspringen ----------
@@ -568,6 +615,15 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       if (inp.over) return; // auf die Tafel, aber kein Knopf
       // 0.490: im Messmodus setzt Pinch einen Messpunkt (kein Springen)
       if (measure) { measure.click(); inp.measured = true; return; }
+      // 0.494: Notiz-Modus – Stelle anpeilen, Tafel öffnet sich
+      if (noteMode) {
+        inp.ctrl.getWorldPosition(origin);
+        dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
+        const hit = firstHit(walkable, origin, dir, 60_000);
+        if (hit) openNote(hit.point);
+        inp.measured = true;
+        return;
+      }
       inp.aiming = true;
     });
     on(ctrl, 'selectend', () => {
@@ -592,6 +648,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (panel === radial) radialAction(id);
     else if (panel === menu) menuAction(id);
     else if (info && panel === info.panel) info.press(id);
+    else if (notePanel && panel === notePanel.panel) notePanel.press(id);
   }
 
   function jumpTo(p: THREE.Vector3) {
@@ -669,6 +726,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     if (live && live.parent !== scene) scene.add(live);
     o.onFrame?.(dt);
     rideStep(dt);
+    if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? []); }
+    pins.face(headPos());
     if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
 
     right.set(1, 0, 0).applyQuaternion(cam.quaternion); // Blick-Rechts im Raum der Brille (Y oben)
@@ -679,7 +738,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
     let mAim: { o: THREE.Vector3; d: THREE.Vector3; right: boolean } | null = null;
-    const panels = [wristBtn, radial, menu, info?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [wristBtn, radial, menu, info?.panel, notePanel?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -706,6 +765,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         }
       }
       // 0.490: Messmodus – die rechte Hand (sonst die andere) zielt auf Messpunkte
+      if (noteMode && !inp.over && !measure) { rayMat.color.setHex(0x0ea5e9); rayMat.opacity = 0.9; }
       if (measure && !inp.over && !(radial.mesh.visible && !radialPinned && wristOwner === inp)) {
         const r = src.handedness === 'right';
         if (!mAim || (r && !mAim.right)) mAim = { o: origin.clone(), d: dir.clone(), right: r };
@@ -742,7 +802,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         } else inp.ray.scale.z = 3;
         rayMat.color.setHex(inp.machine ? 0x22d3ee : inp.target ? (inp.target.up ? 0x3b82f6 : 0x22c55e) : 0xef4444);
         rayMat.opacity = 0.9;
-      } else if (!inp.over && measure) {
+      } else if (!inp.over && (measure || noteMode)) {
         inp.ray.scale.z = 3; // Messstrahl (Farbe oben gesetzt)
       } else if (!inp.over) {
         inp.ray.scale.z = 0.6;
@@ -774,7 +834,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
-    for (const p of [wristBtn, radial, menu, info?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
+    for (const p of [wristBtn, radial, menu, info?.panel, notePanel?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -809,6 +869,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     renderer.xr.enabled = false;
     closeInfo();
     measure?.dispose();
+    closeNote();
+    pins.dispose();
     disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();

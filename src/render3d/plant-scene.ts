@@ -218,6 +218,8 @@ export interface PlantScene {
   fitAll(extra?: THREE.Box3): void;
   /** 0.388 nur diesen Bereich zeigen (z. B. eine Kollision) */
   zoomTo(box: THREE.Box3): void;
+  /** 0.494: um einen Punkt (mm) heranzoomen, `r` = halbe Kantenlänge des Bereichs */
+  zoomToPoint(at: [number, number, number], r?: number): void;
   /** ⊕-Ziel hervorheben (solange die Kartenleiste dafür offen ist) */
   setActivePlus(t: PortRef | null): void;
   /**
@@ -3416,6 +3418,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
       for (let i = 0; i < 120 && [...nodes.values()].some((n) => n.uid !== '__new' && n.place && !n.obj); i++) await new Promise((r) => setTimeout(r, 250));
     },
     zoomTo(box) { if (!box.isEmpty()) frameBox(box.clone(), 1500); },
+    zoomToPoint(at, r = 2000) { frameBox(new THREE.Box3(new THREE.Vector3(at[0] - r, at[1] - r, at[2] - r / 2), new THREE.Vector3(at[0] + r, at[1] + r, at[2] + r)), 1500); },
     machineObjects() {
       return [...nodes.values()].filter((n) => n.obj && n.place && n.group.visible && !n.off && n.uid !== '__new').map((n) => ({ uid: n.uid, obj: n.obj as THREE.Object3D }));
     },
