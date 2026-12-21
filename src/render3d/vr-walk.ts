@@ -11,6 +11,8 @@
  * - 0.489: Radialmenü (vr-radial.ts): linke Handfläche nach oben = Ring mit Funktionen über der Hand;
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
+ * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.491: Ring mit Unter-Ringen; 🚩 Rundgang (Stationen merken/anspringen, in der Anlage gespeichert); 👔 Kundenmodus
  *
  * Aufbau: eigene, leichte VR-Szene (vr-bake.ts) – die Szene am PC bleibt unverändert. Nur die Animation (Stämme)
  * hängt live darin. Die Anlage ist in mm mit Z oben, WebXR rechnet in m mit Y oben: der „Rig“ (Standort des
@@ -25,8 +27,10 @@ import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
 import { VrMeasure } from './vr-measure';
+import type { VrStation } from '@/domain/vr-tour';
 
 export type { VrInfo, VrMedia } from './vr-info';
+export type { VrStation } from '@/domain/vr-tour';
 
 export interface VrStart {
   /** Standpunkt (mm, Anlagen-Koordinaten; Z = Standhöhe) */
@@ -47,13 +51,18 @@ export interface VrAnim {
 
 /** 0.485: was die Seite der VR mitgibt */
 export interface VrHooks {
-  info?(uid: string): VrInfo | null;
+  /** 0.491: `customer` = Kundenmodus (ohne Preise/Codes) */
+  info?(uid: string, o?: { customer?: boolean }): VrInfo | null;
   /** Animation, falls geladen */
   anim?(): VrAnim | null;
   /** Animation laden (wie Knopf Kapa/Animation) */
   animOpen?(): void;
   /** Kapa der Anlage – Kennzahlen (wie Reiter 📊) */
   capa?(): { label: string; value: string }[] | null;
+  /** 0.491: Rundgang – gespeicherte Stationen der Anlage */
+  tour?(): VrStation[];
+  /** 0.491: Stationen speichern (fehlt = Lesemodus) */
+  saveTour?(list: VrStation[]): void;
 }
 
 export interface VrWalkOptions {
@@ -124,6 +133,9 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   prepareTargets(bakedMeshes);
   floor.updateMatrixWorld(true);
   const walkable: THREE.Object3D[] = [...bakedMeshes, floor];
+  // 0.491 (Basti): rechte Hand springt durch Maschinen hindurch (z. B. darunter) – nur Boden, Bühnen, Stege, Halle …
+  const machineMeshes = new Set([...baked.owners.values()].flat());
+  const walkThrough: THREE.Object3D[] = [...bakedMeshes.filter((m) => !machineMeshes.has(m)), floor];
   const machines = o.machines ?? [];
   if (baked.trisIn > baked.tris) o.onStatus?.(`VR: Anlage vereinfacht (${fmtK(baked.trisIn)} → ${fmtK(baked.tris)} Dreiecke)`);
 
@@ -190,7 +202,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const closeInfo = () => { info?.dispose(); info = null; };
   const cutOf = new Map<string, CutMode>();
   function showInfo(uid: string) {
-    const data = hooks.info?.(uid);
+    const data = hooks.info?.(uid, { customer });
     closeInfo();
     if (!data) return;
     const p = new InfoPanel(uid, data, (id) => {
@@ -287,6 +299,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // ---------- Radialmenü (0.489) ----------
   let human: THREE.Group | null = null; // vor der Tafel: die zeichnet sofort
   let measure: VrMeasure | null = null;
+  /** 0.491: Kundenmodus – Infotafel ohne Preise und Maschinencodes */
+  let customer = false;
   const RB = 156;
   const radial = new VrPanel(720, 720, 0.42, (g, p) => drawRadial(g, p));
   radial.mesh.visible = false;
@@ -294,27 +308,48 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const palm = new PalmUpDetector();
   /** per ☰ / Taste X geöffnet (steht dann still vor einem, statt an der Hand zu hängen) */
   let radialPinned = false;
+  /** 0.491: Seiten des Rings – Hauptring und Unter-Ringe (Animation, Rundgang) */
+  let radialPage: 'main' | 'anim' | 'tour' = 'main';
+  const BACK: RadialItem = { id: 'back', icon: '⬅', name: 'zurück' };
   function radialItems(): RadialItem[] {
     const a = hooks.anim?.() ?? null;
     const can = !!a || !!hooks.animOpen;
-    return [
+    if (radialPage === 'anim') return [
+      BACK,
       { id: 'anim-play', icon: a?.playing() ? '⏸' : '▶', name: a ? (a.playing() ? 'Pause' : 'Animation starten') : 'Animation laden', on: !!a?.playing(), off: !can, tone: '#16a34a' },
       { id: 'anim-fast', icon: '⏩', name: a ? `schneller (${fmtTempo(a.tempo())})` : 'schneller', off: !a },
-      { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
-      { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
-      { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
-      ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
-      { id: 'exit', icon: '✕', name: 'VR beenden', tone: '#dc2626' },
-      { id: 'home', icon: '🏠', name: 'zurück zum Start' },
-      { id: 'help', icon: '❓', name: 'Hinweise' },
       { id: 'anim-slow', icon: '⏪', name: a ? `langsamer (${fmtTempo(a.tempo())})` : 'langsamer', off: !a },
       { id: 'anim-stop', icon: '⏹', name: 'Stop (an den Anfang)', off: !a },
+    ];
+    if (radialPage === 'tour') {
+      const st = stations();
+      const cur = tourIdx >= 0 && tourIdx < st.length ? ` (${tourIdx + 1}/${st.length})` : '';
+      return [
+        BACK,
+        { id: 'tour-next', icon: '⏭', name: st.length ? `nächste Station${cur}` : 'noch keine Station', off: !st.length, tone: '#0ea5e9', on: false },
+        { id: 'tour-add', icon: '📍', name: 'hier Station merken', off: !hooks.saveTour },
+        { id: 'tour-del', icon: '🗑', name: tourIdx >= 0 && tourIdx < st.length ? `Station ${tourIdx + 1} löschen` : 'letzte Station löschen', off: !st.length || !hooks.saveTour },
+        { id: 'tour-prev', icon: '⏮', name: st.length ? `vorige Station${cur}` : 'noch keine Station', off: !st.length },
+      ];
+    }
+    return [
+      { id: 'page-anim', icon: '🎬', name: 'Animation ▸', on: !!a?.playing(), tone: '#16a34a' },
+      { id: 'measure', icon: '📏', name: measure ? 'Messen aus (Maße weg)' : 'Messen', on: !!measure, tone: '#eab308' },
+      ...(measure?.count ? [{ id: 'measure-undo', icon: '↩', name: 'letztes Maß löschen' }] : []),
+      { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, tone: '#0ea5e9' },
+      { id: 'customer', icon: '👔', name: customer ? 'Kundenmodus aus (Preise zeigen)' : 'Kundenmodus (ohne Preise)', on: customer, tone: '#0d9488' },
+      { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
+      { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
+      { id: 'home', icon: '🏠', name: 'zurück zum Start' },
+      { id: 'help', icon: '❓', name: 'Hinweise' },
+      { id: 'exit', icon: '✕', name: 'VR beenden', tone: '#dc2626' },
     ];
   }
   function drawRadial(g: CanvasRenderingContext2D, p: VrPanel) { paintRadial(g, p, radialItems(), RB); }
   function showRadial(on: boolean) {
     if (radial.mesh.visible === on) return;
     radial.mesh.visible = on;
+    if (!on) radialPage = 'main';
     if (on) radial.redraw();
   }
   function toggleRadialPinned() {
@@ -327,10 +362,18 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   function radialAction(id: string) {
     const a = hooks.anim?.() ?? null;
     let keep = false;
-    if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
-    else if (id === 'anim-stop' && a) a.reset();
+    if (id === 'back') { radialPage = 'main'; keep = true; }
+    else if (id === 'page-anim') { radialPage = 'anim'; keep = true; }
+    else if (id === 'page-tour') { radialPage = 'tour'; keep = true; }
+    else if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
+    else if (id === 'anim-stop' && a) { a.reset(); keep = true; }
     else if (id === 'anim-fast' && a) { a.step(1); keep = true; }
     else if (id === 'anim-slow' && a) { a.step(-1); keep = true; }
+    else if (id === 'tour-next') { goStation(1); keep = true; }
+    else if (id === 'tour-prev') { goStation(-1); keep = true; }
+    else if (id === 'tour-add') { addStation(); keep = true; }
+    else if (id === 'tour-del') { delStation(); keep = true; }
+    else if (id === 'customer') { customer = !customer; if (info) showInfo(info.uid); keep = true; }
     else if (id === 'kapa') toggleMenu(true);
     else if (id === 'human') toggleHuman();
     else if (id === 'measure') toggleMeasure();
@@ -342,6 +385,46 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     showRadial(false);
     radialPinned = false;
     palm.close();
+  }
+
+  // ---------- 🚩 Rundgang (0.491): Stationen merken und der Reihe nach anspringen ----------
+  let tourIdx = -1;
+  const stations = (): VrStation[] => hooks.tour?.() ?? [];
+  /** Blickrichtung waagrecht (Winkel in der Anlage, 0 = +X) */
+  function headYaw(): number {
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+    return Math.atan2(f.y, f.x);
+  }
+  function addStation() {
+    const h = headPos();
+    const st = stations();
+    const id = `st${Date.now().toString(36)}`;
+    const list = [...st, { id, name: `Station ${st.length + 1}`, at: [Math.round(h.x), Math.round(h.y), Math.round(rig.position.z)] as [number, number, number], yaw: headYaw() }];
+    hooks.saveTour?.(list);
+    tourIdx = list.length - 1;
+    o.onStatus?.(`VR: Station ${list.length} gemerkt`, 'ok');
+  }
+  function delStation() {
+    const st = stations();
+    if (!st.length) return;
+    const i = tourIdx >= 0 && tourIdx < st.length ? tourIdx : st.length - 1;
+    const list = st.filter((_, k) => k !== i).map((x, k) => (/^Station \d+$/.test(x.name) ? { ...x, name: `Station ${k + 1}` } : x));
+    hooks.saveTour?.(list);
+    tourIdx = Math.min(i, list.length - 1);
+  }
+  function goStation(d: 1 | -1) {
+    const st = stations();
+    if (!st.length) return;
+    tourIdx = tourIdx < 0 ? (d > 0 ? 0 : st.length - 1) : (tourIdx + d + st.length) % st.length;
+    const s0 = st[tourIdx]!;
+    // erst um den Kopf drehen (Blick wie gemerkt), dann hinspringen
+    const h = headPos();
+    const q = new THREE.Quaternion().setFromAxisAngle(Z, s0.yaw - headYaw());
+    const off = rig.position.clone().sub(h).applyQuaternion(q);
+    rig.position.set(h.x + off.x, h.y + off.y, rig.position.z);
+    rig.quaternion.premultiply(q);
+    rig.updateMatrixWorld(true);
+    jumpTo(new THREE.Vector3(s0.at[0], s0.at[1], s0.at[2]));
   }
 
   // 🧍 Mensch 1,80 m als Maßstab (1,5 m vor einem, schaut her)
@@ -585,10 +668,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       // 2. Ziel suchen: Maschine (→ Infos) oder begehbare Fläche (→ springen)
       if (inp.aiming) {
         const h = headPos();
-        inp.target = findTarget(walkable, origin, dir, h, MAX_JUMP);
+        // 0.491 (Basti): rechts = nur navigieren (durch Maschinen durch), links = Maschinen-Infos
+        const left = src.handedness === 'left';
+        inp.target = findTarget(left ? walkable : walkThrough, origin, dir, h, MAX_JUMP);
         inp.machine = null;
         const surf = inp.target ? origin.distanceTo(inp.target.at) : Infinity;
-        if (hooks.info && machines.length) {
+        if (left && hooks.info && machines.length) {
           ray3.set(origin, dir);
           let best = Infinity;
           for (const m of machines) {
@@ -736,9 +821,9 @@ function makeHint(): THREE.Mesh {
   g.fillText('VR-Begehung', 48, 82);
   g.font = '36px system-ui, sans-serif';
   const lines = [
-    'Springen: auf Boden/Sägeboden zeigen, Pinch halten,',
-    '   loslassen = hin (blau = hoch durch die Decke)',
-    'Infos: auf eine Maschine zeigen, Pinch + loslassen',
+    'Springen (rechte Hand): zeigen, Pinch halten, loslassen',
+    '   = hin, auch durch Maschinen (blau = hoch)',
+    'Infos (linke Hand): auf Maschine zeigen + Pinch',
     'Drehen 45°: offene Hand schnell zur Seite wischen',
     'Menü: linke Handfläche nach oben drehen (oder ☰)',
     'Controller: Abzug, Stick = drehen, Taste X = Menü',

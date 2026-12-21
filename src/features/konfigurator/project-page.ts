@@ -76,7 +76,7 @@ import { loadRadial, saveRadial, GROUP_ORDER, type PlantFn } from './plant-funct
 import { openRadialConfig } from './radial-config';
 import { helpButtonHtml, setHelpRunner } from '@/features/hilfe/help';
 import { clipPlay } from '@/domain/clip-link';
-import type { VrHooks, VrInfo, VrMedia } from '@/render3d/vr-walk';
+import type { VrHooks, VrInfo, VrMedia, VrStation } from '@/render3d/vr-walk';
 import type { NewSource, PlantScene, PortRef, SceneArea, SceneDisplay, SceneItem, SceneLink, SceneMove, ScenePanels, ToolAction } from '@/render3d/plant-scene';
 
 const GRID_KEY = 'konfigurator.raster';
@@ -3890,7 +3890,8 @@ export function renderProjectPage(root: HTMLElement): () => void {
    * 0.484/0.485 (Basti): Infotafel in VR – Kurzzeichen, Name, Position, Kennung, Maße, Preis, NGO/GO,
    * Datenblätter (PDF als Bild) und Clips (hochgeladene Videos spielen, Links nur am PC)
    */
-  function vrInfo(uid: string): VrInfo | null {
+  function vrInfo(uid: string, vo?: { customer?: boolean }): VrInfo | null {
+    const cust = !!vo?.customer; // 0.491: Kundenmodus – ohne Preise und Maschinencodes
     const p = project;
     const it = p?.items.find((x) => x.uid === uid);
     const { byId } = maps();
@@ -3905,12 +3906,12 @@ export function renderProjectPage(root: HTMLElement): () => void {
     const lines = [
       pos ? `Position ${pos}` : '',
       `Kennung: ${kennung(a)}`,
-      op?.code ? `Maschinencode: ${op.code}` : '',
+      op?.code && !cust ? `Maschinencode: ${op.code}` : '',
       op?.specs ? firstLine(op.specs) : d ? `Maße L × B × H: ${mm(d.laenge)} × ${mm(d.breite)} × ${mm(d.hoehe)} mm` : '',
     ].filter(Boolean);
-    const options = (op?.accessories ?? []).map((x) => `${x.go ? 'GO' : x.art}: ${firstLine(x.text)}${x.price ? ` · ${formatEuro(x.price)}` : ''}`);
-    const price = op ? `Preis: ${formatEuro(op.total)}` : undefined;
-    if (op?.accessoryPrice) lines.push(`Maschine ${formatEuro(op.machinePrice)} + Optionen ${formatEuro(op.accessoryPrice)}`);
+    const options = (op?.accessories ?? []).map((x) => `${x.go ? 'GO' : x.art}: ${firstLine(x.text)}${x.price && !cust ? ` · ${formatEuro(x.price)}` : ''}`);
+    const price = op && !cust ? `Preis: ${formatEuro(op.total)}` : undefined;
+    if (op?.accessoryPrice && !cust) lines.push(`Maschine ${formatEuro(op.machinePrice)} + Optionen ${formatEuro(op.accessoryPrice)}`);
     const fileUrl = (path: string) => import('@/data/model-storage').then((m) => m.fileUrl(path));
     const media: VrMedia[] = [
       ...(a.sheets ?? []).map((sh): VrMedia => ({
@@ -3950,6 +3951,11 @@ export function renderProjectPage(root: HTMLElement): () => void {
       return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step };
     },
     animOpen: () => { void ensureAnimation(); },
+    // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)
+    tour: () => project?.vrTour ?? [],
+    get saveTour() {
+      return readOnly ? undefined : (list: VrStation[]) => { if (project) persist({ ...project, vrTour: list }, { quiet: true, history: false }); };
+    },
     // Kapa-Rechnung höchstens alle 3 s (das Menü zeichnet sich zweimal pro Sekunde neu)
     capa: () => {
       const now = performance.now();

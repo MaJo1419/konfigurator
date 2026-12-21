@@ -87,8 +87,10 @@ export class PalmUpDetector {
 }
 
 /** Ring zeichnen: runde Knöpfe außen, in der Mitte der Name des Knopfs, auf den man zeigt */
-export function paintRadial(g: CanvasRenderingContext2D, p: VrPanel, items: RadialItem[], btn: number): void {
+export function paintRadial(g: CanvasRenderingContext2D, p: VrPanel, items: RadialItem[], size: number): void {
   const W = p.W, c = W / 2;
+  // viele Knöpfe → etwas kleiner, damit sie sich nicht berühren
+  const btn = Math.min(size, Math.floor((2 * Math.PI * (c - size / 2 - 8)) / Math.max(1, items.length)) - 14);
   g.fillStyle = 'rgba(17,24,39,0.55)';
   g.beginPath(); g.arc(c, c, c - 2, 0, Math.PI * 2); g.arc(c, c, c - btn - 30, 0, Math.PI * 2, true); g.fill();
   g.fillStyle = 'rgba(17,24,39,0.9)';
