@@ -12,6 +12,10 @@ export interface PanelButton {
   off?: boolean;
   /** Farbe des Knopfs */
   tone?: string;
+  /** 0.489: runder Knopf (Radialmenü) – Symbol groß, Name darunter klein */
+  round?: boolean;
+  /** 0.489: kleiner Name unter dem Symbol (nur bei round) */
+  sub?: string;
 }
 
 export type PanelDraw = (g: CanvasRenderingContext2D, p: VrPanel) => void;
@@ -113,6 +117,7 @@ export function fit(g: CanvasRenderingContext2D, t: string, w: number): string {
 }
 
 function drawButton(g: CanvasRenderingContext2D, b: PanelButton, hover: boolean): void {
+  if (b.round) { drawRound(g, b, hover); return; }
   g.save();
   g.globalAlpha = b.off ? 0.35 : 1;
   g.fillStyle = b.on ? (b.tone ?? '#0891b2') : hover ? '#334155' : '#1f2937';
@@ -124,5 +129,31 @@ function drawButton(g: CanvasRenderingContext2D, b: PanelButton, hover: boolean)
   g.font = `bold ${size}px system-ui, sans-serif`;
   const t = fit(g, b.label, b.w - 20);
   g.fillText(t, b.x + (b.w - g.measureText(t).width) / 2, b.y + b.h / 2 + size * 0.36);
+  g.restore();
+}
+
+/** 0.489: runder Knopf mit Schatten-Ring (Radialmenü in VR) */
+function drawRound(g: CanvasRenderingContext2D, b: PanelButton, hover: boolean): void {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, r = Math.min(b.w, b.h) / 2 - 4;
+  g.save();
+  g.globalAlpha = b.off ? 0.35 : 1;
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.beginPath(); g.arc(cx, cy + 6, r, 0, Math.PI * 2); g.fill();
+  g.fillStyle = b.on ? (b.tone ?? '#0891b2') : hover ? '#334155' : '#1f2937';
+  g.strokeStyle = hover && !b.off ? (b.tone ?? '#22d3ee') : '#475569';
+  g.lineWidth = hover ? 8 : 3;
+  g.beginPath(); g.arc(cx, cy, hover ? r : r - 6, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#fff';
+  const size = Math.round(r * (b.sub ? 0.7 : 0.85));
+  g.font = `bold ${size}px system-ui, sans-serif`;
+  const t = fit(g, b.label, 2 * r - 16);
+  g.fillText(t, cx - g.measureText(t).width / 2, cy + (b.sub ? 0 : size * 0.36));
+  if (b.sub) {
+    const s2 = Math.round(r * 0.3);
+    g.font = `${s2}px system-ui, sans-serif`;
+    g.fillStyle = '#cbd5e1';
+    const u = fit(g, b.sub, 2 * r - 20);
+    g.fillText(u, cx - g.measureText(u).width / 2, cy + r * 0.55);
+  }
   g.restore();
 }

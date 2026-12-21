@@ -8,6 +8,8 @@
  * - 45°-Drehung: offene Hand schnell nach rechts/links wischen. Mit Controller: Stick.
  * - 0.484: auf eine Maschine zeigen + Pinch = Infotafel; 0.485: mit Preis, NGO/GO, Datenblättern, Videos, Aufschneiden
  * - 0.485: Menü am linken Handgelenk (☰): Animation Start/Pause/Stop/Tempo, Kapa der Anlage, VR beenden
+ * - 0.489: Radialmenü (vr-radial.ts): linke Handfläche nach oben = Ring mit Funktionen über der Hand;
+ *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  *
  * Aufbau: eigene, leichte VR-Szene (vr-bake.ts) – die Szene am PC bleibt unverändert. Nur die Animation (Stämme)
  * hängt live darin. Die Anlage ist in mm mit Z oben, WebXR rechnet in m mit Y oben: der „Rig“ (Standort des
@@ -20,6 +22,7 @@ import { StickTurn, SwipeDetector } from './vr-gestures';
 import { findTarget, prepareTargets, type VrTarget } from './vr-target';
 import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
+import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
 
 export type { VrInfo, VrMedia } from './vr-info';
 
@@ -274,10 +277,84 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const wristBtn = new VrPanel(140, 140, 0.4, (g, p) => {
     g.fillStyle = 'rgba(17,24,39,0.9)';
     g.beginPath(); g.arc(70, 70, 66, 0, Math.PI * 2); g.fill();
-    p.button({ id: 'menu', x: 12, y: 12, w: 116, h: 116, label: '☰', on: menuOpen, tone: '#a855f7' });
+    p.button({ id: 'menu', x: 12, y: 12, w: 116, h: 116, label: '☰', on: radial.mesh.visible, tone: '#a855f7' });
   });
   wristBtn.mesh.visible = false;
   scene.add(wristBtn.mesh);
+
+  // ---------- Radialmenü (0.489) ----------
+  let human: THREE.Group | null = null; // vor der Tafel: die zeichnet sofort
+  const RB = 156;
+  const radial = new VrPanel(720, 720, 0.42, (g, p) => drawRadial(g, p));
+  radial.mesh.visible = false;
+  scene.add(radial.mesh);
+  const palm = new PalmUpDetector();
+  /** per ☰ / Taste X geöffnet (steht dann still vor einem, statt an der Hand zu hängen) */
+  let radialPinned = false;
+  function radialItems(): RadialItem[] {
+    const a = hooks.anim?.() ?? null;
+    const can = !!a || !!hooks.animOpen;
+    return [
+      { id: 'anim-play', icon: a?.playing() ? '⏸' : '▶', name: a ? (a.playing() ? 'Pause' : 'Animation starten') : 'Animation laden', on: !!a?.playing(), off: !can, tone: '#16a34a' },
+      { id: 'anim-fast', icon: '⏩', name: a ? `schneller (${fmtTempo(a.tempo())})` : 'schneller', off: !a },
+      { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
+      { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, tone: '#f59e0b' },
+      { id: 'exit', icon: '✕', name: 'VR beenden', tone: '#dc2626' },
+      { id: 'home', icon: '🏠', name: 'zurück zum Start' },
+      { id: 'help', icon: '❓', name: 'Hinweise' },
+      { id: 'anim-slow', icon: '⏪', name: a ? `langsamer (${fmtTempo(a.tempo())})` : 'langsamer', off: !a },
+      { id: 'anim-stop', icon: '⏹', name: 'Stop (an den Anfang)', off: !a },
+    ];
+  }
+  function drawRadial(g: CanvasRenderingContext2D, p: VrPanel) { paintRadial(g, p, radialItems(), RB); }
+  function showRadial(on: boolean) {
+    if (radial.mesh.visible === on) return;
+    radial.mesh.visible = on;
+    if (on) radial.redraw();
+  }
+  function toggleRadialPinned() {
+    if (radial.mesh.visible) { showRadial(false); radialPinned = false; return; }
+    radialPinned = true;
+    const { at, h } = before(650, 300);
+    faceHead(radial.mesh, at, h);
+    showRadial(true);
+  }
+  function radialAction(id: string) {
+    const a = hooks.anim?.() ?? null;
+    let keep = false;
+    if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
+    else if (id === 'anim-stop' && a) a.reset();
+    else if (id === 'anim-fast' && a) { a.step(1); keep = true; }
+    else if (id === 'anim-slow' && a) { a.step(-1); keep = true; }
+    else if (id === 'kapa') toggleMenu(true);
+    else if (id === 'human') toggleHuman();
+    else if (id === 'home') jumpHome();
+    else if (id === 'help') { hint.visible = true; faceHead(hint, before(2000, 100).at, headPos()); hintUntil = performance.now() + 25_000; }
+    else if (id === 'exit') void session.end().catch(() => undefined);
+    if (keep) { radial.redraw(); return; }
+    showRadial(false);
+    radialPinned = false;
+    palm.close();
+  }
+
+  // 🧍 Mensch 1,80 m als Maßstab (1,5 m vor einem, schaut her)
+  function toggleHuman() {
+    if (human) { human.removeFromParent(); human.traverse((x) => { const m = x as THREE.Mesh; m.geometry?.dispose(); (m.material as THREE.Material | undefined)?.dispose(); }); human = null; return; }
+    const { at, h } = before(1500, 0);
+    at.z = rig.position.z;
+    human = makeHuman();
+    human.position.copy(at);
+    human.rotation.z = Math.atan2(h.x - at.x, -(h.y - at.y)) + Math.PI;
+    scene.add(human);
+  }
+  function jumpHome() {
+    const h = headPos();
+    rig.position.x += o.start.at.x - h.x;
+    rig.position.y += o.start.at.y - h.y;
+    rig.position.z = o.start.at.z;
+    closeInfo();
+    flash();
+  }
 
   // kurzes Abdunkeln beim Springen/Drehen (angenehmer für den Magen)
   const fade = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, side: THREE.BackSide, depthTest: false }));
@@ -365,7 +442,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   }
 
   function press(panel: VrPanel, id: string) {
-    if (panel === wristBtn) { toggleMenu(); wristBtn.redraw(); }
+    if (panel === wristBtn) { toggleRadialPinned(); wristBtn.redraw(); }
+    else if (panel === radial) radialAction(id);
     else if (panel === menu) menuAction(id);
     else if (info && panel === info.panel) info.press(id);
   }
@@ -406,6 +484,31 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     faceHead(wristBtn.mesh, wp, headPos());
   }
 
+  /** 0.489: linke Handfläche nach oben → Radialmenü schwebt über der Hand */
+  const palmDir = new THREE.Vector3(), pp = new THREE.Vector3();
+  function placeRadial(t: number) {
+    const src = wristOwner?.source;
+    let up: number | null = null;
+    let j: THREE.Object3D | undefined;
+    if (wristOwner && src?.hand) {
+      const joints = wristOwner.hand.joints as Record<string, THREE.Object3D | undefined>;
+      j = joints['middle-finger-metacarpal'] ?? joints['wrist'];
+      // WebXR: −Y der Gelenke zeigt aus der Handfläche heraus; Raum der Brille hat Y oben
+      if (j && j.visible !== false) up = palmDir.set(0, -1, 0).applyQuaternion(j.quaternion).y;
+    }
+    // zeigt die andere Hand gerade auf das Menü? → offen lassen
+    const pointing = inputs.some((i) => i.over?.panel === radial);
+    if (radialPinned) { palm.push(t, null); return; }
+    const open = palm.push(t, up, pointing);
+    showRadial(open);
+    if (!open || !j || up === null) return;
+    // erst nach dem Öffnen nicht mehr mitwandern, solange man zielt (ruhiger zum Treffen)
+    if (pointing) return;
+    j.getWorldPosition(pp);
+    pp.z += 200; // 20 cm über der Hand
+    faceHead(radial.mesh, pp, headPos());
+  }
+
   const origin = new THREE.Vector3(), dir = new THREE.Vector3(), right = new THREE.Vector3();
   const wrist = new THREE.Vector3();
   const ray3 = new THREE.Ray(), hitP = new THREE.Vector3();
@@ -418,15 +521,16 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     curLive = live;
     if (live && live.parent !== scene) scene.add(live);
     o.onFrame?.(dt);
-    if (menuOpen && (menuTick += dt) > 0.5) { menuTick = 0; menu.redraw(); }
+    if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
 
     right.set(1, 0, 0).applyQuaternion(cam.quaternion); // Blick-Rechts im Raum der Brille (Y oben)
     const rl = Math.hypot(right.x, right.z) || 1;
     marker.visible = false;
     pickHelper.visible = false;
     placeWristButton();
+    placeRadial(time / 1000);
     const hovers = new Map<VrPanel, string | null>();
-    const panels = [wristBtn, menu, info?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
+    const panels = [wristBtn, radial, menu, info?.panel].filter((p): p is VrPanel => !!p && p.mesh.visible);
     for (const inp of inputs) {
       const src = inp.source;
       inp.over = null;
@@ -440,6 +544,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         for (const p of panels) {
           // die eigene Hand zeigt nicht auf ihren eigenen ☰-Knopf
           if (p === wristBtn && wristOwner === inp) continue;
+          if (p === radial && !radialPinned && wristOwner === inp) continue;
           const h = p.hit(origin, dir);
           if (h && (!best || h.dist < best.dist)) best = { panel: p, id: h.id, dist: h.dist };
         }
@@ -494,7 +599,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       }
       if (gp && !src.hand) {
         const b = !!gp.buttons[4]?.pressed;
-        if (b && !inp.menuBtn && src.handedness === 'left') { toggleMenu(); wristBtn.redraw(); }
+        if (b && !inp.menuBtn && src.handedness === 'left') { toggleRadialPinned(); wristBtn.redraw(); }
         inp.menuBtn = b;
       }
       // Hand: Wischen = 45° drehen (nicht beim Zeigen auf eine Tafel)
@@ -508,7 +613,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
         }
       }
     }
-    for (const p of [wristBtn, menu, info?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
+    for (const p of [wristBtn, radial, menu, info?.panel]) if (p) p.setHover(hovers.get(p) ?? null);
     if (fadeT > 0) {
       fadeT = Math.max(0, fadeT - dt);
       fade.visible = fadeT > 0;
@@ -605,7 +710,7 @@ function makeHint(): THREE.Mesh {
     '   loslassen = hin (blau = hoch durch die Decke)',
     'Infos: auf eine Maschine zeigen, Pinch + loslassen',
     'Drehen 45°: offene Hand schnell zur Seite wischen',
-    'Menü (Animation, Kapa): auf ☰ am linken Handgelenk',
+    'Menü: linke Handfläche nach oben drehen (oder ☰)',
     'Controller: Abzug, Stick = drehen, Taste X = Menü',
   ];
   lines.forEach((l, i) => g.fillText(l, 48, 152 + i * 58));
@@ -614,4 +719,20 @@ function makeHint(): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(1024 * 1.4, 520 * 1.4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false }));
   m.renderOrder = 15;
   return m;
+}
+
+function fmtTempo(t: number) { return `${String(t).replace('.', ',')}×`; }
+
+/** 0.489: einfache Figur 1,80 m (Maßstab) – Körper, Kopf, Füße auf Z = 0 */
+function makeHuman(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 });
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(320, 200, 850), mat);
+  legs.position.z = 425;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(440, 240, 630), mat);
+  body.position.z = 850 + 315;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(110, 20, 14), mat);
+  head.position.z = 1800 - 110 - 20;
+  g.add(legs, body, head);
+  return g;
 }
