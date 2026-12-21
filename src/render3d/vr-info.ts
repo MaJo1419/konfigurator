@@ -25,7 +25,7 @@ export interface VrInfo {
 
 export type CutMode = 'none' | 'long' | 'cross';
 
-const W = 1024, S = 0.9; // Pixel, mm je Pixel → ca. 0,92 m breit
+const W = 1024, S = 0.7; // Pixel, mm je Pixel → ca. 0,72 m breit (0.486: etwas kleiner, rechts oben)
 const MEDIA_H = 520;
 
 export class InfoPanel {
