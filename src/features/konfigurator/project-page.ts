@@ -3959,6 +3959,15 @@ export function renderProjectPage(root: HTMLElement): () => void {
     animOpen: () => { void ensureAnimation(); },
     // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)
     tour: () => project?.vrTour ?? [],
+    // 0.498: mehrere Personen in derselben Anlage (Name wie beim Soft Lock)
+    people: {
+      name: myName() || 'Gast',
+      sync: async (me, leave) => {
+        if (!project) return [];
+        const { presenceSync } = await import('@/data/presence');
+        return presenceSync(project.id, me, leave);
+      },
+    },
     // 0.494: Notizen/Fotos aus der VR
     notes: () => project?.vrNotes ?? [],
     get addNote() {

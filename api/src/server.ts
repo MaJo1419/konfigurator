@@ -4,6 +4,7 @@ import { createDb, migrate, type Db, type DbKind } from './db.js';
 import { blobStoreFromEnv, type BlobStore } from './blob.js';
 import { canRead, canWrite } from './rules.js';
 import { ConflictError, NotFoundError, Store, type Op } from './store.js';
+import { Presence, cleanEntry } from './presence.js';
 
 declare module 'fastify' { interface FastifyRequest { caller?: Caller } }
 
@@ -56,6 +57,18 @@ export function buildApp({ db, auth, allowedOrigins = [], blobs }: AppDeps): Fas
   };
 
   app.get('/api/me', async (req) => req.caller);
+
+  // 0.498: VR mit mehreren Personen – eigener Stand rein, die anderen im selben Raum (Anlage) zurück
+  const presence = new Presence();
+  app.post<{ Body: { room?: string; me?: unknown; leave?: boolean } }>('/api/presence', async (req) => {
+    const room = str(req.body?.room, 'room');
+    if (!/^[\w-]{1,80}$/.test(room)) throw Object.assign(new Error('room ungültig'), { statusCode: 400 });
+    const me = cleanEntry(req.body?.me, Date.now());
+    if (!me) throw Object.assign(new Error('me ungültig'), { statusCode: 400 });
+    if (req.body?.leave) { presence.leave(room, me.id); return { others: [] }; }
+    // Name aus der Anmeldung, nicht vom Gerät (kann sich niemand als jemand anderes ausgeben)
+    return { others: presence.put(room, { ...me, name: req.caller!.name || me.name }) };
+  });
 
   app.get<{ Querystring: { col?: string; id?: string } }>('/api/doc', async (req) => {
     const col = str(req.query.col, 'col'); const id = str(req.query.id, 'id');

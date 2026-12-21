@@ -340,3 +340,11 @@ export function onSnapshot(ref: AzDocRef | AzCollectionRef | AzQuery, next: (s: 
   }
   return () => { dead = true; off?.(); };
 }
+
+// ---------- 0.498: VR mit mehreren Personen (nur im Arbeitsspeicher der API, siehe api/src/presence.ts) ----------
+export interface PresencePose { id: string; name: string; head: [number, number, number, number]; hands: ([number, number, number] | null)[] }
+/** eigenen Stand melden, Antwort = die anderen in derselben Anlage; `leave` = abmelden */
+export async function presenceSync(room: string, me: PresencePose, leave = false): Promise<PresencePose[]> {
+  const r = await api<{ others: PresencePose[] }>('POST', '/api/presence', { room, me, leave });
+  return r.others ?? [];
+}

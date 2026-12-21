@@ -12,6 +12,8 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.498: 👥 mehrere Personen gleichzeitig (vr-people.ts, API /api/presence) – Figuren mit Namen, zu Person springen
+ * - 0.497: Mixed Reality (Passthrough, mode 'ar') + 🔍 Miniatur auf dem Tisch (Gruppe `world`)
  * - 0.496: ✋ Planen – Maschinen greifen/verschieben/drehen (vr-plan.ts), Nachfolger wandern mit
  * - 0.494: 📝 Notizen/Fotos anheften (vr-note.ts), am PC unter „VR-Notizen“
  * - 0.493: Punktwolken (vr-cloud.ts), bei sehr vielen Punkten ausgedünnt
@@ -26,7 +28,7 @@ import * as THREE from 'three';
 import { XRHandModelFactory } from 'three/examples/jsm/webxr/XRHandModelFactory.js';
 import { bakeForVr } from './vr-bake';
 import { StickTurn, SwipeDetector } from './vr-gestures';
-import { findTarget, prepareTargets, type VrTarget } from './vr-target';
+import { findTarget, groundBelow, prepareTargets, type VrTarget } from './vr-target';
 import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
@@ -36,6 +38,7 @@ import { NotePanel, NotePins, vrSnapshot } from './vr-note';
 import type { VrNote, VrNoteTag } from '@/domain/vr-notes';
 import { firstHit } from './vr-target';
 import { planMatrix, snapGrid } from './vr-plan';
+import { VrPeople, type PeopleSync } from './vr-people';
 import type { VrStation } from '@/domain/vr-tour';
 
 export type { VrInfo, VrMedia } from './vr-info';
@@ -89,6 +92,8 @@ export interface VrHooks {
     /** verschieben um dx/dy (mm) und drehen um rot (Grad) um den eigenen Nullpunkt; Nachfolger wandern mit */
     move(uid: string, dx: number, dy: number, rot: number): void;
   };
+  /** 0.498: mehrere Personen – Stand austauschen; fehlt = allein */
+  people?: { sync: PeopleSync; name: string };
   /** 0.494: Notizen der Anlage */
   notes?(): VrNote[];
   /** 0.494: Notiz anlegen (Foto als JPEG); fehlt = Lesemodus */
@@ -357,6 +362,10 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   let planMode = false;
   /** 0.497: Miniatur (Tisch-Modell) – Maßstab 1 : mini, 0 = aus (echte Größe) */
   let mini = 0;
+  /** 0.498: andere Personen (vor der Tafel, die zeichnet sofort) */
+  let people: VrPeople | null = null;
+  const peopleCount = () => people?.count ?? 0;
+  let personIdx = -1;
   let notePanel: NotePanel | null = null;
   // 0.491 Rundgang – vor der Tafel, die zeichnet sofort
   let tourIdx = -1;
@@ -413,6 +422,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'page-tour', icon: '🚩', name: `Rundgang ▸${stations().length ? ` (${stations().length} Stationen)` : ''}`, off: m1, tone: '#0ea5e9' },
       { id: 'plan', icon: '✋', name: planMode ? 'Planen aus' : 'Planen: Maschinen verschieben/drehen', on: planMode, off: !hooks.plan || m1, tone: '#7c3aed' },
       { id: 'note', icon: '📝', name: noteMode ? 'Notizen aus' : 'Notiz / Foto anheften', on: noteMode, off: !hooks.addNote || m1, tone: '#0ea5e9' },
+      { id: 'people', icon: '👥', name: peopleCount() ? `zu ${peopleCount() === 1 ? 'der anderen Person' : 'nächster Person'} springen (${peopleCount()} da)` : 'niemand sonst in der Anlage', off: !peopleCount() || m1, tone: '#2563eb' },
       { id: 'customer', icon: '👔', name: customer ? 'Kundenmodus aus (Preise zeigen)' : 'Kundenmodus (ohne Preise)', on: customer, tone: '#0d9488' },
       { id: 'human', icon: '🧍', name: 'Mensch 1,80 m', on: !!human, off: m1, tone: '#f59e0b' },
       { id: 'kapa', icon: '📊', name: 'Kapa / Menü', tone: '#a855f7' },
@@ -465,6 +475,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'tour-prev') { goStation(-1); keep = true; }
     else if (id === 'tour-add') { addStation(); keep = true; }
     else if (id === 'tour-del') { delStation(); keep = true; }
+    else if (id === 'people') { jumpToPerson(); keep = true; }
     else if (id === 'customer') { customer = !customer; if (info) showInfo(info.uid); keep = true; }
     else if (id === 'kapa') toggleMenu(true);
     else if (id === 'human') toggleHuman();
@@ -538,6 +549,38 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     }
     closeInfo();
     placeWorld();
+  }
+
+  // ---------- 👥 Mehrere Personen (0.498) ----------
+  if (hooks.people) { people = new VrPeople(hooks.people.sync, hooks.people.name); world.add(people.group); }
+  const handPos = (i: Input): [number, number, number] | null => {
+    if (!i.source) return null;
+    const j = i.source.hand ? (i.hand.joints as Record<string, THREE.Object3D | undefined>)['wrist'] : i.grip;
+    if (!j || j.visible === false) return null;
+    const p = j.getWorldPosition(new THREE.Vector3());
+    return [Math.round(p.x), Math.round(p.y), Math.round(p.z)];
+  };
+  const myPose = () => {
+    const h = headPos();
+    return { head: [Math.round(h.x), Math.round(h.y), Math.round(h.z), headYaw()] as [number, number, number, number], hands: inputs.map(handPos) };
+  };
+  function jumpToPerson() {
+    const l = people?.list() ?? [];
+    if (!l.length) return;
+    personIdx = (personIdx + 1) % l.length;
+    const p = l[personIdx]!;
+    // 1,5 m vor die Person, mit Blick zu ihr
+    const at = p.at.clone().add(new THREE.Vector3(Math.cos(p.yaw) * 1500, Math.sin(p.yaw) * 1500, 0));
+    at.z = groundBelow(walkable, at.clone().setZ(p.at.z));
+    const h = headPos();
+    const want = Math.atan2(p.at.y - at.y, p.at.x - at.x);
+    const q = new THREE.Quaternion().setFromAxisAngle(Z, want - headYaw());
+    const off = rig.position.clone().sub(h).applyQuaternion(q);
+    rig.position.set(h.x + off.x, h.y + off.y, rig.position.z);
+    rig.quaternion.premultiply(q);
+    rig.updateMatrixWorld(true);
+    jumpTo(at);
+    o.onStatus?.(`VR: bei ${p.name}`);
   }
 
   // ---------- ✋ Planen (0.496) ----------
@@ -946,6 +989,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     o.onFrame?.(dt);
     rideStep(dt);
     dragStep();
+    if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos());
     if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? []); }
     pins.face(headPos());
     if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
@@ -1095,6 +1139,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     closeNote();
     pins.dispose();
     simPanel.dispose();
+    people?.dispose(myPose());
     planPanel.dispose();
     disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
