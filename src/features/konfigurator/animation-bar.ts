@@ -6,6 +6,7 @@
 import { UI_ICONS } from '@/ui/icons';
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
+import type * as THREE from 'three';
 import { loopSchedule, logsBySchedule, type LoopSchedule } from '@/domain/simulation/schedule';
 import type { PatternEntry } from '@/domain/simulation/cut-pattern';
 import { buildPath, cleanSim, lineWood, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
@@ -90,10 +91,29 @@ export interface AnimationBar {
     tempo(): number;
     /** +1 schneller, −1 langsamer (Stufen wie in der Leiste) */
     step(d: 1 | -1): void;
+    /** 0.492: mit dem Stamm mitfahren (wie 🎥 Kamera folgt) */
+    ride(on: boolean): void;
+    riding(): boolean;
+    /** Mitte des verfolgten Stamms (mm, Anlage), null = gerade keiner */
+    rideAt(): THREE.Vector3 | null;
+    /** 0.495: Einstellungen (Stamm, Förderung) aus der VR – Anzeige und ± Schritt */
+    settings(): VrSimField[];
+    nudge(k: VrSimField['k'], d: 1 | -1): void;
   };
 }
 
 const TEMPOS = [0.5, 1, 2, 5, 10, 20];
+
+/** 0.495: Zahlenfeld der Animation-Einstellungen für die VR-Tafel */
+export interface VrSimField { k: 'length' | 'diaButt' | 'diaTop' | 'gap' | 'feed'; label: string; value: string }
+/** Schritt je ± in Anzeige-Einheit, kleinster Wert */
+const VR_SIM: Record<VrSimField['k'], { label: string; unit: string; step: number; min: number; dec: number }> = {
+  length: { label: 'Stammlänge', unit: 'm', step: 0.5, min: 0.5, dec: 1 },
+  diaButt: { label: 'Ø Stockende', unit: 'mm', step: 10, min: 50, dec: 0 },
+  diaTop: { label: 'Ø Zopf', unit: 'mm', step: 10, min: 50, dec: 0 },
+  gap: { label: 'Lücke', unit: 'm', step: 0.5, min: 0, dec: 1 },
+  feed: { label: 'Vorschub', unit: 'm/min', step: 5, min: 1, dec: 0 },
+};
 /** 0.172: Reiter im Seitenfenster */
 type Tab = 'set' | 'capa' | 'list' | 'cut';
 const TAB_KEY = 'konfigurator.animation-reiter';
@@ -121,6 +141,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   // 0.166 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
   let playing = false, t = 0, tempo = 1, follow = false, followN = -1;
+  let followAt: THREE.Vector3 | null = null; // 0.492: für das Mitfahren in VR
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
   let lineUids: string[] = [];
@@ -459,6 +480,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         const next = logs.filter((l) => l.n > followN && anim.centerOf(logs, l.n)).sort((a, b) => a.n - b.n)[0] ?? logs.filter((l) => anim.centerOf(logs, l.n)).sort((a, b) => b.head - a.head)[0];
         if (next) { followN = next.n; c = anim.centerOf(logs, followN); }
       }
+      followAt = c;
       o.scene.follow(c);
     }
     const T = sched?.period ?? logPeriod(s);
@@ -1016,6 +1038,27 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         const next = TEMPOS[Math.max(0, Math.min(TEMPOS.length - 1, (i < 0 ? TEMPOS.indexOf(1) : i) + d))];
         tempo = next;
         ctrl.querySelectorAll<HTMLElement>('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.tempoV) === next)));
+      },
+      ride: (on) => {
+        follow = on; followN = -1; followAt = null;
+        ctrl.querySelector('[data-a="follow"]')?.setAttribute('aria-pressed', String(on));
+        if (!on) o.scene.follow(null);
+      },
+      riding: () => follow,
+      rideAt: () => (follow ? followAt : null),
+      settings: () => (Object.keys(VR_SIM) as VrSimField['k'][]).map((k) => {
+        const d = VR_SIM[k], sc = d.unit === 'm' ? 1000 : 1;
+        return { k, label: d.label, value: `${(s[k] / sc).toFixed(d.dec).replace('.', ',')} ${d.unit}` };
+      }),
+      // wie eine Eingabe im Feld: gleiche Prüfung, Speichern und Neuaufbau
+      nudge: (k, d) => {
+        const inp = bar.querySelector<HTMLInputElement>(`[data-k="${k}"]`);
+        if (!inp) return;
+        const f = VR_SIM[k], sc = Number(inp.dataset.scale ?? 1);
+        const cur = s[k] / sc;
+        const next = Math.max(f.min, Math.round((cur + d * f.step) / f.step) * f.step);
+        inp.value = String(Number(next.toFixed(f.dec)));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
       },
     } };
 }

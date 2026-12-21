@@ -31,7 +31,7 @@ const rc = new THREE.Raycaster();
 (rc as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
 const down = new THREE.Vector3(0, 0, -1);
 
-function firstHit(objs: THREE.Object3D[], origin: THREE.Vector3, dir: THREE.Vector3, far: number): THREE.Intersection | null {
+export function firstHit(objs: THREE.Object3D[], origin: THREE.Vector3, dir: THREE.Vector3, far: number): THREE.Intersection | null {
   rc.set(origin, dir);
   rc.far = far;
   let best: THREE.Intersection | null = null;

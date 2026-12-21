@@ -920,6 +920,10 @@ export interface Project {
   halls?: import('./hall').Hall[];
   /** 0.314 (Basti): Übergänge und Laufwege (Steg, Treppen, Podeste, Geländer), siehe domain/walkway.ts */
   walkways?: import('./walkway').Walkway[];
+  /** 0.494 (Basti): Notizen/Fotos aus der VR, siehe domain/vr-notes.ts */
+  vrNotes?: import('./vr-notes').VrNote[];
+  /** 0.491 (Basti): VR-Rundgang – Stationen, siehe domain/vr-tour.ts */
+  vrTour?: import('./vr-tour').VrStation[];
   /** 0.330 (Basti): Fundament & Stahlunterbau (Scheibenpaare, Stahlträger, Stützen, Querlage), siehe domain/substructure.ts */
   subs?: import('./substructure').Substructure[];
   /** 0.378 (Basti): fremde 3D-Daten (IFC/STEP, z. B. Kundenhalle aus Tekla, Bestandsanlage aus Solid Edge), siehe domain/import3d.ts */
