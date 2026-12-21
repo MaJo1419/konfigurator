@@ -125,7 +125,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   // Betrachter-Standort („Rig“): Brille, Hände, Controller hängen daran
   const rig = new THREE.Group();
   rig.scale.setScalar(RIG_SCALE);
-  const cam = new THREE.PerspectiveCamera(70, 1, 0.05, 3000);
+  // 0.487: enger Tiefenbereich → kein Flimmern bei dicht beieinander liegenden Flächen
+  const cam = new THREE.PerspectiveCamera(70, 1, 0.1, 800);
   rig.add(cam);
   scene.add(rig);
   setYaw(rig, Math.atan2(-o.start.dir.x, o.start.dir.y));
@@ -555,7 +556,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       const m = x as THREE.Mesh;
       m.geometry?.dispose();
       const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
-      for (const mt of mats) { (mt as THREE.MeshBasicMaterial).map?.dispose(); mt.dispose(); }
+      for (const mt of mats) { if (!mt.userData.sharedMap) (mt as THREE.MeshBasicMaterial).map?.dispose(); mt.dispose(); }
     });
     o.onEnd();
   }
@@ -585,7 +586,7 @@ function makeFloor(renderer: THREE.WebGLRenderer): THREE.Mesh {
   const size = 400_000; // 400 m
   tex.repeat.set(size / 1000, size / 1000);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex }));
-  m.position.z = -3;
+  m.position.z = -20; // 0.487: tiefer, sonst flimmert er mit Hallenboden/Fundament auf Höhe 0
   return m;
 }
 
