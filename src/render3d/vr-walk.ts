@@ -12,6 +12,7 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.493: Punktwolken (vr-cloud.ts), bei sehr vielen Punkten ausgedünnt
  * - 0.492: 🪵 mit dem Stamm mitfahren (Ring 🎬 ▸ 🪵), Springen beendet es
  * - 0.491: Ring mit Unter-Ringen; 🚩 Rundgang (Stationen merken/anspringen, in der Anlage gespeichert); 👔 Kundenmodus
  *
@@ -28,6 +29,7 @@ import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
 import { PalmUpDetector, paintRadial, type RadialItem } from './vr-radial';
 import { VrMeasure } from './vr-measure';
+import { disposeVrClouds, vrClouds } from './vr-cloud';
 import type { VrStation } from '@/domain/vr-tour';
 
 export type { VrInfo, VrMedia } from './vr-info';
@@ -79,6 +81,8 @@ export interface VrWalkOptions {
   machines?: { uid: string; box: THREE.Box3 }[];
   /** 0.485: Besitzer eines Netzes (Maschinen-uid) – eigene Netze je Maschine (Aufschneiden) */
   owner?(o: THREE.Object3D): string | null;
+  /** 0.493: Punktwolken (Gruppe am PC) – werden als leichte Kopie gezeigt */
+  clouds?: THREE.Object3D | null;
   /** 0.485: lebende Ebene (Animation) – wird nicht eingebacken, sondern in die VR-Szene gehängt */
   live?(): THREE.Object3D | null;
   /** 0.485: je Bild (Animation weiterrechnen) */
@@ -142,6 +146,12 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const machineMeshes = new Set([...baked.owners.values()].flat());
   const walkThrough: THREE.Object3D[] = [...bakedMeshes.filter((m) => !machineMeshes.has(m)), floor];
   const machines = o.machines ?? [];
+  // 0.493: Punktwolken (Scan der Halle) – nicht eingebacken, nur zum Ansehen
+  const clouds = vrClouds(o.clouds);
+  if (clouds.points) {
+    scene.add(clouds.group);
+    if (clouds.stride > 1) o.onStatus?.(`VR: Punktwolke ausgedünnt (jeder ${clouds.stride}. Punkt, ${fmtK(clouds.points)} Punkte)`);
+  }
   if (baked.trisIn > baked.tris) o.onStatus?.(`VR: Anlage vereinfacht (${fmtK(baked.trisIn)} → ${fmtK(baked.tris)} Dreiecke)`);
 
   // Betrachter-Standort („Rig“): Brille, Hände, Controller hängen daran
@@ -799,6 +809,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     renderer.xr.enabled = false;
     closeInfo();
     measure?.dispose();
+    disposeVrClouds(clouds.group);
     // Animation gehört der Szene am Bildschirm – nicht mit wegräumen
     const live = o.live?.();
     if (live && live.parent === scene) scene.remove(live);

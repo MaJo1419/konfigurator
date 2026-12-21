@@ -3402,6 +3402,7 @@ export function createPlantScene(container: HTMLElement, opts: PlantSceneOptions
           // 0.485: je Maschine ein eigenes Netz (Aufschneiden); Animation läuft live mit
           owner: (obj) => { const u = obj.userData.uid as string | undefined; return u && nodes.has(u) ? u : null; },
           live: () => layer,
+          clouds: cloudRoot, // 0.493
           onFrame: (dt) => frameCb?.(dt),
           onEnd: finish,
           onStatus,
