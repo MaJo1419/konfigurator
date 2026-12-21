@@ -12,6 +12,7 @@
  *   ☰ am Handgelenk / Taste X öffnet ihn auch. Die große Tafel (Kapa) geht über den Knopf 📊 auf.
  * - 0.490: 📏 Messen (vr-measure.ts) – zwei Punkte per Pinch, rastet auf Ecken/Kanten ein
  * - 0.491: rechte Hand springt nur (durch Maschinen durch), linke Hand öffnet Maschinen-Infos
+ * - 0.492: 🪵 mit dem Stamm mitfahren (Ring 🎬 ▸ 🪵), Springen beendet es
  * - 0.491: Ring mit Unter-Ringen; 🚩 Rundgang (Stationen merken/anspringen, in der Anlage gespeichert); 👔 Kundenmodus
  *
  * Aufbau: eigene, leichte VR-Szene (vr-bake.ts) – die Szene am PC bleibt unverändert. Nur die Animation (Stämme)
@@ -47,6 +48,10 @@ export interface VrAnim {
   reset(): void;
   tempo(): number;
   step(d: 1 | -1): void;
+  /** 0.492: mit dem Stamm mitfahren */
+  ride?(on: boolean): void;
+  riding?(): boolean;
+  rideAt?(): THREE.Vector3 | null;
 }
 
 /** 0.485: was die Seite der VR mitgibt */
@@ -320,6 +325,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       { id: 'anim-fast', icon: '⏩', name: a ? `schneller (${fmtTempo(a.tempo())})` : 'schneller', off: !a },
       { id: 'anim-slow', icon: '⏪', name: a ? `langsamer (${fmtTempo(a.tempo())})` : 'langsamer', off: !a },
       { id: 'anim-stop', icon: '⏹', name: 'Stop (an den Anfang)', off: !a },
+      { id: 'anim-ride', icon: '🪵', name: a?.riding?.() ? 'Mitfahren beenden' : 'mit dem Stamm mitfahren', on: !!a?.riding?.(), off: !a?.ride, tone: '#b45309' },
     ];
     if (radialPage === 'tour') {
       const st = stations();
@@ -367,6 +373,13 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     else if (id === 'page-tour') { radialPage = 'tour'; keep = true; }
     else if (id === 'anim-play') { if (a) a.play(!a.playing()); else hooks.animOpen?.(); keep = true; }
     else if (id === 'anim-stop' && a) { a.reset(); keep = true; }
+    else if (id === 'anim-ride' && a?.ride) {
+      const on = !a.riding?.();
+      if (on) { rideFrom = { at: rig.position.clone(), q: rig.quaternion.clone() }; if (!a.playing()) a.play(true); }
+      a.ride(on);
+      if (!on) stopRide(true);
+      else { closeInfo(); o.onStatus?.('VR: Mitfahren – im Ring 🎬 ▸ 🪵 wieder beenden'); }
+    }
     else if (id === 'anim-fast' && a) { a.step(1); keep = true; }
     else if (id === 'anim-slow' && a) { a.step(-1); keep = true; }
     else if (id === 'tour-next') { goStation(1); keep = true; }
@@ -385,6 +398,28 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     showRadial(false);
     radialPinned = false;
     palm.close();
+  }
+
+  // ---------- 🪵 Mitfahren (0.492): man steht auf dem Stamm und fährt mit durch die Linie ----------
+  let rideFrom: { at: THREE.Vector3; q: THREE.Quaternion } | null = null;
+  const rideTo = new THREE.Vector3();
+  function stopRide(back: boolean) {
+    if (back && rideFrom) { rig.position.copy(rideFrom.at); rig.quaternion.copy(rideFrom.q); flash(); }
+    rideFrom = null;
+  }
+  function rideStep(dt: number) {
+    const a = hooks.anim?.() ?? null;
+    if (!rideFrom) return;
+    if (!a?.riding?.()) { stopRide(false); return; }
+    const c = a.rideAt?.();
+    if (!c) return;
+    // Füße knapp über dem Stamm; weich nachziehen (ruhiger für den Magen)
+    const h = headPos();
+    rideTo.set(c.x - h.x, c.y - h.y, c.z + 250 - rig.position.z);
+    const k = Math.min(1, dt * 6);
+    rig.position.x += rideTo.x * k;
+    rig.position.y += rideTo.y * k;
+    rig.position.z += rideTo.z * k;
   }
 
   // ---------- 🚩 Rundgang (0.491): Stationen merken und der Reihe nach anspringen ----------
@@ -550,6 +585,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   }
 
   function jumpTo(p: THREE.Vector3) {
+    if (rideFrom) { hooks.anim?.()?.ride?.(false); stopRide(false); }
     const h = headPos();
     rig.position.x += p.x - h.x;
     rig.position.y += p.y - h.y;
@@ -622,6 +658,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     curLive = live;
     if (live && live.parent !== scene) scene.add(live);
     o.onFrame?.(dt);
+    rideStep(dt);
     if ((menuOpen || radial.mesh.visible) && (menuTick += dt) > 0.5) { menuTick = 0; if (menuOpen) menu.redraw(); if (radial.mesh.visible) radial.redraw(); }
 
     right.set(1, 0, 0).applyQuaternion(cam.quaternion); // Blick-Rechts im Raum der Brille (Y oben)

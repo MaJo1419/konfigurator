@@ -6,6 +6,7 @@
 import { UI_ICONS } from '@/ui/icons';
 import type { PlantScene } from '@/render3d/plant-scene';
 import type { LogAnimation } from '@/render3d/log-animation';
+import type * as THREE from 'three';
 import { loopSchedule, logsBySchedule, type LoopSchedule } from '@/domain/simulation/schedule';
 import type { PatternEntry } from '@/domain/simulation/cut-pattern';
 import { buildPath, cleanSim, lineWood, logPeriod, logsAt, simLine, type FlowItem, type FlowPath, type SimSettings, type Station } from '@/domain/simulation/flow';
@@ -90,6 +91,11 @@ export interface AnimationBar {
     tempo(): number;
     /** +1 schneller, −1 langsamer (Stufen wie in der Leiste) */
     step(d: 1 | -1): void;
+    /** 0.492: mit dem Stamm mitfahren (wie 🎥 Kamera folgt) */
+    ride(on: boolean): void;
+    riding(): boolean;
+    /** Mitte des verfolgten Stamms (mm, Anlage), null = gerade keiner */
+    rideAt(): THREE.Vector3 | null;
   };
 }
 
@@ -121,6 +127,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
   };
   // 0.166 (Basti): beim Öffnen steht die Animation, erst ▶ startet sie
   let playing = false, t = 0, tempo = 1, follow = false, followN = -1;
+  let followAt: THREE.Vector3 | null = null; // 0.492: für das Mitfahren in VR
   let path: FlowPath | null = null, key = '', autoHeight = 800, sinceCheck = 1;
   /** 0.145: Maschinen der Linie in Reihenfolge des Durchlaufs */
   let lineUids: string[] = [];
@@ -459,6 +466,7 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         const next = logs.filter((l) => l.n > followN && anim.centerOf(logs, l.n)).sort((a, b) => a.n - b.n)[0] ?? logs.filter((l) => anim.centerOf(logs, l.n)).sort((a, b) => b.head - a.head)[0];
         if (next) { followN = next.n; c = anim.centerOf(logs, followN); }
       }
+      followAt = c;
       o.scene.follow(c);
     }
     const T = sched?.period ?? logPeriod(s);
@@ -1017,5 +1025,12 @@ export async function openAnimation(o: AnimationOpts): Promise<AnimationBar> {
         tempo = next;
         ctrl.querySelectorAll<HTMLElement>('[data-tempo-v]').forEach((x) => x.setAttribute('aria-pressed', String(Number(x.dataset.tempoV) === next)));
       },
+      ride: (on) => {
+        follow = on; followN = -1; followAt = null;
+        ctrl.querySelector('[data-a="follow"]')?.setAttribute('aria-pressed', String(on));
+        if (!on) o.scene.follow(null);
+      },
+      riding: () => follow,
+      rideAt: () => (follow ? followAt : null),
     } };
 }

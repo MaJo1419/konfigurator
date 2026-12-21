@@ -3948,7 +3948,7 @@ export function renderProjectPage(root: HTMLElement): () => void {
     anim: () => {
       const b = animBar;
       if (!b) return null;
-      return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step };
+      return { playing: b.vr.playing, play: b.vr.play, reset: () => b.reset(), tempo: b.vr.tempo, step: b.vr.step, ride: b.vr.ride, riding: b.vr.riding, rideAt: b.vr.rideAt };
     },
     animOpen: () => { void ensureAnimation(); },
     // 0.491: Rundgang-Stationen in der Anlage (Lesemodus = nur ansehen)
