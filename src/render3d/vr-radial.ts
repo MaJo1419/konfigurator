@@ -49,6 +49,13 @@ export function paintRadial(g: CanvasRenderingContext2D, p: VrPanel, items: Radi
     if (lines.length && g.measureText(l).width < 270) lines[lines.length - 1] = l; else lines.push(w);
   }
   lines.slice(0, 3).forEach((l, i, arr) => g.fillText(l, c - g.measureText(l).width / 2, c + 12 + (i - (arr.length - 1) / 2) * 42));
+  if (!hov) {
+    // 0.504: Mitte greifen = Ring verschieben
+    g.font = '24px system-ui, sans-serif';
+    g.fillStyle = '#64748b';
+    const t = '✥ greifen = verschieben';
+    g.fillText(t, c - g.measureText(t).width / 2, c + 66);
+  }
   radialLayout(items.length, W, btn).forEach((q, i) => {
     const it = items[i]!;
     p.button({ id: it.id, x: q.x, y: q.y, w: btn, h: btn, label: it.icon, on: it.on, off: it.off, tone: it.tone, round: true });

@@ -1053,7 +1053,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     // Pinch (Hand) bzw. Abzug (Controller): auf Knopf = drücken; sonst halten = zielen, loslassen = springen/Infos
     on(ctrl, 'selectstart', () => {
       if (inp.over?.id) { inp.pressing = { panel: inp.over.panel, id: inp.over.id }; return; }
-      if (inp.over) return; // auf die Tafel, aber kein Knopf
+      // 0.504 (Basti): auf die Tafel, aber kein Knopf (z. B. Mitte des Rings) → Tafel greifen und verschieben
+      if (inp.over) { startPanelDrag(inp, inp.over.panel); return; }
       // 0.502: Vorschau-Würfel – Seite antippen = Ansicht von dort
       if (inp.cube) { cubeJump(inp.cube); inp.measured = true; return; }
       // 0.490: im Messmodus setzt Pinch einen Messpunkt (kein Springen)
@@ -1072,6 +1073,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       inp.aiming = true;
     });
     on(ctrl, 'selectend', () => {
+      if (panelDrag?.inp === inp) { panelDrag = null; return; }
       if (inp.measured) { inp.measured = false; if (grab?.inp === inp) drop(); return; }
       if (inp.pressing) {
         const p = inp.pressing;
@@ -1178,6 +1180,28 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     } else if (ev === 'close') showRadial(false);
   }
 
+  /** 0.504 (Basti): Tafel (Ring, Positionen, Infotafel …) verschieben – leere Stelle pinchen und ziehen */
+  let panelDrag: { inp: Input; panel: VrPanel; dist: number; off: THREE.Vector3 } | null = null;
+  function startPanelDrag(inp: Input, panel: VrPanel) {
+    // Tafeln, die dem Blick folgen, lassen sich nicht verschieben
+    if (panel === measureHud || panel === rideBtn || panel === wristBtn) return;
+    inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
+    const h = panel.hit(origin, dir);
+    if (!h) return;
+    const at = origin.clone().addScaledVector(dir, h.dist);
+    panelDrag = { inp, panel, dist: h.dist, off: panel.mesh.position.clone().sub(at) };
+  }
+  function panelDragStep() {
+    const d = panelDrag;
+    if (!d) return;
+    if (!d.panel.mesh.visible || !d.inp.source) { panelDrag = null; return; }
+    d.inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(d.inp.ctrl.matrixWorld);
+    const at = origin.clone().addScaledVector(dir, d.dist).add(d.off);
+    faceHead(d.panel.mesh, at, headPos());
+  }
+
   /** 0.503: Antippen mit der Zeigefingerspitze – Knopf drücken, wenn der Finger die Tafel berührt */
   const tip = new THREE.Vector3();
   const pokes = new Map<Input, { panel: VrPanel; id: string | null; down: boolean }>();
@@ -1218,6 +1242,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rideStep(dt);
     measureHudStep(dt);
     dragStep();
+    panelDragStep();
     if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos());
     if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? [], { shown: notesShown, editing: noteMode }); measures.sync(hooks.measures?.() ?? []); }
     measures.group.visible = !mini;
