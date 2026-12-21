@@ -25,6 +25,12 @@ describe('VrPanel (0.485)', () => {
       expect(p.hit(eye, new THREE.Vector3(50, 1000, -25).normalize())?.id).toBeNull();
       // vorbei
       expect(p.hit(eye, new THREE.Vector3(500, 1000, 0).normalize())).toBeNull();
+      // 0.503 Antippen: Fingerspitze 1 cm vor dem Knopf (zum Kopf hin) → depth +10, Knopf „ok“
+      const t = p.touch(new THREE.Vector3(-50, 990, 1525));
+      expect(t?.id).toBe('ok');
+      expect(t?.depth).toBeCloseTo(10);
+      // durchgedrückt (hinter der Tafel) → depth negativ
+      expect(p.touch(new THREE.Vector3(-50, 1020, 1525))!.depth).toBeCloseTo(-20);
     } finally { g.document = orig; }
   });
 });

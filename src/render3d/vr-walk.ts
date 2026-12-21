@@ -35,7 +35,7 @@ import { StickTurn, SwipeDetector } from './vr-gestures';
 import { findTarget, groundBelow, prepareTargets, type VrTarget } from './vr-target';
 import { VrPanel, faceHead, panelBg, text } from './vr-panel';
 import { InfoPanel, type CutMode, type VrInfo } from './vr-info';
-import { FoldDetector, paintRadial, type RadialItem } from './vr-radial';
+import { BookDetector, paintRadial, type RadialItem } from './vr-radial';
 import { VrMeasure, fmtMm } from './vr-measure';
 import { disposeVrClouds, vrClouds } from './vr-cloud';
 import { NotePanel, NotePins, vrSnapshot } from './vr-note';
@@ -422,8 +422,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
   const radial = new VrPanel(720, 720, 0.42, (g, p) => drawRadial(g, p));
   radial.mesh.visible = false;
   scene.add(radial.mesh);
-  // 0.499 (Basti): Ring mit beiden Händen – zusammen, dann auseinander = auf; wieder zusammen = zu
-  const fold = new FoldDetector();
+  // 0.503 (Basti): Ring mit beiden Händen wie ein Buch – Handflächen zusammen, aufklappen = auf; zuklappen = zu
+  const fold = new BookDetector();
   /** zuletzt waren beide Hände nah beieinander (s) – dann kein Wisch-Drehen */
   let handsTogetherAt = -10;
   function radialItems(): RadialItem[] {
@@ -1053,7 +1053,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     // Pinch (Hand) bzw. Abzug (Controller): auf Knopf = drücken; sonst halten = zielen, loslassen = springen/Infos
     on(ctrl, 'selectstart', () => {
       if (inp.over?.id) { inp.pressing = { panel: inp.over.panel, id: inp.over.id }; return; }
-      if (inp.over) return; // auf die Tafel, aber kein Knopf
+      // 0.504 (Basti): auf die Tafel, aber kein Knopf (z. B. Mitte des Rings) → Tafel greifen und verschieben
+      if (inp.over) { startPanelDrag(inp, inp.over.panel); return; }
       // 0.502: Vorschau-Würfel – Seite antippen = Ansicht von dort
       if (inp.cube) { cubeJump(inp.cube); inp.measured = true; return; }
       // 0.490: im Messmodus setzt Pinch einen Messpunkt (kein Springen)
@@ -1072,6 +1073,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
       inp.aiming = true;
     });
     on(ctrl, 'selectend', () => {
+      if (panelDrag?.inp === inp) { panelDrag = null; return; }
       if (inp.measured) { inp.measured = false; if (grab?.inp === inp) drop(); return; }
       if (inp.pressing) {
         const p = inp.pressing;
@@ -1138,7 +1140,8 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     wristOwner = inputs.find((i) => i.source?.handedness === 'left') ?? null;
     const src = wristOwner?.source;
     let ok = false;
-    if (wristOwner && src) {
+    // 0.503 (Basti): mit Händen kein ☰ mehr am Handgelenk – Ring nur über die Buch-Geste (Controller: ☰ / Taste X)
+    if (wristOwner && src && !src.hand) {
       const j = src.hand ? (wristOwner.hand.joints as Record<string, THREE.Object3D | undefined>)['wrist'] : wristOwner.grip;
       if (j && j.visible !== false) { j.getWorldPosition(wp); ok = true; }
     }
@@ -1148,24 +1151,79 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     faceHead(wristBtn.mesh, wp, headPos());
   }
 
-  /** 0.499: Abstand der Handflächen (m, Raum der Brille) → Falt-Geste; Ring erscheint zwischen den Händen */
-  const palmA = new THREE.Vector3(), palmB = new THREE.Vector3();
+  /**
+   * 0.503 (Basti): Buch-Geste. Handflächen zusammen (wie beten), dann wie ein Buch aufklappen (Handflächen nach oben)
+   * → der Ring erscheint frei im Raum über den Händen und bleibt dort stehen. Knöpfe mit dem Zeigefinger antippen.
+   * Buch wieder zuklappen (Handflächen zusammen) → Ring zu.
+   */
+  const palmA = new THREE.Vector3(), palmB = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const palmUp = (j: THREE.Object3D) => nrm.set(0, -1, 0).applyQuaternion(j.quaternion).y; // −Y = aus der Handfläche, Raum der Brille: Y oben
   function placeRadial(t: number) {
     const hs = inputs.filter((i) => i.source?.hand);
-    let dist: number | null = null;
-    if (hs.length === 2) {
-      const ja = (hs[0]!.hand.joints as Record<string, THREE.Object3D | undefined>)['middle-finger-metacarpal'];
-      const jb = (hs[1]!.hand.joints as Record<string, THREE.Object3D | undefined>)['middle-finger-metacarpal'];
-      if (ja?.visible && jb?.visible) dist = ja.position.distanceTo(jb.position);
-      if (dist !== null && dist < 0.2) handsTogetherAt = t;
-      const ev = fold.push(t, dist);
-      if (ev === 'open' && ja && jb) {
-        ja.getWorldPosition(palmA); jb.getWorldPosition(palmB);
-        const mid = palmA.add(palmB).multiplyScalar(0.5);
-        mid.z += 120; // etwas über den Händen
-        faceHead(radial.mesh, mid, headPos());
-        showRadial(true);
-      } else if (ev === 'close') showRadial(false);
+    if (hs.length !== 2) { fold.push(t, null); return; }
+    const ja = (hs[0]!.hand.joints as Record<string, THREE.Object3D | undefined>)['middle-finger-metacarpal'];
+    const jb = (hs[1]!.hand.joints as Record<string, THREE.Object3D | undefined>)['middle-finger-metacarpal'];
+    if (!ja?.visible || !jb?.visible) { fold.push(t, null); return; }
+    const dist = ja.position.distanceTo(jb.position);
+    if (dist < 0.2) handsTogetherAt = t;
+    const ev = fold.push(t, { dist, upA: palmUp(ja), upB: palmUp(jb) });
+    if (ev === 'open') {
+      ja.getWorldPosition(palmA); jb.getWorldPosition(palmB);
+      const mid = palmA.add(palmB).multiplyScalar(0.5);
+      // Mitte des Rings 20 cm über den Händen, 5 cm weiter vorn – mit dem Finger gut erreichbar
+      const h = headPos();
+      const f = new THREE.Vector3(mid.x - h.x, mid.y - h.y, 0);
+      if (f.lengthSq() > 1) mid.addScaledVector(f.normalize(), 50);
+      mid.z += 200;
+      faceHead(radial.mesh, mid, h);
+      showRadial(true);
+    } else if (ev === 'close') showRadial(false);
+  }
+
+  /** 0.504 (Basti): Tafel (Ring, Positionen, Infotafel …) verschieben – leere Stelle pinchen und ziehen */
+  let panelDrag: { inp: Input; panel: VrPanel; dist: number; off: THREE.Vector3 } | null = null;
+  function startPanelDrag(inp: Input, panel: VrPanel) {
+    // Tafeln, die dem Blick folgen, lassen sich nicht verschieben
+    if (panel === measureHud || panel === rideBtn || panel === wristBtn) return;
+    inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(inp.ctrl.matrixWorld);
+    const h = panel.hit(origin, dir);
+    if (!h) return;
+    const at = origin.clone().addScaledVector(dir, h.dist);
+    panelDrag = { inp, panel, dist: h.dist, off: panel.mesh.position.clone().sub(at) };
+  }
+  function panelDragStep() {
+    const d = panelDrag;
+    if (!d) return;
+    if (!d.panel.mesh.visible || !d.inp.source) { panelDrag = null; return; }
+    d.inp.ctrl.getWorldPosition(origin);
+    dir.set(0, 0, -1).transformDirection(d.inp.ctrl.matrixWorld);
+    const at = origin.clone().addScaledVector(dir, d.dist).add(d.off);
+    faceHead(d.panel.mesh, at, headPos());
+  }
+
+  /** 0.503: Antippen mit der Zeigefingerspitze – Knopf drücken, wenn der Finger die Tafel berührt */
+  const tip = new THREE.Vector3();
+  const pokes = new Map<Input, { panel: VrPanel; id: string | null; down: boolean }>();
+  function pokeStep(panels: VrPanel[], hovers: Map<VrPanel, string | null>) {
+    for (const inp of inputs) {
+      const j = inp.source?.hand ? (inp.hand.joints as Record<string, THREE.Object3D | undefined>)['index-finger-tip'] : undefined;
+      if (!j?.visible) { pokes.delete(inp); continue; }
+      j.getWorldPosition(tip);
+      let best: { panel: VrPanel; id: string | null; depth: number } | null = null;
+      for (const p of panels) {
+        if (p === wristBtn) continue;
+        const h = p.touch(tip);
+        // vor der Tafel (bis 6 cm) oder leicht durchgedrückt (bis 4 cm)
+        if (h && h.depth < 60 && h.depth > -40 && (!best || Math.abs(h.depth) < Math.abs(best.depth))) best = { panel: p, id: h.id, depth: h.depth };
+      }
+      const prev = pokes.get(inp);
+      if (!best) { pokes.delete(inp); continue; }
+      if (best.id) hovers.set(best.panel, best.id);
+      const touching = best.depth < 12;
+      // drücken beim Berühren; erst wieder, wenn der Finger 2,5 cm zurück war
+      if (touching && !(prev?.down) && best.id) press(best.panel, best.id);
+      pokes.set(inp, { panel: best.panel, id: best.id, down: touching || (!!prev?.down && best.depth < 25) });
     }
   }
 
@@ -1184,6 +1242,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     rideStep(dt);
     measureHudStep(dt);
     dragStep();
+    panelDragStep();
     if (people && !mini) people.tick(time / 1000, dt, myPose(), headPos());
     if ((pinTick += dt) > 1) { pinTick = 0; pins.sync(hooks.notes?.() ?? [], { shown: notesShown, editing: noteMode }); measures.sync(hooks.measures?.() ?? []); }
     measures.group.visible = !mini;
@@ -1315,6 +1374,7 @@ export async function startVrWalk(o: VrWalkOptions): Promise<VrWalk> {
     }
     if (measure) measure.aim(mAim?.o ?? null, mAim?.d ?? null, headPos());
     else if (!mini && measures.count) measures.aim(null, null, headPos());
+    pokeStep(panels, hovers); // 0.503: Antippen mit dem Finger
     for (const p of [wristBtn, radial, rideBtn, measureHud, menu, simPanel, planPanel, info?.panel, notePanel?.panel, posPanel?.panel, ...pins.boards]) if (p) p.setHover(hovers.get(p) ?? null);
     cube?.setHover(cubeHover);
     if (fadeT > 0) {
@@ -1425,7 +1485,7 @@ function makeHint(): THREE.Mesh {
     '   = hin, auch durch Maschinen (blau = hoch)',
     'Maschinen-Daten (links): zeigen + Pinch, Pinch = aus',
     'Drehen 45°: offene Hand schnell zur Seite wischen',
-    'Menü: Hände zusammen, dann auseinander (zu: zusammen)',
+    'Menü: Handflächen zusammen, dann wie ein Buch aufklappen; Knöpfe mit dem Finger antippen (zu: Buch zuklappen)',
     'Controller: Abzug, Stick = drehen, Taste X = Menü',
   ];
   lines.forEach((l, i) => g.fillText(l, 48, 152 + i * 58));
